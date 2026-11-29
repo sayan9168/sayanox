@@ -1,4 +1,8 @@
-// Empty-origin lists grow in place; both spellings of push are supported.
+// Empty-origin lists grow in place up to this backend's 16-element cap (the
+// 17th push is pinned by list_grow_capacity.sa); both spellings of push work.
+// `hold alias = xs` binds a second name to the same element slots AND the same
+// length word: the C lanes alias rather than deep-copy, so a push through
+// either name is visible through the other and the two names always agree.
 hold xs = []
 show len(xs)
 xs = push(xs, 3)
@@ -6,3 +10,23 @@ push(xs, 5)
 show len(xs)
 show xs[0]
 show xs[1]
+hold alias = xs
+push(alias, 7)
+show len(xs)
+show len(alias)
+show xs[2]
+show alias[0]
+// Fill the shared allocation exactly to its 16-element cap through BOTH names.
+// This witnesses that the alias shares one capacity and one length word:
+// 3 live elements, then 13 more pushes alternating between the two names.
+hold k = 0
+while k < 6 {
+  push(xs, k)
+  push(alias, k + 100)
+  k = k + 1
+}
+push(alias, 999)
+show len(xs)
+show len(alias)
+show xs[15]
+show alias[14]
