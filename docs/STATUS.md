@@ -1,5 +1,30 @@
 # Status
 
+**2026-11-29: R02 current state — what native32 does and does not do**
+
+The strict native32 backend (`tools/native32.sa`, i386/AArch64/RV64IM) has closed
+most of R02. It compiles: integer expressions, static string spans, `len`, byte
+indexing, nested `concat`, string-value copy, `string_eq`, `chr(<expr>)`, user
+functions (numeric and `str` parameters, `-> str` results, 8 functions /
+6 parameters / 64 live frames), numeric list literals with element reads and
+writes, empty-origin lists that grow to a 16-element cap, **list aliasing**
+(`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
+whole-struct `show` (`92cddb4`), and `read_file`/`write_file`.
+
+Five R02 items are **still open**, and they are not equal in size:
+
+| Gap | Why it is open | Size |
+| --- | --- | --- |
+| Division `/` | `op_code`/`op_prec` have no `/`; a Sayanox number is a double, so `7 / 2` is `3.5` (`refuse/division.sa`) | needs the double work below |
+| Floating point | no double representation at all (`refuse/fraction.sa`); the print path is integer-only, so this needs a double **formatter** as well as per-ISA encoding (x87/SSE2, `d*`, F/D) | multi-increment |
+| `concat` in other expressions | works in `len(concat(...))`, `string_eq` arguments and `show`; not a general operand | bounded |
+| `http_get` / process control | no runtime APIs beyond the two file builtins | bounded per call |
+| Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
+
+Also still refused: string/nested/list **struct fields** (numeric only — a string
+field is refused by name), a struct as a call result, passing or returning a
+list, and aliasing a fixed (literal) list. **R04 (precise GC) stays open.**
+
 **2026-11-25: checked resource-budget contract (`@budget`)**
 
 `@budget(frames: 8, locals: 24, lists: 16)` on the line before a `make` declares
