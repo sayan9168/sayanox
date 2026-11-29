@@ -5500,11 +5500,36 @@ make emit_statements() -> num {
             extext = ""
           }
         }
+        // A whole list is still not a value, but `hold alias = xs` where `xs`
+        // is already a growable list binds the new name to the SAME element
+        // slots and the SAME length word. The C lanes alias here rather than
+        // deep-copying, so the two backends agree; nothing is emitted.
+        //
+        // This runs before the slot allocation below, because that path would
+        // otherwise give `alias` a fresh slot and register it first.
+        when act == 0 && slot_of(listnames, extext) > 0 {
+          hold alias_cap = slot_of(listnames, extext)
+          hold alias_dlen = slot_of(listnames, concat("#", extext))
+          hold alias_slot = slot_of(names, extext)
+          when alias_dlen < 0 || alias_slot < 0 {
+            // A fixed (literal) list has its length known at compile time but
+            // no length word, so an alias to it could not share a push.
+            hold static_alias = fail(1, concat(concat("line ", numstr(lineno)), concat(concat(": a fixed list cannot be aliased; declare '", extext), "' with [] to grow it")))
+          }
+          when slot_of(listnames, nm) > 0 {
+            hold alias_rebind = fail(1, concat(concat("line ", numstr(lineno)), ": rebinding a list is not supported"))
+          }
+          listnames = concat(listnames, concat(concat("|", nm), concat("=", concat(numstr(alias_cap), "|"))))
+          listnames = concat(listnames, concat(concat("|#", nm), concat("=", concat(numstr(alias_dlen), "|"))))
+          names = concat(names, concat(concat("|", nm), concat("=", concat(numstr(alias_slot), "|"))))
+          extext = ""
+          act = 19
+        }
         slot = slot_of(names, nm)
-        when slot >= 0 && (slot_of(listnames, nm) > 0 || (len(extext) > 0 && sx_index(extext, 0) == 91)) {
+        when act == 0 && slot >= 0 && (slot_of(listnames, nm) > 0 || (len(extext) > 0 && sx_index(extext, 0) == 91)) {
           hold list_rebind = fail(1, concat(concat("line ", numstr(lineno)), ": rebinding a fixed list or changing a variable to a list is not supported"))
         }
-        when slot < 0 {
+        when act == 0 && slot < 0 {
           when fn_active >= 0 {
             // A body local lives in the current frame, below the frame base.
             // Its stored slot value is the frame mark plus a negative byte

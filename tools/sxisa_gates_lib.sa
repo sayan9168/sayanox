@@ -185,7 +185,10 @@ make xc_containers(d: str, arch: str) -> num {
       }
     } otherwise {
       when string_eq(name, "list_set") == 1 { hold size = gl_assert_eq_num(path_size(image), 8268, "list write i386 image size") }
-      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8296, "growing list i386 image size") }
+      // 8296 -> 8300: the fixture now fills the shared allocation to the
+      // 16-element cap through both names, which costs one more print site and
+      // the loop that drives it. Aliasing itself emits no code.
+      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8300, "growing list i386 image size") }
       when string_eq(name, "struct_string_index") == 1 { hold size = gl_assert_eq_num(path_size(image), 8287, "struct string index i386 image size") }
       when string_eq(name, "struct_string_extra") == 1 { hold size = gl_assert_eq_num(path_size(image), 8328, "struct string selector initializer i386 image size") }
       when string_eq(name, "file_io") == 1 { hold size = gl_assert_eq_num(path_size(image), 12735, "file io i386 image size") }
@@ -198,7 +201,9 @@ make xc_containers(d: str, arch: str) -> num {
   }
   // 105 - struct_whole_value (now a feature, moved to struct_show.sa)
   //   + struct_show_string_field + struct_show_unknown_kind = 106
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 106)
+  //   - list_grow_alias (now a feature: `hold alias = xs` aliases a growable
+  //     list, covered by list_grow.sa) = 105
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 105)
   hold struct_refusals = xc_refusals("selfhost/native32_tests/struct_mutation_refuse", d, arch, 0, 6)
   hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 9)
   hold string_init_refusals = xc_refusals("selfhost/native32_tests/struct_string_initializer_refuse", d, arch, 0, 3)
