@@ -15,8 +15,8 @@ Five R02 items are **still open**, and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
-| Division `/` | `op_code`/`op_prec` have no `/`; a Sayanox number is a double, so `7 / 2` is `3.5` (`refuse/division.sa`) | needs the double work below |
-| Floating point | no double representation at all (`refuse/fraction.sa`); the print path is integer-only, so this needs a double **formatter** as well as per-ISA encoding (x87/SSE2, `d*`, F/D) | multi-increment |
+| Doubles **at run time** | constant-foldable doubles landed 2026-11-30 (`show 1.5`, `show 7 / 2`, `1e+06`, `1.23457e+08` all match the C lanes byte for byte). A double stored in a variable, used as an operand, put in a list, or passed/returned needs 8 bytes per slot, which this memory model does not have (`refuse/fp_double_variable.sa`) | needs the 8-byte memory model |
+| Integer width | arithmetic is 32-bit: `show 3000000000 + 1` is refused where the C lanes print `3e+09`. Printing is now `%g`-correct, arithmetic is not | needs the same 8-byte model |
 | `concat` in other expressions | works in `len(concat(...))`, `string_eq` arguments and `show`; not a general operand | bounded |
 | `http_get` / process control | no runtime APIs beyond the two file builtins | bounded per call |
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
