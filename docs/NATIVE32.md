@@ -601,8 +601,9 @@ compiler slice, not a claim of complete language or ABI coverage.
   still unsupported is RV64's missing 64-bit `mul`/`mulh`/`div`/`rem`, per-case FP
   arithmetic probes, and `SMULH`/`UMULH`, which still decode as `MADD`/`SMADDL` and
   so answer the low half instead of the high one (R20). Note that none of this is
-  reachable from `native32` output yet: the compiler refuses `/` and `sxisaexec`
-  coverage is what makes a hand-written or future divide image checkable.
+  reachable from `native32` output yet: the compiler still refuses `/`
+  (`refuse/division.sa`), and `sxisaexec` coverage is what makes a hand-written or
+  future divide image checkable.
 - `tools/sxisaexec.sa` is written in Sayanox and enforces ELF, memory,
   alignment, instruction, syscall, and step-budget checks. See its source and
   `tools/sxisaexec_test.sa` for the exact emulator boundary.
@@ -610,13 +611,26 @@ compiler slice, not a claim of complete language or ABI coverage.
 ## Roadmap status
 
 This work is an incremental step toward full AArch64 and RV64GC native compiler
-and runtime support. Bounded `concat` and byte indexing extend the original
-integer/static-string backend, but do not complete that roadmap item. General
-string operations beyond the documented subset (nested `chr`, `show concat(...)`
-nested `concat` operands, and `len(concat(...))` are now lowered; concat in
-other expression positions is not), general dynamically allocated lists, general structs,
-IEEE-754 code generation, and a mark-and-sweep collector remain open, along with
-broader ISA support and end-to-end parity for each. Native file I/O landed
+and runtime support; it does not complete that roadmap item.
+
+**Landed through 2026-11-29.** Integers, static strings, `len`, byte indexing,
+nested `concat`, string-value copy, `string_eq`, whole-value `chr(<expr>)`, user
+functions (numeric and `str` parameters, `-> str` results), numeric list literals
+with element reads and writes, empty-origin lists growing to a 16-element cap,
+**list aliasing** (`hold alias = xs` shares the element slots and the length word
+— the C lanes alias rather than deep-copy, and this matches them), numeric structs
+with field assignment and whole-struct `show`, and `read_file`/`write_file`.
+
+**Still open.** Division `/` and IEEE-754 code generation (no double
+representation exists, and the print path is integer-only, so a double *formatter*
+is part of that work, not a detail of it); `concat` in expression positions other
+than `len(concat(...))`, the `string_eq` arguments and `show`; `http_get` and
+process control; growth past 16 elements (the 17th `push` exits 1 while the C lanes
+reallocate); string/nested/list struct fields (refused by name, numeric fields
+only); a struct as a call result; passing or returning a list; aliasing a fixed
+list; a mark-and-sweep collector (R04); and broader ISA support with end-to-end
+parity for each. "General dynamically allocated lists" and "general structs" are
+no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
 2026-11-23 for the two builtins with string-literal paths and one bounded 4 KiB
 read; dynamic paths, appending, directory listing and any larger read are still
 outside the subset. Do not count emulator-only FP probes as compiler support.
