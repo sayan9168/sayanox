@@ -621,9 +621,16 @@ with element reads and writes, empty-origin lists growing to a 16-element cap,
 — the C lanes alias rather than deep-copy, and this matches them), numeric structs
 with field assignment and whole-struct `show`, and `read_file`/`write_file`.
 
-**Still open.** Division `/` and IEEE-754 code generation (no double
-representation exists, and the print path is integer-only, so a double *formatter*
-is part of that work, not a detail of it); `concat` in expression positions other
+**Landed 2026-11-30.** Doubles that fold at compile time, with `%g` output
+identical to the C lanes: `show 1.5`, `show 7 / 2` → `3.5`, `show 1000000` →
+`1e+06`, `show 2147483648` → `2.14748e+09`. The compiler evaluates the
+expression with its own double arithmetic and emits the finished text as a
+string literal, so no runtime formatter, x87 path or data-layout change is
+involved and no pre-existing image moved.
+
+**Still open.** A double at **run time** (in a variable, as an operand, in a
+list, as a parameter or return) and **integer arithmetic beyond 32 bits** — both
+need the 8-byte memory model; `concat` in expression positions other
 than `len(concat(...))`, the `string_eq` arguments and `show`; `http_get` and
 process control; growth past 16 elements (the 17th `push` exits 1 while the C lanes
 reallocate); string/nested/list struct fields (refused by name, numeric fields

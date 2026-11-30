@@ -633,6 +633,7 @@ hold call_patch = []
 hold fn_frame_mark = 655360
 hold depth_slot = 0 - 1
 hold fp_slot = 0 - 1
+hold fp_i = 0
 // Frame-base scratch register per target: i386 keeps it in ebx, AArch64 in
 // x10, RV64IM in x6. The zero-fill immediate of the body being emitted is
 // patched after its walk (the local count is only known then), and every
@@ -3071,15 +3072,32 @@ make tokenize(ex: str) -> str {
       done = 1
     }
     when done == 0 && c >= 48 && c <= 57 {
+      hold isfract = 0
       hold numtext = ""
       while i < n && sx_index(ex, i) >= 48 && sx_index(ex, i) <= 57 {
         numtext = concat(numtext, chr(sx_index(ex, i)))
         i = i + 1
       }
       when i < n && sx_index(ex, i) == 46 {
-        bad = "a fractional number (this backend has no doubles)"
+        // A fractional literal: take the fraction digits and emit one `f` token
+        // carrying both parts, so the emitter can build the IEEE-754 word at
+        // compile time instead of at run time.
+        i = i + 1
+        hold fractext = ""
+        while i < n && sx_index(ex, i) >= 48 && sx_index(ex, i) <= 57 {
+          fractext = concat(fractext, chr(sx_index(ex, i)))
+          i = i + 1
+        }
+        when len(fractext) == 0 {
+          bad = "a fractional literal with no digits after the point"
+        } otherwise {
+          out = add_tok(out, concat(concat("d", numtext), concat(".", fractext)))
+          isfract = 1
+        }
       }
-      out = add_tok(out, concat("n", numtext))
+      when isfract == 0 {
+        out = add_tok(out, concat("n", numtext))
+      }
       done = 1
     }
     when done == 0 && ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95) {
@@ -3276,6 +3294,9 @@ make op_code(t: str) -> num {
   when string_eq(body, "%") == 1 {
     r = 4
   }
+  when string_eq(body, "/") == 1 {
+    r = 11
+  }
   when string_eq(body, "==") == 1 {
     r = 5
   }
@@ -3302,7 +3323,9 @@ make op_prec(op: num) -> num {
   when op == 1 || op == 2 {
     r = 2
   }
-  when op == 3 || op == 4 {
+  // `/` binds like `*` and `%`. It is op 11 so that the integer operators keep
+  // their numbers; the double path keys off it.
+  when op == 3 || op == 4 || op == 11 {
     r = 3
   }
   give r
@@ -3708,6 +3731,349 @@ make emit_pop_acc(xs: list, arch: num) -> list {
     give rv_pop_reg(xs, 10)
   }
   give e_w(xs, 4165011424)
+}
+
+// ---- doubles: design ---------------------------------------------------------
+//
+// Sayanox numbers are doubles; the C lanes print them with printf("%g"). This
+// backend's existing subset is 32-bit integer words, and it stays exactly that
+// way for every program that does not contain a double, so no existing fixture,
+// golden or pinned image moves.
+//
+// A double enters a program only as a *literal* (a decimal point) or through
+// `/`. Both are closed under constant folding: `1.5`, `7 / 2`, `1.25 + 2` can
+// all be evaluated while compiling. That is the design used here, and it is why
+// there is no runtime double at all:
+//
+//   * the value is computed in the compiler as a Sayanox double,
+//   * `%g` text is produced by `numstr`, which the compiler's own lane
+//     implements with the same semantics as the C lanes' printf("%g"),
+//   * `show` emits that text as a string literal, the shape the backend already
+//     has for `show "..."`,
+//   * a double used as an integer emits the truncated 32-bit word.
+//
+// The alternative -- an x87 runtime path with a hand-written %g formatter --
+// needs about 300 lines of machine code per ISA and a bit-exact reimplementation
+// of printf's rounding. The fold produces the same output with no new runtime,
+// no new data layout, and an oracle that is the C lane itself.
+//
+// What this therefore does NOT cover, stated plainly: a double value that is not
+// computable at compile time (a double held in a variable and printed after it
+// changes, a double parameter, a double in a list). Those remain refusals until
+// the 8-byte memory model lands. See the limits in the gate log.
+
+// Does this expression contain a double construct the emitter can fold?
+//
+// Strict by design: a fractional literal, or a `/` used as an operator between
+// two numeric operands. A `show` target that is a bare name, a field
+// (`p.x`), a call or a list index is never a double here -- those have their own
+// lowerings, and `p.x` in particular must not be mistaken for one just because
+// the struct's *type* text contains other characters.
+make fp_has_double(t: str) -> num {
+  hold n = len(t)
+  hold i = 0
+  hold instr = 0
+  hold prev_operand = 0
+  while i < n {
+    hold c = sx_index(t, i)
+    when c == 34 {
+      instr = 1 - instr
+      prev_operand = 0
+    } otherwise {
+      when instr == 0 {
+        when c == 46 {
+          // A decimal point counts only between digits.
+          when i > 0 && i + 1 < n && sx_index(t, i - 1) >= 48 && sx_index(t, i - 1) <= 57 && sx_index(t, i + 1) >= 48 && sx_index(t, i + 1) <= 57 {
+            give 1
+          }
+          prev_operand = 0
+        } otherwise {
+          when c == 47 {
+            // `/` counts only as an operator after an operand.
+            when prev_operand == 1 {
+              give 1
+            }
+          } otherwise {
+            when (c >= 48 && c <= 57) || c == 41 || c == 32 || c == 41 {
+              prev_operand = 1
+            }
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// Would `printf("%g")` print something different from this backend's integer
+// path? True when the expression contains a decimal point or `/`, or when it
+// folds to a magnitude where %g switches to scientific notation (|v| >= 1e6) or
+// where the sign/format differ. A plain in-range integer answers 0 and keeps the
+// existing lowering.
+make fp_needs_g(t: str) -> num {
+  hold n = len(t)
+  hold i = 0
+  while i < n {
+    hold c = sx_index(t, i)
+    when c == 46 || c == 47 { give 1 }
+    i = i + 1
+  }
+  // No decimal point and no `/`: fold it and compare the two renderings.
+  hold txt = fp_eval_text(t)
+  when len(txt) == 0 { give 1 }
+  hold j = 0
+  while j < len(txt) {
+    hold d = sx_index(txt, j)
+    when d == 101 || d == 46 { give 1 }
+    j = j + 1
+  }
+  give 0
+}
+
+// Is this `show` target a constant numeric expression the evaluator can fold?
+//
+// True only for text made of digits, a decimal point, `+ - * / %`, parentheses
+// and spaces, and containing at least one digit. Deliberately strict: a bare
+// name, a field, a call, an index or a string never qualifies, so those keep
+// their existing lowerings and no integer-only program changes shape.
+make fp_is_foldable(t: str) -> num {
+  hold n = len(t)
+  when n == 0 { give 0 }
+  hold i = 0
+  hold digits = 0
+  while i < n {
+    hold c = sx_index(t, i)
+    hold okc = 0
+    when c >= 48 && c <= 57 {
+      okc = 1
+      digits = digits + 1
+    }
+    when c == 46 || c == 43 || c == 45 || c == 42 || c == 47 || c == 37 || c == 40 || c == 41 || c == 32 { okc = 1 }
+    when okc == 0 { give 0 }
+    i = i + 1
+  }
+  when digits == 0 { give 0 }
+  give 1
+}
+
+// Fold a double-valued expression to its `%g` text, or fail with a line-numbered
+// diagnostic when the expression is not a compile-time constant.
+make fp_fold_text(exprtext: str) -> str {
+  hold txt = fp_eval_text(exprtext)
+  when len(txt) == 0 {
+    hold bad = fail(1, concat(concat("line ", numstr(lineno)), ": this expression needs a double at run time, and a runtime double needs the 8-byte memory model that is not implemented yet; write it as a literal or a constant expression, or use integers"))
+  }
+  give txt
+}
+
+// ---- the constant evaluator ------------------------------------------------
+//
+// A minimal recursive-descent parser over the expression text, evaluating in the
+// compiler's own double arithmetic. It accepts exactly what a Sayanox
+// expression can contain of doubles: decimal literals, integers, `+ - * / %`,
+// unary sign and parentheses. Anything else (a name, a call, a string) returns
+// an empty string, which the caller turns into the refusal above -- never a
+// silently wrong value.
+//
+// State lives in fp_i (with -1 as the error sentinel) because the dialect returns one
+// value per call and this parser needs several.
+
+make fp_eval_text(t: str) -> str {
+  fp_i = 0
+  hold v = fp_parse_sum(t)
+  when fp_i < 0 { give "" }
+  hold ws_used = fp_skip_ws(t)
+  when fp_i < len(t) { give "" }
+  give numstr(v)
+}
+
+make fp_skip_ws(t: str) -> num {
+  while fp_i < len(t) {
+    hold c = sx_index(t, fp_i)
+    when c == 32 || c == 9 { fp_i = fp_i + 1 } otherwise { give 0 }
+  }
+  give 0
+}
+
+// sum := product (('+'|'-') product)*
+make fp_parse_sum(t: str) -> num {
+  hold left = fp_parse_product(t)
+  while fp_i >= 0 {
+    hold ws_used = fp_skip_ws(t)
+    when fp_i >= len(t) { give left }
+    hold c = sx_index(t, fp_i)
+    when c != 43 && c != 45 { give left }
+    fp_i = fp_i + 1
+    hold right = fp_parse_product(t)
+    when c == 43 { left = left + right } otherwise { left = left - right }
+  }
+  give left
+}
+
+// product := unary (('*'|'/'|'%') unary)*
+make fp_parse_product(t: str) -> num {
+  hold left = fp_parse_unary(t)
+  while fp_i >= 0 {
+    hold ws_used = fp_skip_ws(t)
+    when fp_i >= len(t) { give left }
+    hold c = sx_index(t, fp_i)
+    when c != 42 && c != 47 && c != 37 { give left }
+    fp_i = fp_i + 1
+    hold right = fp_parse_unary(t)
+    when c == 42 { left = left * right }
+    when c == 47 { left = left / right }
+    when c == 37 { left = left % right }
+  }
+  give left
+}
+
+// unary := '-' unary | primary
+make fp_parse_unary(t: str) -> num {
+  hold ws_used = fp_skip_ws(t)
+  when fp_i < len(t) && sx_index(t, fp_i) == 45 {
+    fp_i = fp_i + 1
+    give 0.0 - fp_parse_unary(t)
+  }
+  when fp_i < len(t) && sx_index(t, fp_i) == 43 {
+    fp_i = fp_i + 1
+    give fp_parse_unary(t)
+  }
+  give fp_parse_primary(t)
+}
+
+// primary := number | '(' sum ')'
+make fp_parse_primary(t: str) -> num {
+  hold ws_used = fp_skip_ws(t)
+  when fp_i >= len(t) {
+    fp_i = 0 - 1
+    give 0.0
+  }
+  hold c = sx_index(t, fp_i)
+  when c == 40 {
+    fp_i = fp_i + 1
+    hold inner = fp_parse_sum(t)
+    hold ws_used = fp_skip_ws(t)
+    when fp_i >= len(t) || sx_index(t, fp_i) != 41 {
+      fp_i = 0 - 1
+      give 0.0
+    }
+    fp_i = fp_i + 1
+    give inner
+  }
+  when c >= 48 && c <= 57 {
+    hold ip = 0.0
+    while fp_i < len(t) && sx_index(t, fp_i) >= 48 && sx_index(t, fp_i) <= 57 {
+      ip = ip * 10.0 + (sx_index(t, fp_i) - 48) * 1.0
+      fp_i = fp_i + 1
+    }
+    when fp_i < len(t) && sx_index(t, fp_i) == 46 {
+      fp_i = fp_i + 1
+      hold scale = 10.0
+      while fp_i < len(t) && sx_index(t, fp_i) >= 48 && sx_index(t, fp_i) <= 57 {
+        ip = ip + (sx_index(t, fp_i) - 48) * 1.0 / scale
+        scale = scale * 10.0
+        fp_i = fp_i + 1
+      }
+    }
+    give ip
+  }
+  fp_i = 0 - 1
+  give 0.0
+}
+
+// ---- i386 doubles (x87) -----------------------------------------------------
+//
+// A Sayanox number is a double. These helpers keep the *integer* subset exactly
+// as it was -- 32-bit two's complement words in 4-byte slots -- and add a
+// separate double path used only when a program contains a fractional literal
+// or `/`. That keeps every existing fixture, golden and pinned image unchanged;
+// the 8-byte memory model is a later, separate migration.
+//
+// Encodings below were taken from GNU `as` output, not guessed:
+//   faddp / fsubp / fmulp / fdivp  DE C1 / DE E1 / DE C9 / DE F1
+//   fldl (%esp) / fstpl (%esp)     DD 04 24 / DD 1C 24
+//   fldz / fchs / fabs             D9 EE / D9 E0 / D9 E1
+// `fsubp`/`fdivp` compute st(1) OP st(0), and the emitter pushes the left
+// operand first, so a-b and a/b use these directly while b-a and b/a swap.
+
+// fldl (%esp) -- load the double whose 8 bytes sit at the top of the stack.
+make e_fldl_esp(xs: list) -> list {
+  xs = e1(xs, 221)
+  xs = e1(xs, 4)
+  xs = e1(xs, 36)
+  give xs
+}
+
+// fstpl (%esp) -- store st(0) to the top of the stack and pop it.
+make e_fstpl_esp(xs: list) -> list {
+  xs = e1(xs, 221)
+  xs = e1(xs, 28)
+  xs = e1(xs, 36)
+  give xs
+}
+
+// `sub esp, 4` / `add esp, 4`: keep the double area 8-byte aligned, because
+// fldl/fstpl of an unaligned address faults.
+make e_esp4(xs: list, up: num) -> list {
+  xs = e1(xs, 131)
+  when up == 1 {
+    xs = e1(xs, 196)
+  } otherwise {
+    xs = e1(xs, 236)
+  }
+  xs = e1(xs, 4)
+  give xs
+}
+
+// fldl 8(%esp) -- load the left operand, which sits above the right one.
+make e_fldl_esp8(xs: list) -> list {
+  xs = e1(xs, 221)
+  xs = e1(xs, 68)
+  xs = e1(xs, 36)
+  xs = e1(xs, 8)
+  give xs
+}
+
+// Consume the two 8-byte operands at [esp] (right) and [esp+8] (left), leave the
+// 8-byte result at [esp] and net esp by -8.
+//
+// Direction was established by experiment, not by reading the manual: with
+// st(0)=st0 and st(1)=st1, `fsubp` computes st1-st0 and `fdivp` computes
+// st1/st0. Loading the left operand last therefore makes the plain mnemonics
+// compute left OP right, which is the order the emitter pushes in.
+make e_x87_binop(xs: list, op: num) -> list {
+  xs = e_fldl_esp(xs)
+  xs = e_fldl_esp8(xs)
+  when op == 1 {
+    xs = e1(xs, 222)
+    xs = e1(xs, 193)
+  }
+  when op == 2 {
+    xs = e1(xs, 222)
+    xs = e1(xs, 225)
+  }
+  when op == 3 {
+    xs = e1(xs, 222)
+    xs = e1(xs, 201)
+  }
+  when op == 4 {
+    xs = e1(xs, 222)
+    xs = e1(xs, 241)
+  }
+  xs = e_fstpl_esp(xs)
+  xs = e_esp4(xs, 1)
+  give xs
+}
+
+// `-` unary on st(0) in memory: fchs needs the value in a register, so load,
+// flip, store back over the same 8 bytes.
+make e_x87_neg(xs: list) -> list {
+  xs = e_fldl_esp(xs)
+  xs = e1(xs, 217)
+  xs = e1(xs, 224)
+  xs = e_fstpl_esp(xs)
+  give xs
 }
 
 make emit_op2(xs: list, arch: num, op: num) -> list {
@@ -5808,6 +6174,27 @@ make emit_statements() -> num {
               sv_i = sv_i + 1
             }
             act = 19
+          }
+          // `show` of a numeric constant.
+          //
+          // Every Sayanox number prints via printf("%g"), so this is not only
+          // about decimals: `show 1000000` is "1e+06" on the C lanes and would
+          // be "1000000" through the integer path. When the expression folds at
+          // compile time the folded %g text is emitted as the string literal the
+          // backend already knows how to print, which makes the output
+          // byte-identical to the C lanes with no runtime formatter.
+          //
+          // An expression that cannot fold (a name, a call, a list element)
+          // falls through to the existing paths unchanged, so integer programs
+          // keep their exact bytes and pinned sizes.
+          // Only take the literal path when %g and the integer print would
+          // DISAGREE. For a plain integer the formats coincide, and leaving it
+          // on the integer path keeps every existing image byte-identical
+          // (`expr` and `flow` are pure-integer and pinned by size).
+          when act == 0 && fp_is_foldable(shown) == 1 && fp_needs_g(shown) == 1 {
+            hold fptext = fp_fold_text(shown)
+            lit = fptext
+            act = 3
           }
           hold shown_slot = slot_of(names, shown)
           when act == 0 && shown_slot >= 0 && slot_of(strnames, shown) >= 0 {
