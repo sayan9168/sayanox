@@ -1,5 +1,25 @@
 # Status
 
+**2026-12-01: caller-clocked token-bucket rate limiter**
+
+`stdlib/rate_limit.sa` adds a persistent token bucket for deterministic
+application-side admission control. A `TokenBucket` has capacity, refill rate,
+remaining tokens and a caller-supplied monotonic tick. `rl_take` returns a
+`TokenBucketDecision` containing the next bucket, an allow flag and an exact
+whole-tick retry value. It refills before deciding, saturates at capacity and
+uses a threshold calculation so an enormous elapsed time never requires an
+overflowing multiplication. Zero-rate buckets report `retry = -1` after they
+empty. Invalid ticks/costs preserve valid state and deny rather than partly
+editing it.
+
+`selfhost/stdlib_rate_limit_test.sa` covers admission, saturation, denial and
+retry values, explicit refill/reset, zero-rate behavior, backwards/fractional
+requests, malformed values and an enormous elapsed tick. The fixture is wired
+into `./sx target test-stdlib-next` for seed-min, gen2 and native AOT byte
+parity; `examples/rate_limit.sa` gives a small caller-clocked usage sketch.
+This is an in-memory value API, not an OS clock, thread-safe service or
+cross-process/distributed quota system.
+
 **2026-12-01: portable bounded LRU cache**
 
 `stdlib/lru.sa` adds a persistent numeric LRU cache to the portable standard

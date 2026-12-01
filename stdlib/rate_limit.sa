@@ -1,0 +1,229 @@
+// stdlib/rate_limit.sa -- persistent, caller-clocked token-bucket limiter.
+//
+// TokenBucket holds an integral capacity, integral refill rate (tokens per
+// caller-supplied tick), currently available tokens, and the tick at which that
+// availability was observed. Capacity is 1..1,000,000,000; rate may be zero.
+// Callers provide monotonic, non-negative integer ticks, so this module makes
+// no wall-clock, thread-safety or distributed-coordination claim.
+//
+// rl_take returns TokenBucketDecision { bucket, allowed, retry }. It first
+// refills the bucket through `now`; an allowed decision spends `cost` tokens.
+// A denied decision keeps the refilled tokens and reports the number of whole
+// ticks until the requested cost can be admitted. retry == -1 means that a
+// zero-rate bucket can never refill. All valid operations are persistent: the
+// input bucket is never mutated. Invalid buckets are represented by capacity 0;
+// invalid requests preserve a valid bucket and return a denied decision.
+
+struct TokenBucket {
+  capacity
+  refill
+  tokens
+  tick
+}
+
+struct TokenBucketDecision {
+  bucket
+  allowed
+  retry
+}
+
+// Concrete layouts are needed by the portable profiles before the structs are
+// read or returned by a function.
+hold rl_bucket_witness = TokenBucket { capacity: 1, refill: 0, tokens: 1, tick: 0 }
+hold rl_decision_witness = TokenBucketDecision { bucket: rl_bucket_witness, allowed: 0, retry: 0 }
+
+make rl_max_capacity() -> num {
+  give 1000000000
+}
+
+make rl_safe_int(value: num) -> num {
+  hold magnitude = value
+  when magnitude < 0 {
+    magnitude = 0 - magnitude
+  }
+  when magnitude > 9007199254740991 {
+    give 0
+  }
+  // `%` truncates toward zero in the published numeric model.
+  when magnitude != magnitude % 9007199254740992 {
+    give 0
+  }
+  give 1
+}
+
+make rl_tick_ok(tick: num) -> num {
+  when rl_safe_int(tick) == 1 and tick >= 0 {
+    give 1
+  }
+  give 0
+}
+
+make rl_invalid() -> TokenBucket {
+  hold out = TokenBucket { capacity: 0, refill: 0, tokens: 0, tick: 0 }
+  give out
+}
+
+make rl_new(capacity: num, refill: num, tick: num) -> TokenBucket {
+  when rl_safe_int(capacity) == 0 or capacity < 1 or capacity > rl_max_capacity() {
+    give rl_invalid()
+  }
+  when rl_safe_int(refill) == 0 or refill < 0 or refill > capacity {
+    give rl_invalid()
+  }
+  when rl_tick_ok(tick) == 0 {
+    give rl_invalid()
+  }
+  hold out = TokenBucket { capacity: capacity, refill: refill, tokens: capacity, tick: tick }
+  give out
+}
+
+make rl_valid(bucket: TokenBucket) -> num {
+  hold capacity = bucket.capacity
+  hold refill = bucket.refill
+  hold tokens = bucket.tokens
+  hold tick = bucket.tick
+  when rl_safe_int(capacity) == 0 or capacity < 1 or capacity > rl_max_capacity() {
+    give 0
+  }
+  when rl_safe_int(refill) == 0 or refill < 0 or refill > capacity {
+    give 0
+  }
+  when rl_safe_int(tokens) == 0 or tokens < 0 or tokens > capacity {
+    give 0
+  }
+  give rl_tick_ok(tick)
+}
+
+make rl_capacity(bucket: TokenBucket) -> num {
+  when rl_valid(bucket) == 0 {
+    give 0
+  }
+  give bucket.capacity
+}
+
+make rl_refill_rate(bucket: TokenBucket) -> num {
+  when rl_valid(bucket) == 0 {
+    give 0
+  }
+  give bucket.refill
+}
+
+make rl_tokens(bucket: TokenBucket) -> num {
+  when rl_valid(bucket) == 0 {
+    give 0
+  }
+  give bucket.tokens
+}
+
+make rl_tick(bucket: TokenBucket) -> num {
+  when rl_valid(bucket) == 0 {
+    give 0
+  }
+  give bucket.tick
+}
+
+make rl_full(bucket: TokenBucket) -> num {
+  when rl_valid(bucket) == 1 and bucket.tokens == bucket.capacity {
+    give 1
+  }
+  give 0
+}
+
+make rl_empty(bucket: TokenBucket) -> num {
+  when rl_valid(bucket) == 1 and bucket.tokens == 0 {
+    give 1
+  }
+  give 0
+}
+
+make rl_snapshot(bucket: TokenBucket) -> list {
+  when rl_valid(bucket) == 0 {
+    give []
+  }
+  hold out = []
+  out = push(out, bucket.capacity)
+  out = push(out, bucket.refill)
+  out = push(out, bucket.tokens)
+  out = push(out, bucket.tick)
+  give out
+}
+
+make rl_make(bucket: TokenBucket, tokens: num, tick: num) -> TokenBucket {
+  hold capacity = bucket.capacity
+  hold refill = bucket.refill
+  hold out = TokenBucket { capacity: capacity, refill: refill, tokens: tokens, tick: tick }
+  give out
+}
+
+// Refill through `now` without multiplying an arbitrarily large elapsed time.
+// The ceil division tells us when capacity must be reached, so the only actual
+// product is strictly below capacity and therefore stays exactly representable.
+make rl_refill(bucket: TokenBucket, now: num) -> TokenBucket {
+  when rl_valid(bucket) == 0 {
+    give rl_invalid()
+  }
+  hold last = bucket.tick
+  hold rate = bucket.refill
+  hold capacity = bucket.capacity
+  hold tokens = bucket.tokens
+  when rl_tick_ok(now) == 0 or now < last {
+    give bucket
+  }
+  hold elapsed = now - last
+  when rate > 0 and tokens < capacity {
+    hold gap = capacity - tokens
+    hold ticks_to_full = (gap + rate - 1) / rate
+    when elapsed >= ticks_to_full {
+      tokens = capacity
+    } otherwise {
+      tokens = tokens + elapsed * rate
+    }
+  }
+  give rl_make(bucket, tokens, now)
+}
+
+make rl_denied(bucket: TokenBucket, retry: num) -> TokenBucketDecision {
+  hold out = TokenBucketDecision { bucket: bucket, allowed: 0, retry: retry }
+  give out
+}
+
+make rl_take(bucket: TokenBucket, now: num, cost: num) -> TokenBucketDecision {
+  when rl_valid(bucket) == 0 {
+    hold invalid = rl_invalid()
+    give rl_denied(invalid, 0 - 1)
+  }
+  hold last = bucket.tick
+  hold capacity = bucket.capacity
+  when rl_tick_ok(now) == 0 or now < last {
+    give rl_denied(bucket, 0 - 1)
+  }
+  when rl_safe_int(cost) == 0 or cost < 1 or cost > capacity {
+    give rl_denied(bucket, 0 - 1)
+  }
+  hold refreshed = rl_refill(bucket, now)
+  hold available = refreshed.tokens
+  hold rate = refreshed.refill
+  when available >= cost {
+    hold spent = rl_make(refreshed, available - cost, now)
+    hold out = TokenBucketDecision { bucket: spent, allowed: 1, retry: 0 }
+    give out
+  }
+  when rate == 0 {
+    give rl_denied(refreshed, 0 - 1)
+  }
+  hold gap = cost - available
+  hold retry = (gap + rate - 1) / rate
+  give rl_denied(refreshed, retry)
+}
+
+make rl_reset(bucket: TokenBucket, now: num) -> TokenBucket {
+  when rl_valid(bucket) == 0 {
+    give rl_invalid()
+  }
+  hold last = bucket.tick
+  hold capacity = bucket.capacity
+  when rl_tick_ok(now) == 0 or now < last {
+    give bucket
+  }
+  give rl_make(bucket, capacity, now)
+}

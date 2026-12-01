@@ -49,6 +49,7 @@ by a `./sx target` gate; the backend columns below say what is verified.
 | `stdlib/result.sa` | explicit numeric success/error results with validation, fallback and replacement helpers | seed-min, gen2, native_aot | `test-stdlib-next` |
 | `stdlib/deque.sa` | persistent fixed-capacity numeric ring deque (`Deque`, `DequePop`) | seed-min, gen2, native_aot | `test-stdlib-next` |
 | `stdlib/lru.sa` | persistent bounded numeric LRU cache (`lc_*`): exact one-entry LRU eviction, promotion on `lc_fetch`, hit/miss counters, non-mutating `peek`, removal, reset/clear and malformed-cache refusal; capacity 1–256 | seed-min, gen2, native_aot | `test-stdlib-next` |
+| `stdlib/rate_limit.sa` | caller-clocked persistent token bucket (`rl_*`): bounded capacity, deterministic integer-tick refill, exact retry-after accounting, zero-rate denial, non-mutating snapshots and reset; no wall-clock or distributed coordination claim | seed-min, gen2, native_aot | `test-stdlib-next` |
 | `stdlib/winpath.sa` | lexical Windows/POSIX path normalization, join and checked child join; no I/O or OS port claim | seed-min, gen2, native_aot | `test-stdlib-next` |
 | `stdlib/fs_safe.sa` | checked read/write/copy/ensure-dir and relative child join over the published filesystem builtins; no atomic replace | gen2, full native | `test-stdlib-next` |
 | `stdlib/task_pool.sa` | bounded child-process fan-out over `spawn`/`child_*`; process concurrency, not threads | gen2, full native | `test-stdlib-next` |
@@ -1549,6 +1550,15 @@ The new helpers keep failure explicit and stay inside the published runtime:
   `lc_peek` for a non-promoting read and `lc_keys` to inspect MRU-to-LRU order.
   Invalid cache shapes are refused as `[]`; invalid requests leave a valid cache
   unchanged and answer a non-hit. See `examples/lru_cache.sa`.
+* `rate_limit.sa` is a persistent token bucket for callers that already own a
+  monotonic integer clock. `rl_take(bucket, now, cost)` returns
+  `TokenBucketDecision { bucket, allowed, retry }`; it refills through `now`,
+  spends on success and otherwise leaves the refilled state intact. `retry` is
+  whole ticks until admission, or `-1` for a zero-rate bucket that cannot refill.
+  Capacity is 1..1,000,000,000, rate is 0 through capacity and all refill
+  arithmetic saturates before an elapsed-time product can overflow. It does not
+  read a wall clock, coordinate between processes or provide a distributed rate
+  limit; callers persist/share the returned value when those properties matter.
 * `fs_safe.sa` distinguishes a readable empty file from a missing/non-regular
   path via `fsx_read_ok`, refuses directories/symlinks for checked writes, and
   provides a lexical relative-child join. It does not provide atomic rename or
@@ -1561,9 +1571,10 @@ The new helpers keep failure explicit and stay inside the published runtime:
   lexically. It is useful for tools/tests on any host, but it is not a Windows
   runtime port and does not resolve symlinks.
 
-Executable oracles: `selfhost/stdlib_vnext_test.sa` and
-`selfhost/stdlib_lru_test.sa` (portable subset), plus
-`selfhost/stdlib_vnext_io_test.sa` + `selfhost/stdlib_vnext_worker.sa`
+Executable oracles: `selfhost/stdlib_vnext_test.sa`,
+`selfhost/stdlib_lru_test.sa` and `selfhost/stdlib_rate_limit_test.sa`
+(portable subset), plus `selfhost/stdlib_vnext_io_test.sa` +
+`selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
 
 ## Byte regular expressions (2026-11-17)
