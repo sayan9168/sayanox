@@ -1,0 +1,322 @@
+// stdlib/lru.sa -- persistent bounded LRU cache for numeric keys and values.
+//
+// A cache is a flat numeric list:
+//   [capacity, size, hits, misses, key0, value0, key1, value1, ...]
+// where key0 is the most-recently-used entry and the final pair is the least
+// recently used. Capacity is an integer in 1..256 and keys must be safe exact
+// integers. Values are numeric and may be any Sayanox number. Every operation
+// returns a fresh value; callers can retain an older cache safely.
+//
+// lc_put inserts or overwrites and promotes its key. A new key in a full cache
+// evicts exactly one least-recently-used entry. lc_fetch returns LruFetch with
+// the promoted cache, a hit flag and its value; a miss preserves entries and
+// increments misses. Invalid cache values are refused as [], while an invalid
+// request preserves a valid cache and reports a non-hit. This is a bounded,
+// in-memory cache — not a concurrent or thread-safe cache.
+
+struct LruFetch {
+  cache
+  hit
+  value
+}
+
+// A concrete layout witness is required before portable compiler profiles can
+// construct the returned struct with a list-valued field.
+hold lc_witness_cache = [1, 0, 0, 0]
+hold lc_witness = LruFetch { cache: lc_witness_cache, hit: 0, value: 0 }
+
+make lc_limit() -> num {
+  give 256
+}
+
+make lc_key_ok(key: num) -> num {
+  hold magnitude = key
+  when magnitude < 0 {
+    magnitude = 0 - magnitude
+  }
+  when magnitude > 9007199254740991 {
+    give 0
+  }
+  // `%` truncates toward zero in this numeric model, so this rejects a
+  // fractional capacity, counter or key without a separate floor builtin.
+  when magnitude != magnitude % 9007199254740992 {
+    give 0
+  }
+  give 1
+}
+
+make lc_new(capacity: num) -> list {
+  when lc_key_ok(capacity) == 0 or capacity < 1 or capacity > lc_limit() {
+    give []
+  }
+  give [capacity, 0, 0, 0]
+}
+
+make lc_valid(cache: list) -> num {
+  when len(cache) < 4 {
+    give 0
+  }
+  hold capacity = cache[0]
+  hold size = cache[1]
+  hold hits = cache[2]
+  hold misses = cache[3]
+  when lc_key_ok(capacity) == 0 or capacity < 1 or capacity > lc_limit() {
+    give 0
+  }
+  when lc_key_ok(size) == 0 or size < 0 or size > capacity {
+    give 0
+  }
+  when lc_key_ok(hits) == 0 or hits < 0 or lc_key_ok(misses) == 0 or misses < 0 {
+    give 0
+  }
+  when len(cache) != 4 + size * 2 {
+    give 0
+  }
+  hold i = 0
+  while i < size {
+    hold key = cache[4 + i * 2]
+    when lc_key_ok(key) == 0 {
+      give 0
+    }
+    hold j = 0
+    while j < i {
+      when cache[4 + j * 2] == key {
+        give 0
+      }
+      j = j + 1
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make lc_capacity(cache: list) -> num {
+  when lc_valid(cache) == 0 {
+    give 0
+  }
+  give cache[0]
+}
+
+make lc_len(cache: list) -> num {
+  when lc_valid(cache) == 0 {
+    give 0
+  }
+  give cache[1]
+}
+
+make lc_hits(cache: list) -> num {
+  when lc_valid(cache) == 0 {
+    give 0
+  }
+  give cache[2]
+}
+
+make lc_misses(cache: list) -> num {
+  when lc_valid(cache) == 0 {
+    give 0
+  }
+  give cache[3]
+}
+
+make lc_empty(cache: list) -> num {
+  when lc_valid(cache) == 1 and cache[1] == 0 {
+    give 1
+  }
+  give 0
+}
+
+make lc_full(cache: list) -> num {
+  when lc_valid(cache) == 1 and cache[1] == cache[0] {
+    give 1
+  }
+  give 0
+}
+
+make lc_index_of(cache: list, key: num) -> num {
+  when lc_valid(cache) == 0 or lc_key_ok(key) == 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  while i < cache[1] {
+    when cache[4 + i * 2] == key {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make lc_has(cache: list, key: num) -> num {
+  when lc_index_of(cache, key) >= 0 {
+    give 1
+  }
+  give 0
+}
+
+make lc_peek(cache: list, key: num, fallback: num) -> num {
+  hold index = lc_index_of(cache, key)
+  when index < 0 {
+    give fallback
+  }
+  give cache[5 + index * 2]
+}
+
+make lc_keys(cache: list) -> list {
+  when lc_valid(cache) == 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < cache[1] {
+    out = push(out, cache[4 + i * 2])
+    i = i + 1
+  }
+  give out
+}
+
+make lc_stats(cache: list) -> list {
+  when lc_valid(cache) == 0 {
+    give []
+  }
+  hold out = []
+  out = push(out, cache[0])
+  out = push(out, cache[1])
+  out = push(out, cache[2])
+  out = push(out, cache[3])
+  give out
+}
+
+// Build a cache with one pair at the front. `omit` identifies a source pair to
+// leave out; -1 omits none. Exactly `size - 1` source pairs are copied, so a
+// full insertion naturally drops the old LRU pair without a second traversal.
+make lc_with_front(cache: list, key: num, value: num, omit: num, size: num, hit_delta: num) -> list {
+  hold out = []
+  out = push(out, cache[0])
+  out = push(out, size)
+  out = push(out, cache[2] + hit_delta)
+  out = push(out, cache[3])
+  out = push(out, key)
+  out = push(out, value)
+  hold copied = 0
+  hold need = size - 1
+  hold i = 0
+  while i < cache[1] {
+    when copied < need {
+      when i != omit {
+        out = push(out, cache[4 + i * 2])
+        out = push(out, cache[5 + i * 2])
+        copied = copied + 1
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make lc_without(cache: list, omit: num, size: num, hits: num, misses: num) -> list {
+  hold out = []
+  out = push(out, cache[0])
+  out = push(out, size)
+  out = push(out, hits)
+  out = push(out, misses)
+  hold i = 0
+  while i < cache[1] {
+    when i != omit {
+      out = push(out, cache[4 + i * 2])
+      out = push(out, cache[5 + i * 2])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make lc_with_stats(cache: list, hits: num, misses: num) -> list {
+  hold out = []
+  out = push(out, cache[0])
+  out = push(out, cache[1])
+  out = push(out, hits)
+  out = push(out, misses)
+  hold i = 0
+  while i < cache[1] {
+    out = push(out, cache[4 + i * 2])
+    out = push(out, cache[5 + i * 2])
+    i = i + 1
+  }
+  give out
+}
+
+make lc_put(cache: list, key: num, value: num) -> list {
+  when lc_valid(cache) == 0 {
+    give []
+  }
+  when lc_key_ok(key) == 0 {
+    give cache
+  }
+  hold index = lc_index_of(cache, key)
+  when index >= 0 {
+    give lc_with_front(cache, key, value, index, cache[1], 0)
+  }
+  when cache[1] < cache[0] {
+    give lc_with_front(cache, key, value, 0 - 1, cache[1] + 1, 0)
+  }
+  // The source is full: leave out its final (least-recently-used) pair.
+  give lc_with_front(cache, key, value, cache[1] - 1, cache[1], 0)
+}
+
+make lc_fetch_invalid(cache: list) -> LruFetch {
+  hold out = LruFetch { cache: cache, hit: 0, value: 0 }
+  give out
+}
+
+make lc_fetch(cache: list, key: num) -> LruFetch {
+  when lc_valid(cache) == 0 {
+    hold invalid = []
+    give lc_fetch_invalid(invalid)
+  }
+  when lc_key_ok(key) == 0 {
+    give lc_fetch_invalid(cache)
+  }
+  hold index = lc_index_of(cache, key)
+  when index < 0 {
+    hold missed = lc_with_stats(cache, cache[2], cache[3] + 1)
+    hold out = LruFetch { cache: missed, hit: 0, value: 0 }
+    give out
+  }
+  hold value = cache[5 + index * 2]
+  hold promoted = lc_with_front(cache, key, value, index, cache[1], 1)
+  hold out = LruFetch { cache: promoted, hit: 1, value: value }
+  give out
+}
+
+make lc_remove(cache: list, key: num) -> list {
+  when lc_valid(cache) == 0 {
+    give []
+  }
+  when lc_key_ok(key) == 0 {
+    give cache
+  }
+  hold index = lc_index_of(cache, key)
+  when index < 0 {
+    give cache
+  }
+  give lc_without(cache, index, cache[1] - 1, cache[2], cache[3])
+}
+
+make lc_clear(cache: list) -> list {
+  when lc_valid(cache) == 0 {
+    give []
+  }
+  hold out = []
+  out = push(out, cache[0])
+  out = push(out, 0)
+  out = push(out, 0)
+  out = push(out, 0)
+  give out
+}
+
+make lc_reset_stats(cache: list) -> list {
+  when lc_valid(cache) == 0 {
+    give []
+  }
+  give lc_with_stats(cache, 0, 0)
+}
