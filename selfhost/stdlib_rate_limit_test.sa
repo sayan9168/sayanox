@@ -1,0 +1,64 @@
+// Portable contract fixture for stdlib/rate_limit.sa.
+// The bucket uses caller-supplied ticks, so every expectation is deterministic.
+use "stdlib/rate_limit.sa"
+
+make rlt_check(ok: num, label: str) -> num {
+  when ok == 0 {
+    show label
+  }
+  give 0
+}
+
+make main_rlt() -> num {
+  hold initial = rl_new(5, 2, 0)
+  hold c0 = rlt_check(rl_valid(initial) == 1 and rl_full(initial) == 1 and rl_empty(initial) == 0 and rl_capacity(initial) == 5 and rl_refill_rate(initial) == 2 and rl_tokens(initial) == 5 and rl_tick(initial) == 0, "new bucket")
+  hold c1 = rlt_check(rl_valid(rl_new(0, 0, 0)) == 0 and rl_valid(rl_new(5, 6, 0)) == 0 and rl_valid(rl_new(5, 2, 1.5)) == 0, "new bounds")
+
+  hold first = rl_take(initial, 0, 3)
+  hold after_first = first.bucket
+  hold c2 = rlt_check(first.allowed == 1 and first.retry == 0 and rl_tokens(after_first) == 2 and rl_tick(after_first) == 0, "initial spend")
+  hold c3 = rlt_check(rl_tokens(initial) == 5 and rl_full(initial) == 1, "spend persistence")
+
+  hold denied = rl_take(after_first, 0, 3)
+  hold after_denied = denied.bucket
+  hold c4 = rlt_check(denied.allowed == 0 and denied.retry == 1 and rl_tokens(after_denied) == 2 and rl_tick(after_denied) == 0, "shortage retry")
+  hold recovered = rl_take(after_denied, 1, 3)
+  hold after_recovered = recovered.bucket
+  hold c5 = rlt_check(recovered.allowed == 1 and recovered.retry == 0 and rl_tokens(after_recovered) == 1 and rl_tick(after_recovered) == 1, "refill then spend")
+
+  hold saturated = rl_take(after_recovered, 3, 5)
+  hold exhausted = saturated.bucket
+  hold c6 = rlt_check(saturated.allowed == 1 and rl_empty(exhausted) == 1 and rl_tick(exhausted) == 3, "refill cap avoids overflow")
+  hold wait = rl_take(exhausted, 3, 1)
+  hold c7 = rlt_check(wait.allowed == 0 and wait.retry == 1 and rl_empty(wait.bucket) == 1, "empty retry")
+  hold refilled = rl_refill(exhausted, 4)
+  hold c8 = rlt_check(rl_tokens(refilled) == 2 and rl_tick(refilled) == 4, "explicit refill")
+  hold backwards = rl_refill(refilled, 3)
+  hold c9 = rlt_check(rl_tokens(backwards) == 2 and rl_tick(backwards) == 4, "backwards tick refusal")
+  hold reset = rl_reset(refilled, 6)
+  hold c10 = rlt_check(rl_full(reset) == 1 and rl_tick(reset) == 6, "reset")
+
+  hold zero = rl_new(2, 0, 10)
+  hold zero_spend = rl_take(zero, 10, 2)
+  hold zero_empty = zero_spend.bucket
+  hold zero_wait = rl_take(zero_empty, 99, 1)
+  hold c11 = rlt_check(zero_spend.allowed == 1 and rl_empty(zero_empty) == 1 and zero_wait.allowed == 0 and zero_wait.retry == -1 and rl_tokens(zero_wait.bucket) == 0 and rl_tick(zero_wait.bucket) == 99, "zero refill")
+
+  hold malformed = TokenBucket { capacity: 4, refill: 5, tokens: 4, tick: 0 }
+  hold malformed_decision = rl_take(malformed, 0, 1)
+  hold invalid_cost = rl_take(initial, 0, 1.5)
+  hold invalid_time = rl_take(refilled, 3, 1)
+  hold c12 = rlt_check(rl_valid(malformed) == 0 and rl_valid(malformed_decision.bucket) == 0 and invalid_cost.allowed == 0 and invalid_cost.retry == -1 and rl_tokens(invalid_cost.bucket) == 5 and invalid_time.allowed == 0 and rl_tick(invalid_time.bucket) == 4, "invalid request refusal")
+
+  hold drained = rl_take(rl_new(10, 7, 0), 0, 10)
+  hold huge_tick = rl_refill(drained.bucket, 9007199254740000)
+  hold c13 = rlt_check(rl_full(huge_tick) == 1 and rl_tick(huge_tick) == 9007199254740000, "large elapsed cap")
+  hold maximum = rl_new(1000000000, 1000000000, 0)
+  hold snapshot = rl_snapshot(maximum)
+  hold c14 = rlt_check(rl_valid(maximum) == 1 and len(snapshot) == 4 and snapshot[0] == 1000000000 and snapshot[1] == 1000000000 and snapshot[2] == 1000000000 and snapshot[3] == 0, "maximum capacity snapshot")
+
+  show "stdlib-rate-limit-ok"
+  give 0
+}
+
+hold run_rlt = main_rlt()

@@ -1,0 +1,17 @@
+// A deterministic token bucket using application-supplied monotonic ticks.
+use "stdlib/rate_limit.sa"
+
+hold bucket0 = rl_new(5, 2, 0)  // capacity 5, refill 2 tokens per tick
+hold first = rl_take(bucket0, 0, 4)
+hold bucket1 = first.bucket
+show first.allowed             // 1
+show rl_tokens(bucket1)        // 1
+
+hold later = rl_take(bucket1, 1, 3)  // refills to 3, then spends all 3
+hold bucket2 = later.bucket
+show later.allowed                    // 1
+show rl_tokens(bucket2)               // 0
+
+hold denied = rl_take(bucket2, 1, 1)
+show denied.allowed             // 0
+show denied.retry               // 1 -- one tick supplies the next 2 tokens
