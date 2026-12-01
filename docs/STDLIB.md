@@ -48,6 +48,7 @@ by a `./sx target` gate; the backend columns below say what is verified.
 | `stdlib/llm_safetensors.sa` | bounded SafeTensors F32 reader for the custom one-block model | seed-min, gen2, native (byte-list parser); file reading on gen2 | `test-stdlib-next` |
 | `stdlib/result.sa` | explicit numeric success/error results with validation, fallback and replacement helpers | seed-min, gen2, native_aot | `test-stdlib-next` |
 | `stdlib/deque.sa` | persistent fixed-capacity numeric ring deque (`Deque`, `DequePop`) | seed-min, gen2, native_aot | `test-stdlib-next` |
+| `stdlib/lru.sa` | persistent bounded numeric LRU cache (`lc_*`): exact one-entry LRU eviction, promotion on `lc_fetch`, hit/miss counters, non-mutating `peek`, removal, reset/clear and malformed-cache refusal; capacity 1–256 | seed-min, gen2, native_aot | `test-stdlib-next` |
 | `stdlib/winpath.sa` | lexical Windows/POSIX path normalization, join and checked child join; no I/O or OS port claim | seed-min, gen2, native_aot | `test-stdlib-next` |
 | `stdlib/fs_safe.sa` | checked read/write/copy/ensure-dir and relative child join over the published filesystem builtins; no atomic replace | gen2, full native | `test-stdlib-next` |
 | `stdlib/task_pool.sa` | bounded child-process fan-out over `spawn`/`child_*`; process concurrency, not threads | gen2, full native | `test-stdlib-next` |
@@ -1541,6 +1542,13 @@ The new helpers keep failure explicit and stay inside the published runtime:
 * `deque.sa` is a persistent ring deque. Push/pop return new `Deque`/`DequePop`
   structs instead of mutating the caller's value, which keeps it portable across
   seed-min, gen2 and bounded native_aot. Capacity is bounded to 1..4096.
+* `lru.sa` is a persistent numeric LRU cache with a capacity of 1..256. `lc_put`
+  inserts or overwrites and promotes a key; a full insertion evicts exactly the
+  least-recently-used entry. `lc_fetch` returns `LruFetch { cache, hit, value }`,
+  promotes on a hit, and keeps hit/miss counters in the returned cache. Use
+  `lc_peek` for a non-promoting read and `lc_keys` to inspect MRU-to-LRU order.
+  Invalid cache shapes are refused as `[]`; invalid requests leave a valid cache
+  unchanged and answer a non-hit. See `examples/lru_cache.sa`.
 * `fs_safe.sa` distinguishes a readable empty file from a missing/non-regular
   path via `fsx_read_ok`, refuses directories/symlinks for checked writes, and
   provides a lexical relative-child join. It does not provide atomic rename or
@@ -1553,7 +1561,8 @@ The new helpers keep failure explicit and stay inside the published runtime:
   lexically. It is useful for tools/tests on any host, but it is not a Windows
   runtime port and does not resolve symlinks.
 
-Executable oracles: `selfhost/stdlib_vnext_test.sa` (portable subset) and
+Executable oracles: `selfhost/stdlib_vnext_test.sa` and
+`selfhost/stdlib_lru_test.sa` (portable subset), plus
 `selfhost/stdlib_vnext_io_test.sa` + `selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
 

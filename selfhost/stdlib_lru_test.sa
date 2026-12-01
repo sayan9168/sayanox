@@ -1,0 +1,82 @@
+// Portable contract fixture for stdlib/lru.sa.
+// The checks cover order, eviction, promotion, persistence, counters, refusal
+// and capacity boundaries. Only the frozen sentinel is printed on success.
+use "stdlib/lru.sa"
+
+make lru_check(ok: num, label: str) -> num {
+  when ok == 0 {
+    show label
+  }
+  give 0
+}
+
+make lru_keys_are(cache: list, a: num, b: num, c: num, count: num) -> num {
+  hold keys = lc_keys(cache)
+  when len(keys) != count {
+    give 0
+  }
+  when count > 0 and keys[0] != a {
+    give 0
+  }
+  when count > 1 and keys[1] != b {
+    give 0
+  }
+  when count > 2 and keys[2] != c {
+    give 0
+  }
+  give 1
+}
+
+make main_lru() -> num {
+  hold empty = lc_new(3)
+  hold c0 = lru_check(lc_valid(empty) == 1 and lc_capacity(empty) == 3 and lc_len(empty) == 0 and lc_empty(empty) == 1 and lc_full(empty) == 0, "new cache")
+  hold c1 = lru_check(lc_valid(lc_new(0)) == 0 and lc_valid(lc_new(257)) == 0 and lc_valid(lc_new(2.5)) == 0, "capacity bounds")
+
+  hold one = lc_put(empty, 1, 10)
+  hold two = lc_put(one, 2, 20)
+  hold three = lc_put(two, 3, 30)
+  hold c2 = lru_check(lc_valid(three) == 1 and lc_full(three) == 1 and lru_keys_are(three, 3, 2, 1, 3) == 1, "insert MRU order")
+  hold c3 = lru_check(lc_peek(three, 1, -1) == 10 and lc_peek(three, 9, -1) == -1 and lc_has(three, 2) == 1, "peek and has")
+
+  hold found = lc_fetch(three, 2)
+  hold promoted = found.cache
+  hold c4 = lru_check(found.hit == 1 and found.value == 20 and lru_keys_are(promoted, 2, 3, 1, 3) == 1 and lc_hits(promoted) == 1 and lc_misses(promoted) == 0, "fetch promotes")
+  hold c5 = lru_check(lru_keys_are(three, 3, 2, 1, 3) == 1 and lc_hits(three) == 0, "fetch persistence")
+
+  hold evicted = lc_put(promoted, 4, 40)
+  hold c6 = lru_check(lru_keys_are(evicted, 4, 2, 3, 3) == 1 and lc_has(evicted, 1) == 0 and lc_peek(evicted, 4, -1) == 40, "full eviction")
+  hold missed = lc_fetch(evicted, 1)
+  hold miss_cache = missed.cache
+  hold c7 = lru_check(missed.hit == 0 and missed.value == 0 and lru_keys_are(miss_cache, 4, 2, 3, 3) == 1 and lc_hits(miss_cache) == 1 and lc_misses(miss_cache) == 1, "miss counters")
+
+  hold overwritten = lc_put(miss_cache, 2, 22)
+  hold c8 = lru_check(lru_keys_are(overwritten, 2, 4, 3, 3) == 1 and lc_peek(overwritten, 2, -1) == 22 and lc_hits(overwritten) == 1 and lc_misses(overwritten) == 1, "overwrite promotes")
+  hold removed = lc_remove(overwritten, 4)
+  hold c9 = lru_check(lru_keys_are(removed, 2, 3, 0, 2) == 1 and lc_len(removed) == 2 and lc_has(removed, 4) == 0, "remove")
+  hold unchanged = lc_remove(removed, 99)
+  hold c10 = lru_check(lru_keys_are(unchanged, 2, 3, 0, 2) == 1 and lc_stats(unchanged)[2] == 1 and lc_stats(unchanged)[3] == 1, "remove absent")
+
+  hold reset = lc_reset_stats(removed)
+  hold c11 = lru_check(lc_hits(reset) == 0 and lc_misses(reset) == 0 and lru_keys_are(reset, 2, 3, 0, 2) == 1, "reset stats")
+  hold cleared = lc_clear(reset)
+  hold c12 = lru_check(lc_valid(cleared) == 1 and lc_capacity(cleared) == 3 and lc_len(cleared) == 0 and lc_hits(cleared) == 0 and lc_misses(cleared) == 0, "clear")
+
+  hold invalid_shape = [3, 1, 0, 0, 1]
+  hold duplicate_keys = [3, 2, 0, 0, 1, 10, 1, 11]
+  hold c13 = lru_check(lc_valid(invalid_shape) == 0 and lc_valid(duplicate_keys) == 0 and lc_len(invalid_shape) == 0 and len(lc_put(invalid_shape, 2, 20)) == 0, "malformed cache refusal")
+  hold invalid_key = lc_fetch(three, 1.5)
+  hold invalid_put = lc_put(three, 1.5, 99)
+  hold invalid_remove = lc_remove(three, 1.5)
+  hold c14 = lru_check(invalid_key.hit == 0 and lru_keys_are(invalid_key.cache, 3, 2, 1, 3) == 1 and lc_misses(invalid_key.cache) == 0 and lru_keys_are(invalid_put, 3, 2, 1, 3) == 1 and lru_keys_are(invalid_remove, 3, 2, 1, 3) == 1, "invalid key refusal")
+
+  hold singleton = lc_put(lc_new(1), 7, 70)
+  hold singleton_next = lc_put(singleton, 8, 80)
+  hold c15 = lru_check(lru_keys_are(singleton_next, 8, 0, 0, 1) == 1 and lc_peek(singleton, 7, -1) == 70, "one-slot eviction persistence")
+  hold max_cache = lc_new(256)
+  hold c16 = lru_check(lc_valid(max_cache) == 1 and lc_capacity(max_cache) == 256 and lc_empty(max_cache) == 1, "maximum capacity")
+
+  show "stdlib-lru-ok"
+  give 0
+}
+
+hold run_lru = main_lru()

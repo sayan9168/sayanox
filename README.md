@@ -196,7 +196,7 @@ for anything to move from the second table to the first.
 
 ### Remaining — and where the build refuses to claim it
 
-(See docs/STATUS.md and the full Remaining table in the repository history for the complete list of remaining work items.)
+(See [docs/STATUS.md](docs/STATUS.md) and [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md) for the complete, current list of remaining work items.)
 
 ---
 

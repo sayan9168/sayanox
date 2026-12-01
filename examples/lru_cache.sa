@@ -1,0 +1,19 @@
+// A small persistent LRU cache: entries are promoted on fetch, and inserting
+// into a full cache evicts only the least-recently-used entry.
+use "stdlib/lru.sa"
+
+hold cache = lc_new(3)
+cache = lc_put(cache, 101, 42)
+cache = lc_put(cache, 202, 84)
+cache = lc_put(cache, 303, 126)
+
+hold hit = lc_fetch(cache, 101)
+cache = hit.cache
+show hit.hit       // 1
+show hit.value     // 42
+
+cache = lc_put(cache, 404, 168)  // evicts key 202
+show lc_has(cache, 202)           // 0
+show lc_peek(cache, 404, -1)      // 168
+show lc_hits(cache)               // 1
+show lc_misses(cache)             // 0
