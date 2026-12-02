@@ -1,46 +1,5 @@
 # Status
 
-**2026-12-01: caller-clocked token-bucket rate limiter**
-
-`stdlib/rate_limit.sa` adds a persistent token bucket for deterministic
-application-side admission control. A `TokenBucket` has capacity, refill rate,
-remaining tokens and a caller-supplied monotonic tick. `rl_take` returns a
-`TokenBucketDecision` containing the next bucket, an allow flag and an exact
-whole-tick retry value. It refills before deciding, saturates at capacity and
-uses a threshold calculation so an enormous elapsed time never requires an
-overflowing multiplication. Zero-rate buckets report `retry = -1` after they
-empty. Invalid ticks/costs preserve valid state and deny rather than partly
-editing it.
-
-`selfhost/stdlib_rate_limit_test.sa` covers admission, saturation, denial and
-retry values, explicit refill/reset, zero-rate behavior, backwards/fractional
-requests, malformed values and an enormous elapsed tick. The fixture is wired
-into `./sx target test-stdlib-next` for seed-min, gen2 and native AOT byte
-parity; `examples/rate_limit.sa` gives a small caller-clocked usage sketch.
-This is an in-memory value API, not an OS clock, thread-safe service or
-cross-process/distributed quota system.
-
-**2026-12-01: portable bounded LRU cache**
-
-`stdlib/lru.sa` adds a persistent numeric LRU cache to the portable standard
-library. A cache is a bounded flat value with a capacity of 1 through 256;
-`lc_put` inserts or overwrites and moves a key to most-recently-used position,
-while a full insertion evicts exactly the least-recently-used key. `lc_fetch`
-returns a `LruFetch` containing the promoted cache, hit flag and value, and
-records hits/misses in that returned value. `lc_peek`, `lc_remove`,
-`lc_reset_stats`, `lc_clear`, `lc_keys` and `lc_stats` complete the API.
-Operations never mutate the input cache. Malformed cache values and invalid
-keys are refused rather than repaired or partially edited.
-
-`selfhost/stdlib_lru_test.sa` checks MRU ordering, overwrite/promotion,
-full-cache eviction, counter accounting, persistence, removals, clear/reset,
-capacity boundaries and malformed inputs against a frozen oracle. `./sx target
-test-stdlib-next` compiles and runs it on seed-min, gen2 and native AOT, and
-requires each output to match `selfhost/stdlib_lru.want` byte for byte.
-`examples/lru_cache.sa` is a compact usage example. This expands the portable
-library; it does not add concurrency, unbounded allocation, string keys or a
-native32 implementation.
-
 **2026-11-29: R02 current state — what native32 does and does not do**
 
 The strict native32 backend (`tools/native32.sa`, i386/AArch64/RV64IM) has closed
@@ -50,13 +9,22 @@ functions (numeric and `str` parameters, `-> str` results, 8 functions /
 6 parameters / 64 live frames), numeric list literals with element reads and
 writes, empty-origin lists that grow to a 16-element cap, **list aliasing**
 (`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
-whole-struct `show` (`92cddb4`), and `read_file`/`write_file`.
+whole-struct `show` (`92cddb4`), `read_file`/`write_file`, **constant-folded
+doubles** (2026-11-30), and a **double shown at run time** (2026-12-01): on i386
+`show <decimal literal>` pushes the value's two 32-bit words and formats it with
+a 656-byte `%g` routine emitted into the image, matching `printf("%g")` on 42
+cross-checked values -- ordinary, both notation switches, and the half-to-even
+rounding ties that a truncating implementation gets wrong. AArch64 and RV64IM
+have no such routine and fold the same literal at compile time; all three
+targets are gated to print identical bytes against one oracle, i386 by
+execution on this host and the other two under `sxisaexec`. Fixtures:
+`fp_show.sa` (folded) and `fp_runtime.sa` (run time).
 
 Five R02 items are **still open**, and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
-| Doubles **at run time** | constant-foldable doubles landed 2026-11-30 (`show 1.5`, `show 7 / 2`, `1e+06`, `1.23457e+08` all match the C lanes byte for byte). A double stored in a variable, used as an operand, put in a list, or passed/returned needs 8 bytes per slot, which this memory model does not have (`refuse/fp_double_variable.sa`) | needs the 8-byte memory model |
+| Doubles **stored** | still open: `hold x = 1.5` / `hold xs = [1.5]` are refused by name, because a variable slot and a list element are one 32-bit word and half a double prints as `1073217536`. So a double cannot yet be a variable, operand, list element, parameter or return (`refuse/fp_double_variable.sa`, `fp_double_list.sa`) | needs the 8-byte memory model |
 | Integer width | arithmetic is 32-bit: `show 3000000000 + 1` is refused where the C lanes print `3e+09`. Printing is now `%g`-correct, arithmetic is not | needs the same 8-byte model |
 | `concat` in other expressions | works in `len(concat(...))`, `string_eq` arguments and `show`; not a general operand | bounded |
 | `http_get` / process control | no runtime APIs beyond the two file builtins | bounded per call |

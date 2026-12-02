@@ -1,0 +1,39 @@
+// R02: run-time doubles on native32.
+//
+// fp_show.sa covers doubles whose value the compiler knows. This fixture is the
+// other half: `show <decimal literal>` is now a *run-time* value -- it is
+// pushed as two words and formatted by the %g routine in the image -- so the
+// same values must still match the C lane byte for byte.
+//
+// The cases are chosen to break a naive formatter:
+//
+//   1.5      a value exact in binary
+//   0.25     low word zero, which an immediate push would narrow to a byte
+//   123.456  a value that is not exact in binary
+//   0.333333 six digits that survive rounding
+//   1000000  exactly the point where %g switches to scientific
+//   999999   one below it, which must stay fixed
+//   0.0001   exactly the lower switch point, which must stay fixed
+//   0.00001  one below it, which must go scientific
+//   -2.5     the sign path
+//   100      an integer-valued double, printed with no point
+//   2.25     a simple exact fraction
+//   0.5      a power of two below one
+//   1e6-notation boundary again from a different mantissa
+//   3.75     trailing zeros must be stripped
+//   0.125    three binary digits
+show 1.5
+show 0.25
+show 123.456
+show 0.333333
+show 1000000.0
+show 999999.0
+show 0.0001
+show 0.00001
+show -2.5
+show 100.0
+show 2.25
+show 0.5
+show 1234567.0
+show 3.75
+show 0.125

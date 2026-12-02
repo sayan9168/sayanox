@@ -144,8 +144,9 @@ The **pure-min** dialect currently supports:
 | C-free self-compiling x86-64 ELF64 compiler (`tools/sxc_native.sa`) | ✅ compiles itself, all tools, and `compiler_min.sa` directly to static ELF64 with zero `cc` / zero libc |
 | Native AOT (x86-64 Linux, written in Sayanox) | ✅ (`selfhost/native_aot.sa`, C backend deleted) |
 | Portable IR VM (`tools/sxirexec.sa`) | ✅ executes `emit_to_ir` portable IR directly in Sayanox |
-| i386 Linux ELF, emitted by a Sayanox program | ✅ integer expressions, static string spans, `len`, byte indexing, and bounded variable-to-variable `concat` |
+| i386 Linux ELF, emitted by a Sayanox program | ✅ integer expressions, static string spans, `len`, byte indexing, bounded variable-to-variable `concat`, and run-time doubles with `%g` output |
 | aarch64 & riscv64 ELF64, emitted & user-mode executed in Sayanox | ✅ `tools/native32.sa` emits the same bounded integer/string subset; `tools/sxisaexec.sa` executes it with six-way parity |
+| Doubles (`fp_show`, `fp_runtime`) | ✅ `show 1.5` folds to a literal, and on i386 a double computed at run time goes through an in-image `%g` formatter (6 significant digits, trailing zeros stripped); a double **stored** in a variable or list element is refused by name until the 8-byte memory model lands |
 
 See [docs/STATUS.md](docs/STATUS.md) for the full tested feature matrix and known limitations.
 
@@ -193,10 +194,11 @@ for anything to move from the second table to the first.
 | 30 | **Precise generic-head diagnostics** — gen2/gen3 report wrong counts, unsupported/unknown type arguments and bare templates; nine specific refusal checks retain fail-closed C output | `./sx target test-generic-struct-limits`, [diagnostics](docs/TYPES_ROADMAP.md#generic-head-diagnostics-2026-10-28) |
 | 31 | **Published-language v1 C-output self-host** — current published language, not just the pure-min compiler implementation subset; complete post-merge main acceptance passed | `./sx target true-selfhost-full`, [contract](docs/FULL_LANGUAGE_CONTRACT_V1.md), [checkpoint evidence](docs/gate-logs/2026-10-30-gc-full-v1.md) |
 | 32 | **GC: an empty managed heap releases the whole free-list cache** — the emitted C-output collector no longer returns before trimming when nothing is registered, and its trim keeps nothing while `sx_gcall` is null, so a program that dropped every value returns the up to 2,097,152 bytes it used to pin (two blocks per class through 64 KiB). The probe fills all fifteen classes (4,194,176 cached bytes) on an empty heap and requires every list empty and every block freed once; the previous emitter aborts it at `sx_gfree[c]==0` | `./sx target test-gc` (O0 / O2 / ASan+UBSan incl. fake-stack roots) |
+| 33 | **Run-time doubles on i386** — `show` on a double computed at run time pushes the literal halves, `fld`s them, calls a 656-byte in-image `%g` formatter and writes the line it returns; 6 significant digits, trailing zeros stripped, scientific iff `\|x\| >= 1e6` or `\|x\| < 1e-4`, checked against `printf("%g")` on 42 values, while arm64/riscv64 keep folding the same literal to identical bytes | `./sx target test-native32`, `./sx target test-native-arm64`, `./sx target test-native-riscv64`, [evidence](docs/gate-logs/2026-12-01-fp-runtime-doubles.md) |
 
 ### Remaining — and where the build refuses to claim it
 
-(See [docs/STATUS.md](docs/STATUS.md) and [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md) for the complete, current list of remaining work items.)
+(See [docs/STATUS.md](docs/STATUS.md) for the tested feature matrix and [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md) for the complete, per-item remaining-work register.)
 
 ---
 

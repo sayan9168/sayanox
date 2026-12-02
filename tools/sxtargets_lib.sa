@@ -204,6 +204,12 @@ make cmd_target(name: str, built: list) -> num {
     hold deps = target_mask_ready(7, built)
     hold compiler = target_native_tool("native32")
     when string_eq(name, "test-sxmod") == 1 { hold binder = target_native_tool("sxmod") }
+    // The arm64 and riscv64 gates execute their own images under the Sayanox
+    // ELF64 emulator, so it is a real dependency of those two targets -- not
+    // something to assume is already lying around in tools/.
+    when string_eq(name, "test-native-arm64") == 1 || string_eq(name, "test-native-riscv64") == 1 {
+      hold emulator = target_native_tool("sxisaexec")
+    }
     give target_run(concat("./tools/sxgates ", sh_quote(name)), name)
   }
   when xg_known(name) == 1 {
