@@ -126,7 +126,6 @@ make xc_containers(d: str, arch: str) -> num {
       // they carry. Pinned like every other fixture so a silent change in the
       // fold shows up as a byte difference, not just as different output.
       when string_eq(name, "list_grow") == 1 { expected = 8300 }
-      when string_eq(name, "fp_show") == 1 { expected = 8334 }
       when string_eq(name, "text") == 1 { expected = 8285 }
       when string_eq(name, "strcopy") == 1 { expected = 8309 }
       when string_eq(name, "streq") == 1 { expected = 8370 }
@@ -168,7 +167,7 @@ make xc_containers(d: str, arch: str) -> num {
   }
   // List writes are outside the native_aot profile. Still require deterministic
   // images, cross-ISA data equality, and an independent i386 output oracle.
-  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nfile_io\nfp_show\n"
+  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nfile_io\n"
   hold wi = 0
   while wi < len(writes) {
     hold begin = wi
@@ -221,6 +220,54 @@ make xc_containers(d: str, arch: str) -> num {
   hold literal_len_refusals = xc_refusals("selfhost/native32_tests/len_refuse", d, arch, 0, 17)
 
   when string_eq(arch, "arm64") == 1 { hold unknown = xb_fail_command(xc_command("selfhost/native32_tests/expr.sa", kp_join(d, "bad.elf"), "sparc"), kp_join(d, "unknown.err"), "native32: unknown target") }
+  // fp_runtime is the run-time half of the double story. Its i386 image is the
+  // only one that carries the %g routine and its work area, so its data block
+  // cannot be compared byte-for-byte against the two folding targets the way
+  // every other fixture's can. Instead each target gets its own image, a fixed
+  // i386 size, and one output oracle that all three must meet.
+  // fp_show and fp_runtime are the two halves of the double story, and they
+  // are the only fixtures whose data block is legitimately arch-specific: on
+  // i386 a bare decimal literal is a run-time value formatted by the %g
+  // routine, so that image carries the routine's 64-byte work area, while
+  // arm64 and riscv64 have no routine and fold the same literal at compile
+  // time. Comparing their data images across ISAs would therefore assert
+  // something that is no longer true. What must hold, and is asserted below,
+  // is that all three targets PRINT the same bytes -- checked against the same
+  // oracle, from the C lane.
+  hold fs_image = kp_join(d, "fp_show.elf")
+  hold fs_build = pg_command(xc_command("selfhost/native32_tests/fp_show.sa", fs_image, arch), "folded double encode")
+  hold fs_again = pg_command(xc_command("selfhost/native32_tests/fp_show.sa", kp_join(d, "fp_show-again.elf"), arch), "deterministic folded double encode")
+  hold fs_same = gl_assert_files_eq(fs_image, kp_join(d, "fp_show-again.elf"), "repeatable folded double image")
+  hold fs_header = xc_header(fs_image, arch)
+  when string_eq(arch, "i386") == 1 {
+    hold fs_size = gl_assert_eq_num(path_size(fs_image), 8424, "folded double i386 image size")
+  }
+
+  hold fr_image = kp_join(d, "fp_runtime.elf")
+  hold fr_build = pg_command(xc_command("selfhost/native32_tests/fp_runtime.sa", fr_image, arch), "run-time double encode")
+  hold fr_again = pg_command(xc_command("selfhost/native32_tests/fp_runtime.sa", kp_join(d, "fp_runtime-again.elf"), arch), "deterministic run-time double encode")
+  hold fr_same = gl_assert_files_eq(fr_image, kp_join(d, "fp_runtime-again.elf"), "repeatable run-time double image")
+  hold fr_header = xc_header(fr_image, arch)
+  when string_eq(arch, "i386") == 0 {
+    // The two folding targets are not executable on this host, so their images
+    // go through the Sayanox ELF64 emulator. That is what makes "all three
+    // targets print the same bytes" a checked statement rather than a claim.
+    hold fs_em = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(fs_image)), kp_join(d, "fp_show-emu.out"))
+    hold fs_em_value = gl_assert_files_eq(kp_join(d, "fp_show-emu.out"), "selfhost/native32_tests/fp_show.want", "folded double output oracle under sxisaexec")
+    hold fr_em = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(fr_image)), kp_join(d, "fp_runtime-emu.out"))
+    hold fr_em_value = gl_assert_files_eq(kp_join(d, "fp_runtime-emu.out"), "selfhost/native32_tests/fp_runtime.want", "run-time double output oracle under sxisaexec")
+  }
+  when string_eq(arch, "i386") == 1 {
+    hold fr_size = gl_assert_eq_num(path_size(fr_image), 8425, "run-time double i386 image size")
+    // The i386 image is the one that runs on this host, so it is executed
+    // directly; the two above went through the emulator.
+    hold fr_pub = xb_publish(fr_image)
+    hold fr_run = pg_capture(gl_sh_quote(fr_image), kp_join(d, "fp_runtime.out"))
+    hold fr_value = gl_assert_files_eq(kp_join(d, "fp_runtime.out"), "selfhost/native32_tests/fp_runtime.want", "run-time double output oracle")
+    hold fs_pub = xb_publish(fs_image)
+    hold fs_run = pg_capture(gl_sh_quote(fs_image), kp_join(d, "fp_show.out"))
+    hold fs_value = gl_assert_files_eq(kp_join(d, "fp_show.out"), "selfhost/native32_tests/fp_show.want", "folded double output oracle")
+  }
   when string_eq(arch, "i386") == 1 {
     // `2.25 + 1.25` stands in for the retired `division` fixture: both are now
     // ordinary programs on every lane, so they moved to fp_show.sa (.want comes
@@ -241,6 +288,10 @@ make xc_containers(d: str, arch: str) -> num {
     hold fp_built = gl_compile_c(kp_join(d, "fx.c"), kp_join(d, "fx"), "-Werror=implicit-function-declaration")
     hold fp_run = pg_capture(gl_sh_quote(kp_join(d, "fx")), kp_join(d, "fx.out"))
     hold fp_value = gl_assert_files_eq(kp_join(d, "fx.out"), "selfhost/native32_tests/fp_show.want", "C lane agrees with fp_show.want")
+    hold fr_legal = pg_emit(0, "selfhost/native32_tests/fp_runtime.sa", kp_join(d, "fr.c"), 0)
+    hold fr_built = gl_compile_c(kp_join(d, "fr.c"), kp_join(d, "fr"), "-Werror=implicit-function-declaration")
+    hold fr_run = pg_capture(gl_sh_quote(kp_join(d, "fr")), kp_join(d, "fr.out"))
+    hold fr_value = gl_assert_files_eq(kp_join(d, "fr.out"), "selfhost/native32_tests/fp_runtime.want", "C lane agrees with fp_runtime.want")
     names = "heap_exhaust\nstring_index_oob\nlist_index_oob_high\nlist_index_oob_low\nlist_set_oob_high\nlist_set_oob_low\nlist_grow_capacity\nlist_grow_oob\nlist_grow_oob_low\nlist_grow_set_oob\nfn_depth_cap\nstr_depth_cap\nstruct_mutation_depth_cap\nstruct_string_depth_cap\n"
     pos = 0
     while pos < len(names) {

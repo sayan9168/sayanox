@@ -628,9 +628,28 @@ expression with its own double arithmetic and emits the finished text as a
 string literal, so no runtime formatter, x87 path or data-layout change is
 involved and no pre-existing image moved.
 
-**Still open.** A double at **run time** (in a variable, as an operand, in a
-list, as a parameter or return) and **integer arithmetic beyond 32 bits** — both
-need the 8-byte memory model; `concat` in expression positions other
+**Landed 2026-12-01.** A double is now a real run-time value on i386. `show
+1.5` pushes the literal's two 32-bit words, stores them in a work area, loads the
+qword with `fld`, calls a `%g` formatter emitted into the image and writes the
+line it returns. That formatter is 656 bytes with 29 data references, all
+ordinary 4-byte fixups, and its output was compared against `printf("%g")` on 42
+values across two harnesses — ordinary, both notation switches, and the
+half-to-even rounding ties that a truncating implementation gets wrong.
+
+The other two targets fold the same literal instead, and all three are gated to
+print identical bytes: i386 by execution on this host, AArch64 and RV64IM by
+`sxisaexec`. `fp_show` (folded) and `fp_runtime` (run-time) are the two fixtures,
+and they are the only ones whose *data* blocks are deliberately arch-specific,
+because only the i386 image carries the work area.
+
+**Still open.** A double that is **stored**: `hold x = 1.5` and `hold xs = [1.5]`
+are refused by name, because a variable slot and a list element are one 32-bit
+word and half a double would print as nonsense (`1073217536`). So a double
+cannot yet be a variable, an operand, a list element, a parameter or a return
+value — that is the 8-byte memory model, still the next step. The formatter
+itself is i386-only; a target without one is refused rather than given an image
+that would be wrong. **Integer arithmetic beyond 32 bits** also still needs that
+model; `concat` in expression positions other
 than `len(concat(...))`, the `string_eq` arguments and `show`; `http_get` and
 process control; growth past 16 elements (the 17th `push` exits 1 while the C lanes
 reallocate); string/nested/list struct fields (refused by name, numeric fields

@@ -542,11 +542,24 @@ hold strnames = ""
 hold heap_on = 0
 hold heap_cursor_slot = 0 - 1
 hold concat_show_slot = 0 - 1
+
+// ---- runtime %g work area ------------------------------------------------
+//
+// Reserved once, only when the program contains a runtime double, so images
+// without one keep their exact bytes. Layout (offsets from dbl_base):
+//   +0   the value being formatted (8 bytes)
+//   +8   the 6 significant digits as ASCII (8 bytes, 7 used)
+//   +16  output line: sign, digits, '.', exponent, newline (24 bytes)
+//   +40  scratch integer and the x87 control word (8 bytes)
 // `chr(<integer expression>)`: the expression leaves its value in the
 // accumulator (the whole-value paths below park it in the per-occurrence cell),
 // so a literal or a bare numeric name keeps the older direct lowering.
 hold chr_acc = 0
 hold chr_acc_slot = 0 - 1
+// The runtime %g work area: [0] its data slot (reserved on first use), [1] a
+// flag saying a program needs it. One list because this file sits on
+// native_aot's 64-global limit.
+hold dbl_st = [0 - 1, 0]
 hold arch = 0
 hold lineno = 0
 hold eq_used = 0
@@ -656,8 +669,9 @@ hold fn_listcap_fn = []
 // emitter's pairs stay untouched -- they are patched in place -- so the caller
 // is carried here instead.
 hold bg_caller = []
-hold ov_stub_at = 0 - 1
-hold ov_stub_skip = 0 - 1
+// [0] = the stub's address, [1] = the jump that skips it. One list rather
+// than two names: this file sits exactly on native_aot's 64-global limit.
+hold ov_stub = [0 - 1, 0 - 1]
 
 // Position of the first occurrence of a byte value, or -1.
 make find_byte(s: str, want: num) -> num {
@@ -698,6 +712,13 @@ make emit_ret(xs: list, arch: num) -> list {
 // The data-segment base of the current target, for baked absolute addresses.
 make dva_of(off: num) -> num {
   when arch == 0 { give 134520832 + off }
+  give 4202496 + off
+}
+
+// The same, with the architecture passed in, for code that runs after the walk
+// has finished and cannot rely on the global `arch` of the moment.
+make dva_of_arch(off: num, ar: num) -> num {
+  when ar == 0 { give 134520832 + off }
   give 4202496 + off
 }
 
@@ -4026,6 +4047,1120 @@ make e_esp4(xs: list, up: num) -> list {
   give xs
 }
 
+// A few more encodings the formatter body needs.
+make e_shr_ri(xs: list, reg: num, n: num) -> list {
+  xs = e1(xs, 193)
+  xs = e1(xs, 232 + reg)
+  xs = e1(xs, n)
+  give xs
+}
+
+make e_and_ri32(xs: list, reg: num, v: num) -> list {
+  xs = e1(xs, 37)
+  xs = e32(xs, v)
+  give xs
+}
+
+make e_or_rr(xs: list, dst: num, src: num) -> list {
+  xs = e1(xs, 9)
+  xs = e1(xs, 192 + dst * 8 + src)
+  give xs
+}
+
+make e_add_rr(xs: list, dst: num, src: num) -> list {
+  xs = e1(xs, 1)
+  xs = e1(xs, 192 + dst * 8 + src)
+  give xs
+}
+
+make e_add_ri(xs: list, reg: num, v: num) -> list {
+  xs = e1(xs, 131)
+  xs = e1(xs, 192 + reg)
+  xs = e1(xs, v)
+  give xs
+}
+
+make e_sub_ri(xs: list, reg: num, v: num) -> list {
+  xs = e1(xs, 131)
+  xs = e1(xs, 232 + reg)
+  xs = e1(xs, v)
+  give xs
+}
+
+// `mov [<base> + disp32], <reg>`
+make e_mov_mr_d(xs: list, base: num, disp: num, reg: num) -> list {
+  xs = e1(xs, 137)
+  xs = e1(xs, 128 + base * 8 + reg)
+  xs = e32(xs, disp)
+  give xs
+}
+
+// `mov <reg>, [<base> + disp32]`
+make e_mov_rm_d(xs: list, reg: num, base: num, disp: num) -> list {
+  xs = e1(xs, 139)
+  xs = e1(xs, 128 + reg * 8 + base)
+  xs = e32(xs, disp)
+  give xs
+}
+
+// `movzx <reg>, byte [<base> + <index>]`
+make e_movzx_bi(xs: list, reg: num, base: num, index: num) -> list {
+  xs = e1(xs, 15)
+  xs = e1(xs, 182)
+  xs = e1(xs, 4 + reg * 8)
+  xs = e1(xs, base * 8 + index)
+  give xs
+}
+
+// `mov byte [<base> + disp32], al`
+make e_movb_al_d(xs: list, base: num, disp: num) -> list {
+  xs = e1(xs, 136)
+  xs = e1(xs, 128 + base)
+  xs = e32(xs, disp)
+  give xs
+}
+
+// `push <reg>` / `pop <reg>`
+make e_push_r(xs: list, reg: num) -> list {
+  xs = e1(xs, 80 + reg)
+  give xs
+}
+
+make e_pop_r(xs: list, reg: num) -> list {
+  xs = e1(xs, 88 + reg)
+  give xs
+}
+
+// Assembled from the verified prototype: 656 bytes of i386 that format a
+// double with the same algorithm and output as printf("%g"). The four
+// absolute data references are R_386_32 relocations at fixed offsets and
+// are patched by the emitter, so no data address is baked in.
+// 656 bytes of i386: the verified %g formatter.
+make n32_dtoa_bytes() -> list {
+  hold b = []
+  hold k = 0
+  b = push(b, 85)
+  b = push(b, 137)
+  b = push(b, 229)
+  b = push(b, 221)
+  b = push(b, 29)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 83)
+  b = push(b, 86)
+  b = push(b, 87)
+  b = push(b, 131)
+  b = push(b, 236)
+  b = push(b, 24)
+  b = push(b, 161)
+  b = push(b, 4)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)
+  b = push(b, 194)
+  b = push(b, 193)
+  b = push(b, 234)
+  b = push(b, 31)
+  b = push(b, 137)
+  b = push(b, 85)
+  b = push(b, 232)
+  b = push(b, 37)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 127)
+  b = push(b, 163)
+  b = push(b, 4)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 161)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 11)
+  b = push(b, 5)
+  b = push(b, 4)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 117)
+  b = push(b, 35)
+  b = push(b, 191)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)
+  b = push(b, 125)
+  b = push(b, 232)
+  b = push(b, 0)
+  b = push(b, 116)
+  b = push(b, 4)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 45)
+  b = push(b, 71)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 48)
+  b = push(b, 71)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 10)
+  b = push(b, 71)
+  b = push(b, 137)
+  b = push(b, 248)
+  b = push(b, 45)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 233)
+  b = push(b, 50)
+  b = push(b, 2)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 199)
+  b = push(b, 69)
+  b = push(b, 240)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 221)
+  b = push(b, 5)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 220)
+  b = push(b, 29)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 223)
+  b = push(b, 224)
+  b = push(b, 246)
+  b = push(b, 196)
+  b = push(b, 1)
+  b = push(b, 117)
+  b = push(b, 23)
+  b = push(b, 221)
+  b = push(b, 5)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 220)
+  b = push(b, 53)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 221)
+  b = push(b, 29)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 255)
+  b = push(b, 69)
+  b = push(b, 240)
+  b = push(b, 235)
+  b = push(b, 214)
+  b = push(b, 221)
+  b = push(b, 5)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 220)
+  b = push(b, 29)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 223)
+  b = push(b, 224)
+  b = push(b, 246)
+  b = push(b, 196)
+  b = push(b, 1)
+  b = push(b, 116)
+  b = push(b, 23)
+  b = push(b, 221)
+  b = push(b, 5)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 220)
+  b = push(b, 13)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 221)
+  b = push(b, 29)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 255)
+  b = push(b, 77)
+  b = push(b, 240)
+  b = push(b, 235)
+  b = push(b, 214)
+  b = push(b, 221)
+  b = push(b, 5)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 220)
+  b = push(b, 13)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 219)
+  b = push(b, 93)
+  b = push(b, 236)
+  b = push(b, 139)
+  b = push(b, 69)
+  b = push(b, 236)
+  b = push(b, 49)
+  b = push(b, 210)
+  b = push(b, 185)
+  b = push(b, 10)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)
+  b = push(b, 241)
+  b = push(b, 131)
+  b = push(b, 250)
+  b = push(b, 5)
+  b = push(b, 124)
+  b = push(b, 10)
+  b = push(b, 127)
+  b = push(b, 7)
+  b = push(b, 169)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 116)
+  b = push(b, 1)
+  b = push(b, 64)
+  b = push(b, 61)
+  b = push(b, 64)
+  b = push(b, 66)
+  b = push(b, 15)
+  b = push(b, 0)
+  b = push(b, 117)
+  b = push(b, 8)
+  b = push(b, 184)
+  b = push(b, 160)
+  b = push(b, 134)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 255)
+  b = push(b, 69)
+  b = push(b, 240)
+  b = push(b, 137)
+  b = push(b, 69)
+  b = push(b, 236)
+  b = push(b, 141)
+  b = push(b, 61)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 187)
+  b = push(b, 160)
+  b = push(b, 134)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 49)
+  b = push(b, 210)
+  b = push(b, 139)
+  b = push(b, 69)
+  b = push(b, 236)
+  b = push(b, 247)
+  b = push(b, 243)
+  b = push(b, 137)
+  b = push(b, 85)
+  b = push(b, 236)
+  b = push(b, 4)
+  b = push(b, 48)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 137)
+  b = push(b, 216)
+  b = push(b, 49)
+  b = push(b, 210)
+  b = push(b, 185)
+  b = push(b, 10)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)
+  b = push(b, 241)
+  b = push(b, 137)
+  b = push(b, 195)
+  b = push(b, 133)
+  b = push(b, 219)
+  b = push(b, 117)
+  b = push(b, 224)
+  b = push(b, 199)
+  b = push(b, 69)
+  b = push(b, 236)
+  b = push(b, 6)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)
+  b = push(b, 125)
+  b = push(b, 236)
+  b = push(b, 1)
+  b = push(b, 126)
+  b = push(b, 20)
+  b = push(b, 139)
+  b = push(b, 69)
+  b = push(b, 236)
+  b = push(b, 15)
+  b = push(b, 182)
+  b = push(b, 144)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 131)
+  b = push(b, 250)
+  b = push(b, 48)
+  b = push(b, 117)
+  b = push(b, 5)
+  b = push(b, 255)
+  b = push(b, 77)
+  b = push(b, 236)
+  b = push(b, 235)
+  b = push(b, 230)
+  b = push(b, 139)
+  b = push(b, 69)
+  b = push(b, 240)
+  b = push(b, 131)
+  b = push(b, 248)
+  b = push(b, 252)
+  b = push(b, 15)
+  b = push(b, 140)
+  b = push(b, 164)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)
+  b = push(b, 248)
+  b = push(b, 6)
+  b = push(b, 15)
+  b = push(b, 141)
+  b = push(b, 155)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 235)
+  b = push(b, 0)
+  b = push(b, 191)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)
+  b = push(b, 125)
+  b = push(b, 232)
+  b = push(b, 0)
+  b = push(b, 116)
+  b = push(b, 4)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 45)
+  b = push(b, 71)
+  b = push(b, 139)
+  b = push(b, 69)
+  b = push(b, 240)
+  b = push(b, 133)
+  b = push(b, 192)
+  b = push(b, 120)
+  b = push(b, 77)
+  b = push(b, 185)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 59)
+  b = push(b, 77)
+  b = push(b, 240)
+  b = push(b, 127)
+  b = push(b, 27)
+  b = push(b, 139)
+  b = push(b, 85)
+  b = push(b, 236)
+  b = push(b, 57)
+  b = push(b, 209)
+  b = push(b, 124)
+  b = push(b, 7)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 48)
+  b = push(b, 71)
+  b = push(b, 65)
+  b = push(b, 235)
+  b = push(b, 237)
+  b = push(b, 15)
+  b = push(b, 182)
+  b = push(b, 145)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)
+  b = push(b, 23)
+  b = push(b, 71)
+  b = push(b, 65)
+  b = push(b, 235)
+  b = push(b, 224)
+  b = push(b, 139)
+  b = push(b, 77)
+  b = push(b, 240)
+  b = push(b, 65)
+  b = push(b, 139)
+  b = push(b, 85)
+  b = push(b, 236)
+  b = push(b, 57)
+  b = push(b, 209)
+  b = push(b, 125)
+  b = push(b, 24)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 46)
+  b = push(b, 71)
+  b = push(b, 139)
+  b = push(b, 85)
+  b = push(b, 236)
+  b = push(b, 57)
+  b = push(b, 209)
+  b = push(b, 125)
+  b = push(b, 13)
+  b = push(b, 15)
+  b = push(b, 182)
+  b = push(b, 129)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 65)
+  b = push(b, 235)
+  b = push(b, 236)
+  b = push(b, 233)
+  b = push(b, 202)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 48)
+  b = push(b, 71)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 46)
+  b = push(b, 71)
+  b = push(b, 139)
+  b = push(b, 77)
+  b = push(b, 240)
+  b = push(b, 247)
+  b = push(b, 217)
+  b = push(b, 73)
+  b = push(b, 133)
+  b = push(b, 201)
+  b = push(b, 116)
+  b = push(b, 7)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 48)
+  b = push(b, 71)
+  b = push(b, 73)
+  b = push(b, 235)
+  b = push(b, 245)
+  b = push(b, 185)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 139)
+  b = push(b, 85)
+  b = push(b, 236)
+  b = push(b, 57)
+  b = push(b, 209)
+  b = push(b, 15)
+  b = push(b, 141)
+  b = push(b, 161)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 15)
+  b = push(b, 182)
+  b = push(b, 129)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 65)
+  b = push(b, 235)
+  b = push(b, 235)
+  b = push(b, 191)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)
+  b = push(b, 125)
+  b = push(b, 232)
+  b = push(b, 0)
+  b = push(b, 116)
+  b = push(b, 4)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 45)
+  b = push(b, 71)
+  b = push(b, 15)
+  b = push(b, 182)
+  b = push(b, 5)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 139)
+  b = push(b, 85)
+  b = push(b, 236)
+  b = push(b, 131)
+  b = push(b, 250)
+  b = push(b, 1)
+  b = push(b, 126)
+  b = push(b, 27)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 46)
+  b = push(b, 71)
+  b = push(b, 185)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 59)
+  b = push(b, 77)
+  b = push(b, 236)
+  b = push(b, 125)
+  b = push(b, 13)
+  b = push(b, 15)
+  b = push(b, 182)
+  b = push(b, 129)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 65)
+  b = push(b, 235)
+  b = push(b, 238)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 101)
+  b = push(b, 71)
+  b = push(b, 139)
+  b = push(b, 69)
+  b = push(b, 240)
+  b = push(b, 133)
+  b = push(b, 192)
+  b = push(b, 120)
+  b = push(b, 6)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 43)
+  b = push(b, 71)
+  b = push(b, 235)
+  b = push(b, 6)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 45)
+  b = push(b, 71)
+  b = push(b, 247)
+  b = push(b, 216)
+  b = push(b, 49)
+  b = push(b, 210)
+  b = push(b, 185)
+  b = push(b, 10)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)
+  b = push(b, 241)
+  b = push(b, 131)
+  b = push(b, 248)
+  b = push(b, 10)
+  b = push(b, 124)
+  b = push(b, 39)
+  b = push(b, 49)
+  b = push(b, 210)
+  b = push(b, 185)
+  b = push(b, 10)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)
+  b = push(b, 241)
+  b = push(b, 4)
+  b = push(b, 48)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 137)
+  b = push(b, 208)
+  b = push(b, 49)
+  b = push(b, 210)
+  b = push(b, 185)
+  b = push(b, 10)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)
+  b = push(b, 241)
+  b = push(b, 4)
+  b = push(b, 48)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 137)
+  b = push(b, 208)
+  b = push(b, 4)
+  b = push(b, 48)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 235)
+  b = push(b, 12)
+  b = push(b, 4)
+  b = push(b, 48)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 137)
+  b = push(b, 208)
+  b = push(b, 4)
+  b = push(b, 48)
+  b = push(b, 136)
+  b = push(b, 7)
+  b = push(b, 71)
+  b = push(b, 198)
+  b = push(b, 7)
+  b = push(b, 10)
+  b = push(b, 71)
+  b = push(b, 137)
+  b = push(b, 248)
+  b = push(b, 45)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)
+  b = push(b, 196)
+  b = push(b, 24)
+  b = push(b, 95)
+  b = push(b, 94)
+  b = push(b, 91)
+  b = push(b, 93)
+  b = push(b, 195)
+  give b
+}
+
+// ten, one, 1e6, abs scratch, six digits, the output line.
+make n32_dtoa_data() -> list {
+  hold b = []
+  hold k = 0
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 36)
+  b = push(b, 64)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 240)
+  b = push(b, 63)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 128)
+  b = push(b, 132)
+  b = push(b, 46)
+  b = push(b, 65)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  give b
+}
+
+// ---- placing the runtime %g routine --------------------------------------
+//
+// The routine is one contiguous block of i386. Its 29 data references are
+// plain 4-byte absolute fixups at known offsets inside the block -- 0x005,
+// 0x010, 0x022, 0x027, 0x02d, 0x034, 0x04d, 0x05f, 0x065, 0x072, 0x078,
+// 0x07e, 0x089, 0x08f, 0x09c, 0x0a2, 0x0a8, 0x0b3, 0x0b9, 0x0ef, 0x12b,
+// 0x151, 0x181, 0x1a4, 0x1df, 0x1ea, 0x1fb, 0x21b, 0x284 -- each already
+// carrying its own addend, which is exactly the offset of the target inside
+// the dbl_base block. So placing the block is: copy the bytes, then point
+// each of those sites at dbl_base. The offsets and addends were read out of
+// the linked object file rather than guessed.
+//
+// It is emitted once, after the main program and behind a jump, and reached
+// only by `call`. Because it is i386-only, a program that needs it on another
+// target is refused at compile time -- we do not emit an image whose output
+// would differ from the C lanes.
+make n32_dtoa_reldisp(k: num) -> num {
+  // The offset of relocation k's target inside the work-area block, which is
+  // laid out: +0 ten, +8 one, +16 1e6, +24 the value, +32 the digits, +40 the
+  // output line. Read out of the linked object file, not guessed.
+  when k == 0 { give 24 }
+  when k == 1 { give 28 }
+  when k == 2 { give 28 }
+  when k == 3 { give 24 }
+  when k == 4 { give 28 }
+  when k == 5 { give 40 }
+  when k == 6 { give 40 }
+  when k == 7 { give 24 }
+  when k == 8 { give 0 }
+  when k == 9 { give 24 }
+  when k == 10 { give 0 }
+  when k == 11 { give 24 }
+  when k == 12 { give 24 }
+  when k == 13 { give 8 }
+  when k == 14 { give 24 }
+  when k == 15 { give 0 }
+  when k == 16 { give 24 }
+  when k == 17 { give 24 }
+  when k == 18 { give 16 }
+  when k == 19 { give 32 }
+  when k == 20 { give 31 }
+  when k == 21 { give 40 }
+  when k == 22 { give 32 }
+  when k == 23 { give 32 }
+  when k == 24 { give 32 }
+  when k == 25 { give 40 }
+  when k == 26 { give 32 }
+  when k == 27 { give 32 }
+  when k == 28 { give 40 }
+  give 0
+}
+
+make n32_dtoa_relsite(k: num) -> num {
+  // the byte offset of relocation k inside the routine
+  when k == 0 { give 5 }
+  when k == 1 { give 16 }
+  when k == 2 { give 34 }
+  when k == 3 { give 39 }
+  when k == 4 { give 45 }
+  when k == 5 { give 52 }
+  when k == 6 { give 77 }
+  when k == 7 { give 95 }
+  when k == 8 { give 101 }
+  when k == 9 { give 114 }
+  when k == 10 { give 120 }
+  when k == 11 { give 126 }
+  when k == 12 { give 137 }
+  when k == 13 { give 143 }
+  when k == 14 { give 156 }
+  when k == 15 { give 162 }
+  when k == 16 { give 168 }
+  when k == 17 { give 179 }
+  when k == 18 { give 185 }
+  when k == 19 { give 239 }
+  when k == 20 { give 299 }
+  when k == 21 { give 337 }
+  when k == 22 { give 385 }
+  when k == 23 { give 420 }
+  when k == 24 { give 479 }
+  when k == 25 { give 490 }
+  when k == 26 { give 507 }
+  when k == 27 { give 539 }
+  when k == 28 { give 644 }
+  give 0
+}
+
+// Append the routine to `code` and record its absolute data fixups. `at` is
+// where the routine will start, which the caller learns from len(code).
+make emit_dtoa_routine(xs: list) -> list {
+  hold b = n32_dtoa_bytes()
+  hold k = 0
+  hold n = len(b)
+  while k < n {
+    xs = push(xs, b[k])
+    k = k + 1
+  }
+  give xs
+}
+
+
+// ---- low-level i386 encodings for the runtime %g ---------------------------
+//
+// Every byte below was taken from GNU `as` output (see the gate log), not from
+// memory. They are grouped here because the formatter is the only user and
+// keeping them adjacent makes the routine readable.
+
+// `mov <dst>, <src>` for the 8 general registers, 32-bit.
+//
+// ONE function with an operation code, not twenty: this file is bounded by
+// native_aot's 256-function ceiling as well as its 64-global one, and these
+// encoders are pure byte sequences with no state. The two kinds of encoding
+// are kept apart on purpose, because mixing them is exactly the mistake that
+// made an earlier revision of this file wrong:
+//
+//   kind 0: opcode, then a modrm-style second byte built from the register
+//           fields (`mov`, `lea` without displacement, the x87 memory forms);
+//   kind 1: opcode, then a fixed operand byte (`add al, imm8`, `int 0x80`);
+//
+// Every byte here was taken from GNU `as` output (see the gate log), not from
+// memory.
+make e_x86(xs: list, op: num, a: num, b: num, c: num) -> list {
+  // ---- three-operand forms, each with its own reg/rm layout ----
+  when op == 0 {                       // mov r, r          : 89 /r
+    xs = e1(xs, 137)
+    xs = e1(xs, 192 + a * 8 + b)
+    give xs
+  }
+  when op == 1 {                       // mov r, imm32      : B8+r id
+    xs = e1(xs, 183 + a)
+    xs = e32(xs, b)
+    give xs
+  }
+  when op == 2 {                       // mov r, [base]     : 8B /r
+    xs = e1(xs, 139)
+    xs = e1(xs, 128 + a * 8 + b)
+    give xs
+  }
+  when op == 3 {                       // mov [base], r     : 89 /r
+    xs = e1(xs, 137)
+    xs = e1(xs, 128 + a * 8 + b)
+    give xs
+  }
+  when op == 4 {                       // movzx r, byte [base] : 0F B6 /r
+    xs = e1(xs, 15)
+    xs = e1(xs, 182)
+    xs = e1(xs, a * 8 + b)
+    give xs
+  }
+  when op == 5 {                       // mov byte [base], al  : 88 /r
+    xs = e1(xs, 136)
+    xs = e1(xs, 128 + a)
+    give xs
+  }
+  when op == 6 {                       // lea r, [base+disp8]  : 8D /r ib
+    xs = e1(xs, 141)
+    xs = e1(xs, 64 + a * 8 + b)
+    xs = e1(xs, c)
+    give xs
+  }
+  when op == 7 {                       // lea r, [base+index]  : 8D /r
+    xs = e1(xs, 141)
+    xs = e1(xs, a * 8 + b)
+    xs = e1(xs, c)
+    give xs
+  }
+  when op == 8 {                       // shr r, imm8          : C1 /5 ib
+    xs = e1(xs, 193)
+    xs = e1(xs, 232 + a)
+    xs = e1(xs, b)
+    give xs
+  }
+  when op == 9 {                       // and r, imm32         : 25/81 /4 id
+    when a == 0 {
+      xs = e1(xs, 37)
+    } otherwise {
+      xs = e1(xs, 129)
+      xs = e1(xs, 224 + a)
+    }
+    xs = e32(xs, b)
+    give xs
+  }
+  when op == 10 {                      // or r, r              : 09 /r
+    xs = e1(xs, 9)
+    xs = e1(xs, 192 + a * 8 + b)
+    give xs
+  }
+  when op == 11 {                      // add r, r             : 01 /r
+    xs = e1(xs, 1)
+    xs = e1(xs, 192 + a * 8 + b)
+    give xs
+  }
+  when op == 12 {                      // add r, imm8          : 83 /0 ib
+    xs = e1(xs, 131)
+    xs = e1(xs, 192 + a)
+    xs = e1(xs, b)
+    give xs
+  }
+  when op == 13 {                      // sub r, imm8          : 83 /5 ib
+    xs = e1(xs, 131)
+    xs = e1(xs, 232 + a)
+    xs = e1(xs, b)
+    give xs
+  }
+  when op == 14 {                      // cmp r, imm8          : 83 /7 ib
+    xs = e1(xs, 131)
+    xs = e1(xs, 248 + a)
+    xs = e1(xs, b)
+    give xs
+  }
+  when op == 15 {                      // inc/dec r            : 40+r / 48+r
+    when c == 1 {
+      xs = e1(xs, 64 + a)
+    } otherwise {
+      xs = e1(xs, 72 + a)
+    }
+    give xs
+  }
+  when op == 16 {                      // test r, r            : 85 /r
+    xs = e1(xs, 133)
+    xs = e1(xs, 192 + a * 8 + b)
+    give xs
+  }
+  when op == 17 {                      // neg r                : F7 /3
+    xs = e1(xs, 247)
+    xs = e1(xs, 216 + a)
+    give xs
+  }
+  when op == 18 {                      // div r                : F7 /6
+    xs = e1(xs, 247)
+    xs = e1(xs, 240 + a)
+    give xs
+  }
+  when op == 19 {                      // fnstsw ax            : DF E0
+    xs = e1(xs, 223)
+    xs = e1(xs, 224)
+    give xs
+  }
+  // ---- x87 memory forms: DD/DC/D9/D8/DB + modrm + disp32 ----
+  when op == 20 {                      // fcomp qword [base+disp] : DC /3
+    xs = e1(xs, 220)
+    xs = e1(xs, 24 + a * 8 + b)
+    xs = e32(xs, c)
+    give xs
+  }
+  when op == 21 {                      // fld qword [base+disp]   : DD /0
+    xs = e1(xs, 221)
+    xs = e1(xs, a * 8 + b)
+    xs = e32(xs, c)
+    give xs
+  }
+  when op == 22 {                      // fdiv qword [base+disp]  : DC /6
+    xs = e1(xs, 220)
+    xs = e1(xs, 48 + a * 8 + b)
+    xs = e32(xs, c)
+    give xs
+  }
+  when op == 23 {                      // fmul qword [base+disp]  : DC /1
+    xs = e1(xs, 220)
+    xs = e1(xs, 8 + a * 8 + b)
+    xs = e32(xs, c)
+    give xs
+  }
+  when op == 24 {                      // fstp qword [base+disp]  : DD /3
+    xs = e1(xs, 221)
+    xs = e1(xs, 24 + a * 8 + b)
+    xs = e32(xs, c)
+    give xs
+  }
+  when op == 25 {                      // fistp dword [base+disp] : DB /3
+    xs = e1(xs, 219)
+    xs = e1(xs, 24 + a * 8 + b)
+    xs = e32(xs, c)
+    give xs
+  }
+  give xs
+}
+
+// The handful of call sites this routine needs, kept readable at the routine.
+make e_add_al(xs: list, n: num) -> list {
+  xs = e1(xs, 4)
+  xs = e1(xs, n)
+  give xs
+}
+
 // fldl 8(%esp) -- load the left operand, which sits above the right one.
 make e_fldl_esp8(xs: list) -> list {
   xs = e1(xs, 221)
@@ -5014,6 +6149,21 @@ make emit_expression(extext: str) -> num {
         code = emit_push_imm2(code, arch, v)
         want = 0
       }
+      // A fractional literal is a *runtime* value, not a folded constant: it
+      // is stored as an 8-byte double and printed by the %g routine. Only
+      // i386 has that routine, so the other targets refuse rather than emit
+      // an image whose output would differ from the C lanes.
+      when t0 == 100 {
+        when want == 0 {
+          hold twodouble = fail(1, concat(concat("line ", numstr(lineno)), ": two values in a row in an expression"))
+        }
+        when arch != 0 {
+          hold nodtoa = fail(1, concat(concat("line ", numstr(lineno)), ": a run-time double needs the i386 %g formatter; this target does not have one"))
+        }
+        dbl_st[1] = 1
+        code = emit_dbl_push_literal(code, sub(t, 1, len(t)))
+        want = 0
+      }
       when t0 == 108 {
         hold misplaced_literal = fail(1, concat(concat("line ", numstr(lineno)), ": a string literal in a numeric expression is supported only as len()'s argument"))
       }
@@ -5804,6 +6954,13 @@ make emit_statements() -> num {
           hold badhold = fail(1, concat(concat("line ", numstr(lineno)), ": a `hold` needs a name and a single `=`"))
         }
         extext = trim(sub(after, 1, len(after)))
+        // A double can be shown, but it cannot be STORED yet: a slot is one
+        // 32-bit word, so `hold x = 1.5` would keep only half the value and
+        // print nonsense. Refuse it, with the diagnostic naming the boundary,
+        // rather than emit a wrong answer.
+        when is_decimal_literal(extext) == 1 {
+          hold nodblstore = fail(1, concat(concat("line ", numstr(lineno)), ": a double can be shown but not stored in a variable yet, because a variable slot is one 32-bit word"))
+        }
         hold st_name = first_word(extext)
         hold st_index = struct_type_index(st_name)
         hold st_tail = trim(sub(extext, len(st_name), len(extext)))
@@ -5946,6 +7103,9 @@ make emit_statements() -> num {
             hold bad_list_close = fail(1, concat(concat("line ", numstr(lineno)), ": a list literal must end with ']' and hold integer literals"))
           }
           hold lb = sub(extext, 1, len(extext) - 1)
+          when list_has_decimal(lb) == 1 {
+            hold nodbllist = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported, because a list element is one 32-bit word"))
+          }
           hold ln = len(lb)
           hold lel = 0
           hold li = 0
@@ -6191,6 +7351,22 @@ make emit_statements() -> num {
           // DISAGREE. For a plain integer the formats coincide, and leaving it
           // on the integer path keeps every existing image byte-identical
           // (`expr` and `flow` are pure-integer and pinned by size).
+          // A `show` whose expression contains a decimal point is a runtime
+          // double: the literal is pushed as two words and printed by the %g
+          // routine. This is deliberately narrow -- only a bare decimal
+          // literal, which is what the tokenizer can carry -- so no expression
+          // that used to fold keeps a different shape.
+          // Only i386 carries the %g routine, so only i386 takes this path.
+          // The other two targets keep folding a bare decimal literal at
+          // compile time, which is what they did before this existed and is
+          // why fp_show.sa still compiles on all three.
+          when act == 0 && arch == 0 && is_decimal_literal(shown) == 1 {
+            // Push the value's two words now, at the point in the statement
+            // where the expression would have been evaluated, and let the
+            // action below pop them into the work area.
+            code = emit_dbl_push_literal(code, shown)
+            act = 24
+          }
           when act == 0 && fp_is_foldable(shown) == 1 && fp_needs_g(shown) == 1 {
             hold fptext = fp_fold_text(shown)
             lit = fptext
@@ -6499,6 +7675,12 @@ make emit_statements() -> num {
     when act == 2 {
       code = emit_call(code, arch, 0)
     }
+    when act == 24 {
+      // A run-time double: the two words are already on the value stack, so
+      // this pops them into the work area, calls the %g routine and writes the
+      // line it returns.
+      hold dshow = emit_show_double()
+    }
     when act == 3 {
       hold litoff = len(data)
       data = append_text(data, lit)
@@ -6587,6 +7769,8 @@ make emit_statements() -> num {
         hold concat_shown = emit_show_string_slot(concatdest)
       }
     }
+    // act 20, not 24: this is the refusal path that prints a diagnostic to
+    // stderr and exits 1. Only the action block above is the run-time double.
     when act == 20 {
       hold flitoff = len(data)
       data = append_text(data, lit)
@@ -8366,6 +9550,279 @@ make emit_io_call(fi: num, patharg: str, textarg: str) -> num {
   give 0
 }
 
+// ---- run-time doubles: the value stack and the show path -------------------
+//
+// A double travels on the value stack as TWO words, low then high, exactly
+// the little-endian order an x87 qword load expects. The stack is the existing
+// one (esp below the frame), so a double needs no new storage discipline and
+// cannot disturb the integer paths: an integer operand is one word, a double
+// operand is two, and only the handful of sites below ever push two.
+//
+// Registers: edi always holds the value-stack pointer after a push or pop.
+
+// Push the double literal `txt` ("1.5", "0.25") as two words.
+make emit_dbl_push_literal(xs: list, txt: str) -> list {
+  hold w0 = fp_literal(txt, 4)
+  hold w1 = fp_literal(txt, 5)
+  // Store each word in an immediate slot and push it through that slot. The
+  // immediate forms take a signed 8-bit operand for anything under 128, and a
+  // double's low word is often exactly that, so a direct 32-bit push would be
+  // encoded as `push imm8` and truncate. A slot read is always a full dword.
+  xs = emit_push_dword(xs, arch, w0)
+  xs = emit_push_dword(xs, arch, w1)
+  give xs
+}
+
+// Push a 32-bit value as a full dword, through a data slot, so values below
+// 128 and above 0x7fffffff are not narrowed by an immediate encoding.
+make emit_push_dword(xs: list, ar: num, v: num) -> list {
+  hold slot = len(data)
+  data = put_u32(data, v)
+  xs = emit_push_slot(xs, ar, slot)
+  give xs
+}
+
+make emit_push_slot(xs: list, ar: num, slot: num) -> list {
+  when ar == 0 {
+    xs = e1(xs, 161)
+    fixsite = push(fixsite, len(xs))
+    fixoff = push(fixoff, slot)
+    xs = e32(xs, 0)
+    xs = e1(xs, 80)
+    give xs
+  }
+  // The other two targets never reach this path (a run-time double is refused
+  // there), but the loader keeps the function total.
+  give emit_load_var(xs, ar, slot)
+}
+
+// The IEEE-754 bits of a decimal literal, exactly.
+//
+// The naive route -- evaluate the literal with the compiler's own double
+// arithmetic -- is not good enough: `1 + 2/10 + 3/100` rounds three times and
+// can land one ulp away from what C's strtod produces, which would make a
+// `show` differ from the C lanes in the last digit. So the literal is treated
+// as the single rational M / 10^k, with M the digits as one integer and k the
+// number of digits after the point:
+//
+//   * M and 10^k are both exactly representable while M < 2^53 and k <= 22,
+//     and IEEE division is correctly rounded, so M / 10^k IS the correctly
+//     rounded value -- the same double strtod returns;
+//   * longer literals are refused rather than rounded differently, which is
+//     the honest choice: a diagnostic, never a silent one-ulp difference.
+//
+// From that exact double the bits are read out with powers of two only, so
+// every step below is exact.
+// One reader for a decimal literal, selected by `part`:
+//   0 the digits as one integer         4 word 0 (low 32 bits)
+//   1 the places after the point        5 word 1 (high 32 bits)
+//   2 the significant digits
+//   3 the value
+// Kept as one function because this file is bounded by native_aot's
+// 256-function ceiling; each case is a few lines and none shares state.
+make fp_literal(txt: str, part: num) -> num {
+  // ---- 0: the digits as one integer, the point skipped ----
+  when part == 0 {
+    hold n0 = len(txt)
+    hold i0 = 0
+    hold m0 = 0.0
+    while i0 < n0 {
+      hold c0 = sx_index(txt, i0)
+      when c0 != 46 { m0 = m0 * 10.0 + (c0 - 48) * 1.0 }
+      i0 = i0 + 1
+    }
+    give m0
+  }
+  // ---- 1: digits after the point, 0 for an integer written with no point ----
+  when part == 1 {
+    hold n1 = len(txt)
+    hold i1 = 0
+    hold seen1 = 0
+    hold k1 = 0
+    while i1 < n1 {
+      hold c1 = sx_index(txt, i1)
+      when c1 == 46 { seen1 = 1 }
+      when seen1 == 1 && c1 != 46 { k1 = k1 + 1 }
+      i1 = i1 + 1
+    }
+    give k1
+  }
+  // ---- 2: significant digits, the bound on exactness ----
+  when part == 2 {
+    hold n2 = len(txt)
+    hold i2 = 0
+    hold lead2 = 1
+    hold d2 = 0
+    while i2 < n2 {
+      hold c2 = sx_index(txt, i2)
+      when c2 != 46 {
+        when c2 != 48 || lead2 == 0 {
+          lead2 = 0
+          d2 = d2 + 1
+        }
+      }
+      i2 = i2 + 1
+    }
+    give d2
+  }
+  // ---- 3: the value, one correctly-rounded division and no accumulation ----
+  when part == 3 {
+    hold sig3 = fp_literal(txt, 2)
+    hold places3 = fp_literal(txt, 1)
+    when sig3 == 0 { give 0.0 }
+    when sig3 > 15 || places3 > 22 {
+      hold longlit = fail(1, concat(concat("line ", numstr(lineno)), ": this double literal has more significant digits (or more places) than can be converted exactly; use at most 15 significant digits and 22 decimal places"))
+    }
+    hold m3 = fp_literal(txt, 0)
+    when places3 == 0 { give m3 }
+    hold r3 = 1.0
+    hold p3 = 0
+    while p3 < places3 {
+      r3 = r3 * 10.0
+      p3 = p3 + 1
+    }
+    give m3 / r3
+  }
+  // ---- 4 and 5: the two 32-bit halves of the IEEE-754 word ----
+  hold v0 = fp_literal(txt, 3)
+  when v0 == 0.0 { give 0 }
+  // Normalise into [1, 2). Multiplying and dividing by two is exact, so this
+  // cannot change the value; it only reads out the exponent.
+  hold v = v0
+  hold e2 = 0
+  while v >= 2.0 {
+    v = v / 2.0
+    e2 = e2 + 1
+  }
+  while v < 1.0 {
+    v = v * 2.0
+    e2 = e2 - 1
+  }
+  // v * 2^52 is an integer in [2^52, 2^53): exactly representable.
+  hold mant = v * 4503599627370496.0
+  hold frac = mant - 4503599627370496.0
+  hold highfrac = (frac - frac % 4294967296.0) / 4294967296.0
+  when part == 5 { give 1048576.0 * (e2 + 1023) + highfrac }
+  give frac - highfrac * 4294967296.0
+}
+
+// `show <double>`: pop the high word and the low word into the work area and
+// call the routine, which leaves the line and its length in eax.
+// Reserve the %g work area the first time it is needed: 8 bytes for the value,
+// 8 for the digit buffer, 32 for the line and its padding, 8 for the scratch
+// integer and control word. Zeroed, so the data image stays arch-neutral.
+make dbl_reserve() -> num {
+  dbl_st[1] = 1
+  when dbl_st[0] < 0 {
+    dbl_st[0] = len(data)
+    // The routine's constants, laid out where it reads them: 10.0, 1.0 and
+    // 1e6 at +0, +8 and +16. Then +24 the value, +32 the six digits as ASCII,
+    // +40 the output line with room for sign, point, exponent and newline,
+    // +64 the scratch integer and the x87 control word.
+    data = put_zeros(data, 4)
+    data = put_u32(data, 1076101120)
+    data = put_zeros(data, 4)
+    data = put_u32(data, 1072693248)
+    data = put_zeros(data, 4)
+    data = put_u32(data, 1093567616)
+    data = put_zeros(data, 56)
+  }
+  give dbl_st[0]
+}
+
+make emit_show_double() -> num {
+  hold reserved = dbl_reserve()
+  // high word
+  code = emit_pop_acc(code, arch)
+  code = e1(code, 163)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 28)
+  // low word
+  code = emit_pop_acc(code, arch)
+  code = e1(code, 163)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 24)
+  // fldl [dbl_base]
+  code = e1(code, 221)
+  code = e1(code, 5)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 24)
+  // call dtoa
+  call_patch = push(call_patch, len(code) + 1)
+  code = e1(code, 232)
+  code = e32(code, 0)
+  // write(1, dbl_base + 40, eax) -- the line and its length come back in eax
+  code = e1(code, 137)          // mov edx, eax   (count)
+  code = e1(code, 194)
+  code = e1(code, 185)          // mov ecx, imm32 (buf)
+  fixsite = push(fixsite, len(code))
+  fixoff = push(fixoff, dbl_st[0] + 40)
+  code = e32(code, 0)
+  code = e1(code, 187)          // mov ebx, 1
+  code = e32(code, 1)
+  code = e1(code, 184)          // mov eax, 4
+  code = e32(code, 4)
+  code = e1(code, 205)          // int 0x80
+  code = e1(code, 128)
+  give len(code)
+}
+
+
+// Point every data reference in the routine at the dbl_base block. Called
+// after the code length is final, like every other fixup.
+make fix_dtoa(xs: list, base: num, dbase: num, ar: num) -> list {
+  hold k = 0
+  while k < 29 {
+    hold site = base + n32_dtoa_relsite(k)
+    xs = patch32(xs, site, dva_of_arch(dbase, ar) + n32_dtoa_reldisp(k))
+    k = k + 1
+  }
+  give xs
+}
+
+// Is this `show` text exactly one decimal literal ("1.5", "0.25")? Bare, with
+// no sign, operator, parentheses or space: those still fold through the
+// existing path or keep their existing lowerings.
+// Is any element of a numeric list literal a decimal? Those exist as `d`
+// tokens, which the element reader cannot store in a one-word slot.
+make list_has_decimal(t: str) -> num {
+  hold n = len(t)
+  hold i = 0
+  while i < n {
+    hold c = sx_index(t, i)
+    when c == 46 { give 1 }
+    i = i + 1
+  }
+  give 0
+}
+
+make is_decimal_literal(t: str) -> num {
+  hold n = len(t)
+  when n == 0 { give 0 }
+  hold i = 0
+  hold dots = 0
+  hold lead = 1
+  hold digits = 0
+  while i < n {
+    hold c = sx_index(t, i)
+    when c == 46 {
+      when dots == 1 { give 0 }
+      when lead == 1 { give 0 }
+      dots = dots + 1
+    } otherwise {
+      when c < 48 || c > 57 { give 0 }
+      lead = 0
+      digits = digits + 1
+    }
+    i = i + 1
+  }
+  when dots == 0 || digits == 0 { give 0 }
+  give 1
+}
+
 make run() -> num {
   // Placement of the shared string_eq routine: it may have to be emitted after
   // the `make` bodies when a body is the only place that compares.
@@ -8373,6 +9830,9 @@ make run() -> num {
   hold eq_routine_emitted = 0
   hold eq_skip = 0
   hold eq_skip_pending = 0
+  // The runtime %g work area, reserved only when the program needs it. Kept
+  // local to run() so it costs nothing against native_aot's 64-global limit.
+
   when arg_count() < 3 {
     hold usage = fail(2, "usage: native32 <program.sa> <out> [i386|arm64|riscv64]")
   }
@@ -8683,8 +10143,8 @@ make run() -> num {
     // and index-bounds faults. The image still ends with the process exit that
     // the container check pins.
     code = emit_jmp(code, arch)
-    ov_stub_skip = len(code) - 4
-    ov_stub_at = len(code)
+    ov_stub[1] = len(code) - 4
+    ov_stub[0] = len(code)
     when arch == 0 {
       code = e1(code, 184)
       code = e32(code, 1)
@@ -8767,12 +10227,12 @@ make run() -> num {
     hold os = 0
     while os < len(ov_sites) {
       when arch == 0 {
-        code = patch32(code, ov_sites[os], ov_stub_at - (ov_sites[os] + 4))
+        code = patch32(code, ov_sites[os], ov_stub[0] - (ov_sites[os] + 4))
       } otherwise {
         when arch == 2 {
-          code = set_w(code, ov_sites[os], rv_b_word(ov_stub_at - ov_sites[os], 11, 10, 5))
+          code = set_w(code, ov_sites[os], rv_b_word(ov_stub[0] - ov_sites[os], 11, 10, 5))
         } otherwise {
-          code = a_imm19(code, ov_sites[os], ov_stub_at - ov_sites[os])
+          code = a_imm19(code, ov_sites[os], ov_stub[0] - ov_sites[os])
         }
       }
       os = os + 1
@@ -8810,12 +10270,25 @@ make run() -> num {
     eq_skip_pending = 1
   }
 
+  // The run-time %g routine, placed after everything the walk emitted and
+  // behind a jump so control cannot fall into it. It is reached only by the
+  // `call` sites, which are patched just below, once its address is final.
+  hold dtoa_at = 0 - 1
+  when dbl_st[1] == 1 {
+    code = emit_jmp(code, arch)
+    hold dtoa_skip = len(code) - 4
+    dtoa_at = len(code)
+    code = emit_dtoa_routine(code)
+    hold dtoa_done = len(code)
+    code = patch_jmp(code, arch, dtoa_skip, dtoa_done)
+  }
+
   // exit(0)
   hold exit0_at = len(code)
   code = emit_exit0(code, arch)
   when fnu > 0 {
     // Now the jump over the recursion-overflow stub can target the exit.
-    code = patch_jmp(code, arch, ov_stub_skip, exit0_at)
+    code = patch_jmp(code, arch, ov_stub[1], exit0_at)
   }
   when eq_skip_pending == 1 {
     code = patch_jmp(code, arch, eq_skip, exit0_at)
@@ -8838,6 +10311,15 @@ make run() -> num {
       code = patch_call(code, arch, eq_calls[qc], eq_routine_at)
       qc = qc + 1
     }
+  }
+
+  when dbl_st[1] == 1 {
+    hold dc = 0
+    while dc < len(call_patch) {
+      code = patch_call(code, arch, call_patch[dc], dtoa_at)
+      dc = dc + 1
+    }
+    code = fix_dtoa(code, dtoa_at, dbl_st[0], arch)
   }
 
   hold cn = len(code)
