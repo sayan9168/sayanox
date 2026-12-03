@@ -1,0 +1,40 @@
+// examples/ai_real_demo.sa -- REAL AI (not simulation)
+use "stdlib/ai_real.sa"
+
+show ai_describe()
+
+// Real linear regression: y = 2*x + 1
+hold xs = [1, 2, 3, 4, 5]
+hold flat = [1, 2, 3, 4, 5]
+hold ys = [3, 5, 7, 9, 11]
+hold w = ai_linear_train(flat, ys, 0.1, 20)
+show "Linear weights (should be ~2,1):"
+show w[0]
+show w[1]
+hold pred = ai_linear_predict(w, [6])
+show "Predict 6 -> 13:"
+show pred
+
+// Real MLP: XOR
+hold model = ai_mlp_init(2, 4, 1)
+hold xs2 = [0, 0, 0, 1, 1, 0, 1, 1]
+hold ys2 = [0, 1, 1, 0]
+hold trained = ai_mlp_train(model, xs2, ys2, 0.5, 5)
+hold out = ai_mlp_forward(trained, [0, 1])
+show "MLP XOR 0,1:"
+show out[0]
+
+// Real persistence
+hold saved = ai_save_model(w, "/tmp/ai_real_model.dat")
+show "Saved:"
+show saved
+hold loaded = ai_load_model("/tmp/ai_real_model.dat")
+show "Loaded w0:"
+show loaded[0]
+
+// Real HTTP dataset
+hold ds = ai_fetch_dataset("https://api.github.com/zen")
+show "Real HTTP dataset:"
+show ds[0]
+
+show "REAL AI done!"

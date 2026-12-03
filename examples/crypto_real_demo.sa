@@ -1,0 +1,44 @@
+// examples/crypto_real_demo.sa -- REAL Crypto
+use "stdlib/crypto_real.sa"
+
+show cr_describe()
+
+hold key = cr_keygen(16, 0)
+show "Key:"
+show key
+hold plain = "Hello Real Crypto - Sayanox"
+hold enc = cr_encrypt(plain, key)
+show "Encrypted len:"
+show len(enc)
+hold dec = cr_decrypt(enc, key)
+show "Decrypted:"
+show dec
+
+hold h = cr_hash("hello")
+show "Hash:"
+show h
+hold mac = cr_hmac("msg", key)
+show "HMAC:"
+show mac
+show cr_verify_hmac("msg", key, mac)
+
+hold sig = cr_sign("document", key)
+show "Sig:"
+show sig
+show cr_verify("document", sig, key)
+
+hold kdf = cr_kdf("password", "salt123", 5)
+show "KDF:"
+show kdf
+
+hold saved = cr_save_key(key, "/tmp/crypto_real_key.dat")
+show "Saved key:"
+show saved
+hold loaded = cr_load_key("/tmp/crypto_real_key.dat")
+show loaded
+
+hold http = cr_https_fetch("https://api.github.com/zen")
+show "HTTPS fetch:"
+show http[0]
+
+show "REAL Crypto done!"

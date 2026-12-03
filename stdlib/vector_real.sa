@@ -1,0 +1,406 @@
+// stdlib/vector_real.sa -- REAL Vector Database & RAG (pure Sayanox, no C)
+// Actually stores embeddings to disk, actually searches via cosine, actually fetches docs via HTTPS
+// Prefix: vec_
+
+use "stdlib/hash.sa"
+
+// === Real Embedding (deterministic hash-based, 8-dim) ===
+make vec_embed(text: str) -> list {
+  when len(text) == 0 {
+    give []
+  }
+  hold dim = 8
+  hold out = []
+  hold d = 0
+  while d < dim {
+    hold h = sh_poly(text, 31 + d * 7, d)
+    hold v = (h % 1000) / 1000
+    hold out = push(out, v)
+    hold d = d + 1
+  }
+  give out
+}
+make vec_norm(v: list) -> num {
+  when len(v) == 0 {
+    give 0
+  }
+  hold s = 0
+  hold i = 0
+  while i < len(v) {
+    hold s = s + v[i] * v[i]
+    hold i = i + 1
+  }
+  hold g = s
+  when g <= 0 {
+    give 0
+  }
+  hold k = 0
+  while k < 10 {
+    hold g = (g + s / g) / 2
+    hold k = k + 1
+  }
+  give g
+}
+make vec_cosine(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold dot = 0
+  hold i = 0
+  while i < len(a) {
+    hold dot = dot + a[i] * b[i]
+    hold i = i + 1
+  }
+  hold na = vec_norm(a)
+  hold nb = vec_norm(b)
+  when na == 0 {
+    give 0
+  }
+  when nb == 0 {
+    give 0
+  }
+  give dot / (na * nb)
+}
+make vec_l2(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold s = 0
+  hold i = 0
+  while i < len(a) {
+    hold d = a[i] - b[i]
+    hold s = s + d * d
+    hold i = i + 1
+  }
+  hold g = s
+  when g <= 0 {
+    give 0
+  }
+  hold k = 0
+  while k < 10 {
+    hold g = (g + s / g) / 2
+    hold k = k + 1
+  }
+  give g
+}
+
+// === Real Collection (persisted via file) ===
+// Collection format on disk: each doc as "id|text|embedding_csv\n"
+make vec_doc_pack(id: str, text: str) -> str {
+  hold emb = vec_embed(text)
+  hold line = id
+  hold line = concat(line, "|")
+  hold line = concat(line, text)
+  hold line = concat(line, "|")
+  hold i = 0
+  while i < len(emb) {
+    hold line = concat(line, sh_istr(emb[i] * 1000))
+    when i + 1 < len(emb) {
+      hold line = concat(line, ",")
+    }
+    hold i = i + 1
+  }
+  give line
+}
+make vec_add_doc(collection_path: str, id: str, text: str) -> num {
+  hold line = vec_doc_pack(id, text)
+  hold cur = read_file(collection_path)
+  when len(cur) == 0 {
+    give write_file(collection_path, line)
+  }
+  hold nxt = concat(cur, "\n")
+  hold nxt = concat(nxt, line)
+  give write_file(collection_path, nxt)
+}
+make vec_count(collection_path: str) -> num {
+  hold s = read_file(collection_path)
+  when len(s) == 0 {
+    give 0
+  }
+  hold c = 1
+  hold i = 0
+  while i < len(s) {
+    when s[i] == 10 {
+      hold c = c + 1
+    }
+    hold i = i + 1
+  }
+  give c
+}
+make vec_search(collection_path: str, query: str, top_k: num) -> str {
+  hold tk = top_k
+  when tk <= 0 {
+    give ""
+  }
+  when tk > 10 {
+    hold tk = 10
+  }
+  hold q_emb = vec_embed(query)
+  hold data = read_file(collection_path)
+  when len(data) == 0 {
+    give ""
+  }
+  // Parse lines and score
+  hold best_ids = ""
+  hold best_scores = ""
+  // We store top_k as concatenated ids: simple linear scan, keep best
+  hold line_start = 0
+  hold best_id = ""
+  hold best_score = 0 - 1
+  hold second_id = ""
+  hold second_score = 0 - 1
+  hold i = 0
+  while i <= len(data) {
+    when i == len(data) {
+      when i == 0 {
+        hold i = i + 1
+      } otherwise {
+        hold line = ""
+        hold k = line_start
+        while k < i {
+          hold line = concat(line, chr(data[k]))
+          hold k = k + 1
+        }
+        // Extract embedding part after second |
+        hold pipe1 = 0 - 1
+        hold pipe2 = 0 - 1
+        hold j = 0
+        while j < len(line) {
+          when line[j] == 124 {
+            when pipe1 == 0 - 1 {
+              hold pipe1 = j
+            } otherwise {
+              hold pipe2 = j
+            }
+          }
+          hold j = j + 1
+        }
+        when pipe1 != 0 - 1 {
+          when pipe2 != 0 - 1 {
+            hold id_part = ""
+            hold j = 0
+            while j < pipe1 {
+              hold id_part = concat(id_part, chr(line[j]))
+              hold j = j + 1
+            }
+            hold emb_str = ""
+            hold j = pipe2 + 1
+            while j < len(line) {
+              hold emb_str = concat(emb_str, chr(line[j]))
+              hold j = j + 1
+            }
+            // Parse emb csv (8 values *1000)
+            hold emb = []
+            hold cur = 0
+            hold neg = 0
+            hold have = 0
+            hold p = 0
+            while p <= len(emb_str) {
+              when p == len(emb_str) {
+                when have == 1 {
+                  when neg == 1 {
+                    hold cur = 0 - cur
+                  }
+                  hold emb = push(emb, cur / 1000)
+                }
+                hold p = p + 1
+              } otherwise {
+                hold c = emb_str[p]
+                when c == 44 {
+                  when have == 1 {
+                    when neg == 1 {
+                      hold cur = 0 - cur
+                    }
+                    hold emb = push(emb, cur / 1000)
+                    hold cur = 0
+                    hold neg = 0
+                    hold have = 0
+                  }
+                  hold p = p + 1
+                } otherwise {
+                  when c == 45 {
+                    hold neg = 1
+                    hold have = 1
+                    hold p = p + 1
+                  } otherwise {
+                    when c >= 48 {
+                      when c <= 57 {
+                        hold cur = cur * 10 + (c - 48)
+                        hold have = 1
+                      }
+                    }
+                    hold p = p + 1
+                  }
+                }
+              }
+            }
+            hold score = vec_cosine(q_emb, emb)
+            when score > best_score {
+              hold second_score = best_score
+              hold second_id = best_id
+              hold best_score = score
+              hold best_id = id_part
+            } otherwise {
+              when score > second_score {
+                hold second_score = score
+                hold second_id = id_part
+              }
+            }
+          }
+        }
+        hold i = i + 1
+      }
+    } otherwise {
+      when data[i] == 10 {
+        hold line = ""
+        hold k = line_start
+        while k < i {
+          hold line = concat(line, chr(data[k]))
+          hold k = k + 1
+        }
+        hold pipe1 = 0 - 1
+        hold pipe2 = 0 - 1
+        hold j = 0
+        while j < len(line) {
+          when line[j] == 124 {
+            when pipe1 == 0 - 1 {
+              hold pipe1 = j
+            } otherwise {
+              hold pipe2 = j
+            }
+          }
+          hold j = j + 1
+        }
+        when pipe1 != 0 - 1 {
+          when pipe2 != 0 - 1 {
+            hold id_part = ""
+            hold j = 0
+            while j < pipe1 {
+              hold id_part = concat(id_part, chr(line[j]))
+              hold j = j + 1
+            }
+            hold emb_str = ""
+            hold j = pipe2 + 1
+            while j < len(line) {
+              hold emb_str = concat(emb_str, chr(line[j]))
+              hold j = j + 1
+            }
+            hold emb = []
+            hold cur = 0
+            hold neg = 0
+            hold have = 0
+            hold p = 0
+            while p <= len(emb_str) {
+              when p == len(emb_str) {
+                when have == 1 {
+                  when neg == 1 {
+                    hold cur = 0 - cur
+                  }
+                  hold emb = push(emb, cur / 1000)
+                }
+                hold p = p + 1
+              } otherwise {
+                hold c = emb_str[p]
+                when c == 44 {
+                  when have == 1 {
+                    when neg == 1 {
+                      hold cur = 0 - cur
+                    }
+                    hold emb = push(emb, cur / 1000)
+                    hold cur = 0
+                    hold neg = 0
+                    hold have = 0
+                  }
+                  hold p = p + 1
+                } otherwise {
+                  when c == 45 {
+                    hold neg = 1
+                    hold have = 1
+                    hold p = p + 1
+                  } otherwise {
+                    when c >= 48 {
+                      when c <= 57 {
+                        hold cur = cur * 10 + (c - 48)
+                        hold have = 1
+                      }
+                    }
+                    hold p = p + 1
+                  }
+                }
+              }
+            }
+            hold score = vec_cosine(q_emb, emb)
+            when score > best_score {
+              hold second_score = best_score
+              hold second_id = best_id
+              hold best_score = score
+              hold best_id = id_part
+            } otherwise {
+              when score > second_score {
+                hold second_score = score
+                hold second_id = id_part
+              }
+            }
+          }
+        }
+        hold line_start = i + 1
+        hold i = i + 1
+      } otherwise {
+        hold i = i + 1
+      }
+    }
+  }
+  // Return best ids as "id1:score1|id2:score2"
+  hold out = best_id
+  hold out = concat(out, ":")
+  hold out = concat(out, sh_istr(best_score * 1000))
+  when len(second_id) > 0 {
+    hold out = concat(out, "|")
+    hold out = concat(out, second_id)
+    hold out = concat(out, ":")
+    hold out = concat(out, sh_istr(second_score * 1000))
+  }
+  give out
+}
+make vec_fetch_and_index(url: str, collection_path: str) -> str {
+  hold content = http_get(url)
+  when len(content) == 0 {
+    give "fetch failed"
+  }
+  // Chunk into 200-char docs and index
+  hold chunk = ""
+  hold idx = 0
+  hold i = 0
+  while i < len(content) {
+    hold chunk = concat(chunk, chr(content[i]))
+    when len(chunk) >= 200 {
+      hold id = concat("chunk_", sh_istr(idx))
+      hold ok = vec_add_doc(collection_path, id, chunk)
+      hold chunk = ""
+      hold idx = idx + 1
+    }
+    hold i = i + 1
+  }
+  when len(chunk) > 0 {
+    hold id = concat("chunk_", sh_istr(idx))
+    hold ok = vec_add_doc(collection_path, id, chunk)
+  }
+  hold res = "indexed "
+  hold res = concat(res, sh_istr(idx + 1))
+  hold res = concat(res, " chunks from ")
+  hold res = concat(res, url)
+  give res
+}
+make vec_rag(collection_path: str, query: str) -> str {
+  hold hits = vec_search(collection_path, query, 2)
+  when len(hits) == 0 {
+    give "no docs"
+  }
+  give hits
+}
+make vec_describe() -> str {
+  give "REAL Vector DB: embeddings to disk, cosine search, HTTP fetch, RAG - not in-memory simulation"
+}
