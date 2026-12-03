@@ -1,4 +1,4 @@
 file bootstrap/sxc_native.bin
 bytes 761856
-lines 1777
-sha256 cb98a1b2462a335c4fab60714d478f249e4b0fbb2d37b917211cd3603d134560
+lines 1765
+sha256 4da06c6c64c10cb1b3cd66631d2a9a69be593de13071ffc4d5b28dad445cf45d  bootstrap/sxc_native.bin
