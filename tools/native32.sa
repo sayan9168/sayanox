@@ -538,6 +538,11 @@ hold data = []
 hold fixsite = []
 hold fixoff = []
 hold names = ""
+// `strnames` records the KIND of a two-word variable, not just membership:
+// 1 = string (pointer, length), 2 = double (low word, high word). Both occupy
+// an 8-byte slot, so storage is shared; only the reader differs. Encoding the
+// kind in the value is what keeps this file on the 64-global limit -- a
+// separate `dblnames` table would be a 65th global.
 hold strnames = ""
 hold heap_on = 0
 hold heap_cursor_slot = 0 - 1
@@ -6397,6 +6402,12 @@ make emit_expression(extext: str) -> num {
           when vslot < 0 {
             hold unknown = fail(1, concat(concat(concat("line ", numstr(lineno)), ": unknown name '"), concat(vname, "'")))
           }
+          when slot_of(strnames, vname) == 2 {
+            // A stored double has no arithmetic lowering: it is an 8-byte value
+            // and the expression emitter works in 32-bit words. Say what is
+            // missing instead of reusing the string diagnostic.
+            hold dblnum = fail(1, concat(concat(concat("line ", numstr(lineno)), ": double variable '"), concat(vname, "' cannot be used in an arithmetic expression yet; a double can be shown but not operated on")))
+          }
           when slot_of(strnames, vname) >= 0 {
             when k + 1 >= tn || string_eq(tok_at(toks, k + 1), "[") == 0 {
               hold stringnum = fail(1, concat(concat(concat("line ", numstr(lineno)), ": string variable '"), concat(vname, "' used as a number (index it with [i])")))
@@ -6961,12 +6972,19 @@ make emit_statements() -> num {
           hold badhold = fail(1, concat(concat("line ", numstr(lineno)), ": a `hold` needs a name and a single `=`"))
         }
         extext = trim(sub(after, 1, len(after)))
-        // A double can be shown, but it cannot be STORED yet: a slot is one
-        // 32-bit word, so `hold x = 1.5` would keep only half the value and
-        // print nonsense. Refuse it, with the diagnostic naming the boundary,
-        // rather than emit a wrong answer.
-        when is_decimal_literal(extext) == 1 {
-          hold nodblstore = fail(1, concat(concat("line ", numstr(lineno)), ": a double can be shown but not stored in a variable yet, because a variable slot is one 32-bit word"))
+        // `hold x = 1.5` stores a real 8-byte double. The slot layout is the
+        // same (low word, high word) pair a string uses for (pointer, length),
+        // so the 8-byte memory model already exists here: only the kind marker
+        // and the reader are new. i386 only -- AArch64 and RV64IM have no x87
+        // unit, and an explicit refusal beats printing nonsense.
+        hold isdbl_hold = 0
+        hold dblmag = extext
+        when len(extext) > 1 && sx_index(extext, 0) == 45 { dblmag = sub(extext, 1, len(extext)) }
+        when is_decimal_literal(dblmag) == 1 {
+          when arch != 0 {
+            hold nodblarch = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
+          }
+          isdbl_hold = 1
         }
         hold st_name = first_word(extext)
         hold st_index = struct_type_index(st_name)
@@ -7065,9 +7083,14 @@ make emit_statements() -> num {
             // Its stored slot value is the frame mark plus a negative byte
             // displacement; a string value keeps a (pointer, length) pair.
             hold fwords = 1
-            when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 {
+            when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isdbl_hold == 1 {
               fwords = 2
-              strnames = concat(strnames, concat(concat(concat("|", nm), "="), "1"))
+              hold fkind = "1"
+              when isdbl_hold == 1 { fkind = "2" }
+              // `hold b = a` where `a` is a double copies both words and must
+              // keep the double KIND, or `show b` would take the string path.
+              when isalias_hold == 1 && slot_of(strnames, callleft) == 2 { fkind = "2" }
+              strnames = concat(strnames, concat(concat(concat("|", nm), "="), fkind))
               strnames = concat(strnames, "|")
             }
             slot = fn_frame_mark + 0 - 4 * (fn_frame_words[fn_active] + fwords)
@@ -7077,24 +7100,35 @@ make emit_statements() -> num {
             }
           } otherwise {
             slot = len(data)
-            when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 {
+            hold skind = "1"
+            when isalias_hold == 1 && slot_of(strnames, callleft) == 2 { skind = "2" }
+            when isdbl_hold == 1 {
               data = put_zeros(data, 8)
-              strnames = concat(strnames, concat(concat(concat("|", nm), "="), "1"))
+              strnames = concat(strnames, concat(concat(concat("|", nm), "="), "2"))
               strnames = concat(strnames, "|")
             } otherwise {
-              data = put_zeros(data, 4)
+              when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 {
+                data = put_zeros(data, 8)
+                strnames = concat(strnames, concat(concat(concat("|", nm), "="), skind))
+                strnames = concat(strnames, "|")
+              } otherwise {
+                data = put_zeros(data, 4)
+              }
             }
           }
           names = concat(names, concat(concat(concat("|", nm), "="), numstr(slot)))
           names = concat(names, "|")
         } otherwise {
-          when (slot_of(strnames, nm) >= 0 && istext == 0 && isconcat_hold == 0 && isalias_hold == 0 && ischr_hold == 0 && iscallstr_hold == 0) || (slot_of(strnames, nm) < 0 && (istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1)) {
+          when (slot_of(strnames, nm) >= 0 && istext == 0 && isconcat_hold == 0 && isalias_hold == 0 && ischr_hold == 0 && iscallstr_hold == 0 && isdbl_hold == 0) || (slot_of(strnames, nm) < 0 && (istext == 1 || isdbl_hold == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1)) {
             hold badtype = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
           }
         }
         when ischr_hold == 1 {
           chr_has = 1
           act = 13
+        }
+        when act == 0 && isdbl_hold == 1 {
+          act = 26
         }
         when act == 0 && is_empty_list_literal(extext) == 1 {
           hold init_grow = emit_list_grow_init(nm, slot)
@@ -7380,6 +7414,13 @@ make emit_statements() -> num {
             act = 3
           }
           hold shown_slot = slot_of(names, shown)
+          when act == 0 && shown_slot >= 0 && slot_of(strnames, shown) == 2 {
+            // A stored double: format the slot's own (low, high) pair through
+            // the same `%g` routine the literal path uses, so a stored value
+            // and a literal print identically.
+            hold shown_dbl = emit_show_double_at(shown_slot)
+            act = 19
+          }
           when act == 0 && shown_slot >= 0 && slot_of(strnames, shown) >= 0 {
             slot = shown_slot
             act = 9
@@ -7513,6 +7554,19 @@ make emit_statements() -> num {
               assign_alias = 1
               callleft = extext
               extext = ""
+            }
+          }
+          // `x = 1.5` on a variable first declared with `hold`. Without this the
+          // decimal text took the integer path: its digits were parsed as a
+          // number and stored in the low word only, so the variable printed
+          // 1073217536. Reassignment of a _double_ variable is still refused
+          // below (the rebinding path treats a slot as a word or a string pair),
+          // so the honest move is the same refusal the `hold` path gives.
+          hold assign_dblmag = extext
+          when len(assign_dblmag) > 1 && sx_index(assign_dblmag, 0) == 45 { assign_dblmag = sub(assign_dblmag, 1, len(assign_dblmag)) }
+          when assign_alias == 0 && assign_text == 0 && assign_concat == 0 && assign_chr == 0 && assign_callstr == 0 && len(extext) > 0 {
+            when is_decimal_literal(assign_dblmag) == 1 {
+              hold nodblassign = fail(1, concat(concat("line ", numstr(lineno)), ": a double can be stored with `hold` but not reassigned, because a variable cannot change between numeric and string values"))
             }
           }
           when (slot_of(strnames, word) >= 0 && assign_text == 0 && assign_concat == 0 && assign_alias == 0 && assign_chr == 0 && assign_callstr == 0) || (slot_of(strnames, word) < 0 && (assign_text == 1 || assign_concat == 1 || assign_alias == 1 || assign_chr == 1 || assign_callstr == 1)) {
@@ -7726,6 +7780,21 @@ make emit_statements() -> num {
           code = e_w(code, 3556769793)
         }
       }
+    }
+    when act == 26 {
+      // `hold x = 1.5`: write the literal's two 32-bit words into the slot's
+      // (low, high) pair, exactly the way a string writes (pointer, length).
+      // A real 8-byte value; nothing is folded and nothing is recomputed later.
+      hold dblw0 = fp_literal(extext, 4)
+      hold dblw1 = fp_literal(extext, 5)
+      code = emit_push_dword(code, arch, dblw0)
+      code = emit_pop_acc(code, arch)
+      code = emit_store_var(code, arch, slot)
+      code = emit_push_dword(code, arch, dblw1)
+      code = emit_pop_acc(code, arch)
+      code = emit_store_var(code, arch, slot + 4)
+      lit = ""
+      extext = ""
     }
     when act == 4 {
       hold litoff2 = len(data)
@@ -9628,6 +9697,14 @@ make emit_push_slot(xs: list, ar: num, slot: num) -> list {
 // Kept as one function because this file is bounded by native_aot's
 // 256-function ceiling; each case is a few lines and none shares state.
 make fp_literal(txt: str, part: num) -> num {
+  // A negative literal: work on the magnitude and put the sign back. The value
+  // negates; the high word sets bit 31. The low word is sign-independent.
+  when len(txt) > 0 && sx_index(txt, 0) == 45 {
+    hold mag = fp_literal(sub(txt, 1, len(txt)), part)
+    when part == 3 { give 0.0 - mag }
+    when part == 5 { give mag + 2147483648 }
+    give mag
+  }
   // ---- 0: the digits as one integer, the point skipped ----
   when part == 0 {
     hold n0 = len(txt)
@@ -9737,6 +9814,33 @@ make dbl_reserve() -> num {
   give dbl_st[0]
 }
 
+// Show the double already stored in a variable's (low, high) pair: copy it
+// into the shared x87 work area and format it with the same `%g` routine the
+// literal path uses. There is one formatter, not two.
+make emit_show_double_at(src: num) -> num {
+  hold reserved = dbl_reserve()
+  // A slot is a BYTE displacement in both cases: a frame local is
+  // `fn_frame_mark - 4 * words`, so its two words are src and src + 4 exactly
+  // as a static variable's are.
+  hold src_lo = src
+  hold src_hi = src + 4
+  code = emit_load_var(code, arch, src_hi)
+  code = emit_pop_acc(code, arch)
+  code = e1(code, 163)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 28)
+  code = emit_load_var(code, arch, src_lo)
+  code = emit_pop_acc(code, arch)
+  code = e1(code, 163)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 24)
+  // Keep the call off a `give` line: a call in return position whose value is
+  // consumed immediately tripped the statement reader once before.
+  hold at_len = emit_dbl_format()
+  give at_len
+}
 make emit_show_double() -> num {
   hold reserved = dbl_reserve()
   // high word
@@ -9751,6 +9855,14 @@ make emit_show_double() -> num {
   code = e32(code, 0)
   fixsite = push(fixsite, len(code) - 4)
   fixoff = push(fixoff, dbl_st[0] + 24)
+  hold fmt = emit_dbl_format()
+  give fmt
+}
+
+// The half of `show <double>` both callers share, once the value's two words
+// sit at dbl_base + 24: load the qword, call the `%g` routine, write the line
+// it returns. One formatter, two feeders.
+make emit_dbl_format() -> num {
   // fldl [dbl_base]
   code = e1(code, 221)
   code = e1(code, 5)
