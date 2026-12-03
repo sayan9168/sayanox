@@ -1,0 +1,9 @@
+// stdlib/adv_calendar.sa -- Calendar (pure Sayanox, no C)
+make acal_leap(y: num) -> num { when y % 400 == 0 { give 1 } when y % 100 == 0 { give 0 } when y % 4 == 0 { give 1 } give 0 }
+make acal_quarter(m: num) -> num { hold q = (m - 1) / 3 hold q = q - q % 1 give q + 1 }
+make acal_weekend(d: num) -> num { when d == 0 { give 1 } when d == 6 { give 1 } give 0 }
+make acal_days(y: num, m: num) -> num {
+  when m == 2 { when acal_leap(y) == 1 { give 29 } give 28 }
+  when m == 4 { give 30 } when m == 6 { give 30 } when m == 9 { give 30 } when m == 11 { give 30 }
+  give 31
+}

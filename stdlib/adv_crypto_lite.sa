@@ -1,0 +1,20 @@
+// stdlib/adv_crypto_lite.sa -- Crypto Lite (pure Sayanox, no C) demo only
+make ac_xor_enc(s: str, key: num) -> str {
+  hold out=""
+  hold i=0
+  while i<len(s){ hold out=concat(out,chr(sx_index(s,i) ^ (key % 256))) hold i=i+1 }
+  give out
+}
+make ac_xor_dec(s: str, key: num) -> str { give ac_xor_enc(s, key) }
+make ac_hash_simple(s: str) -> num {
+  hold h=5381
+  hold i=0
+  while i<len(s){ hold h=(h*33+sx_index(s,i))%4294967291 hold i=i+1 }
+  give h
+}
+make ac_sum_bytes(s: str) -> num {
+  hold s2=0
+  hold i=0
+  while i<len(s){ hold s2=s2+sx_index(s,i) hold i=i+1 }
+  give s2
+}

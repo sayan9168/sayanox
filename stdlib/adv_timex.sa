@@ -1,0 +1,24 @@
+// stdlib/adv_timex.sa -- Time Extra (pure Sayanox, no C)
+make at_leap(y: num) -> num { when y%400==0{give 1} when y%100==0{give 0} when y%4==0{give 1} give 0 }
+make at_days(y: num, m: num) -> num {
+  when m==2{ when at_leap(y)==1{give 29} give 28 }
+  when m==4{ give 30 } when m==6{ give 30 } when m==9{ give 30 } when m==11{ give 30 } 
+  give 31
+}
+make at_quarter(m: num) -> num { hold q=(m-1)/3 hold q=q - q%1 give q+1 }
+when d==0{ give 1} give 0  } when d==6{ give 1} give 0  } 
+make at_secs_to_hms(s: num) -> str {
+  hold h=s/3600 hold h=h - h%1
+  hold m=(s - h*3600)/60 hold m=m - m%1
+  hold sec=s - h*3600 - m*60
+  hold out=""
+  hold out=concat(out,chr(48+h/10 - (h/10)%1))
+  hold out=concat(out,chr(48+h%10))
+  hold out=concat(out,":")
+  hold out=concat(out,chr(48+m/10 - (m/10)%1))
+  hold out=concat(out,chr(48+m%10))
+  hold out=concat(out,":")
+  hold out=concat(out,chr(48+sec/10 - (sec/10)%1))
+  hold out=concat(out,chr(48+sec%10))
+  give out
+}

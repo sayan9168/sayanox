@@ -1,0 +1,74 @@
+// stdlib/adv_stats.sa -- Statistics Advanced (pure Sayanox, no C)
+make as_mean(xs: list) -> num {
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold s = s + xs[i]
+    hold i = i + 1
+  }
+  when len(xs) == 0 { give 0 }
+  give s / len(xs)
+}
+make as_variance(xs: list) -> num {
+  hold m = as_mean(xs)
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold d = xs[i] - m
+    hold s = s + d * d
+    hold i = i + 1
+  }
+  when len(xs) == 0 { give 0 }
+  give s / len(xs)
+}
+make as_median(xs: list) -> num {
+  hold ys = as_sort(xs)
+  hold n = len(ys)
+  when n == 0 { give 0 }
+  when n % 2 == 1 { give ys[(n - 1) / 2] }
+  hold a = ys[n / 2 - 1]
+  hold b = ys[n / 2]
+  give (a + b) / 2
+}
+make as_sort(xs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold out = as_insert_sorted(v, out)
+    hold i = i + 1
+  }
+  give out
+}
+make as_insert_sorted(v: num, xs: list) -> list {
+  hold out = []
+  hold placed = 0
+  hold i = 0
+  while i < len(xs) {
+    hold u = xs[i]
+    when placed == 0 {
+      when v <= u {
+        hold out = push(out, v)
+        hold placed = 1
+      }
+    }
+    hold out = push(out, u)
+    hold i = i + 1
+  }
+  when placed == 0 { hold out = push(out, v) }
+  give out
+}
+make as_min(xs: list) -> num {
+  when len(xs) == 0 { give 0 }
+  hold m = xs[0]
+  hold i = 1
+  while i < len(xs) { when xs[i] < m { hold m = xs[i] } hold i = i + 1 }
+  give m
+}
+make as_max(xs: list) -> num {
+  when len(xs) == 0 { give 0 }
+  hold m = xs[0]
+  hold i = 1
+  while i < len(xs) { when xs[i] > m { hold m = xs[i] } hold i = i + 1 }
+  give m
+}

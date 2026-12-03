@@ -1,0 +1,38 @@
+// stdlib/adv_encode.sa -- Encode Hex/Base Lite (pure Sayanox, no C)
+make ae_hex_enc(s: str) -> str {
+  hold out=""
+  hold i=0
+  while i<len(s){
+    hold c=sx_index(s,i)
+    hold hi=c/16
+    hold hi=hi - hi % 1
+    hold lo=c % 16
+    when hi<10{hold out=concat(out,chr(48+hi))} otherwise{hold out=concat(out,chr(87+hi))}
+    when lo<10{hold out=concat(out,chr(48+lo))} otherwise{hold out=concat(out,chr(87+lo))}
+    hold i=i+1
+  }
+  give out
+}
+make ae_hex_dec(s: str) -> str {
+  when len(s)%2==1{give ""}
+  hold out=""
+  hold i=0
+  while i<len(s){
+    hold a=sx_index(s,i)
+    hold b=sx_index(s,i+1)
+when a>=48 {  when a<=57 {  hold a=a-48 } otherwise{ when a>=97 { when a<=102{ hold a=a-87 } } otherwise{ give "" } } }
+when b>=48 {  when b<=57 {  hold b=b-48 } otherwise{ when b>=97 { when b<=102{ hold b=b-87 } } otherwise{ give "" } } }
+    hold out=concat(out,chr(a*16+b))
+    hold i=i+2
+  }
+  give out
+}
+make ae_bin_str(n: num) -> str {
+  when n==0{give "0"}
+  hold out=""
+  hold v=n
+  when v<0{ hold v=0-v }
+  while v>0{ hold bit=v%2 hold out=concat(chr(48+bit),out) hold v=(v-bit)/2 }
+  when n<0{ hold out=concat("-",out) }
+  give out
+}

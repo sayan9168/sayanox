@@ -1,0 +1,19 @@
+// stdlib/adv_net_plus.sa -- Network Plus lexical (pure Sayanox, no C)
+when p>=0 { when p<=65535 { give 1} give 0 } }
+make an_is_loopback(s: str) -> num {
+  when len(s)<7{give 0}
+  hold a=sx_index(s,0)
+  when a!=49{give 0}
+  give 1
+}
+make an_has_dot(s: str) -> num {
+  hold i=0
+  while i<len(s){ when sx_index(s,i)==46{give 1} hold i=i+1 }
+  give 0
+}
+make an_ip_parts(s: str) -> num {
+  hold cnt=1
+  hold i=0
+  while i<len(s){ when sx_index(s,i)==46{hold cnt=cnt+1} hold i=i+1 }
+  give cnt
+}
