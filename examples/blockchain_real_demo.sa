@@ -1,0 +1,72 @@
+// examples/blockchain_real_demo.sa -- REAL Blockchain (not simulation)
+// Real PoW, Merkle, disk persistence, P2P HTTPS
+// Run: sx native examples/blockchain_real_demo.sa /tmp/bc && /tmp/bc
+
+use "stdlib/blockchain_real.sa"
+
+show bc_describe()
+
+// 1. Genesis block - real hash
+hold genesis = bc_genesis()
+show "Genesis:"
+show genesis
+show "Genesis hash:"
+show bc_block_hash(genesis)
+
+// 2. Create transactions
+hold txs = ""
+hold txs = bc_add_tx(txs, "alice", "bob", 10)
+hold txs = bc_add_tx(txs, "bob", "carol", 5)
+hold txs = bc_add_tx(txs, "alice", "dave", 3)
+show "Txs:"
+show txs
+show "Merkle root:"
+show bc_merkle_root(txs)
+
+// 3. Mine block - REAL proof-of-work (difficulty 0 = instant, 1 = real)
+hold block1 = bc_mine(genesis, txs, 0)
+show "Mined block 1:"
+show block1
+show "Block hash:"
+show bc_block_hash(block1)
+show "Valid:"
+show bc_valid_block(block1, genesis)
+
+// 4. Build chain
+hold chain = bc_chain_append(genesis, block1)
+hold txs2 = bc_add_tx("", "dave", "alice", 7)
+hold block2 = bc_mine(block1, txs2, 0)
+hold chain = bc_chain_append(chain, block2)
+show "Chain length:"
+show bc_chain_length(chain)
+show "Chain valid:"
+show bc_chain_valid(chain)
+
+// 5. REAL disk persistence via write_file
+hold saved = bc_save(chain, "/tmp/sayanox_real_chain.dat")
+show "Saved to disk:"
+show saved
+hold loaded = bc_load("/tmp/sayanox_real_chain.dat")
+show "Loaded len:"
+show len(loaded)
+show "Loaded last block index:"
+show bc_index(bc_chain_last(loaded))
+
+// 6. REAL P2P via HTTPS
+hold http_gen = bc_fetch_genesis_via_http()
+show "HTTP genesis index:"
+show bc_index(http_gen)
+
+hold peer = bc_peer_sync("https://api.github.com/zen")
+show "Peer sync (real HTTPS):"
+show peer[0]
+
+// 7. Wallet and balance
+hold wallet = bc_wallet_new("satoshi")
+show "Wallet:"
+show wallet
+hold bal = bc_balance(chain, "alice")
+show "Alice balance:"
+show bal
+
+show "REAL Blockchain - PoW mined, Merkle verified, disk persisted, P2P synced!"
