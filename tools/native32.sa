@@ -5728,10 +5728,12 @@ make emit_checked_index(kind: num) -> num {
           } otherwise {
             when kind == 2 || kind == 4 { code = e1(code, 247)
               code = e1(code, 218) }
+            when kind == 5 || kind == 6 { code = e1(code, 247)
+              code = e1(code, 218) }
             // mov eax,[eax+edx*4] for a read; lea for an assignment.
             when kind < 3 { code = e1(code, 139) } otherwise { code = e1(code, 141) }
             code = e1(code, 4)
-            code = e1(code, 144)
+            when kind == 5 || kind == 6 { code = e1(code, 208) } otherwise { code = e1(code, 144) }
           }
           code = e1(code, 80)
           hold done_index_site = len(code)
@@ -5769,10 +5771,18 @@ make emit_checked_index(kind: num) -> num {
               code = e_w(code, 960495936)
             } otherwise {
               // Double the checked index twice, then add/sub its byte offset.
-              code = e_w(code, 185336204)
-              code = e_w(code, 185336204)
+              when kind == 5 || kind == 6 {
+                code = e_w(code, 185336204)
+                code = e_w(code, 185336204)
+                code = e_w(code, 185336204)
+              } otherwise {
+                code = e_w(code, 185336204)
+                code = e_w(code, 185336204)
+              }
               when kind == 1 || kind == 3 { code = e_w(code, 2332819786) }
               when kind == 2 || kind == 4 { code = e_w(code, 3406561610) }
+              when kind == 5 { code = e_w(code, 2332819786) }
+              when kind == 6 { code = e_w(code, 3406561610) }
               when kind < 3 { code = e_w(code, 3107979584) } otherwise { code = e_w(code, 2852783072) }
             }
             code = e_w(code, 4162785248)
@@ -5800,10 +5810,18 @@ make emit_checked_index(kind: num) -> num {
               code = e_w(code, rv_r(0, 12, 10, 0, 10, 51))
               code = e_w(code, rv_i(0, 10, 4, 10, 3))
             } otherwise {
-              code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
-              code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+              when kind == 5 || kind == 6 {
+                code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+                code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+                code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+              } otherwise {
+                code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+                code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+              }
               when kind == 1 || kind == 3 { code = e_w(code, rv_r(0, 12, 10, 0, 10, 51)) }
               when kind == 2 || kind == 4 { code = e_w(code, rv_r(32, 12, 10, 0, 10, 51)) }
+              when kind == 5 { code = e_w(code, rv_r(0, 12, 10, 0, 10, 51)) }
+              when kind == 6 { code = e_w(code, rv_r(32, 12, 10, 0, 10, 51)) }
               when kind < 3 { code = e_w(code, rv_i(0, 10, 2, 10, 3)) }
             }
             code = rv_push_a0(code)
