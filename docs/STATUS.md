@@ -49,7 +49,9 @@ Four R02 items were open before this; now three remain.
 
 **2026-12-03: reassigning a double — landed.** `hold a = 1.5` then `a = 0.125` and `a = b` where both hold doubles now works on i386 (AArch64/RV64IM still refuse any stored double, as before). The assignment path is now kind-aware: a double slot (`kind 2`) accepts a decimal literal or another double, a string slot (`kind 1`) accepts the string forms, and a numeric slot accepts only numeric expressions; any cross-kind `a variable cannot change between numeric and string values` is still refused. New fixture `fp_reassign.sa` (11 lines: literal reassignment, alias copy, frame-local reassignment, re-show after call) is deterministic 8464-byte i386 on all three encoders with the same 11-line oracle (`1.5`, `0.125`, etc.) — on i386 it runs and prints those bytes, on AArch64/RV64IM it is refused by name (`storing a double is not supported on this target yet; only i386 has a floating-point unit`). The old `refuse/fp_double_rebind.sa` became a legal program and was deleted, so the refusal matrix is 106 -> 105.
 
-Three R02 items were open before this; now three remain.
+**2026-12-03: double list literal (first slice) — landed.** `hold xs = [1.5, 2.5, -0.25]` now works on i386 — 8-byte element (low/high) in data segment and in frame locals, `show xs[i]` literal index via `%g` routine, `len(xs)` stays element count. Top-level and `make` body locals both handled; `push` and non-literal-index `xs[e]` still refused (next slice). Deterministic 8348-byte i386 image (`fp_list_double.sa`, 7 lines, oracle `1.5/2.5/-0.25/3/123.456/0.333333`), AArch64/RV64IM still refuse with *storing a double is not supported on this target yet; only i386 has a floating-point unit*. The old `refuse/fp_double_list.sa` became legal on i386 and was removed, so matrix 105→104. Doubles as param/return and `push` remain.
+
+Three R02 items were open before this; now three remain (gap 1 partially landed).
 
 Also still refused: string/nested/list **struct fields** (numeric only — a string
 field is refused by name), a struct as a call result, passing or returning a

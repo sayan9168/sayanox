@@ -575,6 +575,7 @@ hold eq_used = 0
 // encoding as `names`. The elements themselves live in the data segment at the
 // slot recorded in `names`, so a read is one variable load.
 hold listnames = "" 
+hold listkinds = ""
 // Bounded numeric struct declarations are packed in one table to keep this
 // compiler within native_aot's 64-global limit. Instances use a $-prefixed
 // key in the already-scoped list table; $ cannot start a source identifier.
@@ -6246,6 +6247,10 @@ make emit_expression(extext: str) -> num {
             when elem_idx >= elem_n {
               hold oob_list = fail(1, concat(concat("line ", numstr(lineno)), concat(concat(": list index ", numstr(elem_idx)), " is past the end of the list")))
             }
+            hold is_dbl_elem = slot_of(listkinds, vname)
+            when is_dbl_elem == 2 {
+              hold dbl_expr_ref = fail(1, concat(concat("line ", numstr(lineno)), ": a double list element can only be shown directly (`show xs[i]`), not used as a number here"))
+            }
             when fn_active >= 0 { eslot = eslot - 4 * elem_idx } otherwise { eslot = eslot + 4 * elem_idx }
             code = emit_load_var(code, arch, eslot)
           } otherwise {
@@ -7144,8 +7149,9 @@ make emit_statements() -> num {
             hold bad_list_close = fail(1, concat(concat("line ", numstr(lineno)), ": a list literal must end with ']' and hold integer literals"))
           }
           hold lb = sub(extext, 1, len(extext) - 1)
-          when list_has_decimal(lb) == 1 {
-            hold nodbllist = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported, because a list element is one 32-bit word"))
+          hold is_dbl_list = list_has_decimal(lb)
+          when is_dbl_list == 1 && arch != 0 {
+            hold nodblarch_list = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
           }
           hold ln = len(lb)
           hold lel = 0
@@ -7180,8 +7186,13 @@ make emit_statements() -> num {
           // downward from the slot the generic name path reserved, and they have
           // to be stored at run time; at top level the words grow upward in the
           // data segment and are filled in place, so nothing is emitted.
+          hold list_is_dbl = is_dbl_list
           when fn_active >= 0 {
-            fn_frame_words[fn_active] = fn_frame_words[fn_active] + (lel - 1)
+            when list_is_dbl == 1 {
+              fn_frame_words[fn_active] = fn_frame_words[fn_active] + 2 * (lel - 1) + 1
+            } otherwise {
+              fn_frame_words[fn_active] = fn_frame_words[fn_active] + (lel - 1)
+            }
             // BUDGET.md §4: a list literal's declared element count is what the
             // `lists` budget is compared against.
             fn_listcap = push(fn_listcap, lel)
@@ -7191,7 +7202,15 @@ make emit_statements() -> num {
             }
           } otherwise {
             when lel > 1 {
-              data = put_zeros(data, 4 * (lel - 1))
+              when list_is_dbl == 1 {
+                data = put_zeros(data, 8 * (lel - 1) + 4)
+              } otherwise {
+                data = put_zeros(data, 4 * (lel - 1))
+              }
+            } otherwise {
+              when list_is_dbl == 1 {
+                data = put_zeros(data, 4)
+              }
             }
           }
           hold lk = 0
@@ -7205,30 +7224,50 @@ make emit_statements() -> num {
               elneg = 1
               elmag2 = trim(sub(eltext, 1, len(eltext)))
             }
-            hold eslot = lslot + 4 * lk
-            when fn_active >= 0 {
-              eslot = lslot - 4 * lk
-            }
-            when all_digits(elmag2) == 1 {
-              hold lelv = tok_num(concat("n", elmag2))
-              when elneg == 1 {
-                lelv = 4294967296 - lelv
+            when list_is_dbl == 1 {
+              hold eslot_lo = lslot + 8 * lk
+              when fn_active >= 0 {
+                eslot_lo = lslot - 8 * lk
               }
-              when fn_active >= 0 || bdepth > 0 {
-                code = emit_push_imm2(code, arch, lelv)
-                code = emit_pop_acc(code, arch)
-                code = emit_store_var(code, arch, eslot)
+              hold eslot_hi = eslot_lo + 4
+              when is_decimal_literal(eltext) == 1 || (len(eltext) > 1 && sx_index(eltext, 0) == 45 && is_decimal_literal(sub(eltext, 1, len(eltext))) == 1) {
+                hold dbl_low = fp_literal(eltext, 4)
+                hold dbl_high = fp_literal(eltext, 5)
+                when fn_active >= 0 || bdepth > 0 {
+                  code = emit_push_dword(code, arch, dbl_low)
+                  code = emit_pop_acc(code, arch)
+                  code = emit_store_var(code, arch, eslot_lo)
+                  code = emit_push_dword(code, arch, dbl_high)
+                  code = emit_pop_acc(code, arch)
+                  code = emit_store_var(code, arch, eslot_hi)
+                } otherwise {
+                  data = set_u32(data, eslot_lo, dbl_low)
+                  data = set_u32(data, eslot_hi, dbl_high)
+                }
               } otherwise {
-                data = set_u32(data, eslot, lelv)
+                hold el_done2 = fail(1, concat(concat("line ", numstr(lineno)), ": a double list element must be a decimal literal"))
               }
             } otherwise {
-              // A non-literal element is an ordinary integer expression: it is
-              // compiled here and stored through the same slot path, so a list
-              // may be built from variables and arithmetic in a body or at top
-              // level. The data words stay zero in the image either way, which
-              // keeps the data segment arch-neutral.
-              hold el_done = emit_expression(eltext)
-              code = emit_store_var(code, arch, eslot)
+              hold eslot = lslot + 4 * lk
+              when fn_active >= 0 {
+                eslot = lslot - 4 * lk
+              }
+              when all_digits(elmag2) == 1 {
+                hold lelv = tok_num(concat("n", elmag2))
+                when elneg == 1 {
+                  lelv = 4294967296 - lelv
+                }
+                when fn_active >= 0 || bdepth > 0 {
+                  code = emit_push_imm2(code, arch, lelv)
+                  code = emit_pop_acc(code, arch)
+                  code = emit_store_var(code, arch, eslot)
+                } otherwise {
+                  data = set_u32(data, eslot, lelv)
+                }
+              } otherwise {
+                hold el_done = emit_expression(eltext)
+                code = emit_store_var(code, arch, eslot)
+              }
             }
             lk = lk + 1
             li = lj2 + 1
@@ -7236,6 +7275,11 @@ make emit_statements() -> num {
           listnames = concat(listnames, concat(concat("|", nm), "="))
           listnames = concat(listnames, numstr(lel))
           listnames = concat(listnames, "|")
+          when list_is_dbl == 1 {
+            listkinds = concat(listkinds, concat(concat("|", nm), "=2|"))
+          } otherwise {
+            listkinds = concat(listkinds, concat(concat("|", nm), "=1|"))
+          }
           extext = ""
           act = 19
         }
@@ -7412,6 +7456,32 @@ make emit_statements() -> num {
             hold fptext = fp_fold_text(shown)
             lit = fptext
             act = 3
+          }
+          // show <double-list>[index] — literal index only for first slice
+          when act == 0 && len(shown) > 0 {
+            hold lb_shown = find_byte(shown, 91)
+            when lb_shown > 0 {
+              hold list_nm_shown = trim(sub(shown, 0, lb_shown))
+              when slot_of(listkinds, list_nm_shown) == 2 {
+                hold rb_shown = find_byte(shown, 93)
+                when rb_shown == len(shown) - 1 && rb_shown == lb_shown + 2 {
+                  hold idx_txt = trim(sub(shown, lb_shown + 1, rb_shown))
+                  when all_digits(idx_txt) == 1 {
+                    hold idx_val = tok_num(concat("n", idx_txt))
+                    hold ln_shown = slot_of(listnames, list_nm_shown)
+                    when idx_val < ln_shown {
+                      hold base_slot = slot_of(names, list_nm_shown)
+                      hold eslot_dbl = base_slot + 8 * idx_val
+                      when fn_active >= 0 {
+                        eslot_dbl = base_slot - 8 * idx_val
+                      }
+                      hold shown_dbl2 = emit_show_double_at(eslot_dbl)
+                      act = 19
+                    }
+                  }
+                }
+              }
+            }
           }
           hold shown_slot = slot_of(names, shown)
           when act == 0 && shown_slot >= 0 && slot_of(strnames, shown) == 2 {
@@ -10645,6 +10715,7 @@ make run() -> num {
   eq_used = 0
   listnames = ""
   listnames = listnames + "" 
+  listkinds = ""
   eq_calls = []
   // chr: one 4-byte cell per source occurrence holds the byte, and `show
   // chr(...)` reuses one hidden (pointer, length) slot. Both live in the data

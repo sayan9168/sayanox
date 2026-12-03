@@ -1,2 +1,0 @@
-hold xs = [1.5]
-show xs[0]
