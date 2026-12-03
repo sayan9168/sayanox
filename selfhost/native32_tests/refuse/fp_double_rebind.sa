@@ -1,0 +1,8 @@
+// A stored double cannot be REASSIGNED: the rebinding path is still 32-bit
+// and string-pair shape only, so `f = 0.125` must be refused by name rather
+// than silently write the digits into the low word (it printed 1073217536
+// before this refusal existed).
+hold f = 1.5
+show f
+f = 0.125
+show f
