@@ -1,0 +1,87 @@
+// stdlib/safe_net_suite.sa -- Safety-First Secure Networking (pure Sayanox)
+make sn_url_valid(url: str) -> num {
+  when sc_str_valid(url) == 0 { give 0 }
+  when len(url) < 8 { give 0 }
+  when len(url) > 3000 { give 0 }
+  when sc_str_starts_with(url, "http://") == 1 { give sn_host_valid(url) }
+  when sc_str_starts_with(url, "https://") == 1 { give sn_host_valid(url) }
+  give 0
+}
+make sn_host_valid(url: str) -> num {
+  when sc_str_contains(url, "@") == 1 { give 0 }
+  when sc_str_contains(url, " ") == 1 { give 0 }
+  hold i = 0
+  while i < len(url) {
+    hold c = sx_index(url, i)
+    when c < 32 { give 0 }
+    when c == 127 { give 0 }
+    hold ok = 0
+    when c >= 48 and c <= 57 { hold ok = 1 }
+    when c >= 65 and c <= 90 { hold ok = 1 }
+    when c >= 97 and c <= 122 { hold ok = 1 }
+    when c == 45 { hold ok = 1 }
+    when c == 46 { hold ok = 1 }
+    when c == 95 { hold ok = 1 }
+    when c == 58 { hold ok = 1 }
+    when c == 47 { hold ok = 1 }
+    when c == 63 { hold ok = 1 }
+    when c == 38 { hold ok = 1 }
+    when c == 61 { hold ok = 1 }
+    when c == 37 { hold ok = 1 }
+    when c == 43 { hold ok = 1 }
+    when c == 35 { hold ok = 1 }
+    when c == 44 { hold ok = 1 }
+    when c == 59 { hold ok = 1 }
+    when c == 45 { hold ok = 1 }
+    when ok == 0 { give 0 }
+    hold i = i + 1
+  }
+  give 1
+}
+make sn_fetch_safe(url: str) -> str {
+  when sn_url_valid(url) == 0 { give "" }
+  hold body = http_get(url)
+  when len(body) > 1000000 { give "" }
+  give body
+}
+make sn_fetch_with_retry(url: str, retries: num) -> str {
+  when sn_url_valid(url) == 0 { give "" }
+  when sc_is_int(retries) == 0 { give "" }
+  when retries < 0 { give "" }
+  when retries > 5 { give "" }
+  hold attempt = 0
+  while attempt <= retries {
+    hold body = sn_fetch_safe(url)
+    when len(body) > 0 { give body }
+    hold attempt = attempt + 1
+  }
+  give ""
+}
+make sn_rate_limit_ok(last_ms: num, now_ms: num) -> num {
+  when sc_is_int(last_ms) == 0 { give 0 }
+  when sc_is_int(now_ms) == 0 { give 0 }
+  when now_ms < last_ms { give 0 }
+  when now_ms - last_ms >= 1000 { give 1 }
+  give 0
+}
+make sn_sanitize_html(input: str) -> str {
+  when sc_str_valid(input) == 0 { give "" }
+  hold out = ""
+  hold i = 0
+  while i < len(input) {
+    hold c = sx_index(input, i)
+    when c == 60 { hold out = concat(out, "&lt;") }
+    otherwise {
+      when c == 62 { hold out = concat(out, "&gt;") }
+      otherwise {
+        when c == 38 { hold out = concat(out, "&amp;") }
+        otherwise {
+          when c == 34 { hold out = concat(out, "&quot;") }
+          otherwise { hold out = concat(out, chr(c)) }
+        }
+      }
+    }
+    hold i = i + 1
+  }
+  give out
+}

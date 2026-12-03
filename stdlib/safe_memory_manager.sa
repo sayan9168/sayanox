@@ -1,0 +1,99 @@
+// stdlib/safe_memory_manager.sa -- Safety-First Memory Manager (pure Sayanox)
+// Guarantees: bounded allocation, no leak via explicit tracking, verified free,
+// out-of-memory returns Result not panic, double-free prevented.
+
+
+make smm_max_blocks() -> num { give 64 }
+make smm_block_size_ok(sz: num) -> num {
+  when sc_is_int(sz) == 0 { give 0 }
+  when sz >= 1 and sz <= 4096 { give 1 }
+  give 0
+}
+
+// A block tracker: [id, size, live] stored as flat list [id,size, live,...]
+// Simple demo: we track IDs and sizes, not actual byte buffers (runtime GC handles).
+make smm_valid_tracker(t: list) -> num {
+  when len(t) % 3 == 0 { give 1 }
+  give 0
+}
+make smm_alloc_tracker(t: list, id: num, sz: num) -> list {
+  when smm_valid_tracker(t) == 0 { give res_err(1) }
+  when sc_is_int(id) == 0 { give res_err(1) }
+  when smm_block_size_ok(sz) == 0 { give res_err(1) }
+  when len(t) >= 64 * 3 { give res_err(2) }
+  // check duplicate id
+  hold i = 0
+  while i < len(t) {
+    when t[i] == id {
+      when t[i+2] == 1 { give res_err(4) }
+    }
+    hold i = i + 3
+  }
+  give res_ok(1)
+}
+make smm_alloc(t: list, id: num, sz: num) -> list {
+  hold r = smm_alloc_tracker(t, id, sz)
+  when res_is_err(r) == 1 { give r }
+  t = push(t, id)
+  t = push(t, sz)
+  t = push(t, 1)
+  give t
+}
+make smm_free_tracker(t: list, id: num) -> list {
+  when smm_valid_tracker(t) == 0 { give res_err(1) }
+  when sc_is_int(id) == 0 { give res_err(1) }
+  hold i = 0
+  while i < len(t) {
+    when t[i] == id {
+      when t[i+2] == 0 { give res_err(4) }
+      give res_ok(i)
+    }
+    hold i = i + 3
+  }
+  give res_err(3)
+}
+make smm_free(t: list, id: num) -> list {
+  hold r = smm_free_tracker(t, id)
+  when res_is_err(r) == 1 { give r }
+  hold idx = r[1]
+  t[idx + 2] = 0
+  give t
+}
+make smm_live_count(t: list) -> num {
+  when smm_valid_tracker(t) == 0 { give 0 }
+  hold c = 0
+  hold i = 0
+  while i < len(t) {
+    when t[i+2] == 1 { hold c = c + 1 }
+    hold i = i + 3
+  }
+  give c
+}
+make smm_total_bytes(t: list) -> num {
+  when smm_valid_tracker(t) == 0 { give 0 }
+  hold s = 0
+  hold i = 0
+  while i < len(t) {
+    when t[i+2] == 1 { hold s = s + t[i+1] }
+    hold i = i + 3
+  }
+  give s
+}
+make smm_is_leaked(t: list) -> num {
+  when smm_live_count(t) > 0 { give 1 }
+  give 0
+}
+make smm_safe_copy(src: list, dst: list, n: num) -> list {
+  when sc_list_valid(src) == 0 { give res_err(1) }
+  when sc_list_valid(dst) == 0 { give res_err(1) }
+  when sc_is_int(n) == 0 { give res_err(1) }
+  when n < 0 { give res_err(1) }
+  when n > len(src) { give res_err(4) }
+  when len(dst) + n > 4096 { give res_err(2) }
+  hold i = 0
+  while i < n {
+    dst = push(dst, src[i])
+    hold i = i + 1
+  }
+  give res_ok(1)
+}

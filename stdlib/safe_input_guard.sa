@@ -1,0 +1,131 @@
+// stdlib/safe_input_guard.sa -- Safety-First Input Guard & Advanced Validation (pure Sayanox)
+make sig_len_between(s: str, lo: num, hi: num) -> num {
+  when sc_str_valid(s) == 0 { give 0 }
+  when sc_is_int(lo) == 0 { give 0 }
+  when sc_is_int(hi) == 0 { give 0 }
+  when len(s) >= lo and len(s) <= hi { give 1 }
+  give 0
+}
+make sig_is_alnum(s: str) -> num {
+  when sc_str_valid(s) == 0 { give 0 }
+  when len(s) == 0 { give 0 }
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 48 and c <= 57 { hold i = i + 1 }
+    otherwise {
+      when c >= 65 and c <= 90 { hold i = i + 1 }
+      otherwise {
+        when c >= 97 and c <= 122 { hold i = i + 1 }
+        otherwise { give 0 }
+      }
+    }
+  }
+  give 1
+}
+make sig_is_digits(s: str) -> num {
+  when sc_str_valid(s) == 0 { give 0 }
+  when len(s) == 0 { give 0 }
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 48 { give 0 }
+    when c > 57 { give 0 }
+    hold i = i + 1
+  }
+  give 1
+}
+make sig_is_email(s: str) -> num {
+  when sig_len_between(s, 3, 254) == 0 { give 0 }
+  hold at = 0
+  hold at_pos = 0
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 64 { hold at = at + 1
+      hold at_pos = i }
+    hold i = i + 1
+  }
+  when at != 1 { give 0 }
+  when at_pos == 0 { give 0 }
+  when at_pos == len(s) - 1 { give 0 }
+  hold domain = sc_str_slice_text(s, at_pos + 1, len(s))
+  when sc_str_contains(domain, ".") == 0 { give 0 }
+  give 1
+}
+make sig_is_ipv4(s: str) -> num {
+  when sig_len_between(s, 7, 15) == 0 { give 0 }
+  hold dots = 0
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 46 { hold dots = dots + 1 }
+    hold i = i + 1
+  }
+  when dots != 3 { give 0 }
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c != 46 {
+      when c < 48 { give 0 }
+      when c > 57 { give 0 }
+    }
+    hold i = i + 1
+  }
+  give 1
+}
+make sig_sanitize_str(s: str) -> str {
+  when sc_str_valid(s) == 0 { give "" }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 { hold c = 32 }
+    when c == 60 { hold c = 32 }
+    when c == 62 { hold c = 32 }
+    when c == 34 { hold c = 32 }
+    when c == 39 { hold c = 32 }
+    hold out = concat(out, chr(c))
+    hold i = i + 1
+  }
+  give sc_str_trim(out)
+}
+make sig_normalize_ws(s: str) -> str {
+  when sc_str_valid(s) == 0 { give "" }
+  hold out = ""
+  hold i = 0
+  hold was_space = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 32 { when was_space == 0 { hold out = concat(out, " ") hold was_space = 1 } }
+    otherwise {
+      when c == 9 { when was_space == 0 { hold out = concat(out, " ") hold was_space = 1 } }
+      otherwise {
+        when c == 10 { when was_space == 0 { hold out = concat(out, " ") hold was_space = 1 } }
+        otherwise {
+          when c == 13 { when was_space == 0 { hold out = concat(out, " ") hold was_space = 1 } }
+          otherwise { hold out = concat(out, chr(c)) hold was_space = 0 }
+        }
+      }
+    }
+    hold i = i + 1
+  }
+  give sc_str_trim(out)
+}
+make sig_slug(s: str) -> str {
+  when sc_str_valid(s) == 0 { give "" }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 65 and c <= 90 { hold c = c + 32 }
+    when c >= 97 and c <= 122 { hold out = concat(out, chr(c)) }
+    otherwise {
+      when c >= 48 and c <= 57 { hold out = concat(out, chr(c)) }
+      otherwise {
+        when c == 32 { hold out = concat(out, "-") }
+        otherwise { when c == 45 { hold out = concat(out, "-") } }
+      }
+    }
+    hold i = i + 1
+  }
+  give out
+}

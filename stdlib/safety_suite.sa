@@ -1,0 +1,13 @@
+// stdlib/safety_suite.sa -- Safety-First Suite Meta (pure Sayanox)
+use "stdlib/safe_core.sa"
+// One import for the whole safety-first suite: core + crypto + net + fs + input + concurrent + memory + AI guard
+use "stdlib/safe_crypto_suite.sa"
+use "stdlib/safe_net_suite.sa"
+use "stdlib/safe_fs_plus.sa"
+use "stdlib/safe_input_guard.sa"
+use "stdlib/safe_concurrent.sa"
+use "stdlib/safe_memory_manager.sa"
+use "stdlib/safe_ai_guard.sa"
+// meta helper: suite version
+make safety_suite_version() -> str { give "1.0.0-safety-first" }
+make safety_suite_modules() -> num { give 8 }

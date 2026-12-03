@@ -1,0 +1,80 @@
+// stdlib/safe_fs_plus.sa -- Safety-First Advanced Filesystem (pure Sayanox)
+make sfp_path_len_ok(p: str) -> num {
+  when sc_str_valid(p) == 0 { give 0 }
+  when len(p) == 0 { give 0 }
+  when len(p) > 1024 { give 0 }
+  give 1
+}
+make sfp_file_size_ok(n: num) -> num {
+  when sc_is_int(n) == 0 { give 0 }
+  when n >= 0 and n <= 1048576 { give 1 }
+  give 0
+}
+make sfp_join_safe(base: str, child: str) -> str {
+  when sfp_path_len_ok(base) == 0 { give "" }
+  when sfp_path_len_ok(child) == 0 { give "" }
+  when sc_path_has_traversal(base) == 1 { give "" }
+  when sc_path_has_traversal(child) == 1 { give "" }
+  when sx_index(child, 0) == 47 { give "" }
+  hold sep = ""
+  when sx_index(base, len(base) - 1) != 47 { hold sep = "/" }
+  give concat(concat(base, sep), child)
+}
+make sfp_read_safe(path: str) -> str {
+  when sfp_path_len_ok(path) == 0 { give "" }
+  when sc_path_has_traversal(path) == 1 { give "" }
+  when path_kind(path) != 1 { give "" }
+  when path_size(path) > 1048576 { give "" }
+  give read_file(path)
+}
+make sfp_write_safe(path: str, data: str) -> num {
+  when sfp_path_len_ok(path) == 0 { give 0 }
+  when sc_path_has_traversal(path) == 1 { give 0 }
+  when sc_str_valid(data) == 0 { give 0 }
+  when len(data) > 1048576 { give 0 }
+  give write_file(path, data)
+}
+make sfp_write_verified(path: str, data: str) -> num {
+  when sfp_write_safe(path, data) == 0 { give 0 }
+  hold back = read_file(path)
+  when string_eq(back, data) == 1 { give 1 }
+  give 0
+}
+make sfp_exists(path: str) -> num {
+  when sfp_path_len_ok(path) == 0 { give 0 }
+  when path_kind(path) == 0 { give 0 }
+  give 1
+}
+make sfp_is_file(path: str) -> num {
+  when path_kind(path) == 1 { give 1 }
+  give 0
+}
+make sfp_is_dir(path: str) -> num {
+  when path_kind(path) == 2 { give 1 }
+  give 0
+}
+make sfp_mkdir_safe(path: str) -> num {
+  when sfp_path_len_ok(path) == 0 { give 0 }
+  when sc_path_has_traversal(path) == 1 { give 0 }
+  when path_kind(path) == 2 { give 1 }
+  when path_kind(path) != 0 { give 0 }
+  hold made = make_dir(path)
+  give made
+}
+make sfp_remove_safe(path: str) -> num {
+  when sfp_path_len_ok(path) == 0 { give 0 }
+  when sc_path_has_traversal(path) == 1 { give 0 }
+  when path_kind(path) == 0 { give 0 }
+  hold rm = remove_path(path)
+  give rm
+}
+make sfp_copy_safe(src: str, dst: str) -> num {
+  when sfp_path_len_ok(src) == 0 { give 0 }
+  when sfp_path_len_ok(dst) == 0 { give 0 }
+  when sc_path_has_traversal(src) == 1 { give 0 }
+  when sc_path_has_traversal(dst) == 1 { give 0 }
+  when path_kind(src) != 1 { give 0 }
+  hold data = read_file(src)
+  when len(data) > 1048576 { give 0 }
+  give write_file(dst, data)
+}

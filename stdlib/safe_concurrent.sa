@@ -1,0 +1,40 @@
+// stdlib/safe_concurrent.sa -- Safety-First Bounded Concurrency (pure Sayanox)
+make scc_handle_valid(h: num) -> num {
+  when sc_is_int(h) == 0 { give 0 }
+  when h >= 1 and h <= 8 { give 1 }
+  give 0
+}
+make scc_spawn_safe(path: str) -> list {
+  when sc_str_valid(path) == 0 { give res_err(1) }
+  when sc_path_has_traversal(path) == 1 { give res_err(1) }
+  when path_kind(path) != 1 { give res_err(3) }
+  hold h = spawn(path)
+  when h == 0 { give res_err(3) }
+  give res_ok(h)
+}
+make scc_send_safe(h: num, msg: str) -> num {
+  when scc_handle_valid(h) == 0 { give 0 }
+  when sc_str_valid(msg) == 0 { give 0 }
+  when len(msg) > 65536 { give 0 }
+  give child_send(h, msg)
+}
+make scc_recv_safe(h: num, n: num) -> str {
+  when scc_handle_valid(h) == 0 { give "" }
+  when sc_is_int(n) == 0 { give "" }
+  when n < 0 { give "" }
+  when n > 65536 { give "" }
+  give child_recv(h, n)
+}
+make scc_recv_line_safe(h: num) -> str {
+  when scc_handle_valid(h) == 0 { give "" }
+  give child_line(h)
+}
+make scc_close_safe(h: num) -> num {
+  when scc_handle_valid(h) == 0 { give 0 }
+  give child_close(h)
+}
+make scc_pool_size_ok(n: num) -> num {
+  when sc_is_int(n) == 0 { give 0 }
+  when n >= 1 and n <= 8 { give 1 }
+  give 0
+}

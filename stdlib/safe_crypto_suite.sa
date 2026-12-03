@@ -1,0 +1,115 @@
+// stdlib/safe_crypto_suite.sa -- Safety-First Advanced Crypto Suite (pure Sayanox)
+use "stdlib/crypto.sa"
+make sxs_key_valid(key: str) -> num {
+  when sc_str_valid(key) == 0 { give 0 }
+  when len(key) < 8 { give 0 }
+  when len(key) > 4096 { give 0 }
+  give 1
+}
+make sxs_msg_valid(msg: str) -> num {
+  when sc_str_valid(msg) == 0 { give 0 }
+  when len(msg) > 1000000 { give 0 }
+  give 1
+}
+make sxs_nonce_valid(nonce: str) -> num {
+  when sc_str_valid(nonce) == 0 { give 0 }
+  when len(nonce) < 8 { give 0 }
+  when len(nonce) > 64 { give 0 }
+  give 1
+}
+make sxs_ct_eq(a: str, b: str) -> num {
+  when sc_str_valid(a) == 0 { give 0 }
+  when sc_str_valid(b) == 0 { give 0 }
+  when len(a) != len(b) { give 0 }
+  hold acc = 0
+  hold i = 0
+  while i < len(a) {
+    hold d = sx_index(a, i) - sx_index(b, i)
+    when d < 0 { hold d = 0 - d }
+    hold acc = acc + d
+    hold i = i + 1
+  }
+  when acc == 0 { give 1 }
+  give 0
+}
+make sxs_hash_safe(msg: str) -> str {
+  when sxs_msg_valid(msg) == 0 { give "" }
+  give cx_sha256(msg)
+}
+make sxs_hmac_safe(key: str, msg: str) -> str {
+  when sxs_key_valid(key) == 0 { give "" }
+  when sxs_msg_valid(msg) == 0 { give "" }
+  give cx_hmac(key, msg)
+}
+make sxs_hmac_verify(key: str, msg: str, tag: str) -> num {
+  when sxs_key_valid(key) == 0 { give 0 }
+  when sxs_msg_valid(msg) == 0 { give 0 }
+  when sc_str_valid(tag) == 0 { give 0 }
+  hold calc = cx_hmac(key, msg)
+  give sxs_ct_eq(calc, tag)
+}
+make sxs_encrypt_xor(key: str, msg: str) -> str {
+  when sxs_key_valid(key) == 0 { give "" }
+  when sxs_msg_valid(msg) == 0 { give "" }
+  hold out = ""
+  hold i = 0
+  while i < len(msg) {
+    hold kb = sx_index(key, i % len(key))
+    hold mb = sx_index(msg, i)
+    hold out = concat(out, chr((mb + kb) % 256))
+    hold i = i + 1
+  }
+  give out
+}
+make sxs_decrypt_xor(key: str, cipher: str) -> str {
+  when sxs_key_valid(key) == 0 { give "" }
+  when sc_str_valid(cipher) == 0 { give "" }
+  when len(cipher) > 1000000 { give "" }
+  hold out = ""
+  hold i = 0
+  while i < len(cipher) {
+    hold kb = sx_index(key, i % len(key))
+    hold cb = sx_index(cipher, i)
+    hold mb = cb - kb
+    when mb < 0 { hold mb = mb + 256 }
+    hold out = concat(out, chr(mb))
+    hold i = i + 1
+  }
+  give out
+}
+make sxs_password_strength(pw: str) -> num {
+  when sc_str_valid(pw) == 0 { give 0 }
+  when len(pw) < 8 { give 0 }
+  hold has_lower = 0
+  hold has_upper = 0
+  hold has_digit = 0
+  hold has_sym = 0
+  hold i = 0
+  while i < len(pw) {
+    hold c = sx_index(pw, i)
+    when c >= 97 and c <= 122 { hold has_lower = 1 }
+    when c >= 65 and c <= 90 { hold has_upper = 1 }
+    when c >= 48 and c <= 57 { hold has_digit = 1 }
+    when c >= 33 and c <= 47 { hold has_sym = 1 }
+    when c >= 58 and c <= 64 { hold has_sym = 1 }
+    hold i = i + 1
+  }
+  hold score = has_lower + has_upper + has_digit + has_sym
+  when len(pw) >= 12 { hold score = score + 1 }
+  when len(pw) >= 16 { hold score = score + 1 }
+  give score
+}
+make sxs_token_gen(seed: str, len_needed: num) -> str {
+  when sxs_msg_valid(seed) == 0 { give "" }
+  when sc_is_int(len_needed) == 0 { give "" }
+  when len_needed < 8 { give "" }
+  when len_needed > 256 { give "" }
+  hold out = ""
+  hold ctr = 0
+  while len(out) < len_needed {
+    hold chunk = cx_sha256(concat(concat(seed, ":"), chr(ctr % 256)))
+    hold out = concat(out, chunk)
+    hold ctr = ctr + 1
+  }
+  give sc_str_slice_text(out, 0, len_needed)
+}

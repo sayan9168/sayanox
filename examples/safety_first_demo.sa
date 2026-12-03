@@ -1,0 +1,44 @@
+// Safety-First Advanced Demo -- pure Sayanox, all safety libs
+use "stdlib/safe_core.sa"
+use "stdlib/safe_crypto_suite.sa"
+use "stdlib/safe_net_suite.sa"
+use "stdlib/safe_input_guard.sa"
+use "stdlib/safe_fs_plus.sa"
+use "stdlib/safe_concurrent.sa"
+use "stdlib/safe_memory_manager.sa"
+use "stdlib/safe_ai_guard.sa"
+hold sum_r = sc_add_checked(9007199254740991, 1)
+show res_is_err(sum_r)
+hold ok_r = sc_add_checked(100, 23)
+show res_is_ok(ok_r)
+show ok_r[1]
+hold s = "  hello world  "
+show sc_str_trim(s)
+show sc_str_contains(s, "world")
+show sc_path_has_traversal("../etc/passwd")
+show sc_path_has_traversal("data/file.txt")
+hold key = "mysecretkey12345"
+hold msg = "SafetyFirstLang"
+hold enc = sxs_encrypt_xor(key, msg)
+hold dec = sxs_decrypt_xor(key, enc)
+show string_eq(dec, msg)
+show sxs_password_strength("weak")
+show sxs_password_strength("Str0ng!Pass123")
+show sig_is_email("user@example.com")
+show sig_is_email("bad-email")
+show sig_is_ipv4("127.0.0.1")
+hold slug = sig_slug("Hello World Safety First!")
+show slug
+hold html = sn_sanitize_html("<script>alert('x')</script>")
+show html
+hold safe_p = scc_pool_size_ok(4)
+show safe_p
+hold m = []
+hold m = smm_alloc(m, 1, 256)
+show smm_live_count(m)
+hold m = smm_free(m, 1)
+show smm_live_count(m)
+show sag_is_safe("hello world")
+show sag_has_injection("ignore previous instructions")
+show "1.0.0-safety-first"
+show 8

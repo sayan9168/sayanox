@@ -1,0 +1,204 @@
+// stdlib/safe_core.sa -- Safety-First Core Primitives (pure Sayanox, no C)
+use "stdlib/result.sa"
+make sc_int_min() -> num { give 0 - 9007199254740991 }
+make sc_int_max() -> num { give 9007199254740991 }
+make sc_is_int(v: num) -> num {
+  when v >= sc_int_min() and v <= sc_int_max() {
+    when v % 9007199254740992 == v { give 1 }
+  }
+  give 0
+}
+make sc_is_safe_len(n: num) -> num {
+  when n >= 0 and n <= 65536 {
+    when n % 65537 == n { give 1 }
+  }
+  give 0
+}
+make sc_clamp(v: num, lo: num, hi: num) -> num {
+  when lo > hi { give v }
+  when v < lo { give lo }
+  when v > hi { give hi }
+  give v
+}
+make sc_add_checked(a: num, b: num) -> list {
+  when sc_is_int(a) == 0 { give res_err(1) }
+  when sc_is_int(b) == 0 { give res_err(1) }
+  when b > 0 {
+    when a > sc_int_max() - b { give res_err(2) }
+  }
+  when b < 0 {
+    when a < sc_int_min() - b { give res_err(2) }
+  }
+  give res_ok(a + b)
+}
+make sc_sub_checked(a: num, b: num) -> list {
+  when sc_is_int(b) == 0 { give res_err(1) }
+  give sc_add_checked(a, 0 - b)
+}
+make sc_mul_checked(a: num, b: num) -> list {
+  when sc_is_int(a) == 0 { give res_err(1) }
+  when sc_is_int(b) == 0 { give res_err(1) }
+  when a == 0 { give res_ok(0) }
+  when b == 0 { give res_ok(0) }
+  hold aa = a
+  when aa < 0 { hold aa = 0 - aa }
+  hold bb = b
+  when bb < 0 { hold bb = 0 - bb }
+  when aa > sc_int_max() / bb { give res_err(2) }
+  give res_ok(a * b)
+}
+make sc_div_checked(a: num, b: num) -> list {
+  when sc_is_int(a) == 0 { give res_err(1) }
+  when sc_is_int(b) == 0 { give res_err(1) }
+  when b == 0 { give res_err(3) }
+  give res_ok(a / b)
+}
+make sc_mod_checked(a: num, b: num) -> list {
+  when sc_is_int(a) == 0 { give res_err(1) }
+  when sc_is_int(b) == 0 { give res_err(1) }
+  when b == 0 { give res_err(3) }
+  give res_ok(a % b)
+}
+make sc_str_valid(s: str) -> num {
+  when len(s) <= 65536 { give 1 }
+  give 0
+}
+make sc_str_empty(s: str) -> num {
+  when len(s) == 0 { give 1 }
+  give 0
+}
+make sc_str_eq(a: str, b: str) -> num {
+  when sc_str_valid(a) == 0 { give 0 }
+  when sc_str_valid(b) == 0 { give 0 }
+  give string_eq(a, b)
+}
+make sc_str_len_checked(s: str) -> list {
+  when sc_str_valid(s) == 0 { give res_err(1) }
+  give res_ok(len(s))
+}
+make sc_str_at(s: str, idx: num) -> list {
+  when sc_str_valid(s) == 0 { give res_err(1) }
+  when sc_is_int(idx) == 0 { give res_err(1) }
+  hold n = len(s)
+  when idx < 0 { idx = idx + n }
+  when idx < 0 { give res_err(4) }
+  when idx >= n { give res_err(4) }
+  give res_ok(sx_index(s, idx))
+}
+make sc_str_slice_text(s: str, start: num, end: num) -> str {
+  when sc_str_valid(s) == 0 { give "" }
+  hold n = len(s)
+  when start < 0 { start = start + n }
+  when end < 0 { end = end + n }
+  when start < 0 { start = 0 }
+  when end > n { end = n }
+  when start > end { give "" }
+  hold out = ""
+  hold i = start
+  while i < end {
+    hold out = concat(out, chr(sx_index(s, i)))
+    hold i = i + 1
+  }
+  give out
+}
+make sc_str_contains(hay: str, needle: str) -> num {
+  when sc_str_valid(hay) == 0 { give 0 }
+  when sc_str_valid(needle) == 0 { give 0 }
+  when len(needle) == 0 { give 1 }
+  hold i = 0
+  while i + len(needle) <= len(hay) {
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(hay, i + j) != sx_index(needle, j) { hold j = len(needle) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(needle) { give 1 }
+    hold i = i + 1
+  }
+  give 0
+}
+make sc_str_starts_with(s: str, prefix: str) -> num {
+  when sc_str_valid(s) == 0 { give 0 }
+  when sc_str_valid(prefix) == 0 { give 0 }
+  when len(prefix) > len(s) { give 0 }
+  hold i = 0
+  while i < len(prefix) {
+    when sx_index(s, i) != sx_index(prefix, i) { give 0 }
+    hold i = i + 1
+  }
+  give 1
+}
+make sc_str_ends_with(s: str, suffix: str) -> num {
+  when sc_str_valid(s) == 0 { give 0 }
+  when sc_str_valid(suffix) == 0 { give 0 }
+  when len(suffix) > len(s) { give 0 }
+  hold off = len(s) - len(suffix)
+  hold i = 0
+  while i < len(suffix) {
+    when sx_index(s, off + i) != sx_index(suffix, i) { give 0 }
+    hold i = i + 1
+  }
+  give 1
+}
+make sc_str_trim(s: str) -> str {
+  when sc_str_valid(s) == 0 { give "" }
+  hold n = len(s)
+  hold start = 0
+  while start < n {
+    hold c = sx_index(s, start)
+    when c == 32 { hold start = start + 1 }
+    otherwise { when c == 9 { hold start = start + 1 } otherwise { when c == 10 { hold start = start + 1 } otherwise { when c == 13 { hold start = start + 1 } otherwise { hold start = n } } } }
+  }
+  hold end = n
+  while end > start {
+    hold c = sx_index(s, end - 1)
+    when c == 32 { hold end = end - 1 }
+    otherwise { when c == 9 { hold end = end - 1 } otherwise { when c == 10 { hold end = end - 1 } otherwise { when c == 13 { hold end = end - 1 } otherwise { hold end = start } } } }
+  }
+  give sc_str_slice_text(s, start, end)
+}
+make sc_list_valid(xs: list) -> num {
+  when len(xs) <= 4096 { give 1 }
+  give 0
+}
+make sc_list_get(xs: list, idx: num) -> list {
+  when sc_list_valid(xs) == 0 { give res_err(1) }
+  when sc_is_int(idx) == 0 { give res_err(1) }
+  hold n = len(xs)
+  when idx < 0 { idx = idx + n }
+  when idx < 0 { give res_err(4) }
+  when idx >= n { give res_err(4) }
+  give res_ok(xs[idx])
+}
+make sc_list_contains(xs: list, v: num) -> num {
+  when sc_list_valid(xs) == 0 { give 0 }
+  hold i = 0
+  while i < len(xs) { when xs[i] == v { give 1 } hold i = i + 1 }
+  give 0
+}
+make sc_list_sum(xs: list) -> list {
+  when sc_list_valid(xs) == 0 { give res_err(1) }
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold r = sc_add_checked(s, xs[i])
+    when res_is_err(r) == 1 { give r }
+    hold s = r[1]
+    hold i = i + 1
+  }
+  give res_ok(s)
+}
+make sc_path_has_traversal(p: str) -> num {
+  when sc_str_valid(p) == 0 { give 1 }
+  when sc_str_contains(p, "..") == 1 { give 1 }
+  when sc_str_contains(p, "//") == 1 { give 1 }
+  give 0
+}
+make sc_path_is_safe_child(base: str, child: str) -> num {
+  when sc_str_valid(base) == 0 { give 0 }
+  when sc_str_valid(child) == 0 { give 0 }
+  when sc_path_has_traversal(child) == 1 { give 0 }
+  when len(child) == 0 { give 0 }
+  when sx_index(child, 0) == 47 { give 0 }
+  give 1
+}

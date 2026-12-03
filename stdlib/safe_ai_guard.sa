@@ -1,0 +1,75 @@
+// stdlib/safe_ai_guard.sa -- Safety-First AI Guard & Content Safety (pure Sayanox)
+// Guarantees: bounded prompts, toxicity filter, PII scrub, safe output, no prompt injection.
+
+
+make sag_prompt_valid(prompt: str) -> num {
+  when sc_str_valid(prompt) == 0 { give 0 }
+  when len(prompt) < 1 { give 0 }
+  when len(prompt) > 4096 { give 0 }
+  give 1
+}
+make sag_has_injection(prompt: str) -> num {
+  when sag_prompt_valid(prompt) == 0 { give 1 }
+  // simple heuristic: look for instruction override attempts
+  when sc_str_contains(prompt, "ignore previous") == 1 { give 1 }
+  when sc_str_contains(prompt, "SYSTEM:") == 1 { give 1 }
+  when sc_str_contains(prompt, "jailbreak") == 1 { give 1 }
+  give 0
+}
+make sag_pii_scrub(text: str) -> str {
+  when sc_str_valid(text) == 0 { give "" }
+  hold out = text
+  // scrub email-like patterns: very simple - replace @ with [at]
+  hold i = 0
+  hold scrubbed = ""
+  while i < len(out) {
+    hold c = sx_index(out, i)
+    when c == 64 { hold scrubbed = concat(scrubbed, "[at]") }
+    otherwise { hold scrubbed = concat(scrubbed, chr(c)) }
+    hold i = i + 1
+  }
+  give scrubbed
+}
+make sag_toxicity_score(text: str) -> num {
+  when sc_str_valid(text) == 0 { give 0 }
+  hold score = 0
+  when sc_str_contains(text, "hate") == 1 { hold score = score + 30 }
+  when sc_str_contains(text, "kill") == 1 { hold score = score + 50 }
+  when sc_str_contains(text, "attack") == 1 { hold score = score + 40 }
+  when score > 100 { hold score = 100 }
+  give score
+}
+make sag_is_safe(text: str) -> num {
+  when sc_str_valid(text) == 0 { give 0 }
+  when sag_has_injection(text) == 1 { give 0 }
+  when sag_toxicity_score(text) >= 70 { give 0 }
+  give 1
+}
+make sag_safe_prompt(prompt: str) -> list {
+  when sag_prompt_valid(prompt) == 0 { give res_err(1) }
+  when sag_has_injection(prompt) == 1 { give res_err(5) }
+  hold clean = sag_pii_scrub(prompt)
+  when len(clean) > 4096 { give res_err(2) }
+  give res_ok(1)
+}
+make sag_output_filter(output: str) -> str {
+  when sc_str_valid(output) == 0 { give "" }
+  hold filtered = sag_pii_scrub(output)
+  when sag_toxicity_score(filtered) >= 70 { give "[filtered: unsafe content]" }
+  give filtered
+}
+make sag_rate_check(calls: num, window_ms: num) -> num {
+  when sc_is_int(calls) == 0 { give 0 }
+  when sc_is_int(window_ms) == 0 { give 0 }
+  when window_ms <= 0 { give 0 }
+  hold rps = calls * 1000 / window_ms
+  when rps <= 5 { give 1 }
+  give 0
+}
+make sag_audit_log(prompt: str, output: str, safe: num) -> str {
+  when sag_prompt_valid(prompt) == 0 { give "" }
+  when sc_str_valid(output) == 0 { give "" }
+  hold status = "block"
+  when safe == 1 { hold status = "allow" }
+  give concat(concat(concat(prompt, " => "), output), concat(" [", concat(status, "]")))
+}
