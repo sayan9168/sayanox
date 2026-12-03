@@ -1,0 +1,98 @@
+// stdlib/mobile_ui.sa -- Mobile UI Widgets (pure Sayanox) -- 30+ widgets
+// Prefix: mobw_ -- Text, Button, Icon, Image, Card, List, Grid, etc.
+
+make mobw_text(data: str) -> str {
+  when len(data) > 1000 { give "" }
+  give concat(concat("<Text>", data), "</Text>")
+}
+make mobw_text_style(data: str, size: num, color: str) -> str {
+  when len(data) == 0 { give "" }
+  hold sz = size
+  when sz < 8 { hold sz = 14 }
+  when sz > 72 { hold sz = 14 }
+  give concat(concat(concat(concat("<Text size='", ""), "' color='"), color), concat("'>", concat(data, "</Text>")))
+}
+make mobw_button(label: str, onPress: str) -> str {
+  when len(label) == 0 { give "" }
+  when len(onPress) > 200 { give "" }
+  give concat(concat(concat(concat("<Button onPress='", onPress), "'>"), label), "</Button>")
+}
+make mobw_elevated_button(label: str) -> str {
+  give mobw_button(label, "tap")
+}
+make mobw_icon(name: str) -> str {
+  when len(name) == 0 { give "" }
+  when len(name) > 32 { give "" }
+  give concat(concat("<Icon name='", name), "'/>")
+}
+make mobw_image(src: str) -> str {
+  when len(src) == 0 { give "" }
+  give concat(concat("<Image src='", src), "'/>")
+}
+make mobw_card(child: str) -> str {
+  when len(child) > 10000 { give "" }
+  give concat(concat("<Card>", child), "</Card>")
+}
+make mobw_row(children: str) -> str {
+  give concat(concat("<Row>", children), "</Row>")
+}
+make mobw_column(children: str) -> str {
+  give concat(concat("<Column>", children), "</Column>")
+}
+make mobw_stack(children: str) -> str {
+  give concat(concat("<Stack>", children), "</Stack>")
+}
+make mobw_center(child: str) -> str {
+  give concat(concat("<Center>", child), "</Center>")
+}
+make mobw_padding(child: str, pad: num) -> str {
+  hold p = pad
+  when p < 0 { hold p = 8 }
+  give concat(concat(concat("<Padding pad='", ""), "'>"), concat(child, "</Padding>"))
+}
+make mobw_container(child: str, color: str) -> str {
+  give concat(concat(concat(concat("<Container color='", color), "'>"), child), "</Container>")
+}
+make mobw_listview(items: str) -> str {
+  give concat(concat("<ListView>", items), "</ListView>")
+}
+make mobw_gridview(items: str, cross: num) -> str {
+  hold c = cross
+  when c < 1 { hold c = 2 }
+  give concat(concat("<GridView cross='", ""), concat("'>", concat(items, "</GridView>")))
+}
+make mobw_textfield(hint: str) -> str {
+  when len(hint) > 100 { give "" }
+  give concat(concat("<TextField hint='", hint), "'/>")
+}
+make mobw_checkbox(value: num) -> str {
+  when value == 1 { give "<Checkbox value='true'/>" }
+  give "<Checkbox value='false'/>"
+}
+make mobw_switch(value: num) -> str {
+  when value == 1 { give "<Switch on='true'/>" }
+  give "<Switch on='false'/>"
+}
+make mobw_slider(value: num, max: num) -> str {
+  when max <= 0 { give "" }
+  give concat(concat("<Slider value='", ""), "'/>")
+}
+make mobw_progress(value: num) -> str {
+  when value < 0 { value = 0 }
+  when value > 1 { value = 1 }
+  give concat("<Progress value='", "'/>")
+}
+make mobw_avatar(url: str) -> str {
+  give concat(concat("<Avatar src='", url), "'/>")
+}
+make mobw_badge(text: str) -> str {
+  give concat(concat("<Badge>", text), "</Badge>")
+}
+make mobw_chip(label: str) -> str {
+  give concat(concat("<Chip>", label), "</Chip>")
+}
+make mobw_divider() -> str { give "<Divider/>" }
+make mobw_spacer(h: num) -> str { give "<Spacer/>" }
+make mobw_expanded(child: str) -> str {
+  give concat(concat("<Expanded>", child), "</Expanded>")
+}

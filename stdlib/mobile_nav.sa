@@ -1,0 +1,52 @@
+// stdlib/mobile_nav.sa -- Mobile Navigation (pure Sayanox) -- Navigator 2.0 killer
+// Prefix: mobn_
+
+make mobn_valid_route(r: str) -> num {
+  when len(r) == 0 { give 0 }
+  when len(r) > 100 { give 0 }
+  when sx_index(r, 0) != 47 { give 0 }
+  give 1
+}
+make mobn_route(name: str, path: str) -> str {
+  when len(name) == 0 { give "" }
+  when mobn_valid_route(path) == 0 { give "" }
+  give concat(concat(concat(concat("<Route name='", name), "' path='"), path), "'/>")
+}
+make mobn_push(route: str) -> str {
+  when mobn_valid_route(route) == 0 { give "" }
+  give concat(concat("Navigator.push('", route), "')")
+}
+make mobn_pop() -> str { give "Navigator.pop()" }
+make mobn_push_replacement(route: str) -> str {
+  give concat(concat("Navigator.pushReplacement('", route), "')")
+}
+make mobn_go(path: str) -> str {
+  give concat(concat("GoRouter.go('", path), "')")
+}
+make mobn_params(key: str, value: str) -> str {
+  when len(key) == 0 { give "" }
+  give concat(concat(concat(key, "="), value), "")
+}
+make mobn_tabbar(tabs: str) -> str {
+  give concat(concat("<TabBar>", tabs), "</TabBar>")
+}
+make mobn_tab(label: str, route: str) -> str {
+  give concat(concat(concat(concat("<Tab label='", label), "' route='"), route), "'/>")
+}
+make mobn_drawer(items: str) -> str {
+  give concat(concat("<Drawer>", items), "</Drawer>")
+}
+make mobn_bottom_nav(items: str) -> str {
+  give concat(concat("<BottomNav>", items), "</BottomNav>")
+}
+make mobn_nav_item(icon: str, label: str, route: str) -> str {
+  give concat(concat(concat(concat(concat(concat("<NavItem icon='", icon), "' label='"), label), "' route='"), route), "'/>")
+}
+make mobn_navigator(initial: str, routes: str) -> str {
+  when mobn_valid_route(initial) == 0 { give "" }
+  give concat(concat(concat(concat("<Navigator initial='", initial), "'>"), routes), "</Navigator>")
+}
+make mobn_history() -> str { give "NavHistory" }
+make mobn_current_route() -> str { give "/" }
+make mobn_can_pop() -> num { give 1 }
+make mobn_version() -> str { give "1.0.0-nav" }

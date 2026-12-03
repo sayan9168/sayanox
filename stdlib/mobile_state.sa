@@ -1,0 +1,59 @@
+// stdlib/mobile_state.sa -- Mobile State Management (pure Sayanox) -- Provider/Bloc/Riverpod killer
+// Prefix: mobs_
+
+make mobs_valid_key(k: str) -> num {
+  when len(k) == 0 { give 0 }
+  when len(k) > 64 { give 0 }
+  give 1
+}
+make mobs_provider(key: str, value: str) -> str {
+  when mobs_valid_key(key) == 0 { give "" }
+  give concat(concat(concat(concat("<Provider key='", key), "' value='"), value), "'/>")
+}
+make mobs_consumer(key: str) -> str {
+  give concat(concat("<Consumer key='", key), "'/>")
+}
+make mobs_state(initial: str) -> str {
+  give concat(concat("<State value='", initial), "'/>")
+}
+make mobs_set_state(key: str, value: str) -> str {
+  give concat(concat(concat(concat("setState('", key), "','"), value), "')")
+}
+make mobs_bloc(event: str) -> str {
+  when len(event) == 0 { give "" }
+  give concat(concat("<Bloc event='", event), "'/>")
+}
+make mobs_bloc_builder(state: str, builder: str) -> str {
+  give concat(concat(concat(concat("<BlocBuilder state='", state), "'>"), builder), "</BlocBuilder>")
+}
+make mobs_riverpod(provider: str) -> str {
+  give concat(concat("<Riverpod provider='", provider), "'/>")
+}
+make mobs_value_notifier(initial: num) -> str {
+  give concat("<ValueNotifier>", "</ValueNotifier>")
+}
+make mobs_stream(event: str) -> str {
+  give concat(concat("<Stream event='", event), "'/>")
+}
+make mobs_future(data: str) -> str {
+  give concat(concat("<Future data='", data), "'/>")
+}
+make mobs_selector(key: str) -> str {
+  give concat(concat("<Selector key='", key), "'/>")
+}
+make mobs_observer(child: str) -> str {
+  give concat(concat("<Observer>", child), "</Observer>")
+}
+make mobs_redux(action: str) -> str {
+  give concat(concat("<Redux action='", action), "'/>")
+}
+make mobs_dispatch(action: str) -> str {
+  give concat(concat("dispatch('", action), "')")
+}
+make mobs_subscribe(key: str) -> str {
+  give concat(concat("subscribe('", key), "')")
+}
+make mobs_snapshot(data: str) -> str {
+  give concat(concat("<Snapshot>", data), "</Snapshot>")
+}
+make mobs_version() -> str { give "1.0.0-state" }

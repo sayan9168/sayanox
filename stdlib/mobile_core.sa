@@ -1,0 +1,55 @@
+// stdlib/mobile_core.sa -- Mobile Core (pure Sayanox) -- Flutter/Kotlin killer foundation
+// Prefix: mob_ -- App, Screen, Device, Platform, ThemeMode
+
+make mob_version() -> str { give "2.0.0-mobile-core" }
+make mob_valid_name(n: str) -> num {
+  when len(n) == 0 { give 0 }
+  when len(n) > 64 { give 0 }
+  give 1
+}
+make mob_valid_size(w: num, h: num) -> num {
+  when w < 1 { give 0 }
+  when w > 4096 { give 0 }
+  when h < 1 { give 0 }
+  when h > 4096 { give 0 }
+  give 1
+}
+make mob_platform() -> str { give "sayanox-mobile" }
+make mob_is_android() -> num { give 0 }
+make mob_is_ios() -> num { give 0 }
+make mob_device_width() -> num { give 390 }
+make mob_device_height() -> num { give 844 }
+make mob_device_pixel_ratio() -> num { give 3 }
+make mob_app(title: str, home: str) -> str {
+  when mob_valid_name(title) == 0 { give "" }
+  when len(home) == 0 { give "" }
+  hold a = concat(concat("<MobileApp title='", title), "'>")
+  hold b = concat(a, home)
+  give concat(b, "</MobileApp>")
+}
+make mob_screen(name: str, body: str) -> str {
+  when mob_valid_name(name) == 0 { give "" }
+  when len(body) > 20000 { give "" }
+  hold o = concat(concat(concat("<Screen name='", name), "'>"), body)
+  give concat(o, "</Screen>")
+}
+make mob_scaffold(appbar: str, body: str, fab: str) -> str {
+  hold inner = concat(appbar, body)
+  hold inner = concat(inner, fab)
+  give concat(concat("<Scaffold>", inner), "</Scaffold>")
+}
+make mob_appbar(title: str) -> str {
+  when len(title) > 100 { give "" }
+  give concat(concat("<AppBar>", title), "</AppBar>")
+}
+make mob_statusbar_style(light: num) -> str {
+  when light == 1 { give "light-content" }
+  give "dark-content"
+}
+make mob_orientation() -> str { give "portrait" }
+make mob_safe_area(child: str) -> str {
+  give concat(concat("<SafeArea>", child), "</SafeArea>")
+}
+make mob_theme_light() -> str { give "light" }
+make mob_theme_dark() -> str { give "dark" }
+make mob_build_context() -> str { give "BuildContext" }

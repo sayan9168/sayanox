@@ -1,0 +1,27 @@
+// Mobile Flutter/Kotlin Killer Demo -- pure Sayanox
+use "stdlib/mobile_suite.sa"
+
+hold app = mob_app("MyApp", mob_screen("home", mob_scaffold(mob_appbar("Home"), mobw_text("Hello Sayanox Mobile!"), mobw_button("FAB","tap"))))
+show app
+hold btn = mobw_elevated_button("Click Me")
+show btn
+hold row = mobw_row(concat(btn, mobw_icon("star")))
+show row
+hold nav = mobn_route("home", "/home")
+show nav
+hold push = mobn_push("/home")
+show push
+hold state = mobs_provider("counter", "0")
+show state
+hold get = mobx_get("https://api.example.com/data")
+show get
+hold prefs = mobd_prefs_set("theme", "dark")
+show prefs
+hold fade = moba_fade(mobw_text("Fade"), 1)
+show fade
+hold cam = mobb_camera()
+show cam
+show mobile_version()
+show mobile_modules()
+show mob_valid_name("MyApp")
+show mobn_valid_route("/home")

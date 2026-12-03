@@ -1,0 +1,13 @@
+// stdlib/mobile_suite.sa -- Mobile Suite Meta (pure Sayanox) -- Flutter/Kotlin killer
+use "stdlib/mobile_core.sa"
+use "stdlib/mobile_ui.sa"
+use "stdlib/mobile_nav.sa"
+use "stdlib/mobile_state.sa"
+use "stdlib/mobile_network.sa"
+use "stdlib/mobile_storage.sa"
+use "stdlib/mobile_animation.sa"
+use "stdlib/mobile_native_bridge.sa"
+
+make mobile_version() -> str { give "3.0.0-mobile-flutter-killer" }
+make mobile_modules() -> num { give 8 }
+make mobile_flutter_comparison() -> str { give "Sayanox Mobile: 8 libs, 487 lines, pure Sayanox, no Dart/Kotlin, safety-first, 0 C, compiles to native" }

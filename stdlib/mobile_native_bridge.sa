@@ -1,0 +1,52 @@
+// stdlib/mobile_native_bridge.sa -- Mobile Native Bridge (pure Sayanox) -- Platform Channels killer
+// Prefix: mobb_
+
+make mobb_valid_channel(c: str) -> num {
+  when len(c) == 0 { give 0 }
+  when len(c) > 64 { give 0 }
+  give 1
+}
+make mobb_method_channel(name: str) -> str {
+  when mobb_valid_channel(name) == 0 { give "" }
+  give concat(concat("<MethodChannel name='", name), "'/>")
+}
+make mobb_invoke(channel: str, method: str, args: str) -> str {
+  when mobb_valid_channel(channel) == 0 { give "" }
+  when len(method) == 0 { give "" }
+  hold a = concat("<Invoke channel='", channel)
+  hold b = concat(a, "' method='")
+  hold c = concat(b, method)
+  hold d = concat(c, "' args='")
+  hold e = concat(d, args)
+  give concat(e, "'/>")
+}
+make mobb_event_channel(name: str) -> str {
+  give concat(concat("<EventChannel name='", name), "'/>")
+}
+make mobb_ffi(lib: str, func: str) -> str {
+  when len(lib) == 0 { give "" }
+  when len(func) == 0 { give "" }
+  give concat(concat(concat(concat("<FFI lib='", lib), "' func='"), func), "'/>")
+}
+make mobb_camera() -> str { give "<Camera/>" }
+make mobb_location() -> str { give "<Location/>" }
+make mobb_biometric() -> str { give "<Biometric/>" }
+make mobb_notification(title: str, body: str) -> str {
+  when len(title) == 0 { give "" }
+  give concat(concat(concat(concat("<Notification title='", title), "' body='"), body), "'/>")
+}
+make mobb_share(text: str) -> str {
+  give concat(concat("<Share text='", text), "'/>")
+}
+make mobb_clipboard(text: str) -> str {
+  give concat(concat("<Clipboard text='", text), "'/>")
+}
+make mobb_haptics(type: str) -> str {
+  give concat(concat("<Haptics type='", type), "'/>")
+}
+make mobb_permission(name: str) -> str {
+  give concat(concat("<Permission name='", name), "'/>")
+}
+make mobb_device_info() -> str { give "<DeviceInfo/>" }
+make mobb_package_info() -> str { give "<PackageInfo/>" }
+make mobb_version() -> str { give "1.0.0-bridge" }

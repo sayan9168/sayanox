@@ -1,0 +1,54 @@
+// stdlib/mobile_animation.sa -- Mobile Animation (pure Sayanox) -- Rive/Lottie killer
+// Prefix: moba_
+
+make moba_valid_duration(ms: num) -> num {
+  when ms < 0 { give 0 }
+  when ms > 10000 { give 0 }
+  give 1
+}
+make moba_tween(begin: num, end: num) -> str {
+  give concat(concat(concat(concat("<Tween begin='", ""), "' end='"), ""), "'/>")
+}
+make moba_animate(child: str, duration: num) -> str {
+  when moba_valid_duration(duration) == 0 { give "" }
+  give concat(concat(concat("<Animate duration='", ""), "'>"), concat(child, "</Animate>"))
+}
+make moba_fade(child: str, opacity: num) -> str {
+  give concat(concat(concat("<Fade opacity='", ""), "'>"), concat(child, "</Fade>"))
+}
+make moba_scale(child: str, scale: num) -> str {
+  give concat(concat("<Scale>", child), "</Scale>")
+}
+make moba_rotate(child: str, angle: num) -> str {
+  give concat(concat("<Rotate>", child), "</Rotate>")
+}
+make moba_slide(child: str, offset: str) -> str {
+  give concat(concat(concat("<Slide offset='", offset), "'>"), concat(child, "</Slide>"))
+}
+make moba_hero(tag: str, child: str) -> str {
+  when len(tag) == 0 { give "" }
+  give concat(concat(concat(concat("<Hero tag='", tag), "'>"), child), "</Hero>")
+}
+make moba_shimmer(child: str) -> str {
+  give concat(concat("<Shimmer>", child), "</Shimmer>")
+}
+make moba_lottie(asset: str) -> str {
+  when len(asset) == 0 { give "" }
+  give concat(concat("<Lottie asset='", asset), "'/>")
+}
+make moba_rive(asset: str) -> str {
+  give concat(concat("<Rive asset='", asset), "'/>")
+}
+make moba_animated_container(child: str, duration: num) -> str {
+  give concat(concat("<AnimatedContainer>", child), "</AnimatedContainer>")
+}
+make moba_page_transition(child: str, type: str) -> str {
+  give concat(concat(concat("<PageTransition type='", type), "'>"), concat(child, "</PageTransition>"))
+}
+make moba_staggered(children: str) -> str {
+  give concat(concat("<Staggered>", children), "</Staggered>")
+}
+make moba_spring(child: str) -> str {
+  give concat(concat("<Spring>", child), "</Spring>")
+}
+make moba_version() -> str { give "1.0.0-animation" }

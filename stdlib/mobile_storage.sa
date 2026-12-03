@@ -1,0 +1,58 @@
+// stdlib/mobile_storage.sa -- Mobile Storage (pure Sayanox) -- Hive/SQFlite/SharedPrefs killer
+// Prefix: mobd_
+
+make mobd_valid_key(k: str) -> num {
+  when len(k) == 0 { give 0 }
+  when len(k) > 64 { give 0 }
+  give 1
+}
+make mobd_prefs_set(key: str, value: str) -> str {
+  when mobd_valid_key(key) == 0 { give "" }
+  give concat(concat(concat(concat("<PrefsSet key='", key), "' value='"), value), "'/>")
+}
+make mobd_prefs_get(key: str) -> str {
+  give concat(concat("<PrefsGet key='", key), "'/>")
+}
+make mobd_secure_set(key: str, value: str) -> str {
+  give concat(concat(concat("<SecureSet key='", key), "'>"), value)
+}
+make mobd_secure_get(key: str) -> str {
+  give concat(concat("<SecureGet key='", key), "'/>")
+}
+make mobd_hive_box(name: str) -> str {
+  when len(name) == 0 { give "" }
+  give concat(concat("<HiveBox name='", name), "'/>")
+}
+make mobd_hive_put(box: str, key: str, value: str) -> str {
+  give concat(concat(concat(concat(concat("<HivePut box='", box), "' key='"), key), "'/>"), value)
+}
+make mobd_hive_get(box: str, key: str) -> str {
+  give concat(concat(concat(concat("<HiveGet box='", box), "' key='"), key), "'/>")
+}
+make mobd_sql_table(name: str, schema: str) -> str {
+  when len(name) == 0 { give "" }
+  give concat(concat(concat(concat("<SQLTable name='", name), "' schema='"), schema), "'/>")
+}
+make mobd_sql_insert(table: str, values: str) -> str {
+  give concat(concat(concat("<SQLInsert table='", table), "'>"), values)
+}
+make mobd_sql_query(table: str, where: str) -> str {
+  give concat(concat(concat(concat("<SQLQuery table='", table), "' where='"), where), "'/>")
+}
+make mobd_sql_delete(table: str, where: str) -> str {
+  give concat(concat(concat("<SQLDelete table='", table), "'>"), where)
+}
+make mobd_file_write(path: str, data: str) -> str {
+  when len(path) == 0 { give "" }
+  give concat(concat(concat("<FileWrite path='", path), "'>"), data)
+}
+make mobd_file_read(path: str) -> str {
+  give concat(concat("<FileRead path='", path), "'/>")
+}
+make mobd_cache_expire(key: str, ttl: num) -> str {
+  give concat(concat(concat("<CacheExpire key='", key), "'>"), "")
+}
+make mobd_migration(version: num) -> str {
+  give concat("<Migration version='", "'/>")
+}
+make mobd_version() -> str { give "1.0.0-storage" }

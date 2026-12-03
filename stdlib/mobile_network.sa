@@ -1,0 +1,67 @@
+// stdlib/mobile_network.sa -- Mobile Network (pure Sayanox) -- Dio/Retrofit killer
+// Prefix: mobx_
+
+make mobx_valid_url(u: str) -> num {
+  when len(u) < 8 { give 0 }
+  when len(u) > 2000 { give 0 }
+  when sx_index(u, 0) == 104 {
+    when sx_index(u, 1) == 116 {
+      give 1
+    }
+  }
+  when sx_index(u, 0) == 119 { give 1 }
+  give 0
+}
+make mobx_get(url: str) -> str {
+  when mobx_valid_url(url) == 0 { give "" }
+  give concat(concat("<GET url='", url), "'/>")
+}
+make mobx_post(url: str, body: str) -> str {
+  when mobx_valid_url(url) == 0 { give "" }
+  give concat(concat(concat(concat("<POST url='", url), "' body='"), body), "'/>")
+}
+make mobx_put(url: str, body: str) -> str {
+  give concat(concat(concat("<PUT url='", url), "'>"), body)
+}
+make mobx_delete(url: str) -> str {
+  give concat(concat("<DELETE url='", url), "'/>")
+}
+make mobx_header(key: str, value: str) -> str {
+  when len(key) == 0 { give "" }
+  give concat(concat(concat(key, ": "), value), "")
+}
+make mobx_interceptor(name: str) -> str {
+  give concat(concat("<Interceptor name='", name), "'/>")
+}
+make mobx_retry(count: num) -> str {
+  when count < 0 { give "" }
+  give concat("<Retry count='", "'/>")
+}
+make mobx_timeout(ms: num) -> str {
+  when ms < 100 { give "" }
+  when ms > 60000 { give "" }
+  give concat("<Timeout ms='", "'/>")
+}
+make mobx_websocket(url: str) -> str {
+  give concat(concat("<WebSocket url='", url), "'/>")
+}
+make mobx_sse(url: str) -> str {
+  give concat(concat("<SSE url='", url), "'/>")
+}
+make mobx_offline_queue() -> str { give "<OfflineQueue/>" }
+make mobx_cache_get(key: str) -> str {
+  give concat(concat("<CacheGet key='", key), "'/>")
+}
+make mobx_cache_set(key: str, value: str) -> str {
+  give concat(concat(concat(concat("<CacheSet key='", key), "' value='"), value), "'/>")
+}
+make mobx_download(url: str, path: str) -> str {
+  give concat(concat(concat(concat("<Download url='", url), "' path='"), path), "'/>")
+}
+make mobx_upload(path: str, url: str) -> str {
+  hold a = concat("<Upload path='", path)
+  hold b = concat(a, "' url='")
+  hold c = concat(b, url)
+  give concat(c, "'/>")
+}
+make mobx_version() -> str { give "1.0.0-network" }
