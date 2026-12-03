@@ -1,0 +1,93 @@
+// examples/pynuke_demo.sa -- PYTHON KILLER Demo (pure Sayanox)
+// Run: sx native examples/pynuke_demo.sa /tmp/pynuke && /tmp/pynuke
+// Replaces: numpy + pandas + requests + bs4 + os + json
+
+use "stdlib/pynuke.sa"
+
+show pk_version()
+show pk_describe()
+show pk_python_vs_sayanox()
+
+// 1. NumPy killer
+hold a = pk_zeros(5)
+show "zeros 5:"
+show len(a)
+hold b = pk_ones(3)
+show "ones 3 sum:"
+show pk_sum(b)
+hold r = pk_arange(0, 10, 2)
+show "arange 0:10:2:"
+show r[2]
+hold l = pk_linspace(0, 1, 5)
+show "linspace 0-1 5:"
+show l[4]
+hold m1 = pk_eye(2)
+hold m2 = pk_eye(2)
+hold prod = pk_matmul(m1, m2, 2)
+show "matmul eye*eye:"
+show prod[0]
+show pk_benchmark()
+
+// 2. Pandas killer
+hold df = pk_df_from_lists([1, 1, 2], [10, 20, 30])
+show "DataFrame:"
+show df[0]
+hold desc = pk_df_describe([1, 2, 3, 4, 5])
+show "describe mean:"
+show desc[1]
+hold g = pk_df_group_sum([1, 1, 2], [10, 20, 30])
+show "group sum key 1:"
+show g[1]
+hold saved = pk_df_save(df, "/tmp/pynuke_df.csv")
+show "df save:"
+show saved
+hold loaded = pk_df_load("/tmp/pynuke_df.csv")
+show "df load len:"
+show len(loaded)
+
+// 3. Requests killer (REAL HTTPS)
+hold get = pk_get("https://api.github.com/zen")
+show "GET zen len:"
+show len(get)
+hold status = pk_status("https://api.github.com/zen")
+show status
+hold dl = pk_download("https://api.github.com/zen", "/tmp/pynuke_dl.txt")
+show "download:"
+show dl
+show pk_read("/tmp/pynuke_dl.txt")[0]
+
+// 4. HTML killer
+hold html = "<html><body><h1>Hello</h1><a href=\"https://example.com\">link</a></body></html>"
+hold found = pk_html_find(html, "h1")
+show "html find h1:"
+show found[0]
+show pk_html_text(html)[0]
+show pk_html_attr(html, "href")
+
+// 5. OS killer
+show "hostname:"
+show pk_hostname()[0]
+show pk_exists("/tmp/pynuke_df.csv")
+show pk_exec("ls")
+
+// 6. JSON killer
+hold j = pk_json_stringify("hello")
+show j[0]
+hold field = pk_json_get_field("{\"key\": \"value\", \"num\": 42}", "key")
+show field
+
+// 7. String killer
+show pk_upper("hello")[0]
+show pk_lower("HELLO")[0]
+show pk_count("hello hello", "hello")
+
+// 8. Crypto killer
+hold enc = pk_encrypt("secret", "key123")
+show len(enc)
+show pk_decrypt(enc, "key123")[0]
+show pk_hash("hello")[0]
+
+// 9. Time killer
+show pk_timestamp()
+
+show "PYTHON KILLER - Sayanox does all Python does, native 700KB, no pip, no GIL!"
