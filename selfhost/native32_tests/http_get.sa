@@ -1,0 +1,8 @@
+// http_get reaches the target's own socket ABI: connect, send, recv and header strip must agree.
+// The server is a local raw TCP on 127.0.0.1:18080 serving hello.txt = "hello world" (11 bytes).
+// On any syscall failure (no server) the result is the empty string, exactly as the published backends do.
+hold s = http_get("http://127.0.0.1:18080/hello.txt")
+show s
+show len(s)
+hold t = http_get("http://127.0.0.1:18081/missing.txt")
+show len(t)
