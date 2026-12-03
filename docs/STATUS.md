@@ -20,15 +20,18 @@ targets are gated to print identical bytes against one oracle, i386 by
 execution on this host and the other two under `sxisaexec`. Fixtures:
 `fp_show.sa` (folded) and `fp_runtime.sa` (run time).
 
-Five R02 items are **still open**, and they are not equal in size:
+Four R02 items are **still open** (concat general landed 2026-12-03), and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
 | Doubles **stored** | still open: `hold x = 1.5` / `hold xs = [1.5]` are refused by name, because a variable slot and a list element are one 32-bit word and half a double prints as `1073217536`. So a double cannot yet be a variable, operand, list element, parameter or return (`refuse/fp_double_variable.sa`, `fp_double_list.sa`) | needs the 8-byte memory model |
 | Integer width | arithmetic is 32-bit: `show 3000000000 + 1` is refused where the C lanes print `3e+09`. Printing is now `%g`-correct, arithmetic is not | needs the same 8-byte model |
-| `concat` in other expressions | works in `len(concat(...))`, `string_eq` arguments and `show`; not a general operand | bounded |
 | `http_get` / process control | no runtime APIs beyond the two file builtins | bounded per call |
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
+
+**2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
+
+Five R02 items were open before this; now four remain.
 
 Also still refused: string/nested/list **struct fields** (numeric only — a string
 field is refused by name), a struct as a call result, passing or returning a

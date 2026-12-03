@@ -1,0 +1,26 @@
+// Phase 1: concat as general operand - str arg, return, nested, len/string_eq composition
+// Every form is a string value that is a pair (ptr,len), not a literal-only shape.
+hold a = "left"
+hold b = "right"
+make greet(s: str) -> str {
+  give concat(s, "!")
+}
+show greet(concat(a, b))
+show greet(concat("pre-", a))
+hold c = concat(concat(a, "mid"), b)
+show c
+show len(concat(a, b)) + len(concat(b, a))
+show string_eq(concat(a, b), "leftright") + string_eq(concat(b, a), "leftright")
+hold d = concat(a, b)
+hold e = concat(d, "!")
+show e
+make wrap(s: str) -> str {
+  give concat(concat("[", s), "]")
+}
+show wrap(concat(a, b))
+hold f = concat(concat("1", "2"), concat("3", "4"))
+show f
+show len(f) + len(concat(a, b))
+when string_eq(concat(a, b), "leftright") == 1 {
+  show concat(a, b)
+}
