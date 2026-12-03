@@ -1,0 +1,9 @@
+// R02: a string cannot be passed to a double parameter.
+// One site makes `x` a double parameter; the other site passes a string, which
+// is refused at the call rather than reinterpreted as an 8-byte pair.
+make f(x: num) -> num {
+  give x
+}
+hold s = "hi"
+show f(1.5)
+show f(s)

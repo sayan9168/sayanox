@@ -1,0 +1,10 @@
+// R02: a `-> str` make cannot give a double.
+// The shared return pair carries (pointer, length) for a string body and
+// (low, high) for a double body, so the two result kinds never mix.
+make f(x: num) -> num {
+  give x
+}
+make g() -> str {
+  give f(1.5)
+}
+show g()

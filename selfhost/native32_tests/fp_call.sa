@@ -1,0 +1,68 @@
+// R02: a double crossing a call boundary (i386).
+//
+// A `num` parameter is an 8-byte double when a call site passes one, and a
+// `-> num` result is one when a `give` produces one. An integer argument or an
+// integer `give` at any other site is converted, so every site of one function
+// agrees on the shape the callee reads. The scan that decides this runs over the
+// whole program before anything is emitted, so the order of the sites does not
+// matter.
+//
+// The body of a double-returning make is deliberately restricted to moving the
+// value: there is still no floating-point arithmetic in an expression, so
+// `x + 1` where `x` is a double stays a named refusal.
+make passthru(x: num) -> num {
+  give x
+}
+make showit(x: num) -> num {
+  show x
+  give x
+}
+// A double parameter beside a string parameter and an integer one. `n` and `x`
+// are doubles (one site passes a decimal for each), `depth` stays an integer.
+make mixed(n: num, s: str, depth: num) -> num {
+  show n
+  show s
+  show depth
+  give x_unused(n)
+}
+make x_unused(v: num) -> num {
+  give v
+}
+// One body gives a double at one site and an integer at another.
+make pick(flag: num) -> num {
+  when flag == 1 {
+    give 1.5
+  }
+  give flag + 1
+}
+// Recursion through a double parameter: each frame owns its own pair.
+make walk(n: num, depth: num) -> num {
+  show n
+  when depth == 0 {
+    give n
+  }
+  give walk(n, depth - 1)
+}
+hold a = passthru(1.5)
+show a
+hold b = passthru(2)
+show b
+show passthru(0.25)
+hold c = 3.75
+hold d = passthru(c)
+show d
+// the integer site and the double site of one parameter
+show passthru(7)
+// a double argument, a string argument and an integer argument in one call
+show mixed(1.5, "hi", 2)
+show mixed(4, "yo", 3)
+// the same parameter, one integer site and one double site
+show pick(1)
+show pick(2)
+// a double result passed straight into a double parameter
+show passthru(passthru(6.5))
+// a reassigned double target
+a = passthru(8.5)
+show a
+hold g = walk(1.5, 2)
+show g

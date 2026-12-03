@@ -1176,13 +1176,48 @@ make ptype_at(ptypes: str, idx: num) -> num {
   give 0
 }
 
-// Pushed words per parameter: a num is one word, a string pair is two. The
-// caller pushes a pair length-first so the pointer lands at the lower address
-// and the two fields keep the usual (pointer at +0, length at +4) order on
-// i386; on the 64-bit targets each push is 16 bytes, which is why a string
-// parameter is copied into a compact local pair instead of being read in place.
+// The idx-th parameter NAME of a `|name=kind|...` row. Rows separate entries
+// with `||`, so an empty name is skipped rather than counted.
+make ptype_name(ptypes: str, idx: num) -> str {
+  hold n = len(ptypes)
+  hold i = 0
+  hold k = 0
+  while i < n {
+    when sx_index(ptypes, i) == 124 {
+      hold j = i + 1
+      while j < n && sx_index(ptypes, j) == 124 {
+        j = j + 1
+      }
+      hold nm = ""
+      while j < n && sx_index(ptypes, j) != 61 {
+        nm = concat(nm, chr(sx_index(ptypes, j)))
+        j = j + 1
+      }
+      hold e = j + 1
+      while e < n && sx_index(ptypes, e) >= 48 && sx_index(ptypes, e) <= 57 {
+        e = e + 1
+      }
+      when len(nm) > 0 {
+        when k == idx { give nm }
+        k = k + 1
+      }
+      i = e
+    } otherwise {
+      i = i + 1
+    }
+  }
+  give ""
+}
+
+// Pushed words per parameter: a num is one word, a string pair is two, and a
+// double is the same 8-byte pair a stored double already uses. The caller
+// pushes a pair second-field-first so the first field lands at the lower
+// address and the two fields keep the usual (pointer at +0, length at +4) /
+// (low word at +0, high word at +4) order on i386; on the 64-bit targets each
+// push is 16 bytes, which is why a pair parameter is copied into a compact
+// local pair instead of being read in place.
 make parm_words(ptypes: str, idx: num) -> num {
-  when ptype_at(ptypes, idx) == 1 {
+  when ptype_at(ptypes, idx) == 1 || ptype_at(ptypes, idx) == 2 {
     give 2
   }
   give 1
@@ -1235,14 +1270,20 @@ make body_parm_names(parms: str, arity: num, ptypes: str, fi: num) -> str {
       hold idx = v - fn_frame_mark
       hold disp = parm_disp(ptypes, arity, idx)
       hold slot = fn_frame_mark + disp
-      when ptype_at(ptypes, idx) == 1 {
+      when ptype_at(ptypes, idx) == 1 || ptype_at(ptypes, idx) == 2 {
         // A compact local pair, filled by emit_strparm_copies right after the
-        // prologue. Allocating it here keeps it below every body local.
+        // prologue. Allocating it here keeps it below every body local. A
+        // double parameter keeps the same 8-byte shape with kind 2, so the body
+        // reads it exactly like a stored double.
         slot = fn_frame_mark + 0 - 4 * (fn_frame_words[fi] + 2)
         fn_frame_words[fi] = fn_frame_words[fi] + 2
         sp_local = push(sp_local, slot - fn_frame_mark)
         sp_arg = push(sp_arg, disp)
-        sp_names = concat(sp_names, concat(concat(concat("|", nm), "=1"), "|"))
+        hold sp_kind = "1"
+        when ptype_at(ptypes, idx) == 2 {
+          sp_kind = "2"
+        }
+        sp_names = concat(sp_names, concat(concat(concat("|", nm), "="), concat(sp_kind, "|")))
       }
       out = concat(out, concat(concat(concat("|", nm), "="), numstr(slot)))
       out = concat(out, "|")
@@ -1331,7 +1372,11 @@ make arg_token_text(toks: str, source: str, from: num, upto: num) -> str {
       ordinal = ordinal + 1
       out = concat(out, concat(concat("\"", body), "\""))
     } otherwise {
-      when kind == 110 || kind == 118 || kind == 111 {
+      // 110 `n` integer, 100 `d` fractional literal, 118 `v` name and 111 `o`
+      // operator all carry their text after a one-byte kind. A fractional
+      // literal argument used to be rebuilt as `d1.5`, which then read as a
+      // struct field; the callee's own text is what the parameter push wants.
+      when kind == 110 || kind == 100 || kind == 118 || kind == 111 {
         out = concat(out, sub(token, 1, len(token)))
       } otherwise {
         out = concat(out, token)
@@ -1411,7 +1456,9 @@ make str_call_index(text: str) -> num {
   when fi < 0 { give 0 - 1 }
   hold close = paren_close(toks, 1, tn)
   when close < 0 || close != tn - 1 { give 0 - 1 }
-  when fn_retstr[fi] == 0 { give 0 - 1 }
+  // 1 is `-> str`. A `-> num` body that gives a double has kind 2 and must
+  // not be routed through the string result paths.
+  when fn_retstr[fi] != 1 { give 0 - 1 }
   give fi
 }
 
@@ -1482,7 +1529,23 @@ make emit_call_tokens(toks: str, openat: num, close: num, fi: num, nm: str, sour
   hold pushed = 0
   while a < nargs {
     hold argtext = arg_token_text(toks, source, afrom[a], aupto[a])
-    when ptype_at(ptypes, a) == 1 {
+    when ptype_at(ptypes, a) == 2 {
+      // A double parameter is pushed as an 8-byte pair, HIGH word first, so the
+      // low word lands at the lower address the callee copies from. An integer
+      // argument is converted with x87 `fild`, so a site that passes `1` and a
+      // site that passes `1.5` agree on the one shape the callee reads.
+      when slot_of(strnames, argtext) == 1 {
+        hold strargdbl = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": a call argument to '", nm)), "' must be a number, not a string"))
+      }
+      hold dslot = materialize_dbl_value(argtext)
+      when dslot < 0 {
+        hold dintdone = emit_expression(argtext)
+        dslot = emit_int_to_dbl_pair()
+      }
+      hold dhi = push_pair_field(dslot, 4)
+      hold dlo = push_pair_field(dslot, 0)
+      pushed = pushed + 2
+    } otherwise when ptype_at(ptypes, a) == 1 {
       // A string argument is pushed as a pair, length first, so the pointer
       // ends up at the lower address and the callee's local pair copy reads
       // (pointer, length) in the usual order.
@@ -1493,6 +1556,9 @@ make emit_call_tokens(toks: str, openat: num, close: num, fi: num, nm: str, sour
         when slot_of(strnames, argtext) < 0 {
           hold numvarasstr = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": a string argument to '", nm)), "' must be a string, not a numeric variable"))
         }
+      }
+      when dbl_call_index(argtext) >= 0 {
+        hold dblasstrarg = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": a string argument to '", nm)), "' must be a string, not a double"))
       }
       hold aslot = materialize_str_value(argtext)
       hold ldone = push_pair_field(aslot, 4)
@@ -1581,6 +1647,9 @@ make try_user_call(extext: str) -> num {
   }
   when fn_retstr[fi] == 1 {
     hold strasnum = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": '", nm)), "' returns a string, so it is not a numeric value (use len(...) or show it)"))
+  }
+  when fn_retstr[fi] == 2 {
+    hold dblasnum = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": '", nm)), "' returns a double, so it is not an integer expression (show it, hold it, or pass it to a double parameter)"))
   }
   hold done = emit_call_tokens(toks, 1, close, fi, nm, extext)
   give 1
@@ -3397,13 +3466,6 @@ make list_element_end(s: str, start: num) -> num {
 // Only the operand-free ones live here; anything that needs an absolute data
 // address is emitted in run(), where the fixup lists are in scope.
 
-make emit_push_imm(xs: list, v: num) -> list {
-  xs = e1(xs, 184)
-  xs = e32(xs, v)
-  xs = e1(xs, 80)
-  give xs
-}
-
 make emit_op(xs: list, op: num) -> list {
   xs = e1(xs, 89)
   xs = e1(xs, 88)
@@ -4029,119 +4091,6 @@ make fp_parse_primary(t: str) -> num {
 //   fldz / fchs / fabs             D9 EE / D9 E0 / D9 E1
 // `fsubp`/`fdivp` compute st(1) OP st(0), and the emitter pushes the left
 // operand first, so a-b and a/b use these directly while b-a and b/a swap.
-
-// fldl (%esp) -- load the double whose 8 bytes sit at the top of the stack.
-make e_fldl_esp(xs: list) -> list {
-  xs = e1(xs, 221)
-  xs = e1(xs, 4)
-  xs = e1(xs, 36)
-  give xs
-}
-
-// fstpl (%esp) -- store st(0) to the top of the stack and pop it.
-make e_fstpl_esp(xs: list) -> list {
-  xs = e1(xs, 221)
-  xs = e1(xs, 28)
-  xs = e1(xs, 36)
-  give xs
-}
-
-// `sub esp, 4` / `add esp, 4`: keep the double area 8-byte aligned, because
-// fldl/fstpl of an unaligned address faults.
-make e_esp4(xs: list, up: num) -> list {
-  xs = e1(xs, 131)
-  when up == 1 {
-    xs = e1(xs, 196)
-  } otherwise {
-    xs = e1(xs, 236)
-  }
-  xs = e1(xs, 4)
-  give xs
-}
-
-// A few more encodings the formatter body needs.
-make e_shr_ri(xs: list, reg: num, n: num) -> list {
-  xs = e1(xs, 193)
-  xs = e1(xs, 232 + reg)
-  xs = e1(xs, n)
-  give xs
-}
-
-make e_and_ri32(xs: list, reg: num, v: num) -> list {
-  xs = e1(xs, 37)
-  xs = e32(xs, v)
-  give xs
-}
-
-make e_or_rr(xs: list, dst: num, src: num) -> list {
-  xs = e1(xs, 9)
-  xs = e1(xs, 192 + dst * 8 + src)
-  give xs
-}
-
-make e_add_rr(xs: list, dst: num, src: num) -> list {
-  xs = e1(xs, 1)
-  xs = e1(xs, 192 + dst * 8 + src)
-  give xs
-}
-
-make e_add_ri(xs: list, reg: num, v: num) -> list {
-  xs = e1(xs, 131)
-  xs = e1(xs, 192 + reg)
-  xs = e1(xs, v)
-  give xs
-}
-
-make e_sub_ri(xs: list, reg: num, v: num) -> list {
-  xs = e1(xs, 131)
-  xs = e1(xs, 232 + reg)
-  xs = e1(xs, v)
-  give xs
-}
-
-// `mov [<base> + disp32], <reg>`
-make e_mov_mr_d(xs: list, base: num, disp: num, reg: num) -> list {
-  xs = e1(xs, 137)
-  xs = e1(xs, 128 + base * 8 + reg)
-  xs = e32(xs, disp)
-  give xs
-}
-
-// `mov <reg>, [<base> + disp32]`
-make e_mov_rm_d(xs: list, reg: num, base: num, disp: num) -> list {
-  xs = e1(xs, 139)
-  xs = e1(xs, 128 + reg * 8 + base)
-  xs = e32(xs, disp)
-  give xs
-}
-
-// `movzx <reg>, byte [<base> + <index>]`
-make e_movzx_bi(xs: list, reg: num, base: num, index: num) -> list {
-  xs = e1(xs, 15)
-  xs = e1(xs, 182)
-  xs = e1(xs, 4 + reg * 8)
-  xs = e1(xs, base * 8 + index)
-  give xs
-}
-
-// `mov byte [<base> + disp32], al`
-make e_movb_al_d(xs: list, base: num, disp: num) -> list {
-  xs = e1(xs, 136)
-  xs = e1(xs, 128 + base)
-  xs = e32(xs, disp)
-  give xs
-}
-
-// `push <reg>` / `pop <reg>`
-make e_push_r(xs: list, reg: num) -> list {
-  xs = e1(xs, 80 + reg)
-  give xs
-}
-
-make e_pop_r(xs: list, reg: num) -> list {
-  xs = e1(xs, 88 + reg)
-  give xs
-}
 
 // Assembled from the verified prototype: 656 bytes of i386 that format a
 // double with the same algorithm and output as printf("%g"). The four
@@ -4810,85 +4759,6 @@ make n32_dtoa_bytes() -> list {
   give b
 }
 
-// ten, one, 1e6, abs scratch, six digits, the output line.
-make n32_dtoa_data() -> list {
-  hold b = []
-  hold k = 0
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 36)
-  b = push(b, 64)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 240)
-  b = push(b, 63)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 128)
-  b = push(b, 132)
-  b = push(b, 46)
-  b = push(b, 65)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  give b
-}
-
 // ---- placing the runtime %g routine --------------------------------------
 //
 // The routine is one contiguous block of i386. Its 29 data references are
@@ -4994,234 +4864,6 @@ make emit_dtoa_routine(xs: list) -> list {
 // Every byte below was taken from GNU `as` output (see the gate log), not from
 // memory. They are grouped here because the formatter is the only user and
 // keeping them adjacent makes the routine readable.
-
-// `mov <dst>, <src>` for the 8 general registers, 32-bit.
-//
-// ONE function with an operation code, not twenty: this file is bounded by
-// native_aot's 256-function ceiling as well as its 64-global one, and these
-// encoders are pure byte sequences with no state. The two kinds of encoding
-// are kept apart on purpose, because mixing them is exactly the mistake that
-// made an earlier revision of this file wrong:
-//
-//   kind 0: opcode, then a modrm-style second byte built from the register
-//           fields (`mov`, `lea` without displacement, the x87 memory forms);
-//   kind 1: opcode, then a fixed operand byte (`add al, imm8`, `int 0x80`);
-//
-// Every byte here was taken from GNU `as` output (see the gate log), not from
-// memory.
-make e_x86(xs: list, op: num, a: num, b: num, c: num) -> list {
-  // ---- three-operand forms, each with its own reg/rm layout ----
-  when op == 0 {                       // mov r, r          : 89 /r
-    xs = e1(xs, 137)
-    xs = e1(xs, 192 + a * 8 + b)
-    give xs
-  }
-  when op == 1 {                       // mov r, imm32      : B8+r id
-    xs = e1(xs, 183 + a)
-    xs = e32(xs, b)
-    give xs
-  }
-  when op == 2 {                       // mov r, [base]     : 8B /r
-    xs = e1(xs, 139)
-    xs = e1(xs, 128 + a * 8 + b)
-    give xs
-  }
-  when op == 3 {                       // mov [base], r     : 89 /r
-    xs = e1(xs, 137)
-    xs = e1(xs, 128 + a * 8 + b)
-    give xs
-  }
-  when op == 4 {                       // movzx r, byte [base] : 0F B6 /r
-    xs = e1(xs, 15)
-    xs = e1(xs, 182)
-    xs = e1(xs, a * 8 + b)
-    give xs
-  }
-  when op == 5 {                       // mov byte [base], al  : 88 /r
-    xs = e1(xs, 136)
-    xs = e1(xs, 128 + a)
-    give xs
-  }
-  when op == 6 {                       // lea r, [base+disp8]  : 8D /r ib
-    xs = e1(xs, 141)
-    xs = e1(xs, 64 + a * 8 + b)
-    xs = e1(xs, c)
-    give xs
-  }
-  when op == 7 {                       // lea r, [base+index]  : 8D /r
-    xs = e1(xs, 141)
-    xs = e1(xs, a * 8 + b)
-    xs = e1(xs, c)
-    give xs
-  }
-  when op == 8 {                       // shr r, imm8          : C1 /5 ib
-    xs = e1(xs, 193)
-    xs = e1(xs, 232 + a)
-    xs = e1(xs, b)
-    give xs
-  }
-  when op == 9 {                       // and r, imm32         : 25/81 /4 id
-    when a == 0 {
-      xs = e1(xs, 37)
-    } otherwise {
-      xs = e1(xs, 129)
-      xs = e1(xs, 224 + a)
-    }
-    xs = e32(xs, b)
-    give xs
-  }
-  when op == 10 {                      // or r, r              : 09 /r
-    xs = e1(xs, 9)
-    xs = e1(xs, 192 + a * 8 + b)
-    give xs
-  }
-  when op == 11 {                      // add r, r             : 01 /r
-    xs = e1(xs, 1)
-    xs = e1(xs, 192 + a * 8 + b)
-    give xs
-  }
-  when op == 12 {                      // add r, imm8          : 83 /0 ib
-    xs = e1(xs, 131)
-    xs = e1(xs, 192 + a)
-    xs = e1(xs, b)
-    give xs
-  }
-  when op == 13 {                      // sub r, imm8          : 83 /5 ib
-    xs = e1(xs, 131)
-    xs = e1(xs, 232 + a)
-    xs = e1(xs, b)
-    give xs
-  }
-  when op == 14 {                      // cmp r, imm8          : 83 /7 ib
-    xs = e1(xs, 131)
-    xs = e1(xs, 248 + a)
-    xs = e1(xs, b)
-    give xs
-  }
-  when op == 15 {                      // inc/dec r            : 40+r / 48+r
-    when c == 1 {
-      xs = e1(xs, 64 + a)
-    } otherwise {
-      xs = e1(xs, 72 + a)
-    }
-    give xs
-  }
-  when op == 16 {                      // test r, r            : 85 /r
-    xs = e1(xs, 133)
-    xs = e1(xs, 192 + a * 8 + b)
-    give xs
-  }
-  when op == 17 {                      // neg r                : F7 /3
-    xs = e1(xs, 247)
-    xs = e1(xs, 216 + a)
-    give xs
-  }
-  when op == 18 {                      // div r                : F7 /6
-    xs = e1(xs, 247)
-    xs = e1(xs, 240 + a)
-    give xs
-  }
-  when op == 19 {                      // fnstsw ax            : DF E0
-    xs = e1(xs, 223)
-    xs = e1(xs, 224)
-    give xs
-  }
-  // ---- x87 memory forms: DD/DC/D9/D8/DB + modrm + disp32 ----
-  when op == 20 {                      // fcomp qword [base+disp] : DC /3
-    xs = e1(xs, 220)
-    xs = e1(xs, 24 + a * 8 + b)
-    xs = e32(xs, c)
-    give xs
-  }
-  when op == 21 {                      // fld qword [base+disp]   : DD /0
-    xs = e1(xs, 221)
-    xs = e1(xs, a * 8 + b)
-    xs = e32(xs, c)
-    give xs
-  }
-  when op == 22 {                      // fdiv qword [base+disp]  : DC /6
-    xs = e1(xs, 220)
-    xs = e1(xs, 48 + a * 8 + b)
-    xs = e32(xs, c)
-    give xs
-  }
-  when op == 23 {                      // fmul qword [base+disp]  : DC /1
-    xs = e1(xs, 220)
-    xs = e1(xs, 8 + a * 8 + b)
-    xs = e32(xs, c)
-    give xs
-  }
-  when op == 24 {                      // fstp qword [base+disp]  : DD /3
-    xs = e1(xs, 221)
-    xs = e1(xs, 24 + a * 8 + b)
-    xs = e32(xs, c)
-    give xs
-  }
-  when op == 25 {                      // fistp dword [base+disp] : DB /3
-    xs = e1(xs, 219)
-    xs = e1(xs, 24 + a * 8 + b)
-    xs = e32(xs, c)
-    give xs
-  }
-  give xs
-}
-
-// The handful of call sites this routine needs, kept readable at the routine.
-make e_add_al(xs: list, n: num) -> list {
-  xs = e1(xs, 4)
-  xs = e1(xs, n)
-  give xs
-}
-
-// fldl 8(%esp) -- load the left operand, which sits above the right one.
-make e_fldl_esp8(xs: list) -> list {
-  xs = e1(xs, 221)
-  xs = e1(xs, 68)
-  xs = e1(xs, 36)
-  xs = e1(xs, 8)
-  give xs
-}
-
-// Consume the two 8-byte operands at [esp] (right) and [esp+8] (left), leave the
-// 8-byte result at [esp] and net esp by -8.
-//
-// Direction was established by experiment, not by reading the manual: with
-// st(0)=st0 and st(1)=st1, `fsubp` computes st1-st0 and `fdivp` computes
-// st1/st0. Loading the left operand last therefore makes the plain mnemonics
-// compute left OP right, which is the order the emitter pushes in.
-make e_x87_binop(xs: list, op: num) -> list {
-  xs = e_fldl_esp(xs)
-  xs = e_fldl_esp8(xs)
-  when op == 1 {
-    xs = e1(xs, 222)
-    xs = e1(xs, 193)
-  }
-  when op == 2 {
-    xs = e1(xs, 222)
-    xs = e1(xs, 225)
-  }
-  when op == 3 {
-    xs = e1(xs, 222)
-    xs = e1(xs, 201)
-  }
-  when op == 4 {
-    xs = e1(xs, 222)
-    xs = e1(xs, 241)
-  }
-  xs = e_fstpl_esp(xs)
-  xs = e_esp4(xs, 1)
-  give xs
-}
-
-// `-` unary on st(0) in memory: fchs needs the value in a register, so load,
-// flip, store back over the same 8 bytes.
-make e_x87_neg(xs: list) -> list {
-  xs = e_fldl_esp(xs)
-  xs = e1(xs, 217)
-  xs = e1(xs, 224)
-  xs = e_fstpl_esp(xs)
-  give xs
-}
 
 make emit_op2(xs: list, arch: num, op: num) -> list {
   when arch == 0 {
@@ -6196,6 +5838,9 @@ make emit_expression(extext: str) -> num {
         when fn_retstr[cfi] == 1 {
           hold strasnum2 = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": '", cfname)), "' returns a string, so it is not a numeric operand (use len(...) around it)"))
         }
+        when fn_retstr[cfi] == 2 {
+          hold dblasnum2 = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": '", cfname)), "' returns a double, so it is not an integer operand (show it or hold it)"))
+        }
         hold ccall_done = emit_call_tokens(toks, k + 1, cclose, cfi, cfname, extext)
         code = emit_push_acc(code, arch)
         want = 0
@@ -7014,6 +6659,14 @@ make emit_statements() -> num {
           strcall_text = extext
           extext = ""
         }
+        // `hold x = f(...)` where f returns a double: the target is an 8-byte
+        // double slot and the call's published pair is copied into it.
+        hold isdblcall_hold = 0
+        when istext == 0 && iscallstr_hold == 0 && dbl_call_index(extext) >= 0 {
+          isdblcall_hold = 1
+          strcall_text = extext
+          extext = ""
+        }
         hold ischr_hold = 0
         when istext == 0 && iscallstr_hold == 0 && len(extext) > 0 && starts(extext, "chr(") == 1 {
           chr_text = chr_arg(extext)
@@ -7083,10 +6736,10 @@ make emit_statements() -> num {
             // Its stored slot value is the frame mark plus a negative byte
             // displacement; a string value keeps a (pointer, length) pair.
             hold fwords = 1
-            when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isdbl_hold == 1 {
+            when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isdbl_hold == 1 || isdblcall_hold == 1 {
               fwords = 2
               hold fkind = "1"
-              when isdbl_hold == 1 { fkind = "2" }
+              when isdbl_hold == 1 || isdblcall_hold == 1 { fkind = "2" }
               // `hold b = a` where `a` is a double copies both words and must
               // keep the double KIND, or `show b` would take the string path.
               when isalias_hold == 1 && slot_of(strnames, callleft) == 2 { fkind = "2" }
@@ -7102,7 +6755,7 @@ make emit_statements() -> num {
             slot = len(data)
             hold skind = "1"
             when isalias_hold == 1 && slot_of(strnames, callleft) == 2 { skind = "2" }
-            when isdbl_hold == 1 {
+            when isdbl_hold == 1 || isdblcall_hold == 1 {
               data = put_zeros(data, 8)
               strnames = concat(strnames, concat(concat(concat("|", nm), "="), "2"))
               strnames = concat(strnames, "|")
@@ -7119,8 +6772,13 @@ make emit_statements() -> num {
           names = concat(names, concat(concat(concat("|", nm), "="), numstr(slot)))
           names = concat(names, "|")
         } otherwise {
-          when (slot_of(strnames, nm) >= 0 && istext == 0 && isconcat_hold == 0 && isalias_hold == 0 && ischr_hold == 0 && iscallstr_hold == 0 && isdbl_hold == 0) || (slot_of(strnames, nm) < 0 && (istext == 1 || isdbl_hold == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1)) {
+          when (slot_of(strnames, nm) >= 0 && istext == 0 && isconcat_hold == 0 && isalias_hold == 0 && ischr_hold == 0 && iscallstr_hold == 0 && isdbl_hold == 0 && isdblcall_hold == 0) || (slot_of(strnames, nm) < 0 && (istext == 1 || isdbl_hold == 1 || isdblcall_hold == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1)) {
             hold badtype = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+          }
+          // A double-returning call may only land in a variable that already
+          // holds a double: an integer variable cannot become an 8-byte pair.
+          when isdblcall_hold == 1 && slot_of(strnames, nm) >= 0 && slot_of(strnames, nm) != 2 {
+            hold baddblcall = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
           }
         }
         when ischr_hold == 1 {
@@ -7129,6 +6787,9 @@ make emit_statements() -> num {
         }
         when act == 0 && isdbl_hold == 1 {
           act = 26
+        }
+        when act == 0 && isdblcall_hold == 1 {
+          act = 28
         }
         when act == 0 && is_empty_list_literal(extext) == 1 {
           hold init_grow = emit_list_grow_init(nm, slot)
@@ -7306,6 +6967,12 @@ make emit_statements() -> num {
           when act == 0 && str_call_index(shown) >= 0 {
             strcall_text = shown
             act = 16
+          }
+          // `show f(...)` where f returns a double: the published pair is
+          // formatted by the same `%g` routine a stored double uses.
+          when act == 0 && dbl_call_index(shown) >= 0 {
+            strcall_text = shown
+            act = 29
           }
           // show <structname>: a whole struct value. Tested before the generic
           // expression path, which reports "unknown name" because only the
@@ -7525,6 +7192,13 @@ make emit_statements() -> num {
             strcall_text = extext
             extext = ""
           }
+          // `x = f(...)` where f returns a double: x must already hold one.
+          hold assign_dblcall = 0
+          when assign_text == 0 && assign_callstr == 0 && dbl_call_index(extext) >= 0 {
+            assign_dblcall = 1
+            strcall_text = extext
+            extext = ""
+          }
           hold assign_chr = 0
           when assign_text == 0 && assign_callstr == 0 && len(extext) > 0 && starts(extext, "chr(") == 1 {
             chr_text = chr_arg(extext)
@@ -7539,7 +7213,7 @@ make emit_statements() -> num {
             assign_chr = 1
             extext = ""
           }
-          when assign_chr == 0 && assign_callstr == 0 && starts(extext, "concat(") == 1 {
+          when assign_chr == 0 && assign_callstr == 0 && assign_dblcall == 0 && starts(extext, "concat(") == 1 {
             hold parts_assign = split_concat(extext)
             when sx_index(parts_assign, 0) == 33 {
               hold badconcatassign = fail(1, concat(concat("line ", numstr(lineno)), concat(": ", sub(parts_assign, 1, len(parts_assign)))))
@@ -7549,7 +7223,7 @@ make emit_statements() -> num {
             assign_concat = 1
             extext = ""
           }
-          when assign_alias == 0 && assign_text == 0 && assign_concat == 0 && len(extext) > 0 {
+          when assign_alias == 0 && assign_text == 0 && assign_concat == 0 && assign_dblcall == 0 && len(extext) > 0 {
             when slot_of(strnames, extext) >= 0 {
               assign_alias = 1
               callleft = extext
@@ -7559,7 +7233,7 @@ make emit_statements() -> num {
           hold assign_dbl = 0
           hold assign_dblmag = extext
           when len(assign_dblmag) > 1 && sx_index(assign_dblmag, 0) == 45 { assign_dblmag = sub(assign_dblmag, 1, len(assign_dblmag)) }
-          when assign_alias == 0 && assign_text == 0 && assign_concat == 0 && assign_chr == 0 && assign_callstr == 0 && len(extext) > 0 {
+          when assign_alias == 0 && assign_text == 0 && assign_concat == 0 && assign_chr == 0 && assign_callstr == 0 && assign_dblcall == 0 && len(extext) > 0 {
             when is_decimal_literal(assign_dblmag) == 1 {
               when arch != 0 {
                 hold nodblarch2 = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
@@ -7567,8 +7241,11 @@ make emit_statements() -> num {
               assign_dbl = 1
             }
           }
-          when assign_dbl == 1 || assign_text == 1 || assign_concat == 1 || assign_alias == 1 || assign_chr == 1 || assign_callstr == 1 {
+          when assign_dbl == 1 || assign_text == 1 || assign_concat == 1 || assign_alias == 1 || assign_chr == 1 || assign_callstr == 1 || assign_dblcall == 1 {
             when slot_of(strnames, word) < 0 {
+              hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+            }
+            when assign_dblcall == 1 && slot_of(strnames, word) != 2 {
               hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
             }
             when assign_dbl == 1 && slot_of(strnames, word) != 2 {
@@ -7603,7 +7280,10 @@ make emit_statements() -> num {
           when act == 0 && assign_dbl == 1 {
             act = 26
           }
-          when act == 0 && assign_text == 0 && assign_chr == 0 && assign_callstr == 0 && assign_dbl == 0 {
+          when act == 0 && assign_dblcall == 1 {
+            act = 28
+          }
+          when act == 0 && assign_text == 0 && assign_chr == 0 && assign_callstr == 0 && assign_dbl == 0 && assign_dblcall == 0 {
             when assign_concat == 1 {
               act = 10
             } otherwise {
@@ -7633,10 +7313,18 @@ make emit_statements() -> num {
               hold numvarret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> str`, so give needs a string, not a numeric variable"))
             }
           }
+          when dbl_call_index(gv) >= 0 {
+            hold dblasstr = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> str`, so give needs a string, not a double"))
+          }
           // A string result is published in the shared return pair; the caller
           // copies it out before any other call can run.
           strcall_text = gv
           act = 18
+        } otherwise when fn_retstr[fn_active] == 2 {
+          // A double result is published in the same shared pair, as (low,
+          // high) instead of (pointer, length).
+          strcall_text = gv
+          act = 27
         } otherwise {
           when str_call_index(gv) >= 0 {
             hold badnumret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> num`, so give needs a number"))
@@ -7748,6 +7436,26 @@ make emit_statements() -> num {
       code = emit_fn_ret(code, arch)
       fn_gave = 1
       fn_last_give = 1
+    }
+    // act 27: a double-returning body publishes its (low, high) pair and
+    // returns. An integer value is converted, so one body may give `1` at one
+    // site and `1.5` at another.
+    when act == 27 {
+      hold dgive = emit_dbl_give(strcall_text)
+      code = emit_fn_ret(code, arch)
+      fn_gave = 1
+      fn_last_give = 1
+    }
+    // act 28: `hold x = f(...)` / `x = f(...)` where f returns a double. The
+    // shared result pair is copied into the target's 8-byte slot at once.
+    when act == 28 {
+      hold dcall = emit_dbl_call(strcall_text)
+      hold dstore = abs_pair_to_frame(dbl_retpair(), slot)
+    }
+    // act 29: `show f(...)` where f returns a double.
+    when act == 29 {
+      hold dscall = emit_dbl_call(strcall_text)
+      hold dsshow = emit_show_double_at(dbl_retpair())
     }
     when act == 1 {
       code = emit_store_var(code, arch, slot)
@@ -10467,14 +10175,12 @@ make emit_show_double_at(src: num) -> num {
   // as a static variable's are.
   hold src_lo = src
   hold src_hi = src + 4
-  code = emit_load_var(code, arch, src_hi)
-  code = emit_pop_acc(code, arch)
+  hold hi_loaded = dbl_load_word(src_hi)
   code = e1(code, 163)
   code = e32(code, 0)
   fixsite = push(fixsite, len(code) - 4)
   fixoff = push(fixoff, dbl_st[0] + 28)
-  code = emit_load_var(code, arch, src_lo)
-  code = emit_pop_acc(code, arch)
+  hold lo_loaded = dbl_load_word(src_lo)
   code = e1(code, 163)
   code = e32(code, 0)
   fixsite = push(fixsite, len(code) - 4)
@@ -10530,6 +10236,491 @@ make emit_dbl_format() -> num {
   code = e1(code, 205)          // int 0x80
   code = e1(code, 128)
   give len(code)
+}
+
+// ---- double parameters and double results (i386) ---------------------------
+//
+// A Sayanox number is a double, so `num` is the only numeric type there is.
+// This backend keeps a plain integer in one 32-bit word and a double in an
+// 8-byte pair, so a `num` parameter or a `-> num` result has to be one shape or
+// the other for the whole program. Which one is decided by the program itself:
+//
+//   * a parameter is a DOUBLE parameter when at least one call site passes a
+//     double-valued argument for it; an integer argument at any other site is
+//     converted with x87 `fild`, so every site agrees;
+//   * a `-> num` function is DOUBLE-returning when at least one of its `give`
+//     values is double-valued; an integer `give` is converted the same way.
+//
+// A kind only ever moves from integer to double, so the scan below is a
+// monotone fixed point and terminates. A program with no doubles in it never
+// changes a kind, so nothing here runs for one and every pre-existing image
+// keeps its exact bytes. The scan reads raw source text, not tokens, so it can
+// run before the statement walk has bound a single name.
+
+// A source line without its trailing `//` comment. A `//` inside a string
+// literal is text, not a comment.
+make dbl_strip_comment(line: str) -> str {
+  hold n = len(line)
+  hold i = 0
+  hold quoted = 0
+  while i < n {
+    hold c = sx_index(line, i)
+    when quoted == 1 {
+      when c == 92 && i + 1 < n {
+        i = i + 1
+      } otherwise {
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 { quoted = 1 }
+      when c == 47 && i + 1 < n && sx_index(line, i + 1) == 47 {
+        give sub(line, 0, i)
+      }
+    }
+    i = i + 1
+  }
+  give line
+}
+
+// The index of the declared function `text` calls when `text` is exactly one
+// call `NAME(...)` with balanced parentheses and nothing around it, or -1.
+make dbl_whole_call(text: str) -> num {
+  hold t = trim(text)
+  hold n = len(t)
+  when n < 3 { give 0 - 1 }
+  when sx_index(t, n - 1) != 41 { give 0 - 1 }
+  hold nm = ""
+  hold j = 0
+  while j < n && is_name_char(sx_index(t, j)) == 1 {
+    nm = concat(nm, chr(sx_index(t, j)))
+    j = j + 1
+  }
+  while j < n && (sx_index(t, j) == 32 || sx_index(t, j) == 9) {
+    j = j + 1
+  }
+  when len(nm) == 0 || j >= n { give 0 - 1 }
+  when sx_index(t, j) != 40 { give 0 - 1 }
+  hold fi = slot_of(fn_names, nm)
+  when fi < 0 { give 0 - 1 }
+  hold depth = 0
+  hold quoted = 0
+  hold i = j
+  hold closed = 0 - 1
+  while i < n {
+    hold c = sx_index(t, i)
+    when quoted == 1 {
+      when c == 92 && i + 1 < n {
+        i = i + 1
+      } otherwise {
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 { quoted = 1 }
+      when c == 40 { depth = depth + 1 }
+      when c == 41 {
+        depth = depth - 1
+        when depth == 0 && closed < 0 { closed = i }
+      }
+    }
+    i = i + 1
+  }
+  when depth != 0 || closed != n - 1 { give 0 - 1 }
+  give fi
+}
+
+// The same, restricted to a function the inference has marked double-returning.
+make dbl_call_index(text: str) -> num {
+  hold fi = dbl_whole_call(text)
+  when fi < 0 { give 0 - 1 }
+  when fn_retstr[fi] != 2 { give 0 - 1 }
+  give fi
+}
+
+// Is this expression double-valued in a scope whose double names are `dv`
+// ("|name=1|...")? A decimal literal, a name that holds a double, a call of a
+// double-returning function, or an expression carrying a decimal point or a
+// `/` between operands.
+make dbl_expr_is_double(text: str, dv: str) -> num {
+  hold t = trim(text)
+  when len(t) == 0 { give 0 }
+  hold mag = t
+  when len(t) > 1 && sx_index(t, 0) == 45 { mag = sub(t, 1, len(t)) }
+  when is_decimal_literal(mag) == 1 { give 1 }
+  when is_bare_name(t) == 1 && slot_of(dv, t) >= 0 { give 1 }
+  when dbl_call_index(t) >= 0 { give 1 }
+  when fp_has_double(t) == 1 { give 1 }
+  give 0
+}
+
+// Rewrite the idx-th parameter kind of function fi in fn_ptypetbl. The table
+// is one "|name=kind|..." row per function, newline separated, so the row is
+// rebuilt and the table reassembled.
+make dbl_ptype_set(fi: num, idx: num, kind: num) -> num {
+  hold out = ""
+  hold f = 0
+  while f < fn_count {
+    hold row = nth_field(fn_ptypetbl, f)
+    when f == fi {
+      hold rebuilt = ""
+      hold k = 0
+      while k < fn_arity[fi] {
+        hold nm = ptype_name(row, k)
+        hold v = ptype_at(row, k)
+        when k == idx { v = kind }
+        rebuilt = concat(rebuilt, concat(concat(concat("|", nm), "="), concat(numstr(v), "|")))
+        k = k + 1
+      }
+      row = rebuilt
+    }
+    out = concat(out, concat(row, "\n"))
+    f = f + 1
+  }
+  fn_ptypetbl = out
+  give 0
+}
+
+// Mark every parameter that receives a double-valued argument at a call site
+// on this line. Returns 1 when a parameter kind changed. A nested call inside
+// an argument is found again as the scan moves on, so `f(g(1.5))` marks both.
+make dbl_scan_calls(line: str, dv: str) -> num {
+  hold changed = 0
+  hold n = len(line)
+  hold i = 0
+  hold quoted = 0
+  while i < n {
+    hold c = sx_index(line, i)
+    when quoted == 1 {
+      when c == 92 && i + 1 < n {
+        i = i + 1
+      } otherwise {
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 {
+        quoted = 1
+      }
+      when c != 34 && is_name_char(c) == 1 && (i == 0 || is_name_char(sx_index(line, i - 1)) == 0) && (i == 0 || sx_index(line, i - 1) != 46) {
+        hold nm = ""
+        hold j = i
+        while j < n && is_name_char(sx_index(line, j)) == 1 {
+          nm = concat(nm, chr(sx_index(line, j)))
+          j = j + 1
+        }
+        while j < n && (sx_index(line, j) == 32 || sx_index(line, j) == 9) {
+          j = j + 1
+        }
+        when j < n && sx_index(line, j) == 40 {
+          hold fi = slot_of(fn_names, nm)
+          when fi >= 0 {
+            hold depth = 0
+            hold q2 = 0
+            hold k = j
+            hold close = 0 - 1
+            while k < n && close < 0 {
+              hold c2 = sx_index(line, k)
+              when q2 == 1 {
+                when c2 == 92 && k + 1 < n {
+                  k = k + 1
+                } otherwise {
+                  when c2 == 34 { q2 = 0 }
+                }
+              } otherwise {
+                when c2 == 34 { q2 = 1 }
+                when c2 == 40 { depth = depth + 1 }
+                when c2 == 41 {
+                  depth = depth - 1
+                  when depth == 0 { close = k }
+                }
+              }
+              k = k + 1
+            }
+            when close > j {
+              hold astart = j + 1
+              hold depth2 = 0
+              hold q3 = 0
+              hold m = j + 1
+              hold argi = 0
+              while m <= close {
+                hold sep = 0
+                when m == close { sep = 1 }
+                when m < close {
+                  hold c3 = sx_index(line, m)
+                  when q3 == 1 {
+                    when c3 == 92 && m + 1 < close {
+                      m = m + 1
+                    } otherwise {
+                      when c3 == 34 { q3 = 0 }
+                    }
+                  } otherwise {
+                    when c3 == 34 { q3 = 1 }
+                    when c3 == 40 || c3 == 91 { depth2 = depth2 + 1 }
+                    when c3 == 41 || c3 == 93 { depth2 = depth2 - 1 }
+                    when c3 == 44 && depth2 == 0 { sep = 1 }
+                  }
+                }
+                when sep == 1 {
+                  hold argtext = trim(sub(line, astart, m))
+                  when len(argtext) > 0 && dbl_expr_is_double(argtext, dv) == 1 {
+                    // Only a `num` parameter can become a double parameter. A
+                    // `str` parameter keeps its (pointer, length) pair and the
+                    // string push refuses a numeric argument, as it always did.
+                    when ptype_at(nth_field(fn_ptypetbl, fi), argi) == 0 {
+                      hold setdone = dbl_ptype_set(fi, argi, 2)
+                      changed = 1
+                    }
+                  }
+                  argi = argi + 1
+                  astart = m + 1
+                }
+                m = m + 1
+              }
+            }
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  give changed
+}
+
+// Walk one scope's source lines in order: remember which `hold` names take a
+// double, mark the parameters of every call site, and -- inside a body -- mark
+// the function double-returning when a `give` value is double-valued. Returns
+// 1 when any parameter or result kind changed.
+make dbl_scan_scope(text: str, fi: num, dv: str) -> num {
+  hold changed = 0
+  hold n = len(text)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when len(line) > 0 {
+      when starts(line, "hold ") == 1 {
+        hold rest = trim(sub(line, 5, len(line)))
+        hold nm = first_word(rest)
+        hold after = trim(sub(rest, len(nm), len(rest)))
+        when len(nm) > 0 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+          hold ex = trim(sub(after, 1, len(after)))
+          when dbl_expr_is_double(ex, dv) == 1 {
+            dv = concat(dv, concat(concat("|", nm), "=1|"))
+          }
+        }
+      }
+      when fi >= 0 && starts(line, "give ") == 1 {
+        hold gv = trim(sub(line, 5, len(line)))
+        when fn_retstr[fi] == 0 && dbl_expr_is_double(gv, dv) == 1 {
+          fn_retstr[fi] = 2
+          changed = 1
+        }
+      }
+      when dbl_scan_calls(line, dv) == 1 { changed = 1 }
+    }
+  }
+  give changed
+}
+
+// The fixed point: scan the main program and every body until no parameter or
+// result changes kind.
+make dbl_infer() -> num {
+  hold changed = 1
+  hold rounds = 0
+  while changed == 1 && rounds < 64 {
+    changed = 0
+    rounds = rounds + 1
+    when dbl_scan_scope(src, 0 - 1, "") == 1 { changed = 1 }
+    hold fi = 0
+    while fi < fn_count {
+      // the body's own double parameters are double names in that body
+      hold dv = ""
+      hold row = nth_field(fn_ptypetbl, fi)
+      hold k = 0
+      while k < fn_arity[fi] {
+        when ptype_at(row, k) == 2 {
+          dv = concat(dv, concat(concat("|", ptype_name(row, k)), "=1|"))
+        }
+        k = k + 1
+      }
+      when dbl_scan_scope(nth_part(fn_bodytbl, fi), fi, dv) == 1 { changed = 1 }
+      fi = fi + 1
+    }
+  }
+  give 0
+}
+
+// A double parameter or result needs the i386 x87 unit and the `%g` routine;
+// the other two targets have neither, so they refuse the program by name
+// rather than emit an image that would print two raw words.
+make dbl_check_arch() -> num {
+  when arch == 0 { give 0 }
+  hold fi = 0
+  while fi < fn_count {
+    when fn_retstr[fi] == 2 {
+      hold badret = fail(1, concat(concat("line ", numstr(fn_line[fi])), concat(concat(": '", nth_field(fn_nametbl, fi)), "' returns a double, which is not supported on this target yet; only i386 has a floating-point unit")))
+    }
+    hold row = nth_field(fn_ptypetbl, fi)
+    hold k = 0
+    while k < fn_arity[fi] {
+      when ptype_at(row, k) == 2 {
+        hold badpar = fail(1, concat(concat("line ", numstr(fn_line[fi])), concat(concat(": parameter '", ptype_name(row, k)), concat(concat("' of '", nth_field(fn_nametbl, fi)), "' is a double, which is not supported on this target yet; only i386 has a floating-point unit"))))
+      }
+      k = k + 1
+    }
+    fi = fi + 1
+  }
+  give 0
+}
+
+// The shared absolute pair a double-returning body publishes its result in --
+// the same slot a `-> str` body uses, because the caller copies either one out
+// immediately, before any other call can run.
+make dbl_retpair() -> num {
+  when fn_retpair < 0 {
+    fn_retpair = len(data)
+    data = put_zeros(data, 8)
+  }
+  give fn_retpair
+}
+
+// Emit a call of a double-returning function. The result pair is left in the
+// shared return slot; the caller copies it out at once.
+make emit_dbl_call(text: str) -> num {
+  hold fi = dbl_whole_call(text)
+  when fi < 0 || fn_retstr[fi] != 2 {
+    hold notdbl = fail(1, concat(concat("line ", numstr(lineno)), ": expected a call of a double-returning function"))
+  }
+  hold rp = dbl_retpair()
+  hold toks = tokenize(text)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 {
+    hold baddblcall = fail(1, concat(concat("line ", numstr(lineno)), ": this double-returning call has an argument this backend cannot compile"))
+  }
+  hold tn = tok_count(toks)
+  hold nm = nth_field(fn_nametbl, fi)
+  hold close = paren_close(toks, 1, tn)
+  hold done = emit_call_tokens(toks, 1, close, fi, nm, text)
+  give 0
+}
+
+// The accumulator holds a 32-bit integer: convert it to a double in a fresh
+// absolute pair with x87 `fild`/`fstp` and return that pair's offset.
+make emit_int_to_dbl_pair() -> num {
+  hold iw = len(data)
+  data = put_zeros(data, 4)
+  hold pair = len(data)
+  data = put_zeros(data, 8)
+  hold st = len(code)
+  when arch == 0 {
+    fixsite = push(fixsite, st + 1)
+  } otherwise {
+    fixsite = push(fixsite, st)
+  }
+  fixoff = push(fixoff, iw)
+  code = emit_store_global(code, arch)
+  // fild dword [iw]
+  code = e1(code, 219)
+  code = e1(code, 5)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, iw)
+  // fstp qword [pair]
+  code = e1(code, 221)
+  code = e1(code, 29)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, pair)
+  give pair
+}
+
+// An absolute (low, high) pair holding the double `text` evaluates to: a
+// decimal literal, a name that holds a double, or a call of a double-returning
+// function. -1 when `text` is none of those, which is an integer expression the
+// caller converts.
+make materialize_dbl_value(text: str) -> num {
+  hold t = trim(text)
+  hold mag = t
+  when len(t) > 1 && sx_index(t, 0) == 45 { mag = sub(t, 1, len(t)) }
+  when is_decimal_literal(mag) == 1 {
+    hold pair = len(data)
+    data = put_zeros(data, 8)
+    hold w0 = fp_literal(t, 4)
+    hold w1 = fp_literal(t, 5)
+    code = emit_push_dword(code, arch, w0)
+    code = emit_pop_acc(code, arch)
+    hold s0 = len(code)
+    when arch == 0 {
+      fixsite = push(fixsite, s0 + 1)
+    } otherwise {
+      fixsite = push(fixsite, s0)
+    }
+    fixoff = push(fixoff, pair)
+    code = emit_store_global(code, arch)
+    code = emit_push_dword(code, arch, w1)
+    code = emit_pop_acc(code, arch)
+    hold s1 = len(code)
+    when arch == 0 {
+      fixsite = push(fixsite, s1 + 1)
+    } otherwise {
+      fixsite = push(fixsite, s1)
+    }
+    fixoff = push(fixoff, pair + 4)
+    code = emit_store_global(code, arch)
+    give pair
+  }
+  when is_bare_name(t) == 1 && slot_of(strnames, t) == 2 {
+    hold s = slot_of(names, t)
+    // Inside a body a slot at or above the frame threshold is a frame
+    // displacement, anything below it is an absolute data offset (push_pair_field
+    // and dbl_load_word draw the same line). The copy helpers below all take an
+    // absolute pair, so a frame pair is bounced through a scratch first.
+    when fn_active >= 0 && s >= fn_frame_mark - 256 {
+      give frame_pair_to_abs(s)
+    }
+    give s
+  }
+  when dbl_call_index(t) >= 0 {
+    hold done = emit_dbl_call(t)
+    hold out = abs_pair_scratch()
+    hold copied = abs_pair_copy(dbl_retpair(), out)
+    give out
+  }
+  give 0 - 1
+}
+
+// `give <double>` in a double-returning body: publish the pair in the shared
+// return slot. An integer value is converted, so a body may give `1` at one
+// site and `1.5` at another.
+make emit_dbl_give(text: str) -> num {
+  hold rp = dbl_retpair()
+  when dbl_call_index(text) >= 0 {
+    // the callee already published its result in the shared slot
+    hold done = emit_dbl_call(text)
+    give 0
+  }
+  hold dslot = materialize_dbl_value(text)
+  when dslot < 0 {
+    hold intdone = emit_expression(text)
+    dslot = emit_int_to_dbl_pair()
+  }
+  hold copied = abs_pair_copy(dslot, rp)
+  give 0
+}
+
+// Load one word of a (low, high) pair into the accumulator. A pair at an
+// absolute data offset is read through the absolute loader even inside a body,
+// where emit_load_var would read the frame instead.
+make dbl_load_word(src: num) -> num {
+  when fn_active >= 0 && src < fn_frame_mark - 256 {
+    code = emit_load_abs_word(code, arch, dva_of(src))
+    give 0
+  }
+  code = emit_load_var(code, arch, src)
+  code = emit_pop_acc(code, arch)
+  give 0
 }
 
 
@@ -10863,6 +11054,12 @@ make run() -> num {
   hold main_only = lift_functions()
   src = main_only
   src = lift_structs()
+  // Which `num` parameters and `-> num` results are doubles is decided by the
+  // whole program before anything is emitted, and a target without an x87 unit
+  // refuses a program that needs one. The builtins are declared after this, so
+  // the scan never sees read_file/write_file/http_get as user functions.
+  hold dinfer = dbl_infer()
+  hold darch = dbl_check_arch()
   hold ioscan = io_scan()
   lineno = 0
   hold em_walk = emit_statements()

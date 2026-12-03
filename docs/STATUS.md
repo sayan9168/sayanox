@@ -33,11 +33,11 @@ always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
 long fraction, negative, copy, arithmetic interaction, negative copy) matches
 the C lane byte for byte.
 
-Three R02 items are **still open** (reassign landed 2026-12-03), and they are not equal in size:
+Three R02 items are **still open** (reassign and the call boundary landed 2026-12-03), and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
-| Doubles as a **list element, parameter or return** | `hold x = 1.5` now works (see above), but a list element is still one 32-bit word, so `hold xs = [1.5]` is refused by name (`refuse/fp_double_list.sa`); a double in argument position is refused as `unknown numeric struct field 'd1.5'` | needs the same 8-byte model in the list and call paths |
+| Doubles as a **list element** | `hold x = 1.5` and a double as a parameter or a `-> num` result now work (see above), but a list element is still one 32-bit word, so `hold xs = [1.5]` is refused by name (`refuse/fp_double_list.sa`) | needs the same 8-byte model in the list path |
 | Integer width | arithmetic is 32-bit: `show 3000000000 + 1` is refused where the C lanes print `3e+09`. Printing is now `%g`-correct, arithmetic is not | needs the same 8-byte model |
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
 
@@ -50,6 +50,30 @@ Four R02 items were open before this; now three remain.
 **2026-12-03: reassigning a double — landed.** `hold a = 1.5` then `a = 0.125` and `a = b` where both hold doubles now works on i386 (AArch64/RV64IM still refuse any stored double, as before). The assignment path is now kind-aware: a double slot (`kind 2`) accepts a decimal literal or another double, a string slot (`kind 1`) accepts the string forms, and a numeric slot accepts only numeric expressions; any cross-kind `a variable cannot change between numeric and string values` is still refused. New fixture `fp_reassign.sa` (11 lines: literal reassignment, alias copy, frame-local reassignment, re-show after call) is deterministic 8464-byte i386 on all three encoders with the same 11-line oracle (`1.5`, `0.125`, etc.) — on i386 it runs and prints those bytes, on AArch64/RV64IM it is refused by name (`storing a double is not supported on this target yet; only i386 has a floating-point unit`). The old `refuse/fp_double_rebind.sa` became a legal program and was deleted, so the refusal matrix is 106 -> 105.
 
 Three R02 items were open before this; now three remain.
+
+**2026-12-03: a double as a parameter or a return value — landed.** A `num`
+parameter is an 8-byte double when at least one call site passes a double-valued
+argument for it, and a `-> num` result is one when at least one `give` produces
+one; an integer argument or an integer `give` at every other site is converted
+with x87 `fild`, so one function has one calling shape. The kinds come from a
+whole-program scan that runs before anything is emitted, which is why
+`outer(inner(1.5))` makes `outer`'s `n` a double parameter, why the order of the
+sites does not matter, and why a `str` parameter is never re-kinded. A double
+parameter is pushed as a pair (high word first) and copied into a compact local
+pair by the same prologue a `str` parameter uses; a double-returning body
+publishes its `(low, high)` pair in the shared return slot the caller copies out
+immediately, so `f(g(x))` and recursion are sound with one slot. Six forms are
+refused by name instead of being truncated to one word: a double parameter in
+arithmetic, a double result as an integer operand, a string argument for a double
+parameter, a `-> str` make giving a double, a double result assigned to an
+integer variable, and a double result passed to a `str` parameter (matrix
+105 -> 111). AArch64 and RV64IM refuse a double parameter or result by name,
+naming the function or the parameter. New fixtures `fp_call.sa` (8610-byte i386)
+and `fp_call_prop.sa` (8440-byte i386) are deterministic and their oracles come
+from the C lane, which has no pair model at all; all three ISA gates pass.
+
+The count of open R02 items does not move: the first row of the table above is
+now only about the list element, not about the parameter or the return value.
 
 Also still refused: string/nested/list **struct fields** (numeric only — a string
 field is refused by name), a struct as a call result, passing or returning a

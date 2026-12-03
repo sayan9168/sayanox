@@ -1,0 +1,8 @@
+// R02: a double-returning call is not an integer operand.
+// The value can be shown, held or passed to a double parameter, but `+ 1`
+// would have to be floating-point arithmetic, which this backend does not
+// lower yet.
+make f(x: num) -> num {
+  give x
+}
+show f(1.5) + 1

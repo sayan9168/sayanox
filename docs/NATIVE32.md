@@ -683,10 +683,35 @@ call; its 7 lines match `./bootstrap/sxc_native.bin` byte for byte.
 
 **Reassigning a double landed 2026-12-03 (i386).** `hold a = 1.5` then `a = 0.125` (a decimal literal) or `a = b` where `b` holds a double now works on i386 — static or frame-local — with a kind-aware assignment path that writes both words at `slot`/`slot+4`. A string slot (`kind 1`) still only accepts string forms and a numeric slot only numeric expressions; any cross-kind `a variable cannot change between numeric and string values` is still refused. AArch64 and RV64IM still refuse any stored double by name. New fixture `fp_reassign.sa` (11 lines: literal reassignment, alias copy, frame-local reassignment, re-show after call) is deterministic 8464-byte i386 with the same 11-line oracle; the old `refuse/fp_double_rebind.sa` was deleted (matrix 106 -> 105).
 
-**Still open.** A double as a **list element, parameter or return value**:
-`hold xs = [1.5]` is still refused by name because a list element is one 32-bit
-word, and a double in argument position is refused as `unknown numeric struct
-field 'd1.5'`. The formatter
+**Doubles across a call boundary landed 2026-12-03 (i386).** A `num` parameter
+is an 8-byte double when at least one call site passes a double-valued argument
+for it, and a `-> num` result is one when at least one `give` produces one; an
+integer argument or an integer `give` at every other site is converted with x87
+`fild`, so every site of one function agrees on the shape the callee reads. The
+kinds are decided by a whole-program scan that runs before anything is emitted
+(`dbl_infer`), so the order of the sites does not matter and a double flows
+through a parameter the source never marks: `outer(inner(1.5))` makes `outer`'s
+`n` a double parameter. A parameter is pushed as a pair, high word first, and the
+prologue copies it into a compact local pair exactly as a `str` parameter does;
+a double-returning body publishes its `(low, high)` pair in the same shared
+return slot a `-> str` body uses, and the caller copies it out before any other
+call can run, which is what makes `f(g(x))` and recursion sound with one slot.
+Accepted: `show f(1.5)`, `hold x = f(1.5)`, `x = f(1.5)`, a double literal /
+double variable / integer expression / another double result as the argument of
+a double parameter, `give` of a double / double variable / integer expression /
+another double result, and a double parameter beside `str` and integer
+parameters. Still refused by name, never truncated: a double parameter in
+arithmetic, a double result as an integer operand, a string passed to a double
+parameter, a `-> str` make giving a double, a double result assigned to an
+integer variable, and a double result passed to a `str` parameter. AArch64 and
+RV64IM refuse a double parameter or result by name, naming the function or the
+parameter, because they have neither the x87 unit nor the formatter. Fixtures
+`fp_call.sa` (8610-byte i386) and `fp_call_prop.sa` (8440-byte i386) are
+deterministic and their oracles come from the C lane, which has no pair model at
+all; the refusal matrix goes 105 -> 111.
+
+**Still open.** A double as a **list element**: `hold xs = [1.5]` is still
+refused by name because a list element is one 32-bit word. The formatter
 itself is i386-only; a target without one is refused rather than given an image
 that would be wrong. **Integer arithmetic beyond 32 bits** also still needs that
 model; `concat` in expression positions other

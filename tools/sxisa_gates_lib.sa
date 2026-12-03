@@ -225,7 +225,16 @@ make xc_containers(d: str, arch: str) -> num {
   // 107: `refuse/fp_double_rebind.sa` (106) became a supported program --
   // `f = 0.125` where `f` holds a double is now legal and lives in
   // fp_reassign.sa -- so the matrix goes 106 -> 105.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 105)
+  // 111: a double now crosses a call boundary (fp_call.sa, fp_call_prop.sa), and
+  // the six ways that still cannot work are refused by name instead of being
+  // truncated to one 32-bit word: a double parameter in arithmetic
+  // (fp_double_param_arith), a double result as an integer operand
+  // (fp_double_call_arith), a string passed to a double parameter
+  // (fp_double_param_string), a `-> str` make giving a double
+  // (fp_double_ret_as_str), a double result assigned to an integer variable
+  // (fp_double_assign_int) and a double result passed to a `str` parameter
+  // (fp_double_param_as_str). 105 -> 111.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 111)
   hold struct_refusals = xc_refusals("selfhost/native32_tests/struct_mutation_refuse", d, arch, 0, 6)
   hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 9)
   hold string_init_refusals = xc_refusals("selfhost/native32_tests/struct_string_initializer_refuse", d, arch, 0, 3)
@@ -284,6 +293,19 @@ make xc_containers(d: str, arch: str) -> num {
     when ra_try == 0 {
       hold ra_should_fail = gl_fail("reassigning a double must be refused on a target with no floating-point unit")
     }
+    // A double parameter or a double result needs the x87 unit and the %g
+    // routine for the same reason, so both call fixtures are refused by name
+    // here. The refusal names the function or the parameter, not just the
+    // program, because the scan that decides the kinds runs over the whole
+    // program before anything is emitted.
+    hold fc_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_call.sa", kp_join(d, "fp_call-refused.elf"), arch), " >"), concat(kp_join(d, "fp_call-refused.log"), " 2>&1")))
+    when fc_try == 0 {
+      hold fc_should_fail = gl_fail("a double parameter or result must be refused on a target with no floating-point unit")
+    }
+    hold fp_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_call_prop.sa", kp_join(d, "fp_call_prop-refused.elf"), arch), " >"), concat(kp_join(d, "fp_call_prop-refused.log"), " 2>&1")))
+    when fp_try == 0 {
+      hold fp_should_fail = gl_fail("a double flowing through a parameter must be refused on a target with no floating-point unit")
+    }
   }
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8425, "run-time double i386 image size")
@@ -325,6 +347,31 @@ make xc_containers(d: str, arch: str) -> num {
     hold ra_pub = xb_publish(ra_image)
     hold ra_run = pg_capture(gl_sh_quote(ra_image), kp_join(d, "fp_reassign.out"))
     hold ra_value = gl_assert_files_eq(kp_join(d, "fp_reassign.out"), "selfhost/native32_tests/fp_reassign.want", "reassigned double output oracle")
+    // A double CROSSING A CALL BOUNDARY: a `num` parameter is an 8-byte pair
+    // when any site passes a double, and a `-> num` result is one when any
+    // `give` produces one; every other site is converted. The kinds are decided
+    // by a whole-program scan, so the order of the sites does not matter. i386
+    // only, for the same reason as fp_stored/fp_reassign.
+    hold fc_image = kp_join(d, "fp_call.elf")
+    hold fc_build = pg_command(xc_command("selfhost/native32_tests/fp_call.sa", fc_image, arch), "double call encode")
+    hold fc_again = pg_command(xc_command("selfhost/native32_tests/fp_call.sa", kp_join(d, "fp_call-again.elf"), arch), "deterministic double call encode")
+    hold fc_same = gl_assert_files_eq(fc_image, kp_join(d, "fp_call-again.elf"), "repeatable double call image")
+    hold fc_header = xc_header(fc_image, arch)
+    hold fc_size = gl_assert_eq_num(path_size(fc_image), 8610, "double call i386 image size")
+    hold fc_pub = xb_publish(fc_image)
+    hold fc_run = pg_capture(gl_sh_quote(fc_image), kp_join(d, "fp_call.out"))
+    hold fc_value = gl_assert_files_eq(kp_join(d, "fp_call.out"), "selfhost/native32_tests/fp_call.want", "double call output oracle")
+    // The same value flowing through a parameter the program never marks: the
+    // site that passes a double-returning call makes it a double parameter.
+    hold fq_image = kp_join(d, "fp_call_prop.elf")
+    hold fq_build = pg_command(xc_command("selfhost/native32_tests/fp_call_prop.sa", fq_image, arch), "double propagation encode")
+    hold fq_again = pg_command(xc_command("selfhost/native32_tests/fp_call_prop.sa", kp_join(d, "fp_call_prop-again.elf"), arch), "deterministic double propagation encode")
+    hold fq_same = gl_assert_files_eq(fq_image, kp_join(d, "fp_call_prop-again.elf"), "repeatable double propagation image")
+    hold fq_header = xc_header(fq_image, arch)
+    hold fq_size = gl_assert_eq_num(path_size(fq_image), 8440, "double propagation i386 image size")
+    hold fq_pub = xb_publish(fq_image)
+    hold fq_run = pg_capture(gl_sh_quote(fq_image), kp_join(d, "fp_call_prop.out"))
+    hold fq_value = gl_assert_files_eq(kp_join(d, "fp_call_prop.out"), "selfhost/native32_tests/fp_call_prop.want", "double propagation output oracle")
   }
   when string_eq(arch, "i386") == 1 {
     // `2.25 + 1.25` stands in for the retired `division` fixture: both are now
@@ -350,6 +397,18 @@ make xc_containers(d: str, arch: str) -> num {
     hold fr_built = gl_compile_c(kp_join(d, "fr.c"), kp_join(d, "fr"), "-Werror=implicit-function-declaration")
     hold fr_run = pg_capture(gl_sh_quote(kp_join(d, "fr")), kp_join(d, "fr.out"))
     hold fr_value = gl_assert_files_eq(kp_join(d, "fr.out"), "selfhost/native32_tests/fp_runtime.want", "C lane agrees with fp_runtime.want")
+    // The two call fixtures are i386-only, so the C lane is what makes their
+    // `.want` an independent oracle rather than a recording of this backend:
+    // the C emitter has no 8-byte-pair model, no x87 path and no whole-program
+    // kind scan, it just runs the program.
+    hold fcall_legal = pg_emit(0, "selfhost/native32_tests/fp_call.sa", kp_join(d, "fcall.c"), 0)
+    hold fcall_built = gl_compile_c(kp_join(d, "fcall.c"), kp_join(d, "fcall"), "-Werror=implicit-function-declaration")
+    hold fcall_run = pg_capture(gl_sh_quote(kp_join(d, "fcall")), kp_join(d, "fcall.out"))
+    hold fcall_value = gl_assert_files_eq(kp_join(d, "fcall.out"), "selfhost/native32_tests/fp_call.want", "C lane agrees with fp_call.want")
+    hold fprop_legal = pg_emit(0, "selfhost/native32_tests/fp_call_prop.sa", kp_join(d, "fprop.c"), 0)
+    hold fprop_built = gl_compile_c(kp_join(d, "fprop.c"), kp_join(d, "fprop"), "-Werror=implicit-function-declaration")
+    hold fprop_run = pg_capture(gl_sh_quote(kp_join(d, "fprop")), kp_join(d, "fprop.out"))
+    hold fprop_value = gl_assert_files_eq(kp_join(d, "fprop.out"), "selfhost/native32_tests/fp_call_prop.want", "C lane agrees with fp_call_prop.want")
     names = "heap_exhaust\nstring_index_oob\nlist_index_oob_high\nlist_index_oob_low\nlist_set_oob_high\nlist_set_oob_low\nlist_grow_capacity\nlist_grow_oob\nlist_grow_oob_low\nlist_grow_set_oob\nfn_depth_cap\nstr_depth_cap\nstruct_mutation_depth_cap\nstruct_string_depth_cap\n"
     pos = 0
     while pos < len(names) {

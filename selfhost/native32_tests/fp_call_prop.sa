@@ -1,0 +1,27 @@
+// R02: a double flows through a parameter the program never marks itself.
+//
+// `outer` is declared `n: num` and is called with an integer at one site and
+// with the result of a double-returning call at another. The whole-program scan
+// makes `n` a double parameter and converts the integer site, so the value
+// crosses two calls without the source naming a type anywhere. A double-returning
+// call used as an argument to a `str` parameter stays a refusal.
+make inner(x: num) -> num {
+  give x
+}
+make outer(n: num) -> num {
+  show n
+  give inner(n)
+}
+// The control parameter stays an integer: no site passes a double for it.
+make count(n: num, depth: num) -> num {
+  when depth == 0 {
+    give n
+  }
+  give count(n, depth - 1)
+}
+show outer(inner(1.5))
+show outer(2)
+hold v = outer(0.25)
+show v
+hold w = count(3.5, 1)
+show w
