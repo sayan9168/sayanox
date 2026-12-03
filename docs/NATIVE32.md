@@ -63,6 +63,19 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   block holding the arguments, the descriptor, the counts and the buffer, so a
   program that never names a builtin emits neither. See
   [the gate log](gate-logs/2026-11-23-arm64-isa-coverage.md).
+- `http_get(URL)` reaches the target's own socket ABI (`socket`, `connect`,
+  `send`, `recv`, `close`; i386 via `socketcall 102`, AArch64/RV64IM via direct
+  syscalls) so a generated image needs no runtime. `URL` must be a
+  **string-literal** `http://a.b.c.d:port/path` where `a.b.c.d` is a dotted IPv4
+  literal, `port` is decimal and `path` starts with `/`; the literal is pooled
+  as `GET path HTTP/1.0\r\nHost: a.b.c.d\r\n\r\n` plus a 16-byte `sockaddr_in`
+  at compile time, so a variable URL is refused. At run time the image does
+  `socket(AF_INET,SOCK_STREAM,0)`, `connect`, `send`, one `recv` into an
+  8192-byte buffer shared with the file builtins (a program that never names
+  `http_get`/`read_file`/`write_file` emits neither the buffer nor the routine),
+  `close`, then scans the buffer for `\r\n\r\n` and returns the body after it —
+  headers are stripped, a missing terminator or any syscall failure returns the
+  empty string, matching the file-API failure contract.
 - `concat(STRING_ARG, STRING_ARG)` in a string declaration, an assignment or a
   `show`, where each argument is a previously declared string variable, a
   quoted string literal, a whole `chr(X)` value or another `concat(...)` call. Variables contribute their current runtime byte spans;
@@ -478,6 +491,17 @@ The `file_io.sa` fixture covers both file builtins on all six execution paths
 and a read of a path under a directory that does not exist, which must answer 0 and
 the empty string rather than fault. The two refusals are
 `refuse/io_dynamic_path.sa` and `refuse/io_num_text.sa`.
+
+The `http_get.sa` fixture covers the socket builtin on all six execution paths
+(i386 image pinned at 16582 bytes, reviewed AArch64/RV64IM goldens, and
+`http_get.want` as an independent expectation), and runs a live loopback fetch
+against `127.0.0.1:18080/hello.txt` → `hello world` (body only, headers stripped)
+plus `len` 11 and a missing target → empty with `len` 0, which must answer the
+empty string rather than fault. i386 is executed on this host; AArch64/RV64IM are
+checked for deterministic images and reviewed goldens (emulator lacks socket
+syscalls, so the live parity run is i386-only, matching the file-API gate's
+split). URL must be a literal `http://a.b.c.d:port/path`; a variable path or
+non-literal URL is refused at compile time.
 
 The `strcopy.sa` fixture covers the string-value copy on all six execution
 paths (seed-min, gen2, x86-64 native AOT, i386, AArch64, RV64), and its data

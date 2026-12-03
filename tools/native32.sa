@@ -9210,15 +9210,27 @@ make io_scan() -> num {
   when io_has(prog, "read_file(") == 1 {
     hold dr = io_declare("read_file", 1, 1)
   }
+  when io_has(prog, "http_get(") == 1 {
+    hold dh = io_declare("http_get", 1, 1)
+  }
   give 0
 }
 
-// Take the io block, once, on the first call site.
+// Take the io block, once, on the first call site. http_get needs a larger
+// block for sockaddr + socketcall args, so size is 8192 when that builtin is present.
 make io_reserve() -> num {
   when io_st[0] == 0 {
-    io_st[0] = len(data)
-    data = put_zeros(data, 4129)
-    data[len(data) - 1] = 10
+    hold need_http = 0
+    when io_has(concat(src, fn_bodytbl), "http_get(") == 1 { need_http = 1 }
+    when need_http == 1 {
+      io_st[0] = len(data)
+      data = put_zeros(data, 8192)
+      data[len(data) - 1] = 10
+    } otherwise {
+      io_st[0] = len(data)
+      data = put_zeros(data, 4129)
+      data[len(data) - 1] = 10
+    }
   }
   give 0
 }
@@ -9349,6 +9361,670 @@ make patch_rel8(xs: list, at: num, delta: num) -> list {
   }
   xs[at + 1] = bit_and(u, 255)
   give xs
+}
+
+// http_get URL helpers: only literal http://a.b.c.d:port/path is accepted for now.
+make http_find_char(s: str, ch: num, from: num) -> num {
+  hold n = len(s)
+  hold i = from
+  while i < n {
+    when sx_index(s, i) == ch { give i }
+    i = i + 1
+  }
+  give 0 - 1
+}
+make http_parse_ip_part(s: str, a: num, b: num) -> num {
+  when b <= a { give 0 - 1 }
+  hold v = 0
+  hold i = a
+  while i < b {
+    hold c = sx_index(s, i)
+    when c < 48 || c > 57 { give 0 - 1 }
+    v = v * 10 + (c - 48)
+    i = i + 1
+  }
+  when v > 255 { give 0 - 1 }
+  give v
+}
+make http_pool_request(path: str, host: str) -> num {
+  hold req = concat(concat(concat(concat("GET ", path), " HTTP/1.0\r\nHost: "), host), "\r\n\r\n")
+  hold off = len(data)
+  data = append_text(data, req)
+  give off
+}
+make http_pool_sockaddr(ip0: num, ip1: num, ip2: num, ip3: num, port: num) -> num {
+  hold off = len(data)
+  data = put_zeros(data, 16)
+  data[off] = 2
+  data[off + 1] = 0
+  data[off + 2] = bit_and(shr(port, 8), 255)
+  data[off + 3] = bit_and(port, 255)
+  data[off + 4] = ip0
+  data[off + 5] = ip1
+  data[off + 6] = ip2
+  data[off + 7] = ip3
+  give off
+}
+make emit_http_inline(xs: list, ah: num) -> list {
+  when ah == 1 {
+    xs = a_movz(xs, 0, 0, 2)
+    xs = a_movz(xs, 0, 1, 1)
+    xs = a_movz(xs, 0, 2, 0)
+    xs = a_movz(xs, 0, 8, 198)
+    xs = e_w(xs, 3556769793)
+    xs = a_movz(xs, 0, 9, 0)
+    xs = e_w(xs, 4110417920)
+    xs = e_w(xs, 3666436097)
+    xs = e_w(xs, 3825208320)
+    xs = e_w(xs, 934543360)
+    hold a_fail1 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = io_st_acc(xs, ah, io_abs(16))
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, 2852127744)
+    xs = io_ld(xs, ah, io_abs(4200))
+    xs = e_w(xs, 2852127745)
+    xs = a_movz(xs, 0, 2, 16)
+    xs = a_movz(xs, 0, 8, 203)
+    xs = e_w(xs, 3556769793)
+    xs = e_w(xs, 934543360)
+    hold a_fail2 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, 2852127744)
+    xs = io_ld(xs, ah, io_abs(0))
+    xs = e_w(xs, 2852127745)
+    xs = io_ld(xs, ah, io_abs(4))
+    xs = e_w(xs, 2852127746)
+    xs = a_movz(xs, 0, 3, 0)
+    xs = a_movz(xs, 0, 8, 206)
+    xs = e_w(xs, 3556769793)
+    xs = e_w(xs, 934543360)
+    hold a_fail3 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, 2852127744)
+    xs = a_abs(xs, 1, io_abs(32))
+    xs = a_movz(xs, 0, 2, 4096)
+    xs = a_movz(xs, 0, 3, 0)
+    xs = e_w(xs, 2416197936)
+    xs = e_w(xs, 2416197937)
+    xs = a_movz(xs, 0, 8, 207)
+    xs = e_w(xs, 3556769793)
+    xs = io_st_acc(xs, ah, io_abs(20))
+    xs = e_w(xs, 934543360)
+    hold a_fail4 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, 2852127744)
+    xs = a_movz(xs, 0, 8, 57)
+    xs = e_w(xs, 3556769793)
+    xs = a_abs(xs, 13, io_abs(32))
+    xs = a_movz(xs, 0, 11, 0)
+    xs = io_ld(xs, ah, io_abs(20))
+    xs = e_w(xs, 2852127759)
+    hold a_ploop = len(xs)
+    xs = e_w(xs, 1796145663)
+    hold a_pge = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = e_w(xs, 1015025956)
+    hold a_l0 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = e_w(xs, 960971308)
+    hold a_l1 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = e_w(xs, 1015025956)
+    hold a_l2 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = e_w(xs, 960971308)
+    hold a_l3 = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = e_w(xs, 2852127761)
+    xs = a_movz(xs, 0, 12, 4)
+    xs = e_w(xs, 168427520)
+    xs = e_w(xs, 168427521)
+    xs = e_w(xs, 1107296257)
+    xs = e_w(xs, 168427520)
+    xs = e_w(xs, 2852127762)
+    xs = a_abs(xs, 9, io_abs(32))
+    xs = e_w(xs, 1730154496)
+    xs = e_w(xs, 168427521)
+    xs = e_w(xs, 241589250)
+    hold a_pjmp = len(xs)
+    xs = e_w(xs, 335544320)
+    hold a_pend = len(xs)
+    xs = a_movz(xs, 0, 15, 0)
+    xs = e_w(xs, 3556769793)
+    xs = a_imm19(xs, a_fail1, a_pend + 60 - a_fail1)
+    xs = a_imm19(xs, a_fail2, a_pend + 56 - a_fail2)
+    xs = a_imm19(xs, a_fail3, a_pend + 52 - a_fail3)
+    xs = a_imm19(xs, a_fail4, a_pend + 48 - a_fail4)
+    xs = a_imm19(xs, a_pge, a_pend - a_pge)
+    xs = a_imm19(xs, a_l0, a_pend - a_l0)
+    xs = a_imm19(xs, a_l1, a_pend - a_l1)
+    xs = a_imm19(xs, a_l2, a_pend - a_l2)
+    xs = a_imm19(xs, a_l3, a_pend - a_l3)
+    xs = a_imm26(xs, a_pjmp, a_ploop - a_pjmp)
+    xs = a_abs(xs, 13, io_abs(32))
+    xs = e_w(xs, 1730154496)
+    xs = e_w(xs, 2852127760)
+    xs = a_movz(xs, 0, 11, 0)
+    hold a_bloop = len(xs)
+    xs = e_w(xs, 1796145663)
+    hold a_bge = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = e_w(xs, 960496044)
+    xs = e_w(xs, 1895825823)
+    hold a_beq = len(xs)
+    xs = e_w(xs, 1409286144)
+    xs = e_w(xs, 2432697773)
+    xs = e_w(xs, 285214059)
+    hold a_bjmp = len(xs)
+    xs = e_w(xs, 335544320)
+    hold a_bend = len(xs)
+    xs = e_w(xs, 1384120654)
+    xs = e_w(xs, 956301742)
+    xs = a_abs(xs, 9, io_abs(32))
+    xs = e_w(xs, 1730154496)
+    xs = e_w(xs, 168427521)
+    xs = io_st_acc(xs, ah, dva_of(fn_retpair))
+    xs = e_w(xs, 705364960)
+    xs = io_st_acc(xs, ah, dva_of(fn_retpair) + 4)
+    xs = a_imm19(xs, a_bge, a_bend - a_bge)
+    xs = a_imm19(xs, a_beq, a_bend - a_beq)
+    xs = a_imm26(xs, a_bjmp, a_bloop - a_bjmp)
+    give xs
+  }
+  when ah == 2 {
+    xs = rv_li32(xs, 10, 2)
+    xs = rv_li32(xs, 11, 1)
+    xs = rv_li32(xs, 12, 0)
+    xs = rv_li32(xs, 17, 198)
+    xs = e_w(xs, 115)
+    xs = e_w(xs, rv_b_word(16, 0, 10, 4))
+    hold r_fail1 = len(xs)
+    xs = e_w(xs, 0)
+    xs = io_st_acc(xs, ah, io_abs(16))
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, rv_i(0, 10, 0, 10, 19))
+    xs = io_ld(xs, ah, io_abs(4200))
+    xs = e_w(xs, rv_i(0, 10, 0, 11, 19))
+    xs = rv_li32(xs, 12, 16)
+    xs = rv_li32(xs, 17, 203)
+    xs = e_w(xs, 115)
+    xs = e_w(xs, rv_b_word(16, 0, 10, 4))
+    hold r_fail2 = len(xs)
+    xs = e_w(xs, 0)
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, rv_i(0, 10, 0, 10, 19))
+    xs = io_ld(xs, ah, io_abs(0))
+    xs = e_w(xs, rv_i(0, 10, 0, 11, 19))
+    xs = io_ld(xs, ah, io_abs(4))
+    xs = e_w(xs, rv_i(0, 10, 0, 12, 19))
+    xs = rv_li32(xs, 13, 0)
+    xs = rv_li32(xs, 17, 206)
+    xs = e_w(xs, 115)
+    xs = e_w(xs, rv_b_word(16, 0, 10, 4))
+    hold r_fail3 = len(xs)
+    xs = e_w(xs, 0)
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, rv_i(0, 10, 0, 10, 19))
+    xs = rv_li32(xs, 11, io_abs(32))
+    xs = rv_li32(xs, 12, 4096)
+    xs = rv_li32(xs, 13, 0)
+    xs = e_w(xs, rv_i(0, 0, 0, 14, 19))
+    xs = e_w(xs, rv_i(0, 0, 0, 15, 19))
+    xs = rv_li32(xs, 17, 207)
+    xs = e_w(xs, 115)
+    xs = io_st_acc(xs, ah, io_abs(20))
+    xs = e_w(xs, rv_b_word(16, 0, 10, 4))
+    hold r_fail4 = len(xs)
+    xs = e_w(xs, 0)
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e_w(xs, rv_i(0, 10, 0, 10, 19))
+    xs = rv_li32(xs, 17, 57)
+    xs = e_w(xs, 115)
+    xs = rv_li32(xs, 7, io_abs(32))
+    xs = rv_li32(xs, 15, 0)
+    xs = io_ld(xs, ah, io_abs(20))
+    xs = e_w(xs, rv_i(0, 10, 0, 9, 19))
+    hold r_ploop = len(xs)
+    xs = e_w(xs, rv_b_word(0, 9, 15, 5))
+    hold r_pge = len(xs)
+    xs = e_w(xs, 0)
+    xs = e_w(xs, rv_i(0, 7, 0, 28, 3))
+    xs = rv_li32(xs, 29, 13)
+    xs = e_w(xs, rv_b_word(1, 29, 28, 1))
+    hold r_l0 = len(xs)
+    xs = e_w(xs, 0)
+    xs = e_w(xs, rv_i(1, 7, 0, 28, 3))
+    xs = rv_li32(xs, 29, 10)
+    xs = e_w(xs, rv_b_word(1, 29, 28, 1))
+    hold r_l1 = len(xs)
+    xs = e_w(xs, 0)
+    xs = e_w(xs, rv_i(2, 7, 0, 28, 3))
+    xs = rv_li32(xs, 29, 13)
+    xs = e_w(xs, rv_b_word(1, 29, 28, 1))
+    hold r_l2 = len(xs)
+    xs = e_w(xs, 0)
+    xs = e_w(xs, rv_i(3, 7, 0, 28, 3))
+    xs = rv_li32(xs, 29, 10)
+    xs = e_w(xs, rv_b_word(1, 29, 28, 1))
+    hold r_l3 = len(xs)
+    xs = e_w(xs, 0)
+    xs = e_w(xs, rv_i(0, 15, 4, 15, 19))
+    xs = rv_li32(xs, 8, 4)
+    xs = e_w(xs, rv_r(0, 8, 15, 11, 15, 51))
+    xs = e_w(xs, rv_r(0, 11, 15, 12, 15, 51))
+    xs = rv_li32(xs, 13, 0)
+    xs = e_w(xs, rv_r(0, 11, 15, 13, 12, 51))
+    xs = e_w(xs, rv_i(0, 9, 0, 9, 19))
+    hold r_pjmp = len(xs)
+    xs = e_w(xs, rv_j_word(0, 0))
+    hold r_pend = len(xs)
+    xs = rv_li32(xs, 15, 0)
+    xs = e_w(xs, rv_j_word(0, 0))
+    xs = set_w(xs, r_fail1, rv_b_word(r_pend - r_fail1, 0, 10, 4))
+    xs = set_w(xs, r_fail2, rv_b_word(r_pend - r_fail2, 0, 10, 4))
+    xs = set_w(xs, r_fail3, rv_b_word(r_pend - r_fail3, 0, 10, 4))
+    xs = set_w(xs, r_fail4, rv_b_word(r_pend - r_fail4, 0, 10, 4))
+    xs = set_w(xs, r_pge, rv_b_word(r_pend - r_pge, 9, 15, 5))
+    xs = set_w(xs, r_l0, rv_b_word(r_pend - r_l0, 29, 28, 1))
+    xs = set_w(xs, r_l1, rv_b_word(r_pend - r_l1, 29, 28, 1))
+    xs = set_w(xs, r_l2, rv_b_word(r_pend - r_l2, 29, 28, 1))
+    xs = set_w(xs, r_l3, rv_b_word(r_pend - r_l3, 29, 28, 1))
+    xs = set_w(xs, r_pjmp, rv_j_word(r_ploop - r_pjmp, 0))
+    xs = rv_li32(xs, 7, io_abs(32))
+    xs = e_w(xs, rv_r(0, 7, 11, 7, 7, 51))
+    xs = e_w(xs, rv_i(0, 10, 0, 7, 19))
+    xs = rv_li32(xs, 11, 0)
+    hold r_bloop = len(xs)
+    xs = e_w(xs, rv_b_word(0, 12, 11, 5))
+    hold r_bge = len(xs)
+    xs = e_w(xs, 0)
+    xs = e_w(xs, rv_i(0, 7, 0, 28, 3))
+    xs = e_w(xs, rv_i(0, 28, 0, 28, 19))
+    hold r_beq = len(xs)
+    xs = e_w(xs, 0)
+    xs = e_w(xs, rv_i(1, 7, 0, 7, 19))
+    xs = e_w(xs, rv_i(1, 11, 0, 11, 19))
+    hold r_bjmp = len(xs)
+    xs = e_w(xs, rv_j_word(0, 0))
+    hold r_bend = len(xs)
+    xs = rv_li32(xs, 28, 10)
+    xs = e_w(xs, rv_s(0, 28, 7, 0))
+    xs = rv_li32(xs, 10, io_abs(32))
+    xs = e_w(xs, rv_r(0, 10, 7, 10, 10, 51))
+    xs = io_st_acc(xs, ah, dva_of(fn_retpair))
+    xs = e_w(xs, rv_i(0, 12, 0, 10, 19))
+    xs = io_st_acc(xs, ah, dva_of(fn_retpair) + 4)
+    xs = set_w(xs, r_bge, rv_b_word(r_bend - r_bge, 12, 11, 4))
+    xs = set_w(xs, r_beq, rv_b_word(r_bend - r_beq, 0, 28, 4))
+    xs = set_w(xs, r_bjmp, rv_j_word(r_bloop - r_bjmp, 0))
+    xs = set_w(xs, r_pend, rv_j_word(r_bend - r_pend, 0))
+    give xs
+  }
+  // i386 via socketcall multiplex
+  hold sc_buf = io_st[0] + 5000
+  xs = e1(xs, 199)
+  xs = e1(xs, 5)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e32(xs, 2)
+  xs = e1(xs, 199)
+  xs = e1(xs, 5)
+  xs = e32(xs, dva_of(sc_buf + 4))
+  xs = e32(xs, 1)
+  xs = e1(xs, 199)
+  xs = e1(xs, 5)
+  xs = e32(xs, dva_of(sc_buf + 8))
+  xs = e32(xs, 0)
+  xs = e1(xs, 187)
+  xs = e32(xs, 1)
+  xs = e1(xs, 185)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e1(xs, 184)
+  xs = e32(xs, 102)
+  xs = e1(xs, 205)
+  xs = e1(xs, 128)
+  xs = e1(xs, 133)
+  xs = e1(xs, 192)
+  hold i_fail1 = len(xs)
+  xs = e1(xs, 15)
+  xs = e1(xs, 136)
+  xs = e32(xs, 0)
+  xs = e1(xs, 163)
+  xs = e32(xs, io_abs(16))
+  xs = e1(xs, 139)
+  xs = e1(xs, 5)
+  xs = e32(xs, io_abs(16))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e1(xs, 139)
+  xs = e1(xs, 5)
+  xs = e32(xs, io_abs(4200))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(sc_buf + 4))
+  xs = e1(xs, 199)
+  xs = e1(xs, 5)
+  xs = e32(xs, dva_of(sc_buf + 8))
+  xs = e32(xs, 16)
+  xs = e1(xs, 187)
+  xs = e32(xs, 3)
+  xs = e1(xs, 185)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e1(xs, 184)
+  xs = e32(xs, 102)
+  xs = e1(xs, 205)
+  xs = e1(xs, 128)
+  xs = e1(xs, 133)
+  xs = e1(xs, 192)
+  hold i_fail2 = len(xs)
+  xs = e1(xs, 15)
+  xs = e1(xs, 136)
+  xs = e32(xs, 0)
+  xs = e1(xs, 139)
+  xs = e1(xs, 5)
+  xs = e32(xs, io_abs(16))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e1(xs, 139)
+  xs = e1(xs, 5)
+  xs = e32(xs, io_abs(0))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(sc_buf + 4))
+  xs = e1(xs, 139)
+  xs = e1(xs, 5)
+  xs = e32(xs, io_abs(4))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(sc_buf + 8))
+  xs = e1(xs, 199)
+  xs = e1(xs, 5)
+  xs = e32(xs, dva_of(sc_buf + 12))
+  xs = e32(xs, 0)
+  xs = e1(xs, 187)
+  xs = e32(xs, 9)
+  xs = e1(xs, 185)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e1(xs, 184)
+  xs = e32(xs, 102)
+  xs = e1(xs, 205)
+  xs = e1(xs, 128)
+  xs = e1(xs, 133)
+  xs = e1(xs, 192)
+  hold i_fail3 = len(xs)
+  xs = e1(xs, 15)
+  xs = e1(xs, 136)
+  xs = e32(xs, 0)
+  xs = e1(xs, 139)
+  xs = e1(xs, 5)
+  xs = e32(xs, io_abs(16))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e1(xs, 184)
+  xs = e32(xs, io_abs(32))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(sc_buf + 4))
+  xs = e1(xs, 199)
+  xs = e1(xs, 5)
+  xs = e32(xs, dva_of(sc_buf + 8))
+  xs = e32(xs, 4096)
+  xs = e1(xs, 199)
+  xs = e1(xs, 5)
+  xs = e32(xs, dva_of(sc_buf + 12))
+  xs = e32(xs, 0)
+  xs = e1(xs, 187)
+  xs = e32(xs, 10)
+  xs = e1(xs, 185)
+  xs = e32(xs, dva_of(sc_buf))
+  xs = e1(xs, 184)
+  xs = e32(xs, 102)
+  xs = e1(xs, 205)
+  xs = e1(xs, 128)
+  xs = e1(xs, 163)
+  xs = e32(xs, io_abs(20))
+  xs = e1(xs, 133)
+  xs = e1(xs, 192)
+  hold i_fail4 = len(xs)
+  xs = e1(xs, 15)
+  xs = e1(xs, 136)
+  xs = e32(xs, 0)
+  xs = e1(xs, 139)
+  xs = e1(xs, 29)
+  xs = e32(xs, io_abs(16))
+  xs = e1(xs, 184)
+  xs = e32(xs, 6)
+  xs = e1(xs, 205)
+  xs = e1(xs, 128)
+
+  // parse header for \r\n\r\n with correct indexed loads and body walk
+  xs = e1(xs, 190)
+  xs = e32(xs, io_abs(32))
+  xs = e1(xs, 49)
+  xs = e1(xs, 201)
+  xs = e1(xs, 139)
+  xs = e1(xs, 21)
+  xs = e32(xs, io_abs(20))
+  hold i_ploop = len(xs)
+  xs = e1(xs, 59)
+  xs = e1(xs, 202)
+  hold i_pge = len(xs)
+  xs = e1(xs, 125)
+  xs = e1(xs, 0)
+  xs = e1(xs, 15)
+  xs = e1(xs, 182)
+  xs = e1(xs, 4)
+  xs = e1(xs, 14)
+  xs = e1(xs, 131)
+  xs = e1(xs, 248)
+  xs = e1(xs, 13)
+  hold i_l0 = len(xs)
+  xs = e1(xs, 117)
+  xs = e1(xs, 0)
+  xs = e1(xs, 15)
+  xs = e1(xs, 182)
+  xs = e1(xs, 68)
+  xs = e1(xs, 14)
+  xs = e1(xs, 1)
+  xs = e1(xs, 131)
+  xs = e1(xs, 248)
+  xs = e1(xs, 10)
+  hold i_l1 = len(xs)
+  xs = e1(xs, 117)
+  xs = e1(xs, 0)
+  xs = e1(xs, 15)
+  xs = e1(xs, 182)
+  xs = e1(xs, 68)
+  xs = e1(xs, 14)
+  xs = e1(xs, 2)
+  xs = e1(xs, 131)
+  xs = e1(xs, 248)
+  xs = e1(xs, 13)
+  hold i_l2 = len(xs)
+  xs = e1(xs, 117)
+  xs = e1(xs, 0)
+  xs = e1(xs, 15)
+  xs = e1(xs, 182)
+  xs = e1(xs, 68)
+  xs = e1(xs, 14)
+  xs = e1(xs, 3)
+  xs = e1(xs, 131)
+  xs = e1(xs, 248)
+  xs = e1(xs, 10)
+  hold i_l3 = len(xs)
+  xs = e1(xs, 117)
+  xs = e1(xs, 0)
+  // found
+  xs = e1(xs, 131)
+  xs = e1(xs, 193)
+  xs = e1(xs, 4)
+  xs = e1(xs, 141)
+  xs = e1(xs, 28)
+  xs = e1(xs, 14)
+  xs = e1(xs, 41)
+  xs = e1(xs, 202)
+  xs = e1(xs, 137)
+  xs = e1(xs, 222)
+  xs = e1(xs, 49)
+  xs = e1(xs, 201)
+  hold i_to_bloop = len(xs)
+  xs = e1(xs, 235)
+  xs = e1(xs, 0)
+  hold i_next = len(xs)
+  xs = e1(xs, 65)
+  hold i_pjmp = len(xs)
+  xs = e1(xs, 235)
+  xs = e1(xs, 0)
+  hold i_pend = len(xs)
+  xs = e1(xs, 184)
+  xs = e32(xs, io_abs(32))
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(fn_retpair))
+  xs = e1(xs, 49)
+  xs = e1(xs, 192)
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(fn_retpair) + 4)
+  hold i_pend_jmp = len(xs)
+  xs = e1(xs, 235)
+  xs = e1(xs, 0)
+  hold i_bloop = len(xs)
+  xs = e1(xs, 59)
+  xs = e1(xs, 202)
+  hold i_bge = len(xs)
+  xs = e1(xs, 125)
+  xs = e1(xs, 0)
+  xs = e1(xs, 15)
+  xs = e1(xs, 182)
+  xs = e1(xs, 6)
+  xs = e1(xs, 133)
+  xs = e1(xs, 192)
+  hold i_beq = len(xs)
+  xs = e1(xs, 116)
+  xs = e1(xs, 0)
+  xs = e1(xs, 70)
+  xs = e1(xs, 65)
+  hold i_bjmp = len(xs)
+  xs = e1(xs, 235)
+  xs = e1(xs, 0)
+  hold i_bend = len(xs)
+  xs = e1(xs, 198)
+  xs = e1(xs, 6)
+  xs = e1(xs, 10)
+  xs = e1(xs, 137)
+  xs = e1(xs, 216)
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(fn_retpair))
+  xs = e1(xs, 137)
+  xs = e1(xs, 200)
+  xs = e1(xs, 163)
+  xs = e32(xs, dva_of(fn_retpair) + 4)
+  hold i_end = len(xs)
+  xs = patch_rel8(xs, i_pge, i_pend - (i_pge + 2))
+  xs = patch_rel8(xs, i_l0, i_next - (i_l0 + 2))
+  xs = patch_rel8(xs, i_l1, i_next - (i_l1 + 2))
+  xs = patch_rel8(xs, i_l2, i_next - (i_l2 + 2))
+  xs = patch_rel8(xs, i_l3, i_next - (i_l3 + 2))
+  xs = patch_rel8(xs, i_to_bloop, i_bloop - (i_to_bloop + 2))
+  xs = patch_rel8(xs, i_pjmp, i_ploop - (i_pjmp + 2))
+  xs = patch_rel8(xs, i_pend_jmp, i_end - (i_pend_jmp + 2))
+  xs = patch_rel8(xs, i_bge, i_bend - (i_bge + 2))
+  xs = patch_rel8(xs, i_beq, i_bend - (i_beq + 2))
+  xs = patch_rel8(xs, i_bjmp, i_bloop - (i_bjmp + 2))
+  xs = set_w(xs, i_fail1 + 2, i_pend - (i_fail1 + 6))
+  xs = set_w(xs, i_fail2 + 2, i_pend - (i_fail2 + 6))
+  xs = set_w(xs, i_fail3 + 2, i_pend - (i_fail3 + 6))
+  xs = set_w(xs, i_fail4 + 2, i_pend - (i_fail4 + 6))
+  give xs
+
+}
+
+// One file/http builtin call site. File paths are pooled with NUL; http URLs are
+// parsed at compile time (http://a.b.c.d:port/path) and pooled as request + sockaddr.
+// write_file's text pair is copied in beside it; the shared file routines are reached
+// through a forward call patched once placed. http_get is emitted inline per site
+// (socket/connect/send/recv/close + header parse) and publishes its `-> str` pair
+// where emit_str_call copies from, with empty string on any syscall failure.
+make emit_io_call(fi: num, patharg: str, textarg: str) -> num {
+  hold ior = io_reserve()
+  hold nm = nth_field(fn_nametbl, fi)
+  hold is_http = 0
+  when string_eq(nm, "http_get") == 1 { is_http = 1 }
+  when is_http == 1 {
+    when is_text_literal(patharg) == 0 {
+      hold badurl = fail(1, concat(concat("line ", numstr(lineno)), ": http_get takes a string literal URL in native32 (http://a.b.c.d:port/path)"))
+    }
+    hold url = sub(patharg, 1, len(patharg) - 1)
+    when len(url) < 7 || sub(url, 0, 7) != "http://" {
+      hold badpref = fail(1, concat(concat("line ", numstr(lineno)), ": http_get URL must start with http://"))
+    }
+    hold rest = sub(url, 7, len(url))
+    hold colon = http_find_char(rest, 58, 0)
+    hold slash = http_find_char(rest, 47, 0)
+    when colon < 0 || slash < 0 || slash <= colon { hold badfmt = fail(1, concat(concat("line ", numstr(lineno)), ": http_get URL must be http://a.b.c.d:port/path")) }
+    hold host = sub(rest, 0, colon)
+    hold port_s = sub(rest, colon + 1, slash)
+    hold path = sub(rest, slash, len(rest))
+    hold d1 = http_find_char(host, 46, 0)
+    hold d2 = http_find_char(host, 46, d1 + 1)
+    hold d3 = http_find_char(host, 46, d2 + 1)
+    when d1 < 0 || d2 < 0 || d3 < 0 { hold badhost = fail(1, concat(concat("line ", numstr(lineno)), ": http_get host must be a.b.c.d IP")) }
+    hold ip0 = http_parse_ip_part(host, 0, d1)
+    hold ip1 = http_parse_ip_part(host, d1 + 1, d2)
+    hold ip2 = http_parse_ip_part(host, d2 + 1, d3)
+    hold ip3 = http_parse_ip_part(host, d3 + 1, len(host))
+    when ip0 < 0 || ip1 < 0 || ip2 < 0 || ip3 < 0 { hold badip = fail(1, concat(concat("line ", numstr(lineno)), ": http_get IP octet out of range")) }
+    hold port = 0
+    hold pi = 0
+    while pi < len(port_s) {
+      hold c = sx_index(port_s, pi)
+      when c < 48 || c > 57 { hold badport = fail(1, concat(concat("line ", numstr(lineno)), ": http_get port must be digits")) }
+      port = port * 10 + (c - 48)
+      pi = pi + 1
+    }
+    when port <= 0 || port > 65535 { hold badport2 = fail(1, concat(concat("line ", numstr(lineno)), ": http_get port out of range")) }
+    hold req_off = http_pool_request(path, host)
+    hold req_len = len(concat(concat(concat(concat("GET ", path), " HTTP/1.0\r\nHost: "), host), "\r\n\r\n"))
+    hold sa_off = http_pool_sockaddr(ip0, ip1, ip2, ip3, port)
+    code = io_imm(code, arch, dva_of(req_off))
+    code = io_st_acc(code, arch, io_abs(0))
+    code = io_imm(code, arch, req_len)
+    code = io_st_acc(code, arch, io_abs(4))
+    code = io_imm(code, arch, dva_of(sa_off))
+    code = io_st_acc(code, arch, io_abs(4200))
+    code = emit_http_inline(code, arch)
+    give 0
+  }
+  when is_text_literal(patharg) == 0 {
+    hold badpath = fail(1, concat(concat("line ", numstr(lineno)), ": read_file and write_file take a string-literal path in native32, because the NUL the syscall stops at has to be pooled with it"))
+  }
+  hold pathoff = len(data)
+  data = append_text(data, sub(patharg, 1, len(patharg) - 1))
+  data = push(data, 0)
+  code = io_imm(code, arch, dva_of(pathoff))
+  code = io_st_acc(code, arch, io_abs(0))
+  hold which = fn_retstr[fi]
+  when which == 0 {
+    when all_digits(textarg) == 1 {
+      hold numtext = fail(1, concat(concat("line ", numstr(lineno)), ": write_file's text must be a string, not a number"))
+    }
+    when slot_of(names, textarg) >= 0 && slot_of(strnames, textarg) < 0 {
+      hold numvar = fail(1, concat(concat("line ", numstr(lineno)), ": write_file's text must be a string, not a numeric variable"))
+    }
+    hold tslot = materialize_str_value(textarg)
+    hold tsrc = tslot
+    when fn_active >= 0 && tslot >= fn_frame_mark - 256 {
+      tsrc = frame_pair_to_abs(tslot)
+    }
+    hold tcopy = abs_pair_copy(tsrc, io_st[0] + 8)
+  }
+  hold cdisp = emit_call_here(arch)
+  io_st = push(io_st, cdisp)
+  io_st = push(io_st, which)
+  when which == 1 {
+    io_st[2] = 1
+  } otherwise {
+    io_st[1] = 1
+  }
+  give 0
 }
 
 // write_file: openat(AT_FDCWD, path, O_WRONLY|O_CREAT|O_TRUNC, 0644), write the
@@ -9584,59 +10260,7 @@ make emit_io_read_routine(xs: list, ah: num) -> list {
   give emit_ret(xs, ah)
 }
 
-// One file-builtin call site. The path is pooled with the NUL the syscall needs
-// -- which is why only a literal is accepted -- and stored in the block;
-// write_file's text pair is copied in beside it; the shared routine is reached
-// through a forward call patched once it is placed. The result needs no argument
-// pop and no stack slot: write_file leaves 0 or 1 in the accumulator and
-// read_file publishes its `-> str` pair where emit_str_call already copies from.
-make emit_io_call(fi: num, patharg: str, textarg: str) -> num {
-  hold ior = io_reserve()
-  hold which = fn_retstr[fi]
-  when is_text_literal(patharg) == 0 {
-    hold badpath = fail(1, concat(concat("line ", numstr(lineno)), ": read_file and write_file take a string-literal path in native32, because the NUL the syscall stops at has to be pooled with it"))
-  }
-  hold pathoff = len(data)
-  data = append_text(data, sub(patharg, 1, len(patharg) - 1))
-  data = push(data, 0)
-  code = io_imm(code, arch, dva_of(pathoff))
-  code = io_st_acc(code, arch, io_abs(0))
-  when which == 0 {
-    when all_digits(textarg) == 1 {
-      hold numtext = fail(1, concat(concat("line ", numstr(lineno)), ": write_file's text must be a string, not a number"))
-    }
-    when slot_of(names, textarg) >= 0 && slot_of(strnames, textarg) < 0 {
-      hold numvar = fail(1, concat(concat("line ", numstr(lineno)), ": write_file's text must be a string, not a numeric variable"))
-    }
-    hold tslot = materialize_str_value(textarg)
-    hold tsrc = tslot
-    when fn_active >= 0 && tslot >= fn_frame_mark - 256 {
-      tsrc = frame_pair_to_abs(tslot)
-    }
-    hold tcopy = abs_pair_copy(tsrc, io_st[0] + 8)
-  }
-  hold cdisp = emit_call_here(arch)
-  io_st = push(io_st, cdisp)
-  io_st = push(io_st, which)
-  when which == 1 {
-    io_st[2] = 1
-  } otherwise {
-    io_st[1] = 1
-  }
-  give 0
-}
 
-// ---- run-time doubles: the value stack and the show path -------------------
-//
-// A double travels on the value stack as TWO words, low then high, exactly
-// the little-endian order an x87 qword load expects. The stack is the existing
-// one (esp below the frame), so a double needs no new storage discipline and
-// cannot disturb the integer paths: an integer operand is one word, a double
-// operand is two, and only the handful of sites below ever push two.
-//
-// Registers: edi always holds the value-stack pointer after a push or pop.
-
-// Push the double literal `txt` ("1.5", "0.25") as two words.
 make emit_dbl_push_literal(xs: list, txt: str) -> list {
   hold w0 = fp_literal(txt, 4)
   hold w1 = fp_literal(txt, 5)
