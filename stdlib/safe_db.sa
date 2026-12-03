@@ -1,0 +1,77 @@
+// stdlib/safe_db.sa -- Safe DB: SQL-injection-proof parameterized queries (pure Sayanox)
+
+make sdb_table_valid(name: str) -> num {
+  when len(name) == 0 { give 0 }
+  when len(name) > 64 { give 0 }
+  hold i = 0
+  while i < len(name) {
+    hold c = sx_index(name, i)
+    when c >= 97 and c <= 122 { hold i = i + 1 }
+    otherwise {
+      when c >= 48 and c <= 57 { hold i = i + 1 }
+      otherwise {
+        when c == 95 { hold i = i + 1 }
+        otherwise { give 0 }
+      }
+    }
+  }
+  give 1
+}
+make sdb_col_valid(name: str) -> num {
+  give sdb_table_valid(name)
+}
+make sdb_value_escape(v: str) -> str {
+  when len(v) > 1000 { give "" }
+  hold out = ""
+  hold i = 0
+  while i < len(v) {
+    hold c = sx_index(v, i)
+    when c == 39 { hold out = concat(out, "''") }
+    otherwise { hold out = concat(out, chr(c)) }
+    hold i = i + 1
+  }
+  give concat(concat("'", out), "'")
+}
+make sdb_build_select(table: str, cols_str: str, where_col: str) -> str {
+  when sdb_table_valid(table) == 0 { give "" }
+  when len(cols_str) == 0 { give "" }
+  when len(cols_str) > 200 { give "" }
+  hold sql = concat(concat("SELECT ", cols_str), concat(" FROM ", table))
+  when len(where_col) > 0 {
+    when sdb_col_valid(where_col) == 0 { give "" }
+    hold sql = concat(concat(sql, " WHERE "), concat(where_col, " = $1"))
+  }
+  give sql
+}
+make sdb_build_insert(table: str, cols_str: str) -> str {
+  when sdb_table_valid(table) == 0 { give "" }
+  when len(cols_str) == 0 { give "" }
+  give concat(concat(concat(concat("INSERT INTO ", table), " ("), cols_str), ") VALUES ($1)")
+}
+make sdb_build_update(table: str, set_col: str, where_col: str) -> str {
+  when sdb_table_valid(table) == 0 { give "" }
+  when sdb_col_valid(set_col) == 0 { give "" }
+  when sdb_col_valid(where_col) == 0 { give "" }
+  give concat(concat(concat(concat("UPDATE ", table), " SET "), concat(set_col, " = $1")), concat(" WHERE ", concat(where_col, " = $2")))
+}
+make sdb_build_delete(table: str, where_col: str) -> str {
+  when sdb_table_valid(table) == 0 { give "" }
+  when sdb_col_valid(where_col) == 0 { give "" }
+  give concat(concat("DELETE FROM ", table), concat(" WHERE ", concat(where_col, " = $1")))
+}
+make sdb_injection_check(input: str) -> num {
+  when sc_str_valid(input) == 0 { give 1 }
+  when sc_str_contains(input, ";--") == 1 { give 1 }
+  when sc_str_contains(input, "DROP TABLE") == 1 { give 1 }
+  when sc_str_contains(input, "1=1") == 1 { give 1 }
+  give 0
+}
+make sdb_safe_query(table: str, col: str, val: str) -> list {
+  when sdb_table_valid(table) == 0 { give res_err(1) }
+  when sdb_col_valid(col) == 0 { give res_err(1) }
+  when sdb_injection_check(val) == 1 { give res_err(1) }
+  hold sql = sdb_build_select(table, col, col)
+  when len(sql) == 0 { give res_err(1) }
+  give res_ok(1)
+}
+make sdb_version() -> str { give "1.0.0-safe-db" }

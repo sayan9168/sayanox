@@ -1,0 +1,104 @@
+// stdlib/safe_auth.sa -- Safe Auth: RBAC + session + constant-time password (pure Sayanox)
+use "stdlib/crypto.sa"
+
+make sa_role_valid(role: str) -> num {
+  when len(role) == 0 { give 0 }
+  when len(role) > 32 { give 0 }
+  when string_eq(role, "admin") == 1 { give 1 }
+  when string_eq(role, "editor") == 1 { give 1 }
+  when string_eq(role, "viewer") == 1 { give 1 }
+  when string_eq(role, "guest") == 1 { give 1 }
+  give 0
+}
+make sa_user_valid(user: str) -> num {
+  when len(user) < 3 { give 0 }
+  when len(user) > 64 { give 0 }
+  hold i = 0
+  while i < len(user) {
+    hold c = sx_index(user, i)
+    when c >= 97 and c <= 122 { hold i = i + 1 }
+    otherwise {
+      when c >= 48 and c <= 57 { hold i = i + 1 }
+      otherwise {
+        when c == 95 { hold i = i + 1 }
+        when c == 45 { hold i = i + 1 }
+        otherwise { give 0 }
+      }
+    }
+  }
+  give 1
+}
+make sa_hash_password(pw: str) -> str {
+  when len(pw) < 8 { give "" }
+  when len(pw) > 200 { give "" }
+  give cx_sha256(concat("sayanox-salt:", pw))
+}
+make sa_verify_password(pw: str, hash: str) -> num {
+  when len(pw) < 8 { give 0 }
+  when len(hash) == 0 { give 0 }
+  hold calc = sa_hash_password(pw)
+  when len(calc) != len(hash) { give 0 }
+  hold acc = 0
+  hold i = 0
+  while i < len(calc) {
+    hold d = sx_index(calc, i) - sx_index(hash, i)
+    when d < 0 { hold d = 0 - d }
+    hold acc = acc + d
+    hold i = i + 1
+  }
+  when acc == 0 { give 1 }
+  give 0
+}
+make sa_session_create(user: str, role: str, secret: str) -> str {
+  when sa_user_valid(user) == 0 { give "" }
+  when sa_role_valid(role) == 0 { give "" }
+  when len(secret) < 16 { give "" }
+  hold raw = concat(concat(concat(user, ":"), role), concat(":", secret))
+  give cx_sha256(raw)
+}
+make sa_session_valid(token: str) -> num {
+  when len(token) == 0 { give 0 }
+  when len(token) > 200 { give 0 }
+  give 1
+}
+make sa_can(role: str, action: str) -> num {
+  when sa_role_valid(role) == 0 { give 0 }
+  when string_eq(action, "read") == 1 { give 1 }
+  when string_eq(role, "admin") == 1 { give 1 }
+  when string_eq(role, "editor") == 1 {
+    when string_eq(action, "write") == 1 { give 1 }
+    when string_eq(action, "edit") == 1 { give 1 }
+    give 0
+  }
+  when string_eq(action, "write") == 1 { give 0 }
+  give 0
+}
+make sa_expiry_ok(created_ms: num, now_ms: num, ttl_ms: num) -> num {
+  when sc_is_int(created_ms) == 0 { give 0 }
+  when sc_is_int(now_ms) == 0 { give 0 }
+  when sc_is_int(ttl_ms) == 0 { give 0 }
+  when now_ms < created_ms { give 0 }
+  when now_ms - created_ms <= ttl_ms { give 1 }
+  give 0
+}
+make sa_password_strength(pw: str) -> num {
+  when len(pw) < 8 { give 0 }
+  hold score = 0
+  hold has_low = 0
+  hold has_up = 0
+  hold has_dig = 0
+  hold has_sym = 0
+  hold i = 0
+  while i < len(pw) {
+    hold c = sx_index(pw, i)
+    when c >= 97 and c <= 122 { hold has_low = 1 }
+    when c >= 65 and c <= 90 { hold has_up = 1 }
+    when c >= 48 and c <= 57 { hold has_dig = 1 }
+    when c >= 33 and c <= 47 { hold has_sym = 1 }
+    hold i = i + 1
+  }
+  hold score = has_low + has_up + has_dig + has_sym
+  when len(pw) >= 12 { hold score = score + 1 }
+  give score
+}
+make sa_version() -> str { give "1.0.0-safe-auth" }

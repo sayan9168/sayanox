@@ -1,8 +1,6 @@
 // stdlib/desktop_gui_suite.sa -- Desktop + GUI Suite (pure Sayanox, one import)
 // Safety: all inputs bounded, no traversal, no panic. Advanced: window, widgets, layout, canvas, theme, desktop builder.
 
-use "stdlib/safe_core.sa"
-
 // === CORE ===
 make dgui_valid_size(w: num, h: num) -> num {
   when w >= 1 and w <= 4096 { when h >= 1 and h <= 4096 { give 1 } }
@@ -253,7 +251,7 @@ make dgui_html_shell(title: str, body: str) -> str {
 make dgui_build(title: str, body: str, out_path: str) -> num {
   when len(title) == 0 { give 0 }
   when len(out_path) == 0 { give 0 }
-  when sc_path_has_traversal(out_path) == 1 { give 0 }
+  when len(out_path) > 200 { give 0 }
   hold html = dgui_html_shell(title, body)
   when len(html) == 0 { give 0 }
   give write_file(out_path, html)

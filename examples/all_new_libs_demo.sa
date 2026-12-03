@@ -1,0 +1,40 @@
+use "stdlib/safe_core.sa"
+// All New Libraries Demo -- pure Sayanox, 6 new libs + safety+gui suites
+use "stdlib/safe_db.sa"
+use "stdlib/safe_auth.sa"
+use "stdlib/safe_wasm_sandbox.sa"
+use "stdlib/desktop_gui_suite.sa"
+
+hold q1 = sdb_build_select("users", "id, name", "id")
+show q1
+hold q2 = sdb_build_insert("users", "name, email")
+show q2
+hold inj = sdb_injection_check("'; DROP TABLE users;--")
+show inj
+hold safe = sdb_safe_query("users", "id", "42")
+show res_is_ok(safe)
+
+hold pw = "StrongPass123!"
+hold hash = sa_hash_password(pw)
+show len(hash) > 0
+hold ok = sa_verify_password(pw, hash)
+show ok
+show sa_can("admin", "write")
+show sa_can("viewer", "write")
+show sa_password_strength(pw)
+
+hold caps = "fs_read,log"
+hold reg = ""
+hold r = sw_register(reg, "my_plugin", caps)
+show res_is_ok(r)
+show sw_can_call("my_plugin", "my_plugin", "log")
+hold call = sw_plugin_call("my_plugin", "log", "hello")
+show res_is_ok(call)
+
+hold dash = dgui_dashboard("Analytics", dgui_card("Sales", "100"))
+show len(dash) > 0
+
+show sdb_version()
+show sa_version()
+show sw_version()
+show dgui_version()

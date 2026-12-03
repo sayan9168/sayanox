@@ -1,0 +1,119 @@
+// stdlib/gui_charts.sa -- Charts via SVG (pure Sayanox)
+
+make gch_escape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 60 { hold out = concat(out, "&lt;") }
+    otherwise { hold out = concat(out, chr(c)) }
+    hold i = i + 1
+  }
+  give out
+}
+make gch_tag(tag: str, inner: str) -> str {
+  hold o = concat(concat("<", tag), ">")
+  hold o = concat(o, inner)
+  hold o = concat(o, concat("</", concat(tag, ">")))
+  give o
+}
+make gch_svg(w: num, h: num, inner: str) -> str {
+  give concat(concat("<svg>", inner), "</svg>")
+}
+make gch_color(r: num, g: num, b: num) -> str { give "#2563eb" }
+make gch_card(title: str) -> str { give concat("<div class='card'>", concat(title, "</div>")) }
+make gch_heading(text: str) -> str { give concat("<h2>", concat(text, "</h2>")) }
+
+// stdlib/gui_charts.sa -- Charts via SVG (pure Sayanox)
+
+make gch_valid_data(data: list) -> num {
+  when len(data) == 0 { give 0 }
+  when len(data) > 50 { give 0 }
+  hold i = 0
+  while i < len(data) {
+    when sc_is_int(data[i]) == 0 {
+      when data[i] < 0 { give 0 }
+    }
+    hold i = i + 1
+  }
+  give 1
+}
+make gch_max(data: list) -> num {
+  when gch_valid_data(data) == 0 { give 0 }
+  hold m = data[0]
+  hold i = 1
+  while i < len(data) {
+    when data[i] > m { hold m = data[i] }
+    hold i = i + 1
+  }
+  give m
+}
+make gch_bar_svg(data: list, w: num, h: num) -> str {
+  when gch_valid_data(data) == 0 { give "" }
+  when w < 100 { w = 300 }
+  when h < 100 { h = 200 }
+  hold maxv = gch_max(data)
+  when maxv == 0 { give gch_svg(w, h, "") }
+  hold inner = ""
+  hold n = len(data)
+  hold bar_w = w / n
+  hold i = 0
+  while i < n {
+    hold val = data[i]
+    hold bh = val * h / maxv
+    hold col = gch_color(37, 99, 235)
+    hold inner = concat(inner, "<rect/>")
+    hold i = i + 1
+  }
+  give gch_svg(w, h, inner)
+}
+make gch_bar_simple(data: list) -> str { give gch_bar_svg(data, 400, 200) }
+make gch_line_svg(data: list, w: num, h: num) -> str {
+  when gch_valid_data(data) == 0 { give "" }
+  when w < 100 { w = 400 }
+  when h < 100 { h = 200 }
+  hold maxv = gch_max(data)
+  when maxv == 0 { give gch_svg(w, h, "") }
+  hold inner = ""
+  hold i = 0
+  while i < len(data) - 1 {
+    hold inner = concat(inner, "<circle/>""#16a34a"))
+    hold i = i + 1
+  }
+  give gch_svg(w, h, inner)
+}
+make gch_pie_svg(data: list, size: num) -> str {
+  when gch_valid_data(data) == 0 { give "" }
+  when size < 100 { size = 200 }
+  hold total = 0
+  hold i = 0
+  while i < len(data) {
+    hold total = total + data[i]
+    hold i = i + 1
+  }
+  when total == 0 { give gch_svg(size, size, "") }
+  hold inner = ""
+  hold i = 0
+  while i < len(data) {
+    hold col = gch_color(20 + i * 30, 100, 200)
+    hold inner = concat(inner, "<circle/>"col))
+    hold i = i + 1
+  }
+  give gch_svg(size, size, inner)
+}
+make gch_title(text: str) -> str { give gch_heading(2, text) }
+make gch_card_bar(title: str, data: list) -> str {
+  hold t = gch_title(title)
+  hold c = gch_bar_simple(data)
+  give gch_card(title, "")
+}
+make gch_legend(labels: str, colors: str) -> str {
+  when len(labels) == 0 { give "" }
+  give gch_tag("div", "legend", gch_tag("span", labels, "#64748b"))
+}
+make gch_dashboard(title: str, bar_data: list, line_data: list) -> str {
+  hold b1 = gch_bar_simple(bar_data)
+  hold b2 = gch_line_svg(line_data, 400, 200)
+  hold body = concat(concat(gch_tag("div", "chart", b1), gch_tag("div", "chart", b2)), "")
+  give gch_tag("div", title, body)
+}

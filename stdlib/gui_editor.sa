@@ -1,0 +1,132 @@
+// stdlib/gui_editor.sa -- Text Editor widget (pure Sayanox)
+
+make ged_escape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 60 { hold out = concat(out, "&lt;") }
+    otherwise {
+      when c == 62 { hold out = concat(out, "&gt;") }
+      otherwise { hold out = concat(out, chr(c)) }
+    }
+    hold i = i + 1
+  }
+  give out
+}
+make ged_tag(tag: str, cls: str, inner: str) -> str {
+  hold o = concat(concat("<", tag), "")
+  when len(cls) > 0 { hold o = concat(concat(o, " class='"), concat(cls, "'")) }
+  hold o = concat(o, ">")
+  hold o = concat(o, inner)
+  hold o = concat(o, concat("</", concat(tag, ">")))
+  give o
+}
+
+// stdlib/gui_editor.sa -- Text Editor widget (pure Sayanox)
+
+make ged_line_count(text: str) -> num {
+  when len(text) == 0 { give 1 }
+  hold c = 1
+  hold i = 0
+  while i < len(text) {
+    when sx_index(text, i) == 10 { hold c = c + 1 }
+    hold i = i + 1
+  }
+  give c
+}
+make ged_line_at(text: str, line_no: num) -> str {
+  when line_no < 1 { give "" }
+  when len(text) > 50000 { give "" }
+  hold cur = 1
+  hold start = 0
+  hold i = 0
+  while i <= len(text) {
+    hold is_end = 0
+    when i == len(text) { hold is_end = 1 }
+    otherwise { when sx_index(text, i) == 10 { hold is_end = 1 } }
+    when is_end == 1 {
+      when cur == line_no {
+        hold out = ""
+        hold k = start
+        while k < i {
+          hold out = concat(out, chr(sx_index(text, k)))
+          hold k = k + 1
+        }
+        give out
+      }
+      hold cur = cur + 1
+      hold start = i + 1
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+make ged_insert(text: str, pos: num, ins: str) -> str {
+  when len(text) > 50000 { give "" }
+  when len(ins) > 1000 { give "" }
+  when pos < 0 { pos = 0 }
+  when pos > len(text) { pos = len(text) }
+  hold a = ""
+  hold i = 0
+  while i < pos {
+    hold a = concat(a, chr(sx_index(text, i)))
+    hold i = i + 1
+  }
+  hold b = ""
+  hold i = pos
+  while i < len(text) {
+    hold b = concat(b, chr(sx_index(text, i)))
+    hold i = i + 1
+  }
+  give concat(concat(a, ins), b)
+}
+make ged_delete(text: str, pos: num, n: num) -> str {
+  when len(text) > 50000 { give "" }
+  when n <= 0 { give text }
+  when pos < 0 { pos = 0 }
+  when pos >= len(text) { give text }
+  hold end = pos + n
+  when end > len(text) { hold end = len(text) }
+  hold out = ""
+  hold i = 0
+  while i < len(text) {
+    when i < pos { hold out = concat(out, chr(sx_index(text, i))) }
+    otherwise { when i >= end { hold out = concat(out, chr(sx_index(text, i))) } }
+    hold i = i + 1
+  }
+  give out
+}
+make ged_to_html(text: str) -> str {
+  when len(text) > 50000 { give "" }
+  hold esc = ged_escape(text)
+  give ged_tag("pre", "editor", esc)
+}
+make ged_toolbar() -> str {
+  hold save = ged_tag("button", "btn", "Save")
+  hold open = ged_tag("button", "btn", "Open")
+  hold clear = ged_tag("button", "btn", "Clear")
+  give ged_tag("div", "toolbar", concat(concat(save, open), clear))
+}
+make ged_editor_page(title: str, content: str) -> str {
+  when len(title) == 0 { give "" }
+  when len(content) > 50000 { give "" }
+  hold tb = ged_toolbar()
+  hold editor = ged_to_html(content)
+  hold status = ged_tag("div", "statusbar", "Lines: ")
+  hold body = concat(concat(tb, editor), status)
+  hold page = concat(title, body)
+  give ged_tag("div", "page", page)
+}
+make ged_save(path: str, content: str) -> num {
+  when len(path) == 0 { give 0 }
+  when sc_path_has_traversal(path) == 1 { give 0 }
+  when len(content) > 50000 { give 0 }
+  give write_file(path, content)
+}
+make ged_load(path: str) -> str {
+  when len(path) == 0 { give "" }
+  when sc_path_has_traversal(path) == 1 { give "" }
+  when path_kind(path) != 1 { give "" }
+  give read_file(path)
+}

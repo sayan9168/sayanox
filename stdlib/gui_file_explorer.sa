@@ -1,0 +1,127 @@
+// stdlib/gui_file_explorer.sa -- File Explorer widget (pure Sayanox)
+
+make gfe_escape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 60 { hold out = concat(out, "&lt;") }
+    otherwise {
+      when c == 62 { hold out = concat(out, "&gt;") }
+      otherwise {
+        when c == 38 { hold out = concat(out, "&amp;") }
+        otherwise { hold out = concat(out, chr(c)) }
+      }
+    }
+    hold i = i + 1
+  }
+  give out
+}
+make gfe_tag(tag: str, cls: str, inner: str) -> str {
+  hold o = concat(concat("<", tag), "")
+  when len(cls) > 0 { hold o = concat(concat(o, " class='"), concat(cls, "'")) }
+  hold o = concat(o, ">")
+  hold o = concat(o, inner)
+  hold o = concat(o, concat("</", concat(tag, ">")))
+  give o
+}
+
+// stdlib/gui_file_explorer.sa -- File Explorer widget (pure Sayanox)
+
+make gfe_valid_path(p: str) -> num {
+  when len(p) == 0 { give 0 }
+  when len(p) > 200 { give 0 }
+  when sc_path_has_traversal(p) == 1 { give 0 }
+  give 1
+}
+make gfe_breadcrumb(path: str) -> str {
+  when gfe_valid_path(path) == 0 { give "" }
+  hold out = ""
+  hold i = 0
+  hold start = 0
+  while i <= len(path) {
+    hold is_sep = 0
+    when i == len(path) { hold is_sep = 1 }
+    otherwise { when sx_index(path, i) == 47 { hold is_sep = 1 } }
+    when is_sep == 1 {
+      hold end = i
+      when end > start {
+        hold seg = ""
+        hold k = start
+        while k < end {
+          hold seg = concat(seg, chr(sx_index(path, k)))
+          hold k = k + 1
+        }
+        hold out = concat(out, gfe_tag("span", "crumb", gfe_escape(seg)))
+        when i < len(path) { hold out = concat(out, " / ") }
+      }
+      hold start = i + 1
+    }
+    hold i = i + 1
+  }
+  give gfe_tag("nav", "breadcrumb", out)
+}
+make gfe_file_row(name: str, kind: num, size: num) -> str {
+  when len(name) == 0 { give "" }
+  when len(name) > 100 { give "" }
+  hold icon = "file"
+  when kind == 2 { hold icon = "folder" }
+  hold nm = gfe_tag("span", "name", gfe_escape(name))
+  hold ic = gfe_tag("span", "icon", icon)
+  give gfe_tag("div", "file-row", concat(ic, nm))
+}
+make gfe_file_list(dir: str) -> str {
+  when gfe_valid_path(dir) == 0 { give "" }
+  when path_kind(dir) != 2 { give gfe_tag("div", "notification", "Not a directory") }
+  hold entries = read_dir(dir)
+  when len(entries) == 0 { give gfe_tag("div", "empty", "Empty folder") }
+  hold out = ""
+  hold pos = 0
+  while pos < len(entries) {
+    hold start = pos
+    while pos < len(entries) {
+      when sx_index(entries, pos) == 10 { pos = pos + 1 }
+      otherwise { pos = pos + 1 break }
+      break
+    }
+    hold name = ""
+    hold k = start
+    while k < pos {
+      when sx_index(entries, k) != 10 { hold name = concat(name, chr(sx_index(entries, k))) }
+      hold k = k + 1
+    }
+    when len(name) > 0 {
+      hold full = concat(concat(dir, "/"), name)
+      hold kind = path_kind(full)
+      hold out = concat(out, gfe_file_row(name, kind, 0))
+    }
+    when pos >= len(entries) { pos = len(entries) + 1 }
+  }
+  give gfe_tag("div", "file-list", out)
+}
+make gfe_input(id: str, ph: str) -> str {
+  give concat(concat(concat("<input id='", id), "' placeholder='"), concat(ph, "'/>"))
+}
+make gfe_search_box(id: str, placeholder: str) -> str {
+  give gfe_input(id, placeholder)
+}
+make gfe_search_filter(entries: str, query: str) -> str {
+  when len(query) == 0 { give entries }
+  when len(query) > 100 { give "" }
+  when sc_str_contains(entries, query) == 1 { give entries }
+  give ""
+}
+make gfe_preview(path: str) -> str {
+  when gfe_valid_path(path) == 0 { give "" }
+  when path_kind(path) != 1 { give "" }
+  when path_size(path) > 50000 { give gfe_tag("div", "preview", "File too large") }
+  hold text = read_file(path)
+  give gfe_tag("pre", "preview", gfe_escape(text))
+}
+make gfe_explorer_page(dir: str) -> str {
+  hold bc = gfe_breadcrumb(dir)
+  hold search = gfe_search_box("search", "Search files...")
+  hold list = gfe_file_list(dir)
+  hold body = concat(concat(concat(bc, search), list), "")
+  give gfe_tag("div", "page", "File Explorer", body)
+}

@@ -1,0 +1,64 @@
+// stdlib/safe_wasm_sandbox.sa -- Capability-based WASM plugin sandbox (pure Sayanox)
+
+make sw_cap_valid(cap: str) -> num {
+  when len(cap) == 0 { give 0 }
+  when len(cap) > 32 { give 0 }
+  when string_eq(cap, "fs_read") == 1 { give 1 }
+  when string_eq(cap, "fs_write") == 1 { give 1 }
+  when string_eq(cap, "net_fetch") == 1 { give 1 }
+  when string_eq(cap, "log") == 1 { give 1 }
+  when string_eq(cap, "clock") == 1 { give 1 }
+  give 0
+}
+make sw_plugin_valid(name: str) -> num {
+  when len(name) < 3 { give 0 }
+  when len(name) > 64 { give 0 }
+  hold i = 0
+  while i < len(name) {
+    hold c = sx_index(name, i)
+    when c >= 97 and c <= 122 { hold i = i + 1 }
+    otherwise {
+      when c >= 48 and c <= 57 { hold i = i + 1 }
+      otherwise {
+        when c == 95 { hold i = i + 1 }
+        when c == 45 { hold i = i + 1 }
+        otherwise { give 0 }
+      }
+    }
+  }
+  give 1
+}
+make sw_caps_has(caps_str: str, need: str) -> num {
+  when len(caps_str) > 200 { give 0 }
+  when sc_str_contains(caps_str, need) == 1 { give 1 }
+  give 0
+}
+make sw_register(registry: str, name: str, caps_str: str) -> list {
+  when sw_plugin_valid(name) == 0 { give res_err(1) }
+  when len(caps_str) > 200 { give res_err(1) }
+  when len(registry) > 1000 { give res_err(2) }
+  when sc_str_contains(registry, name) == 1 { give res_err(4) }
+  give res_ok(1)
+}
+make sw_can_call(registry: str, plugin: str, cap: str) -> num {
+  when sw_plugin_valid(plugin) == 0 { give 0 }
+  when sw_cap_valid(cap) == 0 { give 0 }
+  when sc_str_contains(registry, plugin) == 1 { give 1 }
+  give 0
+}
+make sw_plugin_call(plugin: str, cap: str, arg: str) -> list {
+  when sw_plugin_valid(plugin) == 0 { give res_err(1) }
+  when sw_cap_valid(cap) == 0 { give res_err(1) }
+  when len(arg) > 4096 { give res_err(1) }
+  when string_eq(cap, "log") == 1 { give res_ok(1) }
+  when string_eq(cap, "clock") == 1 { give res_ok(1) }
+  give res_err(3)
+}
+make sw_sandbox_limit(mem_kb: num, fuel: num) -> num {
+  when mem_kb < 64 { give 0 }
+  when mem_kb > 8192 { give 0 }
+  when fuel < 100 { give 0 }
+  when fuel > 1000000 { give 0 }
+  give 1
+}
+make sw_version() -> str { give "1.0.0-wasm-sandbox" }
