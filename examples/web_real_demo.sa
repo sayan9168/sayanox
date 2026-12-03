@@ -1,0 +1,99 @@
+// examples/web_real_demo.sa -- REAL Web Framework Demo (Django/Express killer)
+use "stdlib/web_real.sa"
+
+show web_version()
+show web_describe()
+
+// 1. Router
+hold rt = web_router_new()
+hold rt = web_router_add(rt, "GET", "/", "home")
+hold rt = web_router_add(rt, "GET", "/api/users", "users_api")
+hold rt = web_router_add(rt, "POST", "/api/login", "login_api")
+show "router routes:"
+show web_router_count(rt)
+show "match GET /:"
+show web_router_match(rt, "GET", "/")
+show "match POST /api/login:"
+show web_router_match(rt, "POST", "/api/login")
+show "dispatch:"
+show web_router_dispatch(rt, "GET", "/api/users")
+
+// 2. Request / Response
+hold req = web_req_build("GET", "/api/users?id=42", "Authorization: Bearer token123", "")
+show "req method:"
+show web_req_method(req)
+show "req path:"
+show web_req_path(req)
+show "req query id:"
+show web_req_query(req, "id")
+show "req header:"
+show web_req_header(req, "Authorization")
+hold resp = web_res_new(200, "<h1>Hello Web</h1>")
+show "res status:"
+show web_res_status(resp)
+show "res body:"
+show web_res_body(resp)
+hold redir = web_res_redirect("https://example.com")
+show redir[0]
+hold json = web_res_json("{\"users\": 42}")
+show json[0]
+
+// 3. Middleware
+show web_mw_log(req)
+show web_mw_auth(req, "token123")
+show web_res_header_add(resp, "X-Powered-By", "Sayanox")[0]
+
+// 4. Templates
+hold tpl = "Hello {{name}}, you have {{count}} messages"
+hold out = web_tpl_render(tpl, "name", "Sayan")
+show out[0]
+hold tpl2 = "<li>{{item}}</li>"
+hold loop = web_tpl_loop(tpl2, [1, 2, 3])
+show loop[0]
+show web_tpl_if(1, "yes", "no")
+show web_tpl_escape("<script>alert(1)</script>")[0]
+
+// 5. JSON & Forms
+hold j = "{\"name\": \"Sayan\", \"age\": 25}"
+show web_json_get(j, "name")
+hold form = "user=sayan&pass=secret"
+show web_form_parse(form, "user")
+show web_cookie_set("session", "abc123")[0]
+show web_cookie_parse("session=abc123; Path=/", "session")
+
+// 6. Sessions (REAL disk)
+hold sid = web_session_create("user42")
+show "session id:"
+show sid[0]
+hold sdata = web_session_get(sid)
+show len(sdata)
+hold ok = web_session_save(sid, "cart=3 items")
+show ok
+show web_session_load(sid)[0]
+
+// 7. Static & Cache (REAL disk)
+hold mp = web_mime("index.html")
+show mp
+hold data = web_static_serve("/etc/hosts")
+show web_res_status(data)
+hold cache_ok = web_cache_set("key1", "value1")
+show cache_ok
+show web_cache_get("key1")[0]
+
+// 8. Auth
+show web_auth_hash("password123")[0]
+hold tok = web_auth_jwt("user42", "secret")
+show tok[0]
+show web_auth_verify(tok, "secret")
+show web_rate_limit("127.0.0.1", 5)
+
+// 9. REAL HTTPS + REAL disk
+hold fetched = web_fetch("https://api.github.com/zen")
+show "REAL HTTPS zen len:"
+show len(fetched)
+show fetched[0]
+hold saved = web_save("/tmp/web_demo.dat", "hello web real")
+show saved
+show web_load("/tmp/web_demo.dat")[0]
+
+show "REAL Web Framework done - Django/Express killer, native!"

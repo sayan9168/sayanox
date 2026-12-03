@@ -1,0 +1,98 @@
+// examples/db_real_demo.sa -- REAL Database Engine Demo (MySQL killer)
+use "stdlib/db_real.sa"
+
+show db_version()
+show db_describe()
+
+// 1. Create tables (REAL disk)
+hold users = db_table_new("id|name|age")
+hold users = db_insert(users, "1|Sayan|25")
+hold users = db_insert(users, "2|Mina|30")
+hold users = db_insert(users, "3|Ravi|22")
+show "users count:"
+show db_count(users)
+show "cols:"
+show db_get_line(users, 0)[0]
+
+// Save to disk (REAL)
+hold ok = db_save_table("users", users)
+show "saved users:"
+show ok
+hold loaded = db_load_table("users")
+show "loaded count:"
+show db_count(loaded)
+
+// 2. Query
+hold filtered = db_select_where(users, 1, "Sayan")
+show "where name=Sayan:"
+show db_count(filtered)
+show db_get_line(filtered, 1)[0]
+hold older = db_select_gt(users, 2, 24)
+show "age>24:"
+show db_count(older)
+hold found = db_find(users, 1, "Mina")
+show found[0]
+show db_exists(users, 1, "Ravi")
+show db_count_where(users, 2, "25")
+
+// 3. Update / Delete
+hold updated = db_update_field(users, 1, "Sayan", 2, "26")
+show "updated Sayan age:"
+show db_get_field(db_get_line(updated, 1), 2)
+hold deleted = db_delete(users, 1, "Ravi")
+show "after delete Ravi:"
+show db_count(deleted)
+
+// 4. Aggregates
+show "sum age:"
+show db_sum(users, 2)
+show "avg age:"
+show db_avg(users, 2)
+show "min:"
+show db_min(users, 2)
+show "max:"
+show db_max(users, 2)
+hold distinct = db_distinct(users, 1)
+show "distinct names:"
+show len(distinct)
+
+// 5. Sort & Join
+hold sorted = db_sort_by(users, 2)
+show sorted[0]
+hold orders = db_table_new("user_id|product|price")
+hold orders = db_insert(orders, "1|laptop|50000")
+hold orders = db_insert(orders, "2|mouse|500")
+hold joined = db_join(users, orders, 0, 0)
+show "joined:"
+show db_count(joined)
+show joined[0]
+
+// 6. Index (REAL disk)
+hold idx = db_index_create("users", 1)
+show "index:"
+show idx[0]
+show db_index_lookup("users", 1, "Sayan")[0]
+
+// 7. Transactions
+hold backup = db_tx_begin("users")
+show "tx begin len:"
+show len(backup)
+hold users2 = db_insert(users, "4|Tara|28")
+hold committed = db_tx_commit("users", users2)
+show committed
+hold rolled = db_tx_rollback("users")
+show db_count(rolled)
+
+// 8. JSON export & HTTP sync (REAL)
+hold j = db_to_json(users)
+show j[0]
+hold csv = db_export_csv(users)
+show csv[0]
+hold remote = db_fetch_remote("https://api.github.com/zen")
+show "REAL HTTP:"
+show len(remote)
+show remote[0]
+hold sync = db_sync_to_remote(users, "https://api.github.com/zen")
+show sync[0]
+
+show "REAL Database done - MySQL killer, native!"

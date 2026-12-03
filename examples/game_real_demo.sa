@@ -1,0 +1,122 @@
+// examples/game_real_demo.sa -- REAL Game Engine Demo (Unity killer)
+use "stdlib/game_real.sa"
+
+show game_version()
+show game_describe()
+
+// 1. Entities
+hold player = game_entity_new(1, 10, 10, "player")
+show "player id:"
+show game_entity_id(player)
+show game_entity_x(player)
+show game_entity_y(player)
+show game_entity_hp(player)
+show game_entity_type(player)
+hold player2 = game_entity_move(player, 5, 3)
+show "moved x:"
+show game_entity_x(player2)
+hold player3 = game_entity_set_vel(player2, 2, 1)
+show player3[0]
+hold damaged = game_entity_damage(player3, 30)
+show game_entity_hp(damaged)
+show game_entity_alive(damaged)
+hold healed = game_entity_heal(damaged, 20)
+show game_entity_hp(healed)
+show game_entity_state(healed)
+
+// 2. World
+hold world = game_world_new()
+hold world = game_world_add(world, player)
+hold enemy = game_entity_new(2, 15, 15, "enemy")
+hold world = game_world_add(world, enemy)
+show "world count:"
+show game_world_count(world)
+show game_world_get(world, 0)[0]
+hold world2 = game_world_update(world)
+show "updated world:"
+show game_world_get(world2, 1)[0]
+hold near = game_world_find_near(world, 10, 10, 10)
+show "near 10,10 radius10:"
+show len(near)
+
+// 3. Physics
+hold falling = game_physics_gravity(player, 2)
+show falling[0]
+show game_physics_collide(player, enemy)
+show game_physics_collide(player, player)
+hold bounced = game_physics_bounce(player3, 12)
+show bounced[0]
+hold bounded = game_physics_bounds(player, 20, 20)
+show game_entity_x(bounded)
+
+// 4. Map / Level
+hold mp = game_map_new(20, 20)
+show mp[0]
+hold sz = game_map_size(mp)
+show sz[0]
+show sz[1]
+hold mp2 = game_map_add_wall(mp, 5, 5)
+show game_map_has_wall(mp2, 5, 5)
+show game_map_has_wall(mp2, 6, 6)
+hold level = game_level_new(1, "Forest")
+show level[0]
+hold level2 = game_level_add_enemy(level, enemy)
+show level2[0]
+
+// 5. AI Pathfinding
+hold step = game_path_next_step(0, 0, 5, 5)
+show "path step:"
+show step[0]
+show step[1]
+hold chaser = game_ai_chase(enemy, player)
+show game_entity_x(chaser)
+hold patrolled = game_ai_patrol(enemy, 2)
+show game_entity_x(patrolled)
+
+// 6. Inventory & Quests
+hold inv = game_inv_new()
+hold inv = game_inv_add(inv, "sword")
+hold inv = game_inv_add(inv, "potion")
+hold inv = game_inv_add(inv, "shield")
+show inv[0]
+show game_inv_has(inv, "sword")
+show game_inv_count(inv)
+hold inv2 = game_inv_remove(inv, "potion")
+show inv2[0]
+hold quest = game_quest_new(1, "Kill 5 goblins", 5)
+show quest
+hold quest2 = game_quest_progress(quest, 3)
+show quest2[0]
+hold quest3 = game_quest_progress(quest2, 3)
+show game_quest_done(quest3)
+show game_score_add(100, 50)
+hold saved_score = game_score_save(150)
+show saved_score
+show game_score_load()
+
+// 7. Particles
+hold p = game_particle_new(10, 10, 5)
+show p[0]
+hold p2 = game_particle_tick(p)
+show game_particle_alive(p2)
+hold exp = game_explosion(10, 10)
+show exp[0]
+show len(exp)
+
+// 8. Save / Load / Multiplayer (REAL disk + REAL HTTPS)
+hold saved = game_save_world(world, "/tmp/game_demo.dat")
+show "saved world:"
+show saved
+hold loaded = game_load_world("/tmp/game_demo.dat")
+show game_world_count(loaded)
+hold def = game_save_default(world)
+show def
+show game_load_default()[0]
+hold fetched = game_sync_fetch("https://api.github.com/zen")
+show "multiplayer REAL HTTPS:"
+show len(fetched)
+show fetched[0]
+hold pushed = game_sync_push(world, "https://api.github.com/zen")
+show pushed[0]
+
+show "REAL Game Engine done - Unity killer, native!"
