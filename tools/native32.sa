@@ -5918,6 +5918,20 @@ make emit_list_append(call: str, assigned: str) -> num {
   hold base_done = emit_list_base(base)
   code = emit_push_imm2(code, arch, cap)
   code = emit_load_var(code, arch, length_slot)
+  hold is_dbl_push = 0
+  hold dbl_val = value
+  when len(value) > 0 && sx_index(value, 0) == 45 { dbl_val = sub(value, 1, len(value)) }
+  when is_decimal_literal(dbl_val) == 1 {
+    is_dbl_push = 1
+    when arch != 0 {
+      hold dbl_push_arch = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
+    }
+    hold list_kind_push = slot_of(listkinds, name)
+    when list_kind_push == 1 {
+      hold dbl_int_mix = fail(1, concat(concat("line ", numstr(lineno)), ": cannot push a double into an int list"))
+    }
+    hold dbl_push_ref = fail(1, concat(concat("line ", numstr(lineno)), ": push of a double list is not yet supported (use literal `[1.5, 2.5]` for now)"))
+  }
   hold kind = 3
   when fn_active >= 0 { kind = 4 }
   hold checked = emit_checked_index(kind)
