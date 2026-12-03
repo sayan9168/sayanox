@@ -1,0 +1,34 @@
+// examples/vector_real_demo.sa -- REAL Vector DB
+use "stdlib/vector_real.sa"
+
+show vec_describe()
+
+hold emb = vec_embed("hello world")
+show "Embed 0:"
+show emb[0]
+hold q = vec_embed("hello world")
+show "Cosine identical:"
+show vec_cosine(emb, q)
+hold other = vec_embed("goodbye")
+show "Cosine different:"
+show vec_cosine(emb, other)
+
+hold added = vec_add_doc("/tmp/vec_real.db", "doc1", "hello world sayanox")
+show "Added doc1:"
+show added
+hold added2 = vec_add_doc("/tmp/vec_real.db", "doc2", "goodbye universe")
+show added2
+hold added3 = vec_add_doc("/tmp/vec_real.db", "doc3", "sayanox quantum real")
+show added3
+show "Count:"
+show vec_count("/tmp/vec_real.db")
+
+hold search = vec_search("/tmp/vec_real.db", "hello", 2)
+show "Search hello:"
+show search
+
+hold fetch = vec_fetch_and_index("https://api.github.com/zen", "/tmp/vec_fetch.db")
+show fetch
+show vec_count("/tmp/vec_fetch.db")
+
+show "REAL Vector DB done!"
