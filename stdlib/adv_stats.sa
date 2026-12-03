@@ -1,4 +1,5 @@
 // stdlib/adv_stats.sa -- Statistics Advanced (pure Sayanox, no C)
+// v2.0 - Extended with quartiles, IQR, correlation, regression, outliers, histograms
 make as_mean(xs: list) -> num {
   hold s = 0
   hold i = 0
@@ -6,7 +7,9 @@ make as_mean(xs: list) -> num {
     hold s = s + xs[i]
     hold i = i + 1
   }
-  when len(xs) == 0 { give 0 }
+  when len(xs) == 0 {
+    give 0
+  }
   give s / len(xs)
 }
 make as_variance(xs: list) -> num {
@@ -18,14 +21,20 @@ make as_variance(xs: list) -> num {
     hold s = s + d * d
     hold i = i + 1
   }
-  when len(xs) == 0 { give 0 }
+  when len(xs) == 0 {
+    give 0
+  }
   give s / len(xs)
 }
 make as_median(xs: list) -> num {
   hold ys = as_sort(xs)
   hold n = len(ys)
-  when n == 0 { give 0 }
-  when n % 2 == 1 { give ys[(n - 1) / 2] }
+  when n == 0 {
+    give 0
+  }
+  when n % 2 == 1 {
+    give ys[(n - 1) / 2]
+  }
   hold a = ys[n / 2 - 1]
   hold b = ys[n / 2]
   give (a + b) / 2
@@ -55,20 +64,456 @@ make as_insert_sorted(v: num, xs: list) -> list {
     hold out = push(out, u)
     hold i = i + 1
   }
-  when placed == 0 { hold out = push(out, v) }
+  when placed == 0 {
+    hold out = push(out, v)
+  }
   give out
 }
 make as_min(xs: list) -> num {
-  when len(xs) == 0 { give 0 }
+  when len(xs) == 0 {
+    give 0
+  }
   hold m = xs[0]
   hold i = 1
-  while i < len(xs) { when xs[i] < m { hold m = xs[i] } hold i = i + 1 }
+  while i < len(xs) {
+    when xs[i] < m {
+      hold m = xs[i]
+    }
+    hold i = i + 1
+  }
   give m
 }
 make as_max(xs: list) -> num {
-  when len(xs) == 0 { give 0 }
+  when len(xs) == 0 {
+    give 0
+  }
   hold m = xs[0]
   hold i = 1
-  while i < len(xs) { when xs[i] > m { hold m = xs[i] } hold i = i + 1 }
+  while i < len(xs) {
+    when xs[i] > m {
+      hold m = xs[i]
+    }
+    hold i = i + 1
+  }
   give m
+}
+make as_sqrt(x: num) -> num {
+  when x <= 0 {
+    when x == 0 {
+      give 0
+    }
+    give 0
+  }
+  hold g = x
+  when g > 1 {
+    hold g = x / 2
+  }
+  hold k = 0
+  while k < 20 {
+    hold n = (g + x / g) / 2
+    hold d = n - g
+    when d < 0 {
+      hold d = 0 - d
+    }
+    when d < 0.000001 {
+      give n
+    }
+    hold g = n
+    hold k = k + 1
+  }
+  give g
+}
+make as_stddev(xs: list) -> num {
+  give as_sqrt(as_variance(xs))
+}
+make as_range(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  give as_max(xs) - as_min(xs)
+}
+make as_mode(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold best = xs[0]
+  hold best_c = 0
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold c = 0
+    hold j = 0
+    while j < len(xs) {
+      when xs[j] == v {
+        hold c = c + 1
+      }
+      hold j = j + 1
+    }
+    when c > best_c {
+      hold best_c = c
+      hold best = v
+    }
+    hold i = i + 1
+  }
+  give best
+}
+make as_percentile(xs: list, p: num) -> num {
+  hold pp = p
+  when len(xs) == 0 {
+    give 0
+  }
+  when pp < 0 {
+    hold pp = 0
+  }
+  when pp > 100 {
+    hold pp = 100
+  }
+  hold ys = as_sort(xs)
+  hold n = len(ys)
+  when n == 1 {
+    give ys[0]
+  }
+  when n == 0 {
+    give 0
+  }
+  hold rank = pp / 100 * (n - 1)
+  hold lo = rank - rank % 1
+  hold hi = lo
+  when lo + 1 < n {
+    hold hi = lo + 1
+  }
+  when lo == hi {
+    give ys[lo]
+  }
+  hold frac = rank - lo
+  give ys[lo] * (1 - frac) + ys[hi] * frac
+}
+make as_quartile(xs: list, q: num) -> num {
+  when q == 1 {
+    give as_percentile(xs, 25)
+  }
+  when q == 2 {
+    give as_median(xs)
+  }
+  when q == 3 {
+    give as_percentile(xs, 75)
+  }
+  give as_median(xs)
+}
+make as_iqr(xs: list) -> num {
+  give as_quartile(xs, 3) - as_quartile(xs, 1)
+}
+make as_covariance(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold ma = as_mean(a)
+  hold mb = as_mean(b)
+  hold s = 0
+  hold i = 0
+  while i < len(a) {
+    hold s = s + (a[i] - ma) * (b[i] - mb)
+    hold i = i + 1
+  }
+  give s / len(a)
+}
+make as_correlation(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold cov = as_covariance(a, b)
+  hold sa = as_stddev(a)
+  hold sb = as_stddev(b)
+  when sa == 0 {
+    give 0
+  }
+  when sb == 0 {
+    give 0
+  }
+  give cov / (sa * sb)
+}
+make as_zscore(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold m = as_mean(xs)
+  hold sd = as_stddev(xs)
+  when sd == 0 {
+    hold o = []
+    hold i = 0
+    while i < len(xs) {
+      hold o = push(o, 0)
+      hold i = i + 1
+    }
+    give o
+  }
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold o = push(o, (xs[i] - m) / sd)
+    hold i = i + 1
+  }
+  give o
+}
+make as_min_max_scale(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold lo = as_min(xs)
+  hold hi = as_max(xs)
+  hold r = hi - lo
+  when r == 0 {
+    hold o = []
+    hold i = 0
+    while i < len(xs) {
+      hold o = push(o, 0)
+      hold i = i + 1
+    }
+    give o
+  }
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold o = push(o, (xs[i] - lo) / r)
+    hold i = i + 1
+  }
+  give o
+}
+make as_standardize(xs: list) -> list {
+  give as_zscore(xs)
+}
+make as_histogram(xs: list, bins: num) -> list {
+  hold bc = bins
+  when len(xs) == 0 {
+    give []
+  }
+  when bc <= 0 {
+    give []
+  }
+  when bc > 100 {
+    hold bc = 100
+  }
+  hold lo = as_min(xs)
+  hold hi = as_max(xs)
+  hold r = hi - lo
+  when r == 0 {
+    hold o = []
+    hold ii = 0
+    while ii < bc {
+      when ii == 0 {
+        hold o = push(o, len(xs))
+      } otherwise {
+        hold o = push(o, 0)
+      }
+      hold ii = ii + 1
+    }
+    give o
+  }
+  hold o = []
+  hold i = 0
+  while i < bc {
+    hold o = push(o, 0)
+    hold i = i + 1
+  }
+  hold j = 0
+  while j < len(xs) {
+    hold v = xs[j]
+    hold idx = (v - lo) / r * bc
+    hold idx = idx - idx % 1
+    when idx >= bc {
+      hold idx = bc - 1
+    }
+    when idx < 0 {
+      hold idx = 0
+    }
+    hold newc = []
+    hold kk = 0
+    while kk < len(o) {
+      when kk == idx {
+        hold newc = push(newc, o[kk] + 1)
+      } otherwise {
+        hold newc = push(newc, o[kk])
+      }
+      hold kk = kk + 1
+    }
+    hold o = newc
+    hold j = j + 1
+  }
+  give o
+}
+make as_frequency(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold ys = as_sort(xs)
+  hold out = []
+  hold i = 0
+  while i < len(ys) {
+    hold v = ys[i]
+    hold j = i + 1
+    hold cnt = 1
+    while j < len(ys) {
+      when ys[j] == v {
+        hold cnt = cnt + 1
+        hold j = j + 1
+      } otherwise {
+        hold j = len(ys)
+      }
+    }
+    hold out = push(out, v)
+    hold out = push(out, cnt)
+    hold i = i + cnt
+  }
+  give out
+}
+make as_outliers_iqr(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold q1 = as_quartile(xs, 1)
+  hold q3 = as_quartile(xs, 3)
+  hold iqr = q3 - q1
+  hold lo = q1 - 1.5 * iqr
+  hold hi = q3 + 1.5 * iqr
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    when v < lo {
+      hold out = push(out, v)
+    } otherwise {
+      when v > hi {
+        hold out = push(out, v)
+      }
+    }
+    hold i = i + 1
+  }
+  give out
+}
+make as_remove_outliers(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold q1 = as_quartile(xs, 1)
+  hold q3 = as_quartile(xs, 3)
+  hold iqr = q3 - q1
+  hold lo = q1 - 1.5 * iqr
+  hold hi = q3 + 1.5 * iqr
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    when v >= lo {
+      when v <= hi {
+        hold out = push(out, v)
+      }
+    }
+    hold i = i + 1
+  }
+  give out
+}
+make as_skewness(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = as_mean(xs)
+  hold sd = as_stddev(xs)
+  when sd == 0 {
+    give 0
+  }
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold d = (xs[i] - m) / sd
+    hold s = s + d * d * d
+    hold i = i + 1
+  }
+  give s / len(xs)
+}
+make as_kurtosis(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = as_mean(xs)
+  hold sd = as_stddev(xs)
+  when sd == 0 {
+    give 0
+  }
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold d = (xs[i] - m) / sd
+    hold s = s + d * d * d * d
+    hold i = i + 1
+  }
+  give s / len(xs) - 3
+}
+make as_describe(xs: list) -> list {
+  hold o = []
+  hold o = push(o, len(xs))
+  hold o = push(o, as_mean(xs))
+  hold o = push(o, as_median(xs))
+  hold o = push(o, as_mode(xs))
+  hold o = push(o, as_min(xs))
+  hold o = push(o, as_max(xs))
+  hold o = push(o, as_range(xs))
+  hold o = push(o, as_variance(xs))
+  hold o = push(o, as_stddev(xs))
+  hold o = push(o, as_quartile(xs, 1))
+  hold o = push(o, as_quartile(xs, 3))
+  hold o = push(o, as_iqr(xs))
+  give o
+}
+make as_linear_regression(x: list, y: list) -> list {
+  when len(x) != len(y) {
+    give []
+  }
+  when len(x) == 0 {
+    give []
+  }
+  hold mx = as_mean(x)
+  hold my = as_mean(y)
+  hold num = 0
+  hold den = 0
+  hold i = 0
+  while i < len(x) {
+    hold dx = x[i] - mx
+    hold dy = y[i] - my
+    hold num = num + dx * dy
+    hold den = den + dx * dx
+    hold i = i + 1
+  }
+  when den == 0 {
+    hold o0 = []
+    hold o0 = push(o0, 0)
+    hold o0 = push(o0, my)
+    hold o0 = push(o0, 0)
+    give o0
+  }
+  hold slope = num / den
+  hold intercept = my - slope * mx
+  hold cov = as_covariance(x, y)
+  hold sx = as_stddev(x)
+  hold sy = as_stddev(y)
+  hold r = 0
+  when sx != 0 {
+    when sy != 0 {
+      hold r = cov / (sx * sy)
+    }
+  }
+  hold r2 = r * r
+  hold o = []
+  hold o = push(o, slope)
+  hold o = push(o, intercept)
+  hold o = push(o, r2)
+  give o
+}
+make as_predict(slope: num, intercept: num, x: num) -> num {
+  give slope * x + intercept
 }
