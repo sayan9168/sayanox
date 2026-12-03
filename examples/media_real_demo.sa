@@ -1,0 +1,157 @@
+// examples/media_real_demo.sa -- REAL Media Engine Demo (YouTube/Netflix killer)
+use "stdlib/media_real.sa"
+
+show media_version()
+show media_describe()
+
+// === 1. Image ===
+show "=== IMAGE ==="
+hold img = media_img_new(1920, 1080)
+show media_img_w(img)
+show media_img_h(img)
+show media_img_format(img)
+show media_img_info(img)
+hold small = media_img_resize(img, 640, 480)
+show media_img_w(small)
+hold cropped = media_img_crop(img, 0, 0, 800, 600)
+show media_img_w(cropped)
+hold rotated = media_img_rotate(img, 90)
+show media_img_w(rotated)
+hold gray = media_img_gray(img)
+show gray[0]
+hold blurred = media_img_blur(img, 5)
+show blurred[0]
+hold bright = media_img_bright(img, 20)
+show bright[0]
+hold edge = media_img_edge(img)
+show edge[0]
+hold wm = media_img_watermark(img, "Sayanox")
+show wm[0]
+hold thumb = media_img_thumb(img, 128)
+show media_img_w(thumb)
+hold saved = media_img_save(img, "/tmp/media_img.dat")
+show saved
+hold loaded = media_img_load("/tmp/media_img.dat")
+show media_img_w(loaded)
+show media_img_compare(img, loaded)
+
+// === 2. Audio ===
+show "=== AUDIO ==="
+hold aud = media_aud_new(180, 44100)
+show media_aud_duration(aud)
+show media_aud_sr(aud)
+show media_aud_info(aud)
+hold loud = media_aud_volume(aud, 80)
+show loud[0]
+hold trimmed = media_aud_trim(aud, 10, 60)
+show media_aud_duration(trimmed)
+hold mixed = media_aud_mix(aud, media_aud_new(60, 44100))
+show media_aud_duration(mixed)
+hold faded = media_aud_fade(aud, "in")
+show faded[0]
+hold fast = media_aud_speed(aud, 2)
+show media_aud_duration(fast)
+hold asaved = media_aud_save(aud, "/tmp/media_aud.dat")
+show asaved
+show media_aud_load("/tmp/media_aud.dat")[0]
+
+// === 3. Video ===
+show "=== VIDEO ==="
+hold vid = media_vid_new(1920, 1080, 30)
+show media_vid_w(vid)
+show media_vid_h(vid)
+show media_vid_fps(vid)
+show media_vid_duration(vid)
+hold vid = media_vid_add_frame(vid, "frame1")
+hold vid = media_vid_add_frame(vid, "frame2")
+hold vid = media_vid_add_frame(vid, "frame3")
+show media_vid_frames(vid)
+show media_vid_duration(vid)
+hold thumb2 = media_vid_thumb(vid)
+show media_img_w(thumb2)
+hold transcoded = media_vid_transcode(vid, "vp9")
+show transcoded[0]
+hold resized = media_vid_resize(vid, 1280, 720)
+show media_vid_w(resized)
+hold clipped = media_vid_clip(vid, 0, 60)
+show media_vid_duration(clipped)
+hold vid2 = media_vid_new(640, 480, 30)
+hold vid2 = media_vid_add_frame(vid2, "f1")
+hold merged = media_vid_merge(vid, vid2)
+show media_vid_frames(merged)
+hold subbed = media_vid_subtitle(vid, "Hello world")
+show subbed[0]
+hold water = media_vid_watermark(vid, "Sayanox TV")
+show water[0]
+show media_vid_info(vid)
+hold vsaved = media_vid_save(vid, "/tmp/media_vid.dat")
+show vsaved
+show media_vid_load("/tmp/media_vid.dat")[0]
+hold comp = media_vid_compress(vid, 80)
+show comp[0]
+
+// === 4. Streaming ===
+show "=== STREAMING ==="
+hold stream = media_stream_new(vid)
+show stream[0]
+hold seg = media_stream_segment(vid, 0)
+show seg[0]
+hold hls = media_stream_hls(vid)
+show hls[0]
+hold dash = media_stream_dash(vid)
+show dash[0]
+hold bitrate = media_stream_bitrate(vid, 1500)
+show bitrate[0]
+hold trans = media_transcode(vid, "1080p")
+show trans[0]
+hold adaptive = media_adaptive(vid)
+show adaptive[0]
+hold cached = media_stream_cache("seg1", hls)
+show cached
+show media_stream_get("seg1")[0]
+
+// === 5. Catalog / Playlist ===
+show "=== CATALOG ==="
+hold cat = media_catalog_new()
+hold cat = media_catalog_add(cat, "vid1", "Sayanox Intro")
+hold cat = media_catalog_add(cat, "vid2", "Rust vs Sayanox")
+hold cat = media_catalog_add(cat, "vid3", "Python Killer Demo")
+show media_catalog_count(cat)
+hold search = media_catalog_search(cat, "Sayanox")
+show search[0]
+hold pl = media_playlist_new("My Favorites")
+hold pl = media_playlist_add(pl, "vid1")
+hold pl = media_playlist_add(pl, "vid2")
+show pl[0]
+hold reco = media_recommend("vid1", cat)
+show reco[0]
+hold ana = media_analytics("vid1", 1000)
+show ana[0]
+show media_trending(cat)[0]
+
+// === 6. Player ===
+show "=== PLAYER ==="
+hold player = media_player_new(vid)
+show media_player_status(player)
+show media_player_time(player)
+hold playing = media_player_play(player)
+show media_player_status(playing)
+hold seeked = media_player_seek(playing, 30)
+show media_player_time(seeked)
+hold paused = media_player_pause(seeked)
+show media_player_status(paused)
+
+// === 7. REAL ===
+show "=== REAL ==="
+hold saved2 = media_save("/tmp/media_demo.dat", "media real")
+show saved2
+show media_load("/tmp/media_demo.dat")[0]
+hold fetched = media_fetch("https://api.github.com/zen")
+show len(fetched)
+when len(fetched) > 0 {
+  show fetched[0]
+}
+hold thumb3 = media_fetch_thumb("https://api.github.com/zen")
+show media_img_w(thumb3)
+
+show "REAL Media done - YouTube/Netflix killer, native!"
