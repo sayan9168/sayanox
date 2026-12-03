@@ -7556,21 +7556,37 @@ make emit_statements() -> num {
               extext = ""
             }
           }
-          // `x = 1.5` on a variable first declared with `hold`. Without this the
-          // decimal text took the integer path: its digits were parsed as a
-          // number and stored in the low word only, so the variable printed
-          // 1073217536. Reassignment of a _double_ variable is still refused
-          // below (the rebinding path treats a slot as a word or a string pair),
-          // so the honest move is the same refusal the `hold` path gives.
+          hold assign_dbl = 0
           hold assign_dblmag = extext
           when len(assign_dblmag) > 1 && sx_index(assign_dblmag, 0) == 45 { assign_dblmag = sub(assign_dblmag, 1, len(assign_dblmag)) }
           when assign_alias == 0 && assign_text == 0 && assign_concat == 0 && assign_chr == 0 && assign_callstr == 0 && len(extext) > 0 {
             when is_decimal_literal(assign_dblmag) == 1 {
-              hold nodblassign = fail(1, concat(concat("line ", numstr(lineno)), ": a double can be stored with `hold` but not reassigned, because a variable cannot change between numeric and string values"))
+              when arch != 0 {
+                hold nodblarch2 = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
+              }
+              assign_dbl = 1
             }
           }
-          when (slot_of(strnames, word) >= 0 && assign_text == 0 && assign_concat == 0 && assign_alias == 0 && assign_chr == 0 && assign_callstr == 0) || (slot_of(strnames, word) < 0 && (assign_text == 1 || assign_concat == 1 || assign_alias == 1 || assign_chr == 1 || assign_callstr == 1)) {
-            hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+          when assign_dbl == 1 || assign_text == 1 || assign_concat == 1 || assign_alias == 1 || assign_chr == 1 || assign_callstr == 1 {
+            when slot_of(strnames, word) < 0 {
+              hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+            }
+            when assign_dbl == 1 && slot_of(strnames, word) != 2 {
+              hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+            }
+            when assign_text == 1 && slot_of(strnames, word) != 1 {
+              hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+            }
+            when (assign_concat == 1 || assign_chr == 1 || assign_callstr == 1) && slot_of(strnames, word) != 1 {
+              hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+            }
+            when assign_alias == 1 && slot_of(strnames, word) != slot_of(strnames, callleft) {
+              hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+            }
+          } otherwise {
+            when slot_of(strnames, word) >= 0 {
+              hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+            }
           }
           when assign_chr == 1 {
             chr_has = 1
@@ -7584,7 +7600,10 @@ make emit_statements() -> num {
           when act == 0 && assign_callstr == 1 {
             act = 17
           }
-          when act == 0 && assign_text == 0 && assign_chr == 0 && assign_callstr == 0 {
+          when act == 0 && assign_dbl == 1 {
+            act = 26
+          }
+          when act == 0 && assign_text == 0 && assign_chr == 0 && assign_callstr == 0 && assign_dbl == 0 {
             when assign_concat == 1 {
               act = 10
             } otherwise {

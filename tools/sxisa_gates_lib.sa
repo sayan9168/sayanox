@@ -222,7 +222,10 @@ make xc_containers(d: str, arch: str) -> num {
   // -- but two new refusals replace it: a stored double cannot be reassigned
   // (`fp_double_rebind.sa`) and cannot be used as an arithmetic operand
   // (`fp_double_arith.sa`), which used to be a silent wrong answer.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 106)
+  // 107: `refuse/fp_double_rebind.sa` (106) became a supported program --
+  // `f = 0.125` where `f` holds a double is now legal and lives in
+  // fp_reassign.sa -- so the matrix goes 106 -> 105.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 105)
   hold struct_refusals = xc_refusals("selfhost/native32_tests/struct_mutation_refuse", d, arch, 0, 6)
   hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 9)
   hold string_init_refusals = xc_refusals("selfhost/native32_tests/struct_string_initializer_refuse", d, arch, 0, 3)
@@ -277,6 +280,10 @@ make xc_containers(d: str, arch: str) -> num {
     when st_try == 0 {
       hold st_should_fail = gl_fail("storing a double must be refused on a target with no floating-point unit")
     }
+    hold ra_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_reassign.sa", kp_join(d, "fp_reassign-refused.elf"), arch), " >"), concat(kp_join(d, "fp_reassign-refused.log"), " 2>&1")))
+    when ra_try == 0 {
+      hold ra_should_fail = gl_fail("reassigning a double must be refused on a target with no floating-point unit")
+    }
   }
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8425, "run-time double i386 image size")
@@ -307,6 +314,17 @@ make xc_containers(d: str, arch: str) -> num {
     hold st_pub = xb_publish(st_image)
     hold st_run = pg_capture(gl_sh_quote(st_image), kp_join(d, "fp_stored.out"))
     hold st_value = gl_assert_files_eq(kp_join(d, "fp_stored.out"), "selfhost/native32_tests/fp_stored.want", "stored double output oracle")
+    // A double REASSIGNED: `hold a = 1.5` then `a = 0.125` and `b = c` where
+    // both are doubles, including a frame local. i386 only for the same reason.
+    hold ra_image = kp_join(d, "fp_reassign.elf")
+    hold ra_build = pg_command(xc_command("selfhost/native32_tests/fp_reassign.sa", ra_image, arch), "reassigned double encode")
+    hold ra_again = pg_command(xc_command("selfhost/native32_tests/fp_reassign.sa", kp_join(d, "fp_reassign-again.elf"), arch), "deterministic reassigned double encode")
+    hold ra_same = gl_assert_files_eq(ra_image, kp_join(d, "fp_reassign-again.elf"), "repeatable reassigned double image")
+    hold ra_header = xc_header(ra_image, arch)
+    hold ra_size = gl_assert_eq_num(path_size(ra_image), 8464, "reassigned double i386 image size")
+    hold ra_pub = xb_publish(ra_image)
+    hold ra_run = pg_capture(gl_sh_quote(ra_image), kp_join(d, "fp_reassign.out"))
+    hold ra_value = gl_assert_files_eq(kp_join(d, "fp_reassign.out"), "selfhost/native32_tests/fp_reassign.want", "reassigned double output oracle")
   }
   when string_eq(arch, "i386") == 1 {
     // `2.25 + 1.25` stands in for the retired `division` fixture: both are now

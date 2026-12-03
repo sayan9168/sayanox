@@ -681,12 +681,12 @@ Fixture `fp_stored.sa` covers a static double, a frame-local one, a negative
 literal, a copy alias with a negative value, and a double read after a `make`
 call; its 7 lines match `./bootstrap/sxc_native.bin` byte for byte.
 
+**Reassigning a double landed 2026-12-03 (i386).** `hold a = 1.5` then `a = 0.125` (a decimal literal) or `a = b` where `b` holds a double now works on i386 — static or frame-local — with a kind-aware assignment path that writes both words at `slot`/`slot+4`. A string slot (`kind 1`) still only accepts string forms and a numeric slot only numeric expressions; any cross-kind `a variable cannot change between numeric and string values` is still refused. AArch64 and RV64IM still refuse any stored double by name. New fixture `fp_reassign.sa` (11 lines: literal reassignment, alias copy, frame-local reassignment, re-show after call) is deterministic 8464-byte i386 with the same 11-line oracle; the old `refuse/fp_double_rebind.sa` was deleted (matrix 106 -> 105).
+
 **Still open.** A double as a **list element, parameter or return value**:
 `hold xs = [1.5]` is still refused by name because a list element is one 32-bit
 word, and a double in argument position is refused as `unknown numeric struct
-field 'd1.5'`. Reassigning a stored double (`f = 0.125` after `hold f = 1.5`) is
-also refused, because the rebinding path still treats every slot as a word or a
-string pair. The formatter
+field 'd1.5'`. The formatter
 itself is i386-only; a target without one is refused rather than given an image
 that would be wrong. **Integer arithmetic beyond 32 bits** also still needs that
 model; `concat` in expression positions other
