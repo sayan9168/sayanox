@@ -700,10 +700,50 @@ make sx_ua_pick(n: num) -> str {
   when n % 3 == 1 { give "Mozilla/5.0 SpiderX" }
   give "Scrapy-like"
 }
+make sx_should_follow(url: str) -> num {
+  when sx_has_suffix(url, ".jpg") == 1 { give 0 }
+  when sx_has_suffix(url, ".png") == 1 { give 0 }
+  when sx_has_suffix(url, ".pdf") == 1 { give 0 }
+  give 1
+}
+
 make sx_robots_allow(url: str) -> num {
   hold path = sx_url_path(url)
   when sx_contains(path, "/admin") == 1 { give 0 }
   when sx_contains(path, "/private") == 1 { give 0 }
   give 1
 }
+make sx_item_links(item: str) -> str { give sx_field(item, 4) }
+
+make sx_crawl_offline(sp: str, html: str, url: str) -> str {
+  // offline crawl (no fetch) -- native-safe, takes html directly
+  when sx_robots_allow(url) == 0 { give sp }
+  hold item = sx_item_new(url, html)
+  hold newsp = sx_spider_store(sp, item)
+  hold links = sx_item_links(item)
+  hold out = newsp
+  hold i = 0
+  hold cur = ""
+  while i < len(links) {
+    hold c = sx_index(links, i)
+    when c == 31 {
+      when len(cur) > 0 {
+        when sx_should_follow(cur) == 1 {
+          hold out = sx_spider_push(out, cur)
+        }
+      }
+      hold cur = ""
+    } otherwise {
+      hold cur = concat(cur, chr(c))
+    }
+    hold i = i + 1
+  }
+  when len(cur) > 0 {
+    when sx_should_follow(cur) == 1 {
+      hold out = sx_spider_push(out, cur)
+    }
+  }
+  give out
+}
+
 make sx_version() -> str { give "spiderx-1.0.0-pure-sayanox-scrapy-competitor" }
