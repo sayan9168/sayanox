@@ -1,0 +1,78 @@
+// examples/os_real_demo.sa -- REAL OS Demo (not simulation)
+// Run: sx native examples/os_real_demo.sa /tmp/osreal && /tmp/osreal
+// Actually reads /etc, /proc, real filesystem and real HTTPS
+
+use "stdlib/os_real.sa"
+
+show os_describe()
+
+// 1. Real hostname from kernel
+show "Hostname (real /etc/hostname):"
+show os_hostname()
+
+// 2. Real file system - write and read actual /tmp file
+hold path = os_temp_write("os_real_test.txt", "Hello Real OS - Sayanox")
+show "Temp write path:"
+show path
+show "Temp read back (real file):"
+show os_temp_read("os_real_test.txt")
+show "File size:"
+show os_size("/tmp/os_real_test.txt")
+show "File exists:"
+show os_exists("/tmp/os_real_test.txt")
+
+// 3. Real copy/move
+hold cp = os_copy("/tmp/os_real_test.txt", "/tmp/os_real_copy.txt")
+show "Copy result:"
+show cp
+show os_read("/tmp/os_real_copy.txt")
+
+// 4. Real users from /etc/passwd
+show "Users count (real /etc/passwd):"
+show os_user_count()
+hold passwd = os_passwd()
+show "Passwd lines len:"
+show len(passwd)
+
+// 5. Real hosts and resolv
+show "Hosts len 0 char:"
+hold hosts_data = os_hosts()
+when len(hosts_data) > 0 {
+  show hosts_data[0]
+} otherwise {
+  show 0
+}
+hold resolv = os_resolv()
+show len(resolv)
+
+// 6. Real network - HTTPS to github
+hold zen = os_http_fetch_github_zen()
+show "Real HTTPS https://api.github.com/zen:"
+show zen
+
+// 7. Real time via HTTP
+hold netdev = os_netdev()
+show "Netdev len (real /proc/net/dev if allowed):"
+show len(netdev)
+
+hold load = os_loadavg()
+show "Loadavg:"
+show len(load)
+
+hold hostname_set = os_sysctl_read("kernel/hostname")
+show "Sysctl hostname len:"
+show len(hostname_set)
+
+// 8. Real process
+show "PID:"
+show os_pid()
+show "PPID:"
+show os_ppid()
+show "Cmdline len:"
+show len(os_cmdline())
+
+show "Health:"
+show os_health()
+show os_info()
+
+show "REAL OS - not simulation, actual kernel and network!"
