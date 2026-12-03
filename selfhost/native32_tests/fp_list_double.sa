@@ -1,0 +1,11 @@
+// R02 Gap 1 — literal double list (i386) — desired after landing
+// This fixture defines the oracle for `hold xs = [1.5, 2.5, -0.25]`
+// It will pass once list 8-byte model lands; currently refused as fp_double_list
+hold xs = [1.5, 2.5, -0.25]
+show xs[0]
+show xs[1]
+show xs[2]
+show len(xs)
+hold ys = [123.456, 0.333333]
+show ys[0]
+show ys[1]
