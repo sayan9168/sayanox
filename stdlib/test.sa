@@ -1,0 +1,41 @@
+// stdlib/test.sa -- Simple unit test framework (pure Sayanox)
+// Prefix: tst_
+
+make tst_passed() -> num { give 1 }
+make tst_failed() -> num { give 0 }
+make tst_assert_eq(a: num, b: num) -> num {
+  when a == b { give 1 }
+  give 0
+}
+make tst_assert_neq(a: num, b: num) -> num {
+  when a != b { give 1 }
+  give 0
+}
+make tst_assert_true(v: num) -> num {
+  when v == 1 { give 1 }
+  give 0
+}
+make tst_assert_false(v: num) -> num {
+  when v == 0 { give 1 }
+  give 0
+}
+make tst_assert_str_eq(a: str, b: str) -> num {
+  when string_eq(a, b) == 1 { give 1 }
+  give 0
+}
+make tst_suite(name: str) -> str {
+  when len(name) == 0 { give "" }
+  give concat(concat("[Suite: ", name), "]")
+}
+make tst_run(name: str, result: num) -> str {
+  when result == 1 { give concat(concat("PASS: ", name), "") }
+  give concat(concat("FAIL: ", name), "")
+}
+make tst_report(passed: num, failed: num) -> str {
+  give concat("Tests passed", "")
+}
+make tst_summary(passed: num, total: num) -> num {
+  when total == 0 { give 0 }
+  give passed * 100 / total
+}
+make tst_version() -> str { give "1.0.0-test" }

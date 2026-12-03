@@ -1,0 +1,66 @@
+// stdlib/table.sa -- Pretty table (pure Sayanox)
+// Prefix: tbl_
+
+make tbl_valid_rows(rows: num) -> num {
+  when rows >= 1 and rows <= 100 { give 1 }
+  give 0
+}
+make tbl_pad(s: str, w: num) -> str {
+  when len(s) >= w { give s }
+  hold out = s
+  while len(out) < w {
+    hold out = concat(out, " ")
+  }
+  give out
+}
+make tbl_header(cols: str) -> str {
+  when len(cols) == 0 { give "" }
+  give concat(concat("| ", cols), " |")
+}
+make tbl_separator(width: num) -> str {
+  when width < 1 { give "" }
+  hold out = "+"
+  hold i = 0
+  while i < width {
+    hold out = concat(out, "-")
+    hold i = i + 1
+  }
+  give concat(out, "+")
+}
+make tbl_row(cells: str) -> str {
+  give concat(concat("| ", cells), " |")
+}
+make tbl_render(header: str, rows: str) -> str {
+  when len(header) == 0 { give "" }
+  hold sep = tbl_separator(20)
+  give concat(concat(concat(concat(sep, "\n"), concat(header, "\n")), concat(sep, "\n")), concat(rows, "\n"))
+}
+make tbl_align_left(s: str, w: num) -> str {
+  give tbl_pad(s, w)
+}
+make tbl_align_right(s: str, w: num) -> str {
+  hold pad = w - len(s)
+  when pad <= 0 { give s }
+  hold out = ""
+  hold i = 0
+  while i < pad {
+    hold out = concat(out, " ")
+    hold i = i + 1
+  }
+  give concat(out, s)
+}
+make tbl_align_center(s: str, w: num) -> str {
+  when len(s) >= w { give s }
+  hold left = (w - len(s)) / 2
+  hold out = s
+  hold i = 0
+  while i < left {
+    hold out = concat(concat(" ", out), " ")
+    hold i = i + 1
+  }
+  give out
+}
+make tbl_markdown_row(cells: str) -> str {
+  give concat(concat("| ", cells), " |")
+}
+make tbl_version() -> str { give "1.0.0-table" }

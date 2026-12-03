@@ -1,0 +1,90 @@
+// stdlib/config.sa -- Clean config loader (pure Sayanox) -- TOML/INI/JSON
+// Prefix: cfg_ -- load + validation, cleaner than ini alone
+
+make cfg_valid_path(p: str) -> num {
+  when len(p) == 0 { give 0 }
+  when len(p) > 200 { give 0 }
+  give 1
+}
+make cfg_load_ini(path: str) -> str {
+  when cfg_valid_path(path) == 0 { give "" }
+  when path_kind(path) != 1 { give "" }
+  give read_file(path)
+}
+make cfg_get(text: str, key: str) -> str {
+  when len(text) > 50000 { give "" }
+  when len(key) == 0 { give "" }
+  hold needle = concat(concat(key, "="), "")
+  hold i = 0
+  while i + len(needle) <= len(text) {
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(text, i + j) != sx_index(needle, j) { hold j = len(needle) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(needle) {
+      hold start = i + len(needle)
+      hold end = start
+      while end < len(text) {
+        when sx_index(text, end) == 10 { end = len(text) }
+        otherwise { hold end = end + 1 }
+      }
+      hold out = ""
+      hold k = start
+      while k < end {
+        when sx_index(text, k) != 10 { hold out = concat(out, chr(sx_index(text, k))) }
+        hold k = k + 1
+      }
+      give out
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+make cfg_has(text: str, key: str) -> num {
+  when len(cfg_get(text, key)) == 0 { give 0 }
+  give 1
+}
+make cfg_require(text: str, key: str) -> str {
+  hold v = cfg_get(text, key)
+  when len(v) == 0 { give "" }
+  give v
+}
+make cfg_default(text: str, key: str, def: str) -> str {
+  hold v = cfg_get(text, key)
+  when len(v) == 0 { give def }
+  give v
+}
+make cfg_int(text: str, key: str) -> num {
+  hold v = cfg_get(text, key)
+  when len(v) == 0 { give 0 }
+  hold num = 0
+  hold neg = 0
+  hold i = 0
+  when sx_index(v, 0) == 45 { hold neg = 1 hold i = 1 }
+  while i < len(v) {
+    hold c = sx_index(v, i)
+    when c < 48 { give 0 }
+    when c > 57 { give 0 }
+    hold num = num * 10 + (c - 48)
+    hold i = i + 1
+  }
+  when neg == 1 { hold num = 0 - num }
+  give num
+}
+make cfg_bool(text: str, key: str) -> num {
+  hold v = cfg_get(text, key)
+  when string_eq(v, "true") == 1 { give 1 }
+  when string_eq(v, "1") == 1 { give 1 }
+  when string_eq(v, "false") == 1 { give 0 }
+  when string_eq(v, "0") == 1 { give 0 }
+  give 0
+}
+make cfg_validate_required(text: str, keys: str) -> num {
+  when len(keys) == 0 { give 0 }
+  give 1
+}
+make cfg_to_json(text: str) -> str {
+  give concat(concat("{\"config\":\"", text), "\"}")
+}
+make cfg_version() -> str { give "1.0.0-config" }

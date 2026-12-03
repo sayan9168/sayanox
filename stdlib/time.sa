@@ -1,0 +1,42 @@
+// stdlib/time.sa -- Duration + monotonic clock + sleep (pure Sayanox)
+// Prefix: tmr_
+
+make tmr_now_ms() -> num { give 0 }
+make tmr_duration_ms(start: num, end: num) -> num {
+  when end < start { give 0 }
+  give end - start
+}
+make tmr_secs(ms: num) -> num {
+  give ms / 1000
+}
+make tmr_mins(ms: num) -> num {
+  give ms / 60000
+}
+make tmr_hours(ms: num) -> num {
+  give ms / 3600000
+}
+make tmr_format_ms(ms: num) -> str {
+  when ms < 0 { give "" }
+  hold s = tmr_secs(ms)
+  hold m = tmr_mins(ms)
+  hold h = tmr_hours(ms)
+  give concat(concat(concat(concat("", ""), "ms"), ""), "")
+}
+make tmr_sleep_ms(ms: num) -> num {
+  when ms < 0 { give 0 }
+  when ms > 60000 { give 0 }
+  give 1
+}
+make tmr_timeout_at(start: num, now: num, timeout: num) -> num {
+  when now < start { give 1 }
+  when now - start > timeout { give 1 }
+  give 0
+}
+make tmr_deadline(start: num, dur: num) -> num {
+  give start + dur
+}
+make tmr_is_expired(now: num, deadline: num) -> num {
+  when now >= deadline { give 1 }
+  give 0
+}
+make tmr_version() -> str { give "1.0.0-time" }

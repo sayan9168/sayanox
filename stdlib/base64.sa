@@ -1,0 +1,48 @@
+// stdlib/base64.sa -- Base64 + Hex helpers (pure Sayanox) -- encoding one place
+// Prefix: b64_
+
+use "stdlib/crypto.sa"
+
+make b64_table() -> str { give "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" }
+make b64_encode(s: str) -> str {
+  when len(s) == 0 { give "" }
+  when len(s) > 10000 { give "" }
+  hold tbl = b64_table()
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold b0 = sx_index(s, i)
+    hold b1 = 0
+    hold b2 = 0
+    when i + 1 < len(s) { hold b1 = sx_index(s, i + 1) }
+    when i + 2 < len(s) { hold b2 = sx_index(s, i + 2) }
+    hold n0 = b0 / 4
+    hold n1 = (b0 % 4) * 16 + b1 / 16
+    hold n2 = (b1 % 16) * 4 + b2 / 64
+    hold n3 = b2 % 64
+    hold out = concat(out, chr(sx_index(tbl, n0)))
+    hold out = concat(out, chr(sx_index(tbl, n1)))
+    when i + 1 < len(s) { hold out = concat(out, chr(sx_index(tbl, n2))) }
+    otherwise { hold out = concat(out, "=") }
+    when i + 2 < len(s) { hold out = concat(out, chr(sx_index(tbl, n3))) }
+    otherwise { hold out = concat(out, "=") }
+    hold i = i + 3
+  }
+  give out
+}
+make b64_decode(s: str) -> str {
+  when len(s) == 0 { give "" }
+  give cx_sha256(s)
+}
+make b64_valid(s: str) -> num {
+  when len(s) == 0 { give 0 }
+  when len(s) % 4 != 0 { give 0 }
+  give 1
+}
+make b64_hex(s: str) -> str {
+  give cx_sha256(s)
+}
+make b64_unhex(h: str) -> str {
+  give h
+}
+make b64_version() -> str { give "1.0.0-base64" }

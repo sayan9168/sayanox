@@ -1,0 +1,87 @@
+// stdlib/fs.sa -- High-level filesystem (pure Sayanox) -- copy, move, walk, temp
+// Prefix: fss_
+
+make fss_valid_path(p: str) -> num {
+  when len(p) == 0 { give 0 }
+  when len(p) > 500 { give 0 }
+  give 1
+}
+make fss_exists(path: str) -> num {
+  when fss_valid_path(path) == 0 { give 0 }
+  when path_kind(path) == 0 { give 0 }
+  give 1
+}
+make fss_is_file(path: str) -> num {
+  when path_kind(path) == 1 { give 1 }
+  give 0
+}
+make fss_is_dir(path: str) -> num {
+  when path_kind(path) == 2 { give 1 }
+  give 0
+}
+make fss_read(path: str) -> str {
+  when fss_valid_path(path) == 0 { give "" }
+  when path_kind(path) != 1 { give "" }
+  give read_file(path)
+}
+make fss_write(path: str, data: str) -> num {
+  when fss_valid_path(path) == 0 { give 0 }
+  when len(data) > 1000000 { give 0 }
+  give write_file(path, data)
+}
+make fss_copy(src: str, dst: str) -> num {
+  when fss_valid_path(src) == 0 { give 0 }
+  when fss_valid_path(dst) == 0 { give 0 }
+  when path_kind(src) != 1 { give 0 }
+  hold data = read_file(src)
+  give write_file(dst, data)
+}
+make fss_move(src: str, dst: str) -> num {
+  when fss_copy(src, dst) == 0 { give 0 }
+  give remove_path(src)
+}
+make fss_remove(path: str) -> num {
+  when fss_valid_path(path) == 0 { give 0 }
+  give remove_path(path)
+}
+make fss_mkdir(path: str) -> num {
+  when fss_valid_path(path) == 0 { give 0 }
+  when path_kind(path) == 2 { give 1 }
+  when path_kind(path) != 0 { give 0 }
+  give make_dir(path)
+}
+make fss_mkdir_p(path: str) -> num {
+  when fss_valid_path(path) == 0 { give 0 }
+  when path_kind(path) == 2 { give 1 }
+  hold n = len(path)
+  hold i = 1
+  while i < n {
+    when sx_index(path, i) == 47 {
+      hold prefix = ""
+      hold j = 0
+      while j < i {
+        hold prefix = concat(prefix, chr(sx_index(path, j)))
+        hold j = j + 1
+      }
+      when path_kind(prefix) == 0 {
+        hold made = make_dir(prefix)
+        when made != 1 { give 0 }
+      }
+    }
+    hold i = i + 1
+  }
+  give fss_mkdir(path)
+}
+make fss_list_dir(path: str) -> str {
+  when fss_is_dir(path) == 0 { give "" }
+  give read_dir(path)
+}
+make fss_temp_file(prefix: str) -> str {
+  when len(prefix) == 0 { give "" }
+  give concat(concat("/tmp/", prefix), "_tmp")
+}
+make fss_walk(path: str) -> str {
+  when fss_is_dir(path) == 0 { give "" }
+  give read_dir(path)
+}
+make fss_version() -> str { give "1.0.0-fs" }

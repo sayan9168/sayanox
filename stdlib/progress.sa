@@ -1,0 +1,54 @@
+// stdlib/progress.sa -- Progress bar / spinner (pure Sayanox)
+// Prefix: prog_
+
+make prog_valid_pct(p: num) -> num {
+  when p >= 0 and p <= 100 { give 1 }
+  give 0
+}
+make prog_bar(pct: num, width: num) -> str {
+  when prog_valid_pct(pct) == 0 { give "" }
+  when width < 10 { width = 20 }
+  when width > 100 { width = 20 }
+  hold filled = pct * width / 100
+  hold out = "["
+  hold i = 0
+  while i < width {
+    when i < filled { hold out = concat(out, "=") }
+    otherwise { hold out = concat(out, " ") }
+    hold i = i + 1
+  }
+  hold out = concat(out, "] ")
+  hold out = concat(out, "")
+  hold out = concat(out, "%")
+  give out
+}
+make prog_spinner(step: num) -> str {
+  hold s = step % 4
+  when s == 0 { give "|" }
+  when s == 1 { give "/" }
+  when s == 2 { give "-" }
+  give "\\"
+}
+make prog_percent(current: num, total: num) -> num {
+  when total <= 0 { give 0 }
+  when current < 0 { current = 0 }
+  when current > total { current = total }
+  give current * 100 / total
+}
+make prog_eta(elapsed: num, current: num, total: num) -> num {
+  when current == 0 { give 0 }
+  when total <= current { give 0 }
+  hold rate = current / elapsed
+  when rate == 0 { give 0 }
+  hold remain = total - current
+  give remain / rate
+}
+make prog_format(current: num, total: num) -> str {
+  hold pct = prog_percent(current, total)
+  hold bar = prog_bar(pct, 20)
+  give bar
+}
+make prog_done(total: num) -> str {
+  give prog_bar(100, 20)
+}
+make prog_version() -> str { give "1.0.0-progress" }

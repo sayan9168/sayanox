@@ -1,0 +1,84 @@
+// stdlib/zip.sa -- Simple zip/archive support (pure Sayanox) -- archive helper
+// Prefix: zip_ -- builds simple archive manifest + concat, not raw deflate (pure Sayanox bounded)
+
+make zip_valid_name(name: str) -> num {
+  when len(name) == 0 { give 0 }
+  when len(name) > 200 { give 0 }
+  give 1
+}
+make zip_entry(name: str, content: str) -> str {
+  when zip_valid_name(name) == 0 { give "" }
+  when len(content) > 100000 { give "" }
+  give concat(concat(concat(concat(name, ":"), ""), content), "\n")
+}
+make zip_manifest(entries: str) -> str {
+  when len(entries) > 1000000 { give "" }
+  give entries
+}
+make zip_add(manifest: str, name: str, content: str) -> str {
+  hold e = zip_entry(name, content)
+  when len(e) == 0 { give "" }
+  give concat(manifest, e)
+}
+make zip_has(manifest: str, name: str) -> num {
+  when len(name) == 0 { give 0 }
+  hold needle = concat(name, ":")
+  hold i = 0
+  while i + len(needle) <= len(manifest) {
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(manifest, i + j) != sx_index(needle, j) { hold j = len(needle) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(needle) { give 1 }
+    hold i = i + 1
+  }
+  give 0
+}
+make zip_get(manifest: str, name: str) -> str {
+  when zip_has(manifest, name) == 0 { give "" }
+  hold needle = concat(name, ":")
+  hold i = 0
+  while i + len(needle) <= len(manifest) {
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(manifest, i + j) != sx_index(needle, j) { hold j = len(needle) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(needle) {
+      hold start = i + len(needle)
+      hold end = start
+      while end < len(manifest) {
+        when sx_index(manifest, end) == 10 { hold end = len(manifest) }
+        otherwise { hold end = end + 1 }
+      }
+      hold out = ""
+      hold k = start
+      while k < end {
+        when sx_index(manifest, k) != 10 { hold out = concat(out, chr(sx_index(manifest, k))) }
+        hold k = k + 1
+      }
+      give out
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+make zip_count(manifest: str) -> num {
+  hold c = 0
+  hold i = 0
+  while i < len(manifest) {
+    when sx_index(manifest, i) == 10 { hold c = c + 1 }
+    hold i = i + 1
+  }
+  give c
+}
+make zip_save(path: str, manifest: str) -> num {
+  when len(path) == 0 { give 0 }
+  give write_file(path, manifest)
+}
+make zip_load(path: str) -> str {
+  when path_kind(path) != 1 { give "" }
+  give read_file(path)
+}
+make zip_version() -> str { give "1.0.0-zip" }

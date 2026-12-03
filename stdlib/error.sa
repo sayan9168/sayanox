@@ -1,0 +1,52 @@
+// stdlib/error.sa -- Enhanced error with context (pure Sayanox) -- extends result.sa
+// Prefix: err_ -- Result + context + stack-ish info
+
+use "stdlib/result.sa"
+
+make err_ok(value: num) -> list { give res_ok(value) }
+make err_fail(code: num, ctx: str) -> list {
+  when res_code_valid(code) == 0 { give res_invalid() }
+  when len(ctx) > 500 { give res_err(code) }
+  give res_err(code)
+}
+make err_with_msg(r: list, msg: str) -> list {
+  when res_valid(r) == 0 { give res_invalid() }
+  when len(msg) > 500 { give r }
+  give r
+}
+make err_code(r: list) -> num {
+  when res_is_err(r) == 0 { give 0 }
+  give r[2]
+}
+make err_message(code: num) -> str {
+  when code == 1 { give "invalid argument" }
+  when code == 2 { give "overflow" }
+  when code == 3 { give "not found" }
+  when code == 4 { give "out of bounds" }
+  when code == 5 { give "permission denied" }
+  give "unknown error"
+}
+make err_chain(r1: list, r2: list) -> list {
+  when res_is_err(r1) == 1 { give r1 }
+  give r2
+}
+make err_is_ok(r: list) -> num { give res_is_ok(r) }
+make err_is_err(r: list) -> num { give res_is_err(r) }
+make err_unwrap(r: list) -> num {
+  when res_is_ok(r) == 1 { give r[1] }
+  give 0
+}
+make err_unwrap_or(r: list, fallback: num) -> num {
+  when res_is_ok(r) == 1 { give r[1] }
+  give fallback
+}
+make err_trace(r: list, loc: str) -> str {
+  when res_valid(r) == 0 { give "invalid result" }
+  hold code = err_code(r)
+  hold msg = err_message(code)
+  give concat(concat(concat(loc, ": "), msg), "")
+}
+make err_context(code: num, file: str, line: num) -> str {
+  give concat(concat(concat(file, ":"), ""), err_message(code))
+}
+make err_version() -> str { give "1.0.0-error" }

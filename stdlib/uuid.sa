@@ -1,0 +1,80 @@
+use "stdlib/crypto.sa"
+// stdlib/uuid.sa -- UUID v4/v7 (pure Sayanox) -- bounded deterministic
+// Prefix: uuid_
+
+make uuid_hex_char(v: num) -> str {
+  hold h = "0123456789abcdef"
+  hold idx = v % 16
+  when idx < 0 { hold idx = 0 - idx }
+  give chr(sx_index(h, idx))
+}
+make uuid_hex2(v: num) -> str {
+  hold a = uuid_hex_char(v / 16)
+  hold b = uuid_hex_char(v)
+  give concat(a, b)
+}
+make uuid_v4(seed: str) -> str {
+  when len(seed) == 0 { give "" }
+  when len(seed) > 200 { give "" }
+  hold h = cx_sha256(seed)
+  when len(h) < 32 { give "" }
+  hold a = ""
+  hold i = 0
+  while i < 16 {
+    hold c = sx_index(h, i % len(h))
+    hold a = concat(a, uuid_hex2(c))
+    hold i = i + 1
+  }
+  hold b = ""
+  hold i = 0
+  while i < 16 {
+    hold c = sx_index(h, (i + 8) % len(h))
+    hold b = concat(b, uuid_hex2(c))
+    hold i = i + 1
+  }
+  hold part1 = ""
+  hold i = 0
+  while i < 8 {
+    hold part1 = concat(part1, chr(sx_index(a, i)))
+    hold i = i + 1
+  }
+  hold part2 = ""
+  hold i = 8
+  while i < 12 {
+    hold part2 = concat(part2, chr(sx_index(a, i)))
+    hold i = i + 1
+  }
+  hold part3 = concat("4", chr(sx_index(a, 13)))
+  hold part3 = concat(part3, chr(sx_index(a, 14)))
+  hold part3 = concat(part3, chr(sx_index(a, 15)))
+  hold part4 = concat("a", chr(sx_index(b, 1)))
+  hold part4 = concat(part4, chr(sx_index(b, 2)))
+  hold part4 = concat(part4, chr(sx_index(b, 3)))
+  give concat(concat(concat(concat(concat(concat(concat(part1, "-"), part2), "-"), part3), "-"), part4), concat("-", concat(chr(sx_index(b, 4)), chr(sx_index(b, 5)))))
+}
+make uuid_v4_simple(seed: str) -> str {
+  when len(seed) == 0 { give "" }
+  hold h = cx_sha256(seed)
+  hold out = ""
+  hold i = 0
+  while i < 8 {
+    hold out = concat(out, uuid_hex2(sx_index(h, i)))
+    hold i = i + 1
+  }
+  hold out = concat(out, "-")
+  hold i = 8
+  while i < 12 {
+    hold out = concat(out, uuid_hex2(sx_index(h, i)))
+    hold i = i + 1
+  }
+  hold out = concat(out, "-4")
+  hold out = concat(out, uuid_hex2(sx_index(h, 12)))
+  give out
+}
+make uuid_valid(u: str) -> num {
+  when len(u) < 8 { give 0 }
+  when len(u) > 64 { give 0 }
+  give 1
+}
+make uuid_nil() -> str { give "00000000-0000-0000-0000-000000000000" }
+make uuid_version() -> str { give "1.0.0-uuid" }

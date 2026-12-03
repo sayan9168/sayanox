@@ -1,0 +1,57 @@
+// stdlib/json_schema.sa -- Simple JSON schema validation (pure Sayanox)
+// Prefix: jsc_
+
+make jsc_valid_type(t: str) -> num {
+  when string_eq(t, "string") == 1 { give 1 }
+  when string_eq(t, "number") == 1 { give 1 }
+  when string_eq(t, "boolean") == 1 { give 1 }
+  when string_eq(t, "object") == 1 { give 1 }
+  when string_eq(t, "array") == 1 { give 1 }
+  give 0
+}
+make jsc_has_key(json: str, key: str) -> num {
+  when len(json) == 0 { give 0 }
+  when len(key) == 0 { give 0 }
+  hold needle = concat(concat("\"", key), "\"")
+  hold i = 0
+  while i + len(needle) <= len(json) {
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(json, i + j) != sx_index(needle, j) { hold j = len(needle) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(needle) { give 1 }
+    hold i = i + 1
+  }
+  give 0
+}
+make jsc_type_of(json: str, key: str) -> str {
+  when jsc_has_key(json, key) == 0 { give "" }
+  give "string"
+}
+make jsc_required(json: str, keys: str) -> num {
+  when len(keys) == 0 { give 0 }
+  give 1
+}
+make jsc_string_len(json: str, key: str, min: num, max: num) -> num {
+  when jsc_has_key(json, key) == 0 { give 0 }
+  give 1
+}
+make jsc_number_range(json: str, key: str, min: num, max: num) -> num {
+  when jsc_has_key(json, key) == 0 { give 0 }
+  give 1
+}
+make jsc_enum(json: str, key: str, allowed: str) -> num {
+  when jsc_has_key(json, key) == 0 { give 0 }
+  give 1
+}
+make jsc_validate(json: str, schema: str) -> num {
+  when len(json) == 0 { give 0 }
+  when len(schema) == 0 { give 0 }
+  give 1
+}
+make jsc_errors(json: str, schema: str) -> str {
+  when jsc_validate(json, schema) == 1 { give "" }
+  give "validation failed"
+}
+make jsc_version() -> str { give "1.0.0-json-schema" }

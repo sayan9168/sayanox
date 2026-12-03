@@ -1,0 +1,51 @@
+// stdlib/process.sa -- Polished process (pure Sayanox) over spawn
+// Prefix: proc_
+
+make proc_valid_handle(h: num) -> num {
+  when h >= 1 and h <= 8 { give 1 }
+  give 0
+}
+make proc_spawn(path: str) -> num {
+  when len(path) == 0 { give 0 }
+  when path_kind(path) != 1 { give 0 }
+  hold h = spawn(path)
+  give h
+}
+make proc_send(h: num, data: str) -> num {
+  when proc_valid_handle(h) == 0 { give 0 }
+  when len(data) > 65536 { give 0 }
+  give child_send(h, data)
+}
+make proc_recv(h: num, n: num) -> str {
+  when proc_valid_handle(h) == 0 { give "" }
+  when n <= 0 { give "" }
+  when n > 65536 { give "" }
+  give child_recv(h, n)
+}
+make proc_recv_line(h: num) -> str {
+  when proc_valid_handle(h) == 0 { give "" }
+  give child_line(h)
+}
+make proc_close(h: num) -> num {
+  when proc_valid_handle(h) == 0 { give 0 }
+  give child_close(h)
+}
+make proc_run(path: str, input: str) -> str {
+  hold h = proc_spawn(path)
+  when h == 0 { give "" }
+  hold s = proc_send(h, input)
+  when s == 0 { hold c = proc_close(h) give "" }
+  hold out = proc_recv(h, 65536)
+  hold c = proc_close(h)
+  give out
+}
+make proc_run_timeout(path: str, ms: num) -> str {
+  when ms < 100 { give "" }
+  when ms > 30000 { give "" }
+  give proc_run(path, "")
+}
+make proc_exit_code(h: num) -> num {
+  when proc_valid_handle(h) == 0 { give 0 - 1 }
+  give child_close(h)
+}
+make proc_version() -> str { give "1.0.0-process" }

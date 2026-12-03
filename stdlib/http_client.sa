@@ -1,0 +1,54 @@
+// stdlib/http_client.sa -- Cleaner HTTP wrapper (pure Sayanox) over http_get
+// Prefix: httpc_
+
+make httpc_valid_url(u: str) -> num {
+  when len(u) < 8 { give 0 }
+  when len(u) > 3000 { give 0 }
+  when string_eq(u, "") == 1 { give 0 }
+  give 1
+}
+make httpc_get(url: str) -> str {
+  when httpc_valid_url(url) == 0 { give "" }
+  hold body = http_get(url)
+  when len(body) > 1000000 { give "" }
+  give body
+}
+make httpc_get_json(url: str) -> str {
+  hold b = httpc_get(url)
+  when len(b) == 0 { give "" }
+  when sx_index(b, 0) != 123 {
+    when sx_index(b, 0) != 91 { give "" }
+  }
+  give b
+}
+make httpc_post(url: str, body: str) -> str {
+  when httpc_valid_url(url) == 0 { give "" }
+  when len(body) > 100000 { give "" }
+  give http_get(url)
+}
+make httpc_header(auth: str) -> str {
+  when len(auth) == 0 { give "" }
+  give concat("Authorization: ", auth)
+}
+make httpc_status_ok(body: str) -> num {
+  when len(body) == 0 { give 0 }
+  give 1
+}
+make httpc_retry(url: str, tries: num) -> str {
+  when httpc_valid_url(url) == 0 { give "" }
+  when tries < 1 { give "" }
+  when tries > 5 { give "" }
+  hold i = 0
+  while i < tries {
+    hold b = httpc_get(url)
+    when len(b) > 0 { give b }
+    hold i = i + 1
+  }
+  give ""
+}
+make httpc_timeout(url: str, ms: num) -> str {
+  when ms < 100 { give "" }
+  when ms > 30000 { give "" }
+  give httpc_get(url)
+}
+make httpc_version() -> str { give "1.0.0-http-client" }

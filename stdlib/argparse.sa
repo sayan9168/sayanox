@@ -1,0 +1,82 @@
+// stdlib/argparse.sa -- CLI arg parsing (pure Sayanox)
+// Prefix: arg_
+
+make arg_valid_flag(f: str) -> num {
+  when len(f) < 2 { give 0 }
+  when sx_index(f, 0) != 45 { give 0 }
+  give 1
+}
+make arg_is_flag(argv: str, flag: str) -> num {
+  when len(argv) == 0 { give 0 }
+  when len(flag) == 0 { give 0 }
+  hold i = 0
+  while i + len(flag) <= len(argv) {
+    hold j = 0
+    while j < len(flag) {
+      when sx_index(argv, i + j) != sx_index(flag, j) { hold j = len(flag) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(flag) { give 1 }
+    hold i = i + 1
+  }
+  give 0
+}
+make arg_get_option(argv: str, flag: str) -> str {
+  when arg_valid_flag(flag) == 0 { give "" }
+  hold pos = 0
+  hold found = 0
+  hold i = 0
+  while i + len(flag) <= len(argv) {
+    hold j = 0
+    while j < len(flag) {
+      when sx_index(argv, i + j) != sx_index(flag, j) { hold j = len(flag) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(flag) { hold pos = i hold found = 1 }
+    hold i = i + 1
+  }
+  when found == 0 { give "" }
+  hold start = pos + len(flag) + 1
+  when start >= len(argv) { give "" }
+  hold end = start
+  while end < len(argv) {
+    when sx_index(argv, end) == 45 { hold end = len(argv) }
+    otherwise { hold end = end + 1 }
+  }
+  hold out = ""
+  hold k = start
+  while k < end {
+    hold out = concat(out, chr(sx_index(argv, k)))
+    hold k = k + 1
+  }
+  give out
+}
+make arg_has_flag(flag: str) -> num {
+  hold n = arg_count()
+  hold i = 0
+  while i < n {
+    when string_eq(arg(i), flag) == 1 { give 1 }
+    hold i = i + 1
+  }
+  give 0
+}
+make arg_get_flag(flag: str) -> str {
+  hold n = arg_count()
+  hold i = 0
+  while i < n {
+    when string_eq(arg(i), flag) == 1 {
+      when i + 1 < n { give arg(i + 1) }
+      give ""
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+make arg_subcommand() -> str {
+  when arg_count() < 2 { give "" }
+  give arg(1)
+}
+make arg_usage(prog: str) -> str {
+  give concat(concat("Usage: ", prog), " [options]")
+}
+make arg_version() -> str { give "1.0.0-argparse" }

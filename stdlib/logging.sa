@@ -1,0 +1,54 @@
+// stdlib/logging.sa -- Proper logging (pure Sayanox)
+// Prefix: log_ -- level, timestamp, file/console, safety-first bounded
+
+make log_level_debug() -> num { give 0 }
+make log_level_info() -> num { give 1 }
+make log_level_warn() -> num { give 2 }
+make log_level_error() -> num { give 3 }
+make log_level_name(lv: num) -> str {
+  when lv == 0 { give "DEBUG" }
+  when lv == 1 { give "INFO" }
+  when lv == 2 { give "WARN" }
+  when lv == 3 { give "ERROR" }
+  give "UNKNOWN"
+}
+make log_valid_level(lv: num) -> num {
+  when lv >= 0 and lv <= 3 { give 1 }
+  give 0
+}
+make log_format(level: num, msg: str) -> str {
+  when log_valid_level(level) == 0 { give "" }
+  when len(msg) == 0 { give "" }
+  when len(msg) > 2000 { give "" }
+  hold name = log_level_name(level)
+  give concat(concat(concat("[", name), "] "), msg)
+}
+make log_info(msg: str) -> str {
+  give log_format(1, msg)
+}
+make log_warn(msg: str) -> str {
+  give log_format(2, msg)
+}
+make log_error(msg: str) -> str {
+  give log_format(3, msg)
+}
+make log_debug(msg: str) -> str {
+  give log_format(0, msg)
+}
+make log_to_console(msg: str) -> num {
+  when len(msg) == 0 { give 0 }
+  give write_file("/tmp/sayanox.log", msg)
+}
+make log_to_file(path: str, level: num, msg: str) -> num {
+  when len(path) == 0 { give 0 }
+  when log_valid_level(level) == 0 { give 0 }
+  hold line = log_format(level, msg)
+  when len(line) == 0 { give 0 }
+  give write_file(path, concat(line, "\n"))
+}
+make log_with_timestamp(level: num, msg: str, ts: str) -> str {
+  hold fmt = log_format(level, msg)
+  when len(ts) == 0 { give fmt }
+  give concat(concat(ts, " "), fmt)
+}
+make log_version() -> str { give "1.0.0-logging" }
