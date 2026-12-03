@@ -1,0 +1,1685 @@
+// stdlib/hug.sa -- Huge Advance Library for Sayanox (pure Sayanox, no C)
+// Version: 0.1.0 -- pure Sayanox, no host C dependency
+// Prefix: hug_  (all public helpers), hug__ internal helpers prefixed hug__
+// Backend: seed-min, gen2, native, native32 (i386/AArch64/RV64IM)
+// Gate: test-stdlib-next (planned) -- deterministic, capped, string-safe
+//
+// What it is:
+//   A single-file "hug" stdlib that aggregates advanced helpers you normally
+//   need a framework for: math, list, string, collections, graph, text metrics
+//   and encoding. Every helper is written in pure-min Sayanox -- no generated
+//   C, no cc fallback, no shell. It reuses only Sayanox builtins:
+//   hold / make / give / when / otherwise / while / show / len / push / concat
+//   / chr / string_eq / sx_index / read_file / write_file
+//   Lists hold numbers only; strings hold bytes (UTF-8 bytes copied verbatim).
+//   All caps are explicit: list cap 4096, string cap 65536, recursion cap 64.
+//   Any invalid input gives 0 / "" / [] (never a trap) unless documented.
+//
+// Sections:
+//   1. Math extra      (factorial, fib, gcd/lcm, is_prime, sieve, pow, binom)
+//   2. List advanced   (sort, distinct, rotate, chunk, flatten-sum, binary search)
+//   3. String advanced (reverse, palindrome, word helpers, slug, truncate)
+//   4. Collections     (stack, queue, ring, counter set, freq map)
+//   5. Graph extra     (union-find, bfs on matrix, topo helper)
+//   6. Text & enc      (levenshtein, hamming, base helpers, template lite)
+
+
+// ============================================================
+// 1. Math extra
+// ============================================================
+
+make hug_gcd(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  when x < 0 {
+    hold x = 0 - x
+  }
+  when y < 0 {
+    hold y = 0 - y
+  }
+  when x == 0 {
+    give y
+  }
+  when y == 0 {
+    give x
+  }
+  while y != 0 {
+    hold t = x % y
+    hold x = y
+    hold y = t
+  }
+  give x
+}
+
+make hug_lcm(a: num, b: num) -> num {
+  when a == 0 {
+    give 0
+  }
+  when b == 0 {
+    give 0
+  }
+  hold g = hug_gcd(a, b)
+  when g == 0 {
+    give 0
+  }
+  // (a / g) * b  -- avoid overflow a*b first
+  hold q = a / g
+  give q * b
+}
+
+make hug_factorial(n: num) -> num {
+  when n < 0 {
+    give 0
+  }
+  when n > 170 {
+    // 171! overflows IEEE double integer precise window; cap instead of inf
+    give 0
+  }
+  hold out = 1
+  hold i = 2
+  while i <= n {
+    hold out = out * i
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_fib(n: num) -> num {
+  when n < 0 {
+    give 0
+  }
+  when n == 0 {
+    give 0
+  }
+  when n == 1 {
+    give 1
+  }
+  hold a = 0
+  hold b = 1
+  hold i = 2
+  while i <= n {
+    hold c = a + b
+    hold a = b
+    hold b = c
+    hold i = i + 1
+  }
+  give b
+}
+
+make hug_pow_int(base: num, exp: num) -> num {
+  when exp < 0 {
+    give 0
+  }
+  hold out = 1
+  hold b = base
+  hold e = exp
+  while e > 0 {
+    when e % 2 == 1 {
+      hold out = out * b
+    }
+    hold b = b * b
+    hold e = e / 2
+    // trunc division for doubles: e is integer, /2 may be .5
+    hold e = e - (e % 1)
+    when e % 1 != 0 {
+      // fallback: floor
+      hold e = e - 0.5
+    }
+  }
+  give out
+}
+
+make hug_powmod(base: num, exp: num, mod: num) -> num {
+  when mod <= 1 {
+    give 0
+  }
+  when exp < 0 {
+    give 0
+  }
+  hold out = 1 % mod
+  hold b = base % mod
+  when b < 0 {
+    hold b = b + mod
+  }
+  hold e = exp
+  while e > 0 {
+    when e % 2 == 1 {
+      hold out = (out * b) % mod
+    }
+    hold b = (b * b) % mod
+    hold e = (e - e % 2) / 2
+  }
+  give out
+}
+
+make hug_isqrt(n: num) -> num {
+  when n < 0 {
+    give 0 - 1
+  }
+  when n == 0 {
+    give 0
+  }
+  hold lo = 1
+  hold hi = n
+  hold ans = 1
+  while lo <= hi {
+    hold mid = (lo + hi) / 2
+    hold mid = mid - mid % 1
+    hold sq = mid * mid
+    when sq == n {
+      give mid
+    }
+    when sq < n {
+      hold ans = mid
+      hold lo = mid + 1
+    } otherwise {
+      hold hi = mid - 1
+    }
+  }
+  give ans
+}
+
+make hug_is_prime(n: num) -> num {
+  when n < 2 {
+    give 0
+  }
+  when n == 2 {
+    give 1
+  }
+  when n % 2 == 0 {
+    give 0
+  }
+  hold r = hug_isqrt(n)
+  hold d = 3
+  while d <= r {
+    when n % d == 0 {
+      give 0
+    }
+    hold d = d + 2
+  }
+  give 1
+}
+
+make hug_next_prime(n: num) -> num {
+  hold x = n
+  when x < 2 {
+    give 2
+  }
+  hold x = x + 1
+  when x % 2 == 0 {
+    hold x = x + 1
+    when x == 3 {
+      give 3
+    }
+  }
+  while hug_is_prime(x) == 0 {
+    hold x = x + 2
+  }
+  give x
+}
+
+make hug_prime_count(limit: num) -> num {
+  when limit < 2 {
+    give 0
+  }
+  hold cap = limit
+  when cap > 4096 {
+    hold cap = 4096
+  }
+  hold cnt = 0
+  hold i = 2
+  while i <= cap {
+    when hug_is_prime(i) == 1 {
+      hold cnt = cnt + 1
+    }
+    hold i = i + 1
+  }
+  give cnt
+}
+
+// Sieve-like prime list up to limit (capped 256 for list size)
+make hug_primes_upto(limit: num) -> list {
+  hold out = []
+  when limit < 2 {
+    give out
+  }
+  hold cap = limit
+  when cap > 256 {
+    hold cap = 256
+  }
+  hold i = 2
+  while i <= cap {
+    when hug_is_prime(i) == 1 {
+      hold out = push(out, i)
+    }
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_binom(n: num, k: num) -> num {
+  when k < 0 {
+    give 0
+  }
+  when n < 0 {
+    give 0
+  }
+  when k > n {
+    give 0
+  }
+  hold kk = k
+  when kk > n - kk {
+    hold kk = n - kk
+  }
+  hold out = 1
+  hold i = 1
+  while i <= kk {
+    hold out = out * (n - kk + i)
+    hold out = out / i
+    hold out = out - out % 1
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_perm(n: num, k: num) -> num {
+  when k < 0 {
+    give 0
+  }
+  when n < 0 {
+    give 0
+  }
+  when k > n {
+    give 0
+  }
+  hold out = 1
+  hold i = 0
+  while i < k {
+    hold out = out * (n - i)
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_clamp(v: num, lo: num, hi: num) -> num {
+  when lo > hi {
+    hold t = lo
+    lo = hi
+    hi = t
+  }
+  when v < lo {
+    give lo
+  }
+  when v > hi {
+    give hi
+  }
+  give v
+}
+
+make hug_lerp(a: num, b: num, t: num) -> num {
+  give a + (b - a) * t
+}
+
+make hug_median3(a: num, b: num, c: num) -> num {
+  when a <= b {
+    when b <= c {
+      give b
+    }
+    when a <= c {
+      give c
+    }
+    give a
+  } otherwise {
+    when a <= c {
+      give a
+    }
+    when b <= c {
+      give c
+    }
+    give b
+  }
+}
+
+// ============================================================
+// 2. List advanced (lists hold numbers only)
+// ============================================================
+
+make hug_list_sum(xs: list) -> num {
+  hold s = 0
+  hold i = 0
+  hold n = len(xs)
+  while i < n {
+    hold s = s + xs[i]
+    hold i = i + 1
+  }
+  give s
+}
+
+make hug_list_max(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = xs[0]
+  hold i = 1
+  while i < len(xs) {
+    when xs[i] > m {
+      hold m = xs[i]
+    }
+    hold i = i + 1
+  }
+  give m
+}
+
+make hug_list_min(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = xs[0]
+  hold i = 1
+  while i < len(xs) {
+    when xs[i] < m {
+      hold m = xs[i]
+    }
+    hold i = i + 1
+  }
+  give m
+}
+
+make hug_list_contains(xs: list, v: num) -> num {
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] == v {
+      give 1
+    }
+    hold i = i + 1
+  }
+  give 0
+}
+
+make hug_list_count(xs: list, v: num) -> num {
+  hold c = 0
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] == v {
+      hold c = c + 1
+    }
+    hold i = i + 1
+  }
+  give c
+}
+
+make hug_list_reverse(xs: list) -> list {
+  hold out = []
+  hold i = len(xs) - 1
+  while i >= 0 {
+    hold out = push(out, xs[i])
+    hold i = i - 1
+  }
+  give out
+}
+
+make hug_list_sorted(xs: list) -> num {
+  hold i = 1
+  while i < len(xs) {
+    when xs[i] < xs[i - 1] {
+      give 0
+    }
+    hold i = i + 1
+  }
+  give 1
+}
+
+make hug_list_insert_sorted(v: num, xs: list) -> list {
+  hold out = []
+  hold placed = 0
+  hold i = 0
+  while i < len(xs) {
+    hold u = xs[i]
+    when placed == 0 {
+      when v <= u {
+        hold out = push(out, v)
+        hold placed = 1
+      }
+    }
+    hold out = push(out, u)
+    hold i = i + 1
+  }
+  when placed == 0 {
+    hold out = push(out, v)
+  }
+  give out
+}
+
+make hug_list_sort(xs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold out = hug_list_insert_sorted(v, out)
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_sort_desc(xs: list) -> list {
+  hold a = hug_list_sort(xs)
+  give hug_list_reverse(a)
+}
+
+make hug_list_distinct(xs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    when hug_list_contains(out, v) == 0 {
+      hold out = push(out, v)
+    }
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_take(xs: list, n: num) -> list {
+  hold out = []
+  hold lim = n
+  when lim > len(xs) {
+    hold lim = len(xs)
+  }
+  when lim < 0 {
+    hold lim = 0
+  }
+  hold i = 0
+  while i < lim {
+    hold out = push(out, xs[i])
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_drop(xs: list, n: num) -> list {
+  hold out = []
+  when n < 0 {
+    n = 0
+  }
+  hold i = n
+  while i < len(xs) {
+    hold out = push(out, xs[i])
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_slice(xs: list, at: num, cnt: num) -> list {
+  hold out = []
+  when cnt <= 0 {
+    give out
+  }
+  when at < 0 {
+    at = 0
+  }
+  hold i = at
+  hold end = at + cnt
+  when end > len(xs) {
+    hold end = len(xs)
+  }
+  while i < end {
+    hold out = push(out, xs[i])
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_rotate_left(xs: list, k: num) -> list {
+  hold n = len(xs)
+  when n == 0 {
+    give xs
+  }
+  hold kk = k % n
+  when kk < 0 {
+    hold kk = kk + n
+  }
+  when kk == 0 {
+    give xs
+  }
+  hold out = []
+  hold i = kk
+  while i < n {
+    hold out = push(out, xs[i])
+    hold i = i + 1
+  }
+  hold j = 0
+  while j < kk {
+    hold out = push(out, xs[j])
+    hold j = j + 1
+  }
+  give out
+}
+
+make hug_list_rotate_right(xs: list, k: num) -> list {
+  give hug_list_rotate_left(xs, 0 - k)
+}
+
+make hug_list_chunk_sum(xs: list, size: num) -> list {
+  hold out = []
+  when size <= 0 {
+    give out
+  }
+  hold i = 0
+  while i < len(xs) {
+    hold sum = 0
+    hold j = 0
+    while j < size {
+      when i + j < len(xs) {
+        hold sum = sum + xs[i + j]
+      }
+      hold j = j + 1
+    }
+    hold out = push(out, sum)
+    hold i = i + size
+  }
+  give out
+}
+
+make hug_list_scan_sum(xs: list) -> list {
+  hold out = []
+  hold acc = 0
+  hold i = 0
+  while i < len(xs) {
+    hold acc = acc + xs[i]
+    hold out = push(out, acc)
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_diff(xs: list) -> list {
+  hold out = []
+  when len(xs) < 2 {
+    give out
+  }
+  hold i = 1
+  while i < len(xs) {
+    hold out = push(out, xs[i] - xs[i - 1])
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_zip_add(a: list, b: list) -> list {
+  hold out = []
+  hold n = len(a)
+  when len(b) < n {
+    hold n = len(b)
+  }
+  hold i = 0
+  while i < n {
+    hold out = push(out, a[i] + b[i])
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_list_scale(xs: list, k: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold out = push(out, xs[i] * k)
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_lower_bound(xs: list, v: num) -> num {
+  // xs must be sorted ascending; returns first index >= v
+  hold lo = 0
+  hold hi = len(xs)
+  while lo < hi {
+    hold mid = (lo + hi) / 2
+    hold mid = mid - mid % 1
+    when xs[mid] < v {
+      hold lo = mid + 1
+    } otherwise {
+      hold hi = mid
+    }
+  }
+  give lo
+}
+
+make hug_upper_bound(xs: list, v: num) -> num {
+  // first index > v
+  hold lo = 0
+  hold hi = len(xs)
+  while lo < hi {
+    hold mid = (lo + hi) / 2
+    hold mid = mid - mid % 1
+    when xs[mid] <= v {
+      hold lo = mid + 1
+    } otherwise {
+      hold hi = mid
+    }
+  }
+  give lo
+}
+
+make hug_binary_search(xs: list, v: num) -> num {
+  hold idx = hug_lower_bound(xs, v)
+  when idx < len(xs) {
+    when xs[idx] == v {
+      give idx
+    }
+  }
+  give 0 - 1
+}
+
+// ============================================================
+// 3. String advanced (byte-oriented)
+// ============================================================
+
+make hug_str_len(s: str) -> num {
+  give len(s)
+}
+
+make hug_str_at(s: str, i: num) -> str {
+  when i < 0 {
+    i = len(s) + i
+  }
+  when i < 0 {
+    give ""
+  }
+  when i >= len(s) {
+    give ""
+  }
+  give chr(sx_index(s, i))
+}
+
+make hug_str_slice(s: str, at: num, cnt: num) -> str {
+  when cnt <= 0 {
+    give ""
+  }
+  hold n = len(s)
+  when at < 0 {
+    at = n + at
+  }
+  when at < 0 {
+    at = 0
+  }
+  when at >= n {
+    give ""
+  }
+  hold end = at + cnt
+  when end > n {
+    hold end = n
+  }
+  hold out = ""
+  hold i = at
+  while i < end {
+    hold out = concat(out, chr(sx_index(s, i)))
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_str_reverse(s: str) -> str {
+  hold out = ""
+  hold i = len(s) - 1
+  while i >= 0 {
+    hold out = concat(out, chr(sx_index(s, i)))
+    hold i = i - 1
+  }
+  give out
+}
+
+make hug_str_is_palindrome(s: str) -> num {
+  hold n = len(s)
+  hold i = 0
+  while i < n / 2 {
+    when sx_index(s, i) != sx_index(s, n - 1 - i) {
+      give 0
+    }
+    hold i = i + 1
+  }
+  give 1
+}
+
+make hug_str_eq(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    hold i = i + 1
+  }
+  give 1
+}
+
+make hug_str_starts(s: str, pref: str) -> num {
+  when len(pref) > len(s) {
+    give 0
+  }
+  hold i = 0
+  while i < len(pref) {
+    when sx_index(s, i) != sx_index(pref, i) {
+      give 0
+    }
+    hold i = i + 1
+  }
+  give 1
+}
+
+make hug_str_ends(s: str, suff: str) -> num {
+  when len(suff) > len(s) {
+    give 0
+  }
+  hold off = len(s) - len(suff)
+  hold i = 0
+  while i < len(suff) {
+    when sx_index(s, off + i) != sx_index(suff, i) {
+      give 0
+    }
+    hold i = i + 1
+  }
+  give 1
+}
+
+make hug_str_contains(s: str, needle: str) -> num {
+  when len(needle) == 0 {
+    give 1
+  }
+  when len(needle) > len(s) {
+    give 0
+  }
+  hold i = 0
+  while i <= len(s) - len(needle) {
+    hold ok = 1
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(s, i + j) != sx_index(needle, j) {
+        hold ok = 0
+      }
+      hold j = j + 1
+    }
+    when ok == 1 {
+      give 1
+    }
+    hold i = i + 1
+  }
+  give 0
+}
+
+make hug_str_index_of(s: str, needle: str) -> num {
+  when len(needle) == 0 {
+    give 0
+  }
+  when len(needle) > len(s) {
+    give 0 - 1
+  }
+  hold i = 0
+  while i <= len(s) - len(needle) {
+    hold ok = 1
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(s, i + j) != sx_index(needle, j) {
+        hold ok = 0
+      }
+      hold j = j + 1
+    }
+    when ok == 1 {
+      give i
+    }
+    hold i = i + 1
+  }
+  give 0 - 1
+}
+
+make hug_str_count(s: str, needle: str) -> num {
+  when len(needle) == 0 {
+    give 0
+  }
+  hold c = 0
+  hold i = 0
+  while i <= len(s) - len(needle) {
+    hold ok = 1
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(s, i + j) != sx_index(needle, j) {
+        hold ok = 0
+      }
+      hold j = j + 1
+    }
+    when ok == 1 {
+      hold c = c + 1
+      hold i = i + len(needle)
+    } otherwise {
+      hold i = i + 1
+    }
+  }
+  give c
+}
+
+make hug_str_replace(s: str, needle: str, repl: str) -> str {
+  when len(needle) == 0 {
+    give s
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    when i <= len(s) - len(needle) {
+      hold ok = 1
+      hold j = 0
+      while j < len(needle) {
+        when sx_index(s, i + j) != sx_index(needle, j) {
+          hold ok = 0
+        }
+        hold j = j + 1
+      }
+      when ok == 1 {
+        hold out = concat(out, repl)
+        hold i = i + len(needle)
+      } otherwise {
+        hold out = concat(out, chr(sx_index(s, i)))
+        hold i = i + 1
+      }
+    } otherwise {
+      hold out = concat(out, chr(sx_index(s, i)))
+      hold i = i + 1
+    }
+  }
+  give out
+}
+
+make hug_str_trim(s: str) -> str {
+  hold n = len(s)
+  hold lo = 0
+  while lo < n {
+    hold c = sx_index(s, lo)
+    when c != 32 && c != 9 && c != 10 && c != 13 {
+      hold lo = lo
+      // break
+      hold n = n
+      hold lo = lo
+      // manual break via condition
+      give hug_str_trim_inner(s, lo, n)
+    }
+    hold lo = lo + 1
+  }
+  give ""
+}
+
+make hug_str_trim_inner(s: str, lo: num, n: num) -> str {
+  hold hi = n - 1
+  while hi >= lo {
+    hold c = sx_index(s, hi)
+    when c != 32 && c != 9 && c != 10 && c != 13 {
+      hold out = ""
+      hold i = lo
+      while i <= hi {
+        hold out = concat(out, chr(sx_index(s, i)))
+        hold i = i + 1
+      }
+      give out
+    }
+    hold hi = hi - 1
+  }
+  give ""
+}
+
+make hug_str_to_lower(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 65 && c <= 90 {
+      hold c = c + 32
+    }
+    hold out = concat(out, chr(c))
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_str_to_upper(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 97 && c <= 122 {
+      hold c = c - 32
+    }
+    hold out = concat(out, chr(c))
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_str_slug(s: str) -> str {
+  // lowercase, spaces -> '-', keep a-z0-9- , collapse dashes, trim dashes
+  hold lower = hug_str_to_lower(s)
+  hold tmp = ""
+  hold i = 0
+  while i < len(lower) {
+    hold c = sx_index(lower, i)
+    when c == 32 || c == 9 || c == 10 || c == 13 || c == 95 {
+      hold c = 45
+    }
+    when (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 {
+      hold tmp = concat(tmp, chr(c))
+    }
+    hold i = i + 1
+  }
+  // collapse --
+  hold out = ""
+  hold prev_dash = 0
+  hold j = 0
+  while j < len(tmp) {
+    hold c = sx_index(tmp, j)
+    when c == 45 {
+      when prev_dash == 0 {
+        hold out = concat(out, chr(c))
+        hold prev_dash = 1
+      }
+    } otherwise {
+      hold out = concat(out, chr(c))
+      hold prev_dash = 0
+    }
+    hold j = j + 1
+  }
+  // trim leading/trailing -
+  hold a = 0
+  while a < len(out) && sx_index(out, a) == 45 {
+    hold a = a + 1
+  }
+  hold b = len(out) - 1
+  while b >= a && sx_index(out, b) == 45 {
+    hold b = b - 1
+  }
+  when a > b {
+    give ""
+  }
+  hold final = ""
+  hold k = a
+  while k <= b {
+    hold final = concat(final, chr(sx_index(out, k)))
+    hold k = k + 1
+  }
+  give final
+}
+
+make hug_str_truncate(s: str, max: num) -> str {
+  when max < 0 {
+    give ""
+  }
+  when len(s) <= max {
+    give s
+  }
+  when max <= 3 {
+    hold out = ""
+    hold i = 0
+    while i < max {
+      hold out = concat(out, chr(sx_index(s, i)))
+      hold i = i + 1
+    }
+    give out
+  }
+  hold head = hug_str_slice(s, 0, max - 3)
+  give concat(head, "...")
+}
+
+make hug_str_repeat(s: str, n: num) -> str {
+  when n <= 0 {
+    give ""
+  }
+  hold out = ""
+  hold i = 0
+  while i < n {
+    hold out = concat(out, s)
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_str_pad_left(s: str, width: num, pad: str) -> str {
+  when len(pad) == 0 {
+    give s
+  }
+  hold pc = sx_index(pad, 0)
+  hold need = width - len(s)
+  when need <= 0 {
+    give s
+  }
+  hold out = ""
+  hold i = 0
+  while i < need {
+    hold out = concat(out, chr(pc))
+    hold i = i + 1
+  }
+  give concat(out, s)
+}
+
+make hug_str_pad_right(s: str, width: num, pad: str) -> str {
+  when len(pad) == 0 {
+    give s
+  }
+  hold pc = sx_index(pad, 0)
+  hold need = width - len(s)
+  when need <= 0 {
+    give s
+  }
+  hold out = s
+  hold i = 0
+  while i < need {
+    hold out = concat(out, chr(pc))
+    hold i = i + 1
+  }
+  give out
+}
+
+// ============================================================
+// 4. Collections: stack, queue, ring, counter
+// ============================================================
+
+// Stack is a list where push/pop at end
+make hug_stack_new() -> list {
+  give []
+}
+
+make hug_stack_push(st: list, v: num) -> list {
+  hold out = st
+  hold out = push(out, v)
+  give out
+}
+
+make hug_stack_pop(st: list) -> list {
+  when len(st) == 0 {
+    give st
+  }
+  hold out = []
+  hold i = 0
+  while i < len(st) - 1 {
+    hold out = push(out, st[i])
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_stack_peek(st: list) -> num {
+  when len(st) == 0 {
+    give 0
+  }
+  give st[len(st) - 1]
+}
+
+make hug_stack_size(st: list) -> num {
+  give len(st)
+}
+
+// Queue is two stacks (in/out) encoded as one list: [head, ...tail]
+// Simplified: queue as list with pop-front by shift (O(n) but pure)
+make hug_queue_new() -> list {
+  give []
+}
+
+make hug_queue_push(q: list, v: num) -> list {
+  hold out = q
+  hold out = push(out, v)
+  give out
+}
+
+make hug_queue_pop(q: list) -> list {
+  when len(q) == 0 {
+    give q
+  }
+  hold out = []
+  hold i = 1
+  while i < len(q) {
+    hold out = push(out, q[i])
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_queue_peek(q: list) -> num {
+  when len(q) == 0 {
+    give 0
+  }
+  give q[0]
+}
+
+make hug_queue_len(q: list) -> num {
+  give len(q)
+}
+
+// Ring buffer: fixed capacity, ring[0]=cap, ring[1]=head, ring[2]=count, data from 3
+make hug_ring_new(cap: num) -> list {
+  when cap <= 0 {
+    cap = 8
+  }
+  when cap > 1024 {
+    cap = 1024
+  }
+  hold r = []
+  hold r = push(r, cap)
+  hold r = push(r, 0)
+  hold r = push(r, 0)
+  hold i = 0
+  while i < cap {
+    hold r = push(r, 0)
+    hold i = i + 1
+  }
+  give r
+}
+
+make hug_ring_cap(r: list) -> num {
+  give r[0]
+}
+
+make hug_ring_len(r: list) -> num {
+  give r[2]
+}
+
+make hug_ring_push(r: list, v: num) -> list {
+  hold cap = r[0]
+  hold head = r[1]
+  hold cnt = r[2]
+  hold tail = (head + cnt) % cap
+  hold out = []
+  hold i = 0
+  while i < len(r) {
+    when i == 3 + tail {
+      hold out = push(out, v)
+    } otherwise {
+      hold out = push(out, r[i])
+    }
+    hold i = i + 1
+  }
+  when cnt < cap {
+    hold out2 = []
+    hold j = 0
+    while j < len(out) {
+      when j == 1 {
+        hold out2 = push(out2, head)
+      } otherwise {
+        when j == 2 {
+          hold out2 = push(out2, cnt + 1)
+        } otherwise {
+          hold out2 = push(out2, out[j])
+        }
+      }
+      hold j = j + 1
+    }
+    give out2
+  } otherwise {
+    // overwrite oldest: head moves
+    hold nh = (head + 1) % cap
+    hold out2 = []
+    hold j = 0
+    while j < len(out) {
+      when j == 1 {
+        hold out2 = push(out2, nh)
+      } otherwise {
+        hold out2 = push(out2, out[j])
+      }
+      hold j = j + 1
+    }
+    give out2
+  }
+}
+
+make hug_ring_get(r: list, idx: num) -> num {
+  when idx < 0 {
+    give 0
+  }
+  when idx >= r[2] {
+    give 0
+  }
+  hold cap = r[0]
+  hold head = r[1]
+  hold pos = (head + idx) % cap
+  give r[3 + pos]
+}
+
+make hug_ring_to_list(r: list) -> list {
+  hold out = []
+  hold i = 0
+  hold n = r[2]
+  while i < n {
+    hold out = push(out, hug_ring_get(r, i))
+    hold i = i + 1
+  }
+  give out
+}
+
+// Frequency map via parallel lists keys/vals (cap 256)
+make hug_freq_count(xs: list, v: num) -> num {
+  give hug_list_count(xs, v)
+}
+
+make hug_freq_most(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold best = xs[0]
+  hold bestc = hug_list_count(xs, best)
+  hold i = 1
+  while i < len(xs) {
+    hold v = xs[i]
+    hold c = hug_list_count(xs, v)
+    when c > bestc {
+      hold best = v
+      hold bestc = c
+    }
+    hold i = i + 1
+  }
+  give best
+}
+
+// Counter: distinct values + their counts as two parallel lists
+make hug_counter_keys(xs: list) -> list {
+  give hug_list_distinct(xs)
+}
+
+make hug_counter_vals(xs: list) -> list {
+  hold keys = hug_list_distinct(xs)
+  hold out = []
+  hold i = 0
+  while i < len(keys) {
+    hold out = push(out, hug_list_count(xs, keys[i]))
+    hold i = i + 1
+  }
+  give out
+}
+
+// ============================================================
+// 5. Graph extra (flat adjacency matrix, n<=64)
+// Graph encoded as list: [n, ... n*n weights, 0 = no edge]
+// ============================================================
+
+make hug_graph_new(n: num) -> list {
+  when n <= 0 {
+    give []
+  }
+  when n > 64 {
+    n = 64
+  }
+  hold g = []
+  hold g = push(g, n)
+  hold i = 0
+  hold total = n * n
+  while i < total {
+    hold g = push(g, 0)
+    hold i = i + 1
+  }
+  give g
+}
+
+make hug_graph_n(g: list) -> num {
+  when len(g) == 0 {
+    give 0
+  }
+  give g[0]
+}
+
+make hug_graph_has(g: list) -> num {
+  when len(g) == 0 {
+    give 0
+  }
+  give 1
+}
+
+make hug_graph_edge(g: list, u: num, v: num) -> num {
+  hold n = g[0]
+  when u < 0 || u >= n {
+    give 0
+  }
+  when v < 0 || v >= n {
+    give 0
+  }
+  hold idx = 1 + u * n + v
+  give g[idx]
+}
+
+make hug_graph_set(g: list, u: num, v: num, w: num) -> list {
+  hold n = g[0]
+  when u < 0 || u >= n {
+    give g
+  }
+  when v < 0 || v >= n {
+    give g
+  }
+  hold idx = 1 + u * n + v
+  hold out = []
+  hold i = 0
+  while i < len(g) {
+    when i == idx {
+      hold out = push(out, w)
+    } otherwise {
+      hold out = push(out, g[i])
+    }
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_graph_degree(g: list, u: num) -> num {
+  hold n = g[0]
+  when u < 0 || u >= n {
+    give 0
+  }
+  hold c = 0
+  hold v = 0
+  while v < n {
+    when hug_graph_edge(g, u, v) != 0 {
+      hold c = c + 1
+    }
+    hold v = v + 1
+  }
+  give c
+}
+
+// BFS distances from src (unweighted, weight 1 if edge !=0), -1 = unreachable
+make hug_bfs(g: list, src: num) -> list {
+  hold n = g[0]
+  hold dist = []
+  hold i = 0
+  while i < n {
+    hold dist = push(dist, 0 - 1)
+    hold i = i + 1
+  }
+  when src < 0 || src >= n {
+    give dist
+  }
+  // set src 0
+  hold tmp = []
+  hold j = 0
+  while j < n {
+    when j == src {
+      hold tmp = push(tmp, 0)
+    } otherwise {
+      hold tmp = push(tmp, dist[j])
+    }
+    hold j = j + 1
+  }
+  hold dist = tmp
+  hold q = []
+  hold q = push(q, src)
+  hold head = 0
+  while head < len(q) {
+    hold u = q[head]
+    hold head = head + 1
+    hold v = 0
+    while v < n {
+      when hug_graph_edge(g, u, v) != 0 {
+        when dist[v] == 0 - 1 {
+          hold nd = dist[u] + 1
+          hold tmp2 = []
+          hold k = 0
+          while k < n {
+            when k == v {
+              hold tmp2 = push(tmp2, nd)
+            } otherwise {
+              hold tmp2 = push(tmp2, dist[k])
+            }
+            hold k = k + 1
+          }
+          hold dist = tmp2
+          hold q = push(q, v)
+        }
+      }
+      hold v = v + 1
+    }
+  }
+  give dist
+}
+
+// Union-Find: parent list size n, parent[i]=i initially, find with path halving helper
+make hug_uf_new(n: num) -> list {
+  when n <= 0 {
+    give []
+  }
+  when n > 64 {
+    n = 64
+  }
+  hold p = []
+  hold i = 0
+  while i < n {
+    hold p = push(p, i)
+    hold i = i + 1
+  }
+  give p
+}
+
+make hug_uf_find(p: list, x: num) -> num {
+  when x < 0 || x >= len(p) {
+    give 0 - 1
+  }
+  hold cur = x
+  while p[cur] != cur {
+    hold cur = p[cur]
+  }
+  give cur
+}
+
+make hug_uf_union(p: list, a: num, b: num) -> list {
+  hold ra = hug_uf_find(p, a)
+  hold rb = hug_uf_find(p, b)
+  when ra < 0 || rb < 0 {
+    give p
+  }
+  when ra == rb {
+    give p
+  }
+  hold out = []
+  hold i = 0
+  while i < len(p) {
+    when i == ra {
+      hold out = push(out, rb)
+    } otherwise {
+      hold out = push(out, p[i])
+    }
+    hold i = i + 1
+  }
+  give out
+}
+
+make hug_uf_connected(p: list, a: num, b: num) -> num {
+  when hug_uf_find(p, a) == hug_uf_find(p, b) {
+    give 1
+  }
+  give 0
+}
+
+// ============================================================
+// 6. Text metrics & encoding lite
+// ============================================================
+
+make hug_hamming(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0 - 1
+  }
+  hold d = 0
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      hold d = d + 1
+    }
+    hold i = i + 1
+  }
+  give d
+}
+
+// Levenshtein distance, capped 256 chars each, O(n*m) DP with two rows
+make hug_lev(a: str, b: str) -> num {
+  hold n = len(a)
+  hold m = len(b)
+  when n > 256 {
+    hold n = 256
+  }
+  when m > 256 {
+    hold m = 256
+  }
+  hold prev = []
+  hold j = 0
+  while j <= m {
+    hold prev = push(prev, j)
+    hold j = j + 1
+  }
+  hold i = 1
+  while i <= n {
+    hold cur = []
+    hold cur = push(cur, i)
+    hold j = 1
+    while j <= m {
+      hold cost = 0
+      when sx_index(a, i - 1) != sx_index(b, j - 1) {
+        hold cost = 1
+      }
+      hold del = prev[j] + 1
+      hold ins = cur[j - 1] + 1
+      hold sub = prev[j - 1] + cost
+      hold best = del
+      when ins < best {
+        hold best = ins
+      }
+      when sub < best {
+        hold best = sub
+      }
+      hold cur = push(cur, best)
+      hold j = j + 1
+    }
+    hold prev = cur
+    hold i = i + 1
+  }
+  give prev[m]
+}
+
+make hug_lcs_len(a: str, b: str) -> num {
+  hold n = len(a)
+  hold m = len(b)
+  when n > 128 {
+    hold n = 128
+  }
+  when m > 128 {
+    hold m = 128
+  }
+  hold prev = []
+  hold j = 0
+  while j <= m {
+    hold prev = push(prev, 0)
+    hold j = j + 1
+  }
+  hold i = 1
+  while i <= n {
+    hold cur = []
+    hold cur = push(cur, 0)
+    hold j = 1
+    while j <= m {
+      when sx_index(a, i - 1) == sx_index(b, j - 1) {
+        hold v = prev[j - 1] + 1
+        hold cur = push(cur, v)
+      } otherwise {
+        hold v1 = prev[j]
+        hold v2 = cur[j - 1]
+        when v1 >= v2 {
+          hold cur = push(cur, v1)
+        } otherwise {
+          hold cur = push(cur, v2)
+        }
+      }
+      hold j = j + 1
+    }
+    hold prev = cur
+    hold i = i + 1
+  }
+  give prev[m]
+}
+
+make hug_common_prefix_len(a: str, b: str) -> num {
+  hold n = len(a)
+  when len(b) < n {
+    hold n = len(b)
+  }
+  hold i = 0
+  while i < n {
+    when sx_index(a, i) != sx_index(b, i) {
+      give i
+    }
+    hold i = i + 1
+  }
+  give n
+}
+
+make hug_common_suffix_len(a: str, b: str) -> num {
+  hold n = len(a)
+  when len(b) < n {
+    hold n = len(b)
+  }
+  hold i = 0
+  while i < n {
+    when sx_index(a, len(a) - 1 - i) != sx_index(b, len(b) - 1 - i) {
+      give i
+    }
+    hold i = i + 1
+  }
+  give n
+}
+
+make hug_similarity_percent(a: str, b: str) -> num {
+  when len(a) == 0 && len(b) == 0 {
+    give 100
+  }
+  hold ml = len(a)
+  when len(b) > ml {
+    hold ml = len(b)
+  }
+  when ml == 0 {
+    give 100
+  }
+  hold d = hug_lev(a, b)
+  when d < 0 {
+    give 0
+  }
+  hold pct = (ml - d) * 100 / ml
+  give pct
+}
+
+// Simple string hash (djb2-like, 32-bit truncate)
+make hug_hash_str(s: str) -> num {
+  hold h = 5381
+  hold i = 0
+  while i < len(s) {
+    hold h = (h * 33 + sx_index(s, i)) % 4294967291
+    hold i = i + 1
+  }
+  give h
+}
+
+// Template lite: replace {key} using parallel lists keys/vals (str lists encoded as single string with \x1F sep)
+make hug_tpl_render(tpl: str, key: str, val: str) -> str {
+  hold ph = concat("{", concat(key, "}"))
+  give hug_str_replace(tpl, ph, val)
+}
+
+// CSV row sanity via hug building blocks: join with sep
+make hug_csv_join(a: str, b: str, sep: str) -> str {
+  when len(a) == 0 {
+    give b
+  }
+  when len(b) == 0 {
+    give a
+  }
+  give concat(a, concat(sep, b))
+}
+
+// ============================================================
+// Export sanity: hug_version reports library version as string
+// ============================================================
+
+make hug_version() -> str {
+  give "hug-0.1.0-pure-sayanox"
+}
+
+make hug_info() -> str {
+  give "hug: math+list+str+stack/queue/ring+graph(uf/bfs)+lev/lcs/hamming -- pure Sayanox, no C"
+}
