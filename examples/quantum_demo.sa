@@ -1,0 +1,76 @@
+// examples/quantum_demo.sa -- IBM WOW Quantum Demo
+// Run: sx native examples/quantum_demo.sa /tmp/qdemo && /tmp/qdemo
+// Shows Bell, GHZ, Grover, QFT, VQE, QML kernel - all pure Sayanox
+
+use "stdlib/quantum.sa"
+
+// 1. Bell pair - Einstein's spooky entanglement
+hold bell = q_bell_circuit()
+hold bell_probs = q_probabilities(bell)
+show "Bell |Φ+> probabilities (00,01,10,11):"
+show bell_probs[0]
+show bell_probs[1]
+show bell_probs[2]
+show bell_probs[3]
+show q_measure_deterministic(bell, 2)
+show q_partial_trace_entropy(bell, 2)
+
+// 2. GHZ 3-qubit - maximal entanglement
+hold ghz = q_ghz_circuit(3)
+hold ghz_probs = q_probabilities(ghz)
+show "GHZ 3-qubit (|000> + |111>)/sqrt2:"
+show ghz_probs[0]
+show ghz_probs[7]
+show q_fidelity(ghz, ghz)
+
+// 3. Grover search - quantum speedup quadratic
+hold grover = q_grover_search(2, 3)
+hold g_probs = q_probabilities(grover)
+show "Grover search for |11> (marked=3):"
+show g_probs[0]
+show g_probs[3]
+show q_measure_deterministic(grover, 2)
+
+// 4. Quantum Fourier Transform
+hold qft_in = q_state_zero(3)
+hold qft_out = q_qft(qft_in, 3)
+show "QFT on |000>:"
+show q_probabilities(qft_out)[0]
+
+// 5. Quantum Kernel - IBM QML wow
+hold k1 = qai_quantum_kernel([1, 0, 0], [0, 1, 0])
+hold k2 = qai_quantum_kernel([1, 2, 3], [1, 2, 3])
+show "Quantum kernel orthogonal:"
+show k1
+show "Quantum kernel identical:"
+show k2
+
+// 6. VQE - variational eigensolver (hybrid quantum-classical)
+hold ham = [0.5, 0.5, 0.5]
+hold params = [1.57, 0.78, 0.0]
+hold energy = qai_vqe_energy(ham, params)
+show "VQE energy:"
+show energy
+
+// 7. Quantum Neural Network forward
+hold qnn = qai_quantum_neural_forward([0.5, 0.8, 0.2], [1.0, 0.5, 0.3])
+show "QNN output:"
+show qnn[0]
+show qnn[1]
+
+// 8. IBM WOW metrics
+hold qv = q_quantum_volume(5, 5)
+show "Quantum Volume 5x5:"
+show qv
+hold score = q_ibm_wow_score(5, qv, 0.95)
+show "IBM WOW Score:"
+show score
+
+// 9. Error mitigation + transpiler
+hold mitig = q_error_mitigate_zero_noise(bell, 0.1)
+show q_probabilities(mitig)[0]
+hold opt = q_transpile_optimize(100, 200)
+show "Transpile optimization ratio:"
+show opt[2]
+
+show "IBM says WOW! Quantum Synapse ready."
