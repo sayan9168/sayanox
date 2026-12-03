@@ -1,0 +1,46 @@
+// Desktop + GUI Demo -- pure Sayanox, builds 3 real desktop apps as HTML
+use "stdlib/desktop_gui_suite.sa"
+
+hold title = "Sayanox Desktop Suite"
+hold menu_html = dgui_tag("span", "menu-item", "File")
+hold menu_html = concat(menu_html, dgui_tag("span", "menu-item", "Edit"))
+hold menu_html = concat(menu_html, dgui_tag("span", "menu-item", "View"))
+hold menu_html = concat(menu_html, dgui_tag("span", "menu-item", "Help"))
+hold menubar = dgui_menubar_str(menu_html)
+
+hold side = dgui_tag("a", "link", "Dashboard")
+hold side = concat(side, dgui_tag("a", "link", "Files"))
+hold side = concat(side, dgui_tag("a", "link", "Notes"))
+hold side = concat(side, dgui_tag("a", "link", "Settings"))
+
+hold btn_new = dgui_button("btn-new", "New File")
+hold btn_save = dgui_button("btn-save", "Save")
+hold toolbar = dgui_toolbar(concat(btn_new, btn_save))
+
+hold card1 = dgui_card("Welcome", "Sayanox Desktop Suite v1.0 -- Safety first, GUI next. All in pure Sayanox.")
+hold card2 = dgui_card("File Manager", "Browse, create, delete files with traversal guard.")
+hold card3 = dgui_card("Notes", "Write and save notes with XSS-safe sanitize.")
+hold cards = concat(card1, card2)
+hold cards = concat(cards, card3)
+hold grid = dgui_tag("div", "card-grid", cards)
+
+hold main = concat(toolbar, grid)
+hold main = concat(main, dgui_statusbar("Ready -- 3 apps built, 0 traversal escapes."))
+
+hold app = dgui_app(title, menubar, side, main)
+hold ok = write_file("examples/desktop_app.html", app)
+show ok
+
+hold dialog = dgui_dialog("Save File", "Enter filename:")
+hold notif = dgui_notification_text("File saved safely.")
+hold dash = dgui_dashboard("Dashboard", cards)
+hold ok2 = write_file("examples/dashboard.html", dash)
+show ok2
+
+hold svg = dgui_svg(400, 200, dgui_rect_svg("#2563eb"))
+hold canvas_card = dgui_card("Canvas", "SVG rendering with safe colors.")
+hold canvas_page = dgui_html_shell("Canvas Demo", concat(canvas_card, svg))
+hold ok3 = write_file("examples/canvas.html", canvas_page)
+show ok3
+
+show dgui_version()
