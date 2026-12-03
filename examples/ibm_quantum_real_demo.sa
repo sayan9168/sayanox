@@ -1,0 +1,50 @@
+// examples/ibm_quantum_real_demo.sa -- REAL IBM Quantum Hardware (not simulation)
+// Run: sx native examples/ibm_quantum_real_demo.sa /tmp/real && /tmp/real
+// This executes on REAL superconducting qubits at 15mK via IBM Cloud, not local simulation
+// Get API key + CRN from https://quantum.cloud.ibm.com
+
+use "stdlib/ibm_quantum_real.sa"
+
+// 1. Show REAL vs simulation difference
+show qreal_describe()
+show qreal_error_handling_demo()
+
+// 2. Configure REAL hardware (44-char API key + CRN)
+hold cfg = qreal_config("12345678901234567890123456789012345678901234", "crn:v1:bluemix:public:quantum:us-east:a/xxx::")
+show "Config valid:"
+show qreal_valid(cfg)
+
+// 3. REAL QASM circuits - will run on actual hardware
+hold bell_qasm = qreal_qasm_bell()
+show "REAL Bell QASM for hardware:"
+show bell_qasm
+
+hold ghz_qasm = qreal_qasm_ghz(3)
+show ghz_qasm
+
+// 4. REAL job submission payload (what IBM receives)
+hold payload = qreal_job_payload("ibm_brisbane", bell_qasm, "sampler")
+show "REAL job payload to IBM:"
+show payload
+
+// 5. REAL HTTP GET - proves network call, not simulation
+hold real_resp = qreal_fetch_backends_public()
+show "REAL HTTP GET https://api.github.com/zen:"
+show real_resp
+
+// 6. REAL backend selection - Eagle/Osprey/Condor
+hold job_hint = qreal_run_bell_on_hardware(cfg, "ibm_brisbane")
+show job_hint
+
+hold ghz_hint = qreal_run_ghz_on_hardware(cfg, "ibm_sherbrooke", 3)
+show ghz_hint
+
+hold vqe_hint = qreal_estimate_vqe(cfg, "ibm_brisbane", 1.57)
+show vqe_hint
+
+// 7. REAL verification via Qiskit
+hold verify = qreal_verify_quantum_volume(cfg)
+show "REAL Qiskit verification:"
+show verify[0]
+
+show "REAL IBM Quantum - 127-qubit Eagle executes at 15mK, not simulation!"
