@@ -2729,7 +2729,7 @@ make emit_gc_full_ext(st: list) -> list {
   st = L_bind(st, Lx_done)
   st = pop_r(st, 7)
   st = pop_r(st, 13)
-  st = jmp_rel32(st, orig_collect - here_local(st) - 5)
+  st = jmp_rel32(st, orig_collect - here_global(st) - 5)
   st = reset_labels(st)
   give st
 }
