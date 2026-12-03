@@ -1,0 +1,28 @@
+// R02: reassigned double (i386) - literal and alias, static and frame
+hold a = 1.5
+show a
+a = 0.125
+show a
+hold b = 2.5
+hold c = 3.75
+show b
+show c
+b = c
+show b
+// alias keeps kind
+hold e = b
+show e
+// frame local reassignment
+make frame_reassign() -> num {
+  hold x = 3.75
+  show x
+  x = -1.5
+  show x
+  hold y = 2.5
+  y = x
+  show y
+  give 0
+}
+hold fr = frame_reassign()
+show a
+show b

@@ -33,12 +33,11 @@ always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
 long fraction, negative, copy, arithmetic interaction, negative copy) matches
 the C lane byte for byte.
 
-Four R02 items are **still open** (concat_general and http_get landed 2026-12-03), and they are not equal in size:
+Three R02 items are **still open** (reassign landed 2026-12-03), and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
 | Doubles as a **list element, parameter or return** | `hold x = 1.5` now works (see above), but a list element is still one 32-bit word, so `hold xs = [1.5]` is refused by name (`refuse/fp_double_list.sa`); a double in argument position is refused as `unknown numeric struct field 'd1.5'` | needs the same 8-byte model in the list and call paths |
-| Reassigning a double | `hold f = 1.5` then `f = 0.125` is refused with *"a variable cannot change between numeric and string values"*: the rebinding path still treats every slot as a word or a string pair | needs a kind-aware assignment path |
 | Integer width | arithmetic is 32-bit: `show 3000000000 + 1` is refused where the C lanes print `3e+09`. Printing is now `%g`-correct, arithmetic is not | needs the same 8-byte model |
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
 
@@ -47,6 +46,10 @@ Four R02 items are **still open** (concat_general and http_get landed 2026-12-03
 **2026-12-03: `http_get` as bounded runtime API — landed.** `http_get(URL)` lowers to the target's own socket ABI (i386 via `socketcall 102`, AArch64/RV64IM via direct syscalls) and publishes a `(pointer, length)` pair like `read_file`: `URL` must be a string literal `http://a.b.c.d:port/path` where `a.b.c.d` is a dotted IPv4 literal, `port` is decimal and `path` starts with `/`; the request `GET path HTTP/1.0\r\nHost: a.b.c.d\r\n\r\n` and a 16-byte `sockaddr_in` are pooled at compile time. At run time the image does `socket(AF_INET,SOCK_STREAM,0)`, `connect`, `send`, one `recv` into an 8192-byte buffer shared with the file builtins (a program that never names `http_get`/`read_file`/`write_file` emits neither the buffer nor the routine), `close`, then scans the buffer for `\r\n\r\n` and returns the body after it — headers are stripped, an empty string is returned on any syscall failure or on a missing header terminator. New fixture `http_get.sa` is a deterministic 16582-byte i386 image with reviewed AArch64/RV64IM goldens; on i386 it hits a loopback `127.0.0.1:18080/hello.txt` → `hello world` (11 bytes, `len` 11) and `127.0.0.1:18081` → empty (`len` 0), matching the file-API failure contract. Process control remains the only open runtime API gap.
 
 Four R02 items were open before this; now three remain.
+
+**2026-12-03: reassigning a double — landed.** `hold a = 1.5` then `a = 0.125` and `a = b` where both hold doubles now works on i386 (AArch64/RV64IM still refuse any stored double, as before). The assignment path is now kind-aware: a double slot (`kind 2`) accepts a decimal literal or another double, a string slot (`kind 1`) accepts the string forms, and a numeric slot accepts only numeric expressions; any cross-kind `a variable cannot change between numeric and string values` is still refused. New fixture `fp_reassign.sa` (11 lines: literal reassignment, alias copy, frame-local reassignment, re-show after call) is deterministic 8464-byte i386 on all three encoders with the same 11-line oracle (`1.5`, `0.125`, etc.) — on i386 it runs and prints those bytes, on AArch64/RV64IM it is refused by name (`storing a double is not supported on this target yet; only i386 has a floating-point unit`). The old `refuse/fp_double_rebind.sa` became a legal program and was deleted, so the refusal matrix is 106 -> 105.
+
+Three R02 items were open before this; now three remain.
 
 Also still refused: string/nested/list **struct fields** (numeric only — a string
 field is refused by name), a struct as a call result, passing or returning a
