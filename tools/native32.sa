@@ -541,7 +541,10 @@ hold names = ""
 hold strnames = ""
 hold heap_on = 0
 hold heap_cursor_slot = 0 - 1
-hold concat_show_slot = 0 - 1
+// The hidden 8-byte pair that a `show` of a chr(...) or concat(...) result is
+// written to. One cell, not two: neither form can occur inside the other, and
+// the file is on native_aot's 64-global limit.
+hold show_pair_slot = 0 - 1
 
 // ---- runtime %g work area ------------------------------------------------
 //
@@ -592,7 +595,6 @@ hold tag_other2 = ""
 // whether that slot exists and chr_text carries the chr argument text.
 hold chr_has = 0
 hold chr_text = ""
-hold chr_show_slot = 0 - 1
 
 // ---- user functions -----------------------------------------------------
 // A `make NAME(p: num, ...) -> num { ... }` body is lifted out of the main
@@ -636,6 +638,11 @@ hold fn_last_give = 0
 // Patch records for lifted function calls, flat [site, function, ...] pairs
 // in one list so the module stays inside native_aot's 64-global table.
 hold call_patch = []
+// Call sites of the emitted `%g` routine. Its own list because call_patch is
+// strictly (site, callee-index) PAIRS: a lone site pushed there made the
+// make-call loop read one entry past the end as soon as a `%g` show existed,
+// which is why `show 1.5` aborted the moment any `make` was also present.
+hold dbl_calls = []
 // Every name inside a body is addressed through the current frame base. The
 // base itself lives in a data word, not a register: the i386 concat copy
 // sequence uses every general register, so no register could be dedicated.
@@ -7241,12 +7248,12 @@ make emit_statements() -> num {
               extext = chr_text
               chr_text = ""
             }
-            when chr_show_slot < 0 {
-              chr_show_slot = len(data)
+            when show_pair_slot < 0 {
+              show_pair_slot = len(data)
               data = put_zeros(data, 8)
             }
             chr_has = 1
-            slot = chr_show_slot
+            slot = show_pair_slot
             act = 9
           }
           when act == 0 && starts(shown, "concat(") == 1 {
@@ -7256,8 +7263,8 @@ make emit_statements() -> num {
             }
             callleft = concat_left(parts_show)
             callright = concat_right(parts_show)
-            when concat_show_slot < 0 {
-              concat_show_slot = len(data)
+            when show_pair_slot < 0 {
+              show_pair_slot = len(data)
               data = put_zeros(data, 8)
             }
             act = 14
@@ -7762,7 +7769,7 @@ make emit_statements() -> num {
     when act == 10 || act == 14 {
       hold concatdest = slot
       when act == 14 {
-        concatdest = concat_show_slot
+        concatdest = show_pair_slot
       }
       hold concat_done = emit_concat_pair(callleft, callright, concatdest)
       when act == 14 {
@@ -9750,8 +9757,8 @@ make emit_show_double() -> num {
   code = e32(code, 0)
   fixsite = push(fixsite, len(code) - 4)
   fixoff = push(fixoff, dbl_st[0] + 24)
-  // call dtoa
-  call_patch = push(call_patch, len(code) + 1)
+  // call dtoa -- recorded in dbl_calls, never call_patch
+  dbl_calls = push(dbl_calls, len(code) + 1)
   code = e1(code, 232)
   code = e32(code, 0)
   // write(1, dbl_base + 40, eax) -- the line and its length come back in eax
@@ -9875,7 +9882,7 @@ make run() -> num {
   tag_other2 = concat(chr(125), concat("otherwise", chr(123)))
 
   // code, data, fixsite, fixoff, names, strnames, heap_on, heap_cursor_slot and
-  // concat_show_slot are file-scope state (declared above): the concat operand
+  // show_pair_slot are file-scope state (declared above): the concat operand
   // resolver and the show/copy helpers are functions and have to reach it.
   // string_eq: one shared comparison routine plus its call sites. Both are
   // file-scope because the expression emitter that records the call sites is a
@@ -9889,8 +9896,8 @@ make run() -> num {
   // segment, so the data image stays arch-neutral.
   chr_has = 0
   chr_text = ""
-  chr_show_slot = 0 - 1
-  concat_show_slot = 0 - 1
+  show_pair_slot = 0 - 1
+  show_pair_slot = 0 - 1
 
   // data 0..31 is the decimal buffer; byte 31 is the newline the routine
   // writes, so digits grow downwards from 30.
@@ -10315,8 +10322,8 @@ make run() -> num {
 
   when dbl_st[1] == 1 {
     hold dc = 0
-    while dc < len(call_patch) {
-      code = patch_call(code, arch, call_patch[dc], dtoa_at)
+    while dc < len(dbl_calls) {
+      code = patch_call(code, arch, dbl_calls[dc], dtoa_at)
       dc = dc + 1
     }
     code = fix_dtoa(code, dtoa_at, dbl_st[0], arch)

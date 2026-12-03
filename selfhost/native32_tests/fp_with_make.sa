@@ -1,0 +1,14 @@
+// R02 regression: a `show <double>` next to a `make` declaration.
+//
+// The `%g` routine's call site used to be pushed into `call_patch`, which holds
+// (site, callee-index) PAIRS. A lone site there made the make-call loop read one
+// entry past the end, so this program aborted the compiler with
+// `list index out of range` while `show 1.5` alone compiled fine. Every shipped
+// double fixture was written with no `make` in it, so the gate never saw it.
+make bump(n: num) -> num {
+  give n + 1
+}
+show 1.5
+show 2.25
+hold r = bump(3)
+show r

@@ -147,3 +147,58 @@ On a warm tree the binary happened to exist from `test-sxisaexec`; on a clean
 checkout the gate died with `./tools/sxisaexec: not found` (exit 127) and the
 message blamed a gate rather than a missing build step. Reproduce with
 `rm -f tools/sxisaexec && ./sx target test-native-arm64`.
+
+## The bug this uncovered: `show <double>` breaks as soon as a `make` exists
+
+Not introduced by the stored-double work -- **reproducible on the committed
+source**. `show 1.5` compiles and runs alone, but adding any `make`
+declaration makes the same program abort with `list index out of range`, and
+the abort happens inside the compiler, not the emitted image:
+
+```
+make g() -> num {
+  give 1
+}
+show 1.5
+```
+
+The shipped fixtures (`fp_show.sa`, `fp_runtime.sa`) contain **no `make`**,
+so this never showed up in the gate that pins the double output. It is a
+hole in the accepted surface, not a regression.
+
+Traced so far: the abort is after `dbl_reserve()` returns and after the first
+store instruction is encoded, so it is not the work-area allocation and not
+the byte encoders. Forcing `dbl_reserve()` early does not fix it. Instrumenting
+`emit_show_double` changes *which* statement reports the failure, which points
+at position-sensitive state rather than a single bad index.
+
+At most 8 `make`s are permitted in a v1 body, so the trigger is the presence
+of at least one lifted function body at all.
+
+**Root cause, found:** the `%g` routine's call site was pushed into
+`call_patch` with `call_patch = push(call_patch, len(code) + 1)`. That list is
+read as strictly `(site, callee-index)` PAIRS:
+
+```
+while cs < len(call_patch) {
+  patch_call(code, arch, call_patch[cs], fn_off[call_patch[cs + 1]])
+  cs = cs + 2
+}
+```
+
+A single entry therefore makes `call_patch[cs + 1]` read past the end -- but
+only when that loop runs, which is exactly when `fnu > 0`, i.e. when a `make`
+exists. That is the whole signature of the bug: fine alone, dead with a `make`.
+The earlier probe results were consistent with this and I misread them;
+instrumenting the routine moved the pair count around, which is why the
+reported statement kept changing.
+
+**Fix:** the `%g` call sites moved to their own `dbl_calls` list, and the loop
+that patches them reads it. `call_patch` is left holding only real pairs. The
+global was paid for by retiring `chr_show_slot` into `concat_show_slot`: both
+name the same hidden 8-byte show pair and neither form can nest in the other,
+so they became one `show_pair_slot`. `tools/native32.sa` stays at 248
+functions and 64 globals.
+
+`selfhost/native32_tests/fp_with_make.sa` now covers this: a stored double, a
+literal double and a `make` in one program.

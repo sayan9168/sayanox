@@ -267,6 +267,14 @@ make xc_containers(d: str, arch: str) -> num {
     hold fs_pub = xb_publish(fs_image)
     hold fs_run = pg_capture(gl_sh_quote(fs_image), kp_join(d, "fp_show.out"))
     hold fs_value = gl_assert_files_eq(kp_join(d, "fp_show.out"), "selfhost/native32_tests/fp_show.want", "folded double output oracle")
+    // A double shown next to a `make`. Every double fixture was written without
+    // one, and the `%g` call site used to corrupt the make-call patch list, so
+    // `show 1.5` aborted the compiler the moment a function existed.
+    hold wm_image = kp_join(d, "fp_with_make.elf")
+    hold wm_build = pg_command(xc_command("selfhost/native32_tests/fp_with_make.sa", wm_image, arch), "double beside a make")
+    hold wm_pub = xb_publish(wm_image)
+    hold wm_run = pg_capture(gl_sh_quote(wm_image), kp_join(d, "fp_with_make.out"))
+    hold wm_value = gl_assert_files_eq(kp_join(d, "fp_with_make.out"), "selfhost/native32_tests/fp_with_make.want", "double beside a make output oracle")
   }
   when string_eq(arch, "i386") == 1 {
     // `2.25 + 1.25` stands in for the retired `division` fixture: both are now
