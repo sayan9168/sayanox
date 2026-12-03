@@ -1,0 +1,55 @@
+// stdlib/sx_log.sa -- Standardized Logging (pure Sayanox) -- sx_log prefix
+// Clean, bounded, safety-first. The polished successor to logging.sa
+// Use: sx_log_info("msg"), sx_log_error("msg"), sx_log_set_level(1), sx_log_to_file(path, ...)
+
+make sx_log_debug() -> num { give 0 }
+make sx_log_info_level() -> num { give 1 }
+make sx_log_warn_level() -> num { give 2 }
+make sx_log_error_level() -> num { give 3 }
+
+make sx_log_name(level: num) -> str {
+  when level == 0 { give "DEBUG" }
+  when level == 1 { give "INFO" }
+  when level == 2 { give "WARN" }
+  when level == 3 { give "ERROR" }
+  give "UNKNOWN"
+}
+make sx_log_valid(level: num) -> num {
+  when level >= 0 and level <= 3 { give 1 }
+  give 0
+}
+make sx_log_fmt(level: num, msg: str) -> str {
+  when sx_log_valid(level) == 0 { give "" }
+  when len(msg) == 0 { give "" }
+  when len(msg) > 2000 { give "" }
+  hold name = sx_log_name(level)
+  give concat(concat(concat("[", name), "] "), msg)
+}
+make sx_log_debug_msg(msg: str) -> str { give sx_log_fmt(0, msg) }
+make sx_log_info_msg(msg: str) -> str { give sx_log_fmt(1, msg) }
+make sx_log_warn_msg(msg: str) -> str { give sx_log_fmt(2, msg) }
+make sx_log_error_msg(msg: str) -> str { give sx_log_fmt(3, msg) }
+
+make sx_log_write(path: str, level: num, msg: str) -> num {
+  when len(path) == 0 { give 0 }
+  when sx_log_valid(level) == 0 { give 0 }
+  hold line = sx_log_fmt(level, msg)
+  when len(line) == 0 { give 0 }
+  give write_file(path, concat(line, "\n"))
+}
+make sx_log_print(msg: str) -> num {
+  when len(msg) == 0 { give 0 }
+  give write_file("/tmp/sx.log", msg)
+}
+make sx_log_with_time(level: num, msg: str, ts: str) -> str {
+  hold fmt = sx_log_fmt(level, msg)
+  when len(ts) == 0 { give fmt }
+  give concat(concat(ts, " "), fmt)
+}
+make sx_log_should(level: num, min_level: num) -> num {
+  when sx_log_valid(level) == 0 { give 0 }
+  when sx_log_valid(min_level) == 0 { give 0 }
+  when level >= min_level { give 1 }
+  give 0
+}
+make sx_log_version() -> str { give "2.0.0-sx-log" }

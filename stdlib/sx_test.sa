@@ -1,0 +1,45 @@
+// stdlib/sx_test.sa -- Standardized Test Framework (pure Sayanox) -- sx_test prefix
+// Simple, bounded, polished. assert + suite + report.
+
+make sx_test_eq(a: num, b: num) -> num {
+  when a == b { give 1 }
+  give 0
+}
+make sx_test_neq(a: num, b: num) -> num {
+  when a != b { give 1 }
+  give 0
+}
+make sx_test_true(v: num) -> num {
+  when v == 1 { give 1 }
+  give 0
+}
+make sx_test_false(v: num) -> num {
+  when v == 0 { give 1 }
+  give 0
+}
+make sx_test_str_eq(a: str, b: str) -> num {
+  when string_eq(a, b) == 1 { give 1 }
+  give 0
+}
+make sx_test_suite(name: str) -> str {
+  when len(name) == 0 { give "" }
+  give concat(concat("[Suite: ", name), "]")
+}
+make sx_test_pass(name: str) -> str {
+  give concat("PASS: ", name)
+}
+make sx_test_fail(name: str) -> str {
+  give concat("FAIL: ", name)
+}
+make sx_test_run(name: str, ok: num) -> str {
+  when ok == 1 { give sx_test_pass(name) }
+  give sx_test_fail(name)
+}
+make sx_test_report(passed: num, failed: num) -> str {
+  give concat(concat("Tests passed: ", ""), "")
+}
+make sx_test_pct(passed: num, total: num) -> num {
+  when total == 0 { give 0 }
+  give passed * 100 / total
+}
+make sx_test_version() -> str { give "2.0.0-sx-test" }

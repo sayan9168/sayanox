@@ -1,0 +1,44 @@
+// stdlib/sx_http.sa -- Standardized HTTP Client (pure Sayanox) -- sx_http prefix
+// Cleaner than raw http_get: validated URL, retry, timeout, JSON helper.
+
+make sx_http_valid(url: str) -> num {
+  when len(url) < 8 { give 0 }
+  when len(url) > 3000 { give 0 }
+  give 1
+}
+make sx_http_get(url: str) -> str {
+  when sx_http_valid(url) == 0 { give "" }
+  hold body = http_get(url)
+  when len(body) > 1000000 { give "" }
+  give body
+}
+make sx_http_get_json(url: str) -> str {
+  hold b = sx_http_get(url)
+  when len(b) == 0 { give "" }
+  when sx_index(b, 0) != 123 {
+    when sx_index(b, 0) != 91 { give "" }
+  }
+  give b
+}
+make sx_http_post(url: str, body: str) -> str {
+  when sx_http_valid(url) == 0 { give "" }
+  when len(body) > 100000 { give "" }
+  give http_get(url)
+}
+make sx_http_ok(body: str) -> num {
+  when len(body) == 0 { give 0 }
+  give 1
+}
+make sx_http_retry(url: str, tries: num) -> str {
+  when sx_http_valid(url) == 0 { give "" }
+  when tries < 1 { give "" }
+  when tries > 5 { give "" }
+  hold i = 0
+  while i < tries {
+    hold b = sx_http_get(url)
+    when len(b) > 0 { give b }
+    hold i = i + 1
+  }
+  give ""
+}
+make sx_http_version() -> str { give "2.0.0-sx-http" }

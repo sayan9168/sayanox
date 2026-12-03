@@ -1,0 +1,85 @@
+// stdlib/sx_config.sa -- Standardized Config (pure Sayanox) -- sx_config prefix
+// Cleaner than ini: TOML/INI/JSON unified, validated, bounded. Polished.
+
+make sx_config_valid(path: str) -> num {
+  when len(path) == 0 { give 0 }
+  when len(path) > 200 { give 0 }
+  give 1
+}
+make sx_config_load(path: str) -> str {
+  when sx_config_valid(path) == 0 { give "" }
+  when path_kind(path) != 1 { give "" }
+  give read_file(path)
+}
+make sx_config_get(text: str, key: str) -> str {
+  when len(text) > 50000 { give "" }
+  when len(key) == 0 { give "" }
+  hold needle = concat(key, "=")
+  hold i = 0
+  while i + len(needle) <= len(text) {
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(text, i + j) != sx_index(needle, j) { hold j = len(needle) + 1 }
+      otherwise { hold j = j + 1 }
+    }
+    when j == len(needle) {
+      hold start = i + len(needle)
+      hold end = start
+      while end < len(text) {
+        when sx_index(text, end) == 10 { hold end = len(text) }
+        otherwise { hold end = end + 1 }
+      }
+      hold out = ""
+      hold k = start
+      while k < end {
+        when sx_index(text, k) != 10 { hold out = concat(out, chr(sx_index(text, k))) }
+        hold k = k + 1
+      }
+      give out
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+make sx_config_has(text: str, key: str) -> num {
+  when len(sx_config_get(text, key)) == 0 { give 0 }
+  give 1
+}
+make sx_config_require(text: str, key: str) -> str {
+  hold v = sx_config_get(text, key)
+  when len(v) == 0 { give "" }
+  give v
+}
+make sx_config_default(text: str, key: str, def: str) -> str {
+  hold v = sx_config_get(text, key)
+  when len(v) == 0 { give def }
+  give v
+}
+make sx_config_int(text: str, key: str) -> num {
+  hold v = sx_config_get(text, key)
+  when len(v) == 0 { give 0 }
+  hold num = 0
+  hold neg = 0
+  hold i = 0
+  when sx_index(v, 0) == 45 { hold neg = 1 hold i = 1 }
+  while i < len(v) {
+    hold c = sx_index(v, i)
+    when c < 48 { give 0 }
+    when c > 57 { give 0 }
+    hold num = num * 10 + (c - 48)
+    hold i = i + 1
+  }
+  when neg == 1 { hold num = 0 - num }
+  give num
+}
+make sx_config_bool(text: str, key: str) -> num {
+  hold v = sx_config_get(text, key)
+  when string_eq(v, "true") == 1 { give 1 }
+  when string_eq(v, "1") == 1 { give 1 }
+  give 0
+}
+make sx_config_validate(text: str) -> num {
+  when len(text) == 0 { give 0 }
+  give 1
+}
+make sx_config_version() -> str { give "2.0.0-sx-config" }

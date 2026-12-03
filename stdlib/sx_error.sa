@@ -1,0 +1,45 @@
+// stdlib/sx_error.sa -- Standardized Error (pure Sayanox) -- sx_error prefix
+// Result [tag, value, code] + context, chain, trace. Improves result.sa
+
+use "stdlib/result.sa"
+
+make sx_error_ok(val: num) -> list { give res_ok(val) }
+make sx_error_fail(code: num) -> list {
+  when res_code_valid(code) == 0 { give res_invalid() }
+  give res_err(code)
+}
+make sx_error_code(r: list) -> num {
+  when res_is_err(r) == 0 { give 0 }
+  give r[2]
+}
+make sx_error_msg(code: num) -> str {
+  when code == 1 { give "invalid argument" }
+  when code == 2 { give "overflow" }
+  when code == 3 { give "not found" }
+  when code == 4 { give "out of bounds" }
+  when code == 5 { give "permission denied" }
+  give "unknown"
+}
+make sx_error_is_ok(r: list) -> num { give res_is_ok(r) }
+make sx_error_is_err(r: list) -> num { give res_is_err(r) }
+make sx_error_unwrap(r: list) -> num {
+  when res_is_ok(r) == 1 { give r[1] }
+  give 0
+}
+make sx_error_unwrap_or(r: list, fb: num) -> num {
+  when res_is_ok(r) == 1 { give r[1] }
+  give fb
+}
+make sx_error_chain(a: list, b: list) -> list {
+  when res_is_err(a) == 1 { give a }
+  give b
+}
+make sx_error_trace(r: list, loc: str) -> str {
+  when res_valid(r) == 0 { give "invalid result" }
+  hold code = sx_error_code(r)
+  give concat(concat(loc, ": "), sx_error_msg(code))
+}
+make sx_error_context(code: num, file: str) -> str {
+  give concat(concat(file, ": "), sx_error_msg(code))
+}
+make sx_error_version() -> str { give "2.0.0-sx-error" }
