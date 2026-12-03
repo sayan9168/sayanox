@@ -16,6 +16,7 @@ make fail(code: num, msg: str) -> num {
 
 use "tools/sxenc_lib.sa"
 use "tools/sxgc_lib.sa"
+use "tools/sxruntime_lib.sa"
 
 // ---- driver ---------------------------------------------------------------
 
@@ -59,6 +60,7 @@ hold npc = parse_first_int(meta_txt)
 
 hold st = make_enc_state(gc_start)
 st = emit_gc_all(st)
+st = emit_gc_full_ext(st)
 hold gc_len = here_local(st)
 when gc_start + gc_len != cn {
   hold m1 = concat("collector size mismatch: Sayanox emitted ", numstr(gc_len))

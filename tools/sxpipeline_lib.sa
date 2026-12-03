@@ -145,7 +145,7 @@ make compile_native_aot_full_raw(in_path: str, raw: str, out_path: str) -> num {
   est = mv_m64(est, 12, neg1, 0, 8, 0)
   est = mv_rr(est, 0, 4)
   est = mv_m64(est, 12, neg1, 0, 104, 0)
-  est = mov_imm64(est, 0, 33554432)
+  est = mov_imm64(est, 0, 65536)
   est = mv_m64(est, 12, neg1, 0, 80, 0)
   est = lea_rm(est, 7, 12, neg1, 0, 672)
   est = mov_imm64(est, 1, 64)

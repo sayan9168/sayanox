@@ -60,6 +60,7 @@ hold npc = parse_first_int(meta_txt)
 
 hold st = make_enc_state(rt_start)
 st = emit_builtins_all(st)
+st = emit_builtins_full_ext(st)
 hold rt_len = here_local(st)
 when rt_start + rt_len != gc_start {
   hold m1 = concat("runtime size mismatch: Sayanox emitted ", numstr(rt_len))
@@ -120,7 +121,7 @@ while i < npc {
     when to >= rt_start && to < gc_start {
       hold matched = 0 - 1
       hold bi = 0
-      while bi <= 29 {
+      while bi < 40 {
         hold bo = st[10 + bi]
         when bo == to {
           matched = bo
