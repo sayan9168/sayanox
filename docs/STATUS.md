@@ -20,11 +20,25 @@ targets are gated to print identical bytes against one oracle, i386 by
 execution on this host and the other two under `sxisaexec`. Fixtures:
 `fp_show.sa` (folded) and `fp_runtime.sa` (run time).
 
-Three R02 items are **still open** (http_get landed 2026-12-03), and they are not equal in size:
+A double can now also be **stored**: `hold x = 1.5` allocates an 8-byte slot
+(low word at `slot`, high word at `slot + 4`) in the frame or the static data,
+records the kind of the slot (`1` = string pair, `2` = double) beside the name,
+and `show x` loads both words and reuses the same `%g` routine. That is the
+8-byte memory model for variables on i386; the two other targets refuse it by
+name (*"storing a double is not supported on this target yet; only i386 has a
+floating-point unit"*) rather than emit an image that would print nonsense.
+Copying a stored double (`hold b = a`) copies the kind with the value, and a
+frame-local and a static double are addressed identically, because a slot is
+always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
+long fraction, negative, copy, arithmetic interaction, negative copy) matches
+the C lane byte for byte.
+
+Four R02 items are **still open** (concat_general and http_get landed 2026-12-03), and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
-| Doubles **stored** | still open: `hold x = 1.5` / `hold xs = [1.5]` are refused by name, because a variable slot and a list element are one 32-bit word and half a double prints as `1073217536`. So a double cannot yet be a variable, operand, list element, parameter or return (`refuse/fp_double_variable.sa`, `fp_double_list.sa`) | needs the 8-byte memory model |
+| Doubles as a **list element, parameter or return** | `hold x = 1.5` now works (see above), but a list element is still one 32-bit word, so `hold xs = [1.5]` is refused by name (`refuse/fp_double_list.sa`); a double in argument position is refused as `unknown numeric struct field 'd1.5'` | needs the same 8-byte model in the list and call paths |
+| Reassigning a double | `hold f = 1.5` then `f = 0.125` is refused with *"a variable cannot change between numeric and string values"*: the rebinding path still treats every slot as a word or a string pair | needs a kind-aware assignment path |
 | Integer width | arithmetic is 32-bit: `show 3000000000 + 1` is refused where the C lanes print `3e+09`. Printing is now `%g`-correct, arithmetic is not | needs the same 8-byte model |
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
 

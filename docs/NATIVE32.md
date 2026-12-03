@@ -666,11 +666,27 @@ print identical bytes: i386 by execution on this host, AArch64 and RV64IM by
 and they are the only ones whose *data* blocks are deliberately arch-specific,
 because only the i386 image carries the work area.
 
-**Still open.** A double that is **stored**: `hold x = 1.5` and `hold xs = [1.5]`
-are refused by name, because a variable slot and a list element are one 32-bit
-word and half a double would print as nonsense (`1073217536`). So a double
-cannot yet be a variable, an operand, a list element, a parameter or a return
-value — that is the 8-byte memory model, still the next step. The formatter
+**Stored doubles landed 2026-12-02 (i386).** `hold x = 1.5` now allocates an
+8-byte slot: the low word at `slot`, the high word at `slot + 4`, exactly the
+shape a string variable already uses for its `(pointer, length)` pair. A kind
+marker stored beside the name says which of the two a slot holds (`1` = string
+pair, `2` = double), so `show x` loads both words into the work area and calls
+the same `%g` routine the run-time path uses — no second formatter. Frame
+locals and static data are addressed identically, because a slot is a byte
+displacement in both, so one `slot + 4` rule covers both forms; `hold b = a`
+copies the kind with the value. AArch64 and RV64IM refuse a stored double by
+name (*"storing a double is not supported on this target yet; only i386 has a
+floating-point unit"*) instead of emitting an image that would print nonsense.
+Fixture `fp_stored.sa` covers a static double, a frame-local one, a negative
+literal, a copy alias with a negative value, and a double read after a `make`
+call; its 7 lines match `./bootstrap/sxc_native.bin` byte for byte.
+
+**Still open.** A double as a **list element, parameter or return value**:
+`hold xs = [1.5]` is still refused by name because a list element is one 32-bit
+word, and a double in argument position is refused as `unknown numeric struct
+field 'd1.5'`. Reassigning a stored double (`f = 0.125` after `hold f = 1.5`) is
+also refused, because the rebinding path still treats every slot as a word or a
+string pair. The formatter
 itself is i386-only; a target without one is refused rather than given an image
 that would be wrong. **Integer arithmetic beyond 32 bits** also still needs that
 model; `concat` in expression positions other

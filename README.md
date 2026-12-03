@@ -146,7 +146,7 @@ The **pure-min** dialect currently supports:
 | Portable IR VM (`tools/sxirexec.sa`) | ✅ executes `emit_to_ir` portable IR directly in Sayanox |
 | i386 Linux ELF, emitted by a Sayanox program | ✅ integer expressions, static string spans, `len`, byte indexing, bounded variable-to-variable `concat`, and run-time doubles with `%g` output |
 | aarch64 & riscv64 ELF64, emitted & user-mode executed in Sayanox | ✅ `tools/native32.sa` emits the same bounded integer/string subset; `tools/sxisaexec.sa` executes it with six-way parity |
-| Doubles (`fp_show`, `fp_runtime`) | ✅ `show 1.5` folds to a literal, and on i386 a double computed at run time goes through an in-image `%g` formatter (6 significant digits, trailing zeros stripped); a double **stored** in a variable or list element is refused by name until the 8-byte memory model lands |
+| Doubles (`fp_show`, `fp_runtime`, `fp_stored`) | ✅ `show 1.5` folds to a literal, on i386 a double computed at run time goes through an in-image `%g` formatter (6 significant digits, trailing zeros stripped), and on i386 `hold x = 1.5` stores a real 8-byte double that `show` reads back — including a copy and a frame local; a double in a **list element, argument or return** position is still refused by name |
 
 See [docs/STATUS.md](docs/STATUS.md) for the full tested feature matrix and known limitations.
 

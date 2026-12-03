@@ -1,0 +1,29 @@
+// R02: a double STORED in a variable, then shown (i386).
+//
+// Before this, `hold x = 1.5` was refused by name because a slot was one
+// 32-bit word. A slot is now an 8-byte pair -- the same (low, high) layout a
+// string already used for (pointer, length) -- and `show` reads the pair back
+// through the same `%g` routine the literal path uses.
+hold a = 1.5
+show a
+hold b = 0.25
+show b
+hold c = 123.456
+show c
+hold d = -2.5
+show d
+// a copy keeps both words and the double kind
+hold e = a
+show e
+// a frame local, not just a static one
+make frame_local() -> num {
+  hold g = 3.75
+  show g
+  hold h = -1.5
+  show h
+  give 0
+}
+hold fr = frame_local()
+// the static slot is untouched by a call that used its own frame
+show a
+show c

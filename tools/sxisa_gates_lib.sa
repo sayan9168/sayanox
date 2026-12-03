@@ -217,7 +217,12 @@ make xc_containers(d: str, arch: str) -> num {
   //   + struct_show_string_field + struct_show_unknown_kind = 106
   //   - list_grow_alias (now a feature: `hold alias = xs` aliases a growable
   //     list, covered by list_grow.sa) = 105
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 105)
+  // 106: `refuse/fp_double_variable.sa` (105) became a supported program --
+  // `hold x = 1.5` is now legal and lives in the positive fixture fp_stored.sa
+  // -- but two new refusals replace it: a stored double cannot be reassigned
+  // (`fp_double_rebind.sa`) and cannot be used as an arithmetic operand
+  // (`fp_double_arith.sa`), which used to be a silent wrong answer.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 106)
   hold struct_refusals = xc_refusals("selfhost/native32_tests/struct_mutation_refuse", d, arch, 0, 6)
   hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 9)
   hold string_init_refusals = xc_refusals("selfhost/native32_tests/struct_string_initializer_refuse", d, arch, 0, 3)
@@ -266,6 +271,12 @@ make xc_containers(d: str, arch: str) -> num {
     hold fs_em_value = gl_assert_files_eq(kp_join(d, "fp_show-emu.out"), "selfhost/native32_tests/fp_show.want", "folded double output oracle under sxisaexec")
     hold fr_em = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(fr_image)), kp_join(d, "fp_runtime-emu.out"))
     hold fr_em_value = gl_assert_files_eq(kp_join(d, "fp_runtime-emu.out"), "selfhost/native32_tests/fp_runtime.want", "run-time double output oracle under sxisaexec")
+    // Storing a double needs an x87 unit, so AArch64 and RV64IM refuse it by
+    // name. Asserted, not assumed: the refusal is the contract on those lanes.
+    hold st_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_stored.sa", kp_join(d, "fp_stored-refused.elf"), arch), " >"), concat(kp_join(d, "fp_stored-refused.log"), " 2>&1")))
+    when st_try == 0 {
+      hold st_should_fail = gl_fail("storing a double must be refused on a target with no floating-point unit")
+    }
   }
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8425, "run-time double i386 image size")
@@ -285,6 +296,17 @@ make xc_containers(d: str, arch: str) -> num {
     hold wm_pub = xb_publish(wm_image)
     hold wm_run = pg_capture(gl_sh_quote(wm_image), kp_join(d, "fp_with_make.out"))
     hold wm_value = gl_assert_files_eq(kp_join(d, "fp_with_make.out"), "selfhost/native32_tests/fp_with_make.want", "double beside a make output oracle")
+    // A double STORED in a variable. i386 only, because the other two targets
+    // have no floating-point unit and refuse the store by name; that refusal is
+    // asserted in the arm64/riscv64 arm below.
+    hold st_image = kp_join(d, "fp_stored.elf")
+    hold st_build = pg_command(xc_command("selfhost/native32_tests/fp_stored.sa", st_image, arch), "stored double encode")
+    // Pinned like every other i386 image: the 8-byte slot, the kind marker and
+    // the second `slot + 4` store are all emitter changes that move this number.
+    hold st_size = gl_assert_eq_num(path_size(st_image), 8456, "stored double i386 image size")
+    hold st_pub = xb_publish(st_image)
+    hold st_run = pg_capture(gl_sh_quote(st_image), kp_join(d, "fp_stored.out"))
+    hold st_value = gl_assert_files_eq(kp_join(d, "fp_stored.out"), "selfhost/native32_tests/fp_stored.want", "stored double output oracle")
   }
   when string_eq(arch, "i386") == 1 {
     // `2.25 + 1.25` stands in for the retired `division` fixture: both are now
