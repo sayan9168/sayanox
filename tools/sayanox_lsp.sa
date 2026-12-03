@@ -2380,7 +2380,7 @@ make completion_scan(text: str, prefix: str, detail: str, arr: str) -> str {
 // Context-aware completion. The standard keyword/builtin list is preserved for
 // legacy clients; user symbols from the current buffer, textual imports and
 // namespaced module members are added with LSP symbol kinds.
-make completion_items(doc: str, docuri: str, ln: num, ch: num, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make completion_items(doc: str, docuri: str, ln: num, ch: num, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   hold words = "hold show when otherwise else elif while converge within trial rewind invariant for break continue make give struct use true false and or not push concat len chr sx_index string_eq read_file write_file arg arg_count read_line read_n write_out flush_out numstr gc gc_live gc_runs"
   hold arr = ""
   hold n = len(words)
@@ -3367,14 +3367,14 @@ make workspace_text(manifest: str, uri: str) -> str {
 }
 
 // Open buffers are scanned separately and override their on-disk copies.
-make workspace_scan(manifest: str, word: str, query: str, mode: num, incl: num, first: num, open0: str, open1: str, open2: str, open3: str) -> str {
+make workspace_scan(manifest: str, word: str, query: str, mode: num, incl: num, first: num, open0: str, open1: str, open2: str, open3: str, open4: str, open5: str) -> str {
   hold out = ""
   hold row = 0
   hold total = count_lines(manifest)
   while row + 1 < total {
     hold candidate = line_text(manifest, row)
     hold path = line_text(manifest, row + 1)
-    when string_eq(candidate, open0) == 0 && string_eq(candidate, open1) == 0 && string_eq(candidate, open2) == 0 && string_eq(candidate, open3) == 0 {
+    when string_eq(candidate, open0) == 0 && string_eq(candidate, open1) == 0 && string_eq(candidate, open2) == 0 && string_eq(candidate, open3) == 0 && string_eq(candidate, open4) == 0 && string_eq(candidate, open5) == 0 {
       hold source = read_file(path)
       hold part = ""
       when mode == 0 {
@@ -3394,7 +3394,7 @@ make workspace_scan(manifest: str, word: str, query: str, mode: num, incl: num, 
 // document already contributed an entry, so the changes object stays valid
 // JSON however the two halves combine. A file with no occurrence contributes
 // nothing: clients show one entry per touched file, not per scanned file.
-make workspace_rename(manifest: str, w: str, newtext: str, pre: str, open0: str, open1: str, open2: str, open3: str) -> str {
+make workspace_rename(manifest: str, w: str, newtext: str, pre: str, open0: str, open1: str, open2: str, open3: str, open4: str, open5: str) -> str {
   hold out = ""
   hold sep = pre
   hold row = 0
@@ -3406,7 +3406,7 @@ make workspace_rename(manifest: str, w: str, newtext: str, pre: str, open0: str,
   while row + 1 < total {
     candidate = line_text(manifest, row)
     path = line_text(manifest, row + 1)
-    when string_eq(candidate, open0) == 0 && string_eq(candidate, open1) == 0 && string_eq(candidate, open2) == 0 && string_eq(candidate, open3) == 0 {
+    when string_eq(candidate, open0) == 0 && string_eq(candidate, open1) == 0 && string_eq(candidate, open2) == 0 && string_eq(candidate, open3) == 0 && string_eq(candidate, open4) == 0 && string_eq(candidate, open5) == 0 {
       source = read_file(path)
       part = rename_edits(w, newtext, source, 0, 0, 0 - 1)
       when len(part) > 0 {
@@ -3432,7 +3432,7 @@ make workspace_rename(manifest: str, w: str, newtext: str, pre: str, open0: str,
 // truth for those, and didChange already republishes them.
 // At most 32 changes are answered per notification, so a mass checkout cannot
 // make the server write an unbounded burst of frames.
-make watched_refresh(body: str, open0: str, open1: str, open2: str, open3: str) -> num {
+make watched_refresh(body: str, open0: str, open1: str, open2: str, open3: str, open4: str, open5: str) -> num {
   hold rest = body
   hold sent = 0
   hold at = 0
@@ -3452,7 +3452,7 @@ make watched_refresh(body: str, open0: str, open1: str, open2: str, open3: str) 
       kind = num_field(rest, "type", 2)
       rest = sub_str(rest, at + 5, len(rest))
       guard += 1
-      when len(u) > 0 && string_eq(u, open0) == 0 && string_eq(u, open1) == 0 && string_eq(u, open2) == 0 && string_eq(u, open3) == 0 {
+      when len(u) > 0 && string_eq(u, open0) == 0 && string_eq(u, open1) == 0 && string_eq(u, open2) == 0 && string_eq(u, open3) == 0 && string_eq(u, open4) == 0 && string_eq(u, open5) == 0 {
         src = ""
         when kind != 3 {
           path = ws_decode(u)
@@ -4575,7 +4575,7 @@ make wrap_hover_json(md: str) -> str {
   give b
 }
 
-make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   when len(doc) <= 0 {
     give hover_for(w, doc)
   }
@@ -4731,7 +4731,7 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
   give hover_for(w, doc)
 }
 
-make definition_typed(w: str, doc: str, docuri: str, ln: num, ch: num, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make definition_typed(w: str, doc: str, docuri: str, ln: num, ch: num, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   when len(doc) <= 0 {
     give "null"
   }
@@ -4915,7 +4915,7 @@ make multiline_call_context(doc: str, line: num, ch: num) -> str {
   give concat(recv, concat("\n", concat(callee, concat("\n", numstr(commas)))))
 }
 
-make sig_help_ws(w: str, doc: str, docuri: str, line: num, ch: num, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make sig_help_ws(w: str, doc: str, docuri: str, line: num, ch: num, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   when len(doc) <= 0 {
     give "null"
   }
@@ -5054,13 +5054,13 @@ make prepare_rename_at(doc: str, ln: num, ch: num) -> str {
 }
 
 // ------------------------------------------------------- open documents
-// Four documents can be open at once. The dialect has no array of strings, so
-// the table is four parallel pairs of globals, and exactly three places touch
+// Six documents can be open at once. The dialect has no array of strings, so
+// the table is six parallel pairs of globals, and exactly three places touch
 // it: the load cascade under the framing loop, didOpen (store) and didClose
 // (clear). `doc`/`docuri` are NOT the table -- they are the document the
 // message being handled refers to, reloaded per message, which is what makes
 // hover/definition/documentSymbol/diagnostic answer from the right buffer.
-// A fifth didOpen evicts the oldest slot (round robin through slotnext) and the
+// A seventh didOpen evicts the oldest slot (round robin through slotnext) and the
 // evicted document simply stops being served: a request for it gets an empty
 // text, so hover answers null and documentSymbol answers [] instead of
 // answering from another file.
@@ -5072,6 +5072,10 @@ hold uri2 = ""
 hold txt2 = ""
 hold uri3 = ""
 hold txt3 = ""
+hold uri4 = ""
+hold txt4 = ""
+hold uri5 = ""
+hold txt5 = ""
 hold workspace_root = ""
 hold workspace_index = ""
 hold slotnext = 0
@@ -5170,6 +5174,12 @@ while running == 1 {
       when string_eq(uri, uri3) {
         doc = txt3
       }
+      when string_eq(uri, uri4) {
+        doc = txt4
+      }
+      when string_eq(uri, uri5) {
+        doc = txt5
+      }
       when string_eq(method, "initialize") {
         workspace_root = str_field(body, "rootUri")
         when len(workspace_root) == 0 {
@@ -5203,7 +5213,7 @@ while running == 1 {
       // it too, which is why this branch records nothing).
       when string_eq(method, "workspace/didChangeWatchedFiles") {
         workspace_index = workspace_manifest(workspace_root)
-        d = watched_refresh(body, uri0, uri1, uri2, uri3)
+        d = watched_refresh(body, uri0, uri1, uri2, uri3, uri4, uri5)
       }
       when string_eq(method, "shutdown") {
         d = reply(idraw, "null")
@@ -5228,6 +5238,14 @@ while running == 1 {
           txt3 = text
           placed = 1
         }
+        when string_eq(uri, uri4) {
+          txt4 = text
+          placed = 1
+        }
+        when string_eq(uri, uri5) {
+          txt5 = text
+          placed = 1
+        }
         when placed == 0 {
           when slotnext == 0 {
             uri0 = uri
@@ -5245,7 +5263,15 @@ while running == 1 {
             uri3 = uri
             txt3 = text
           }
-          when slotnext >= 3 {
+          when slotnext == 4 {
+            uri4 = uri
+            txt4 = text
+          }
+          when slotnext == 5 {
+            uri5 = uri
+            txt5 = text
+          }
+          when slotnext >= 5 {
             slotnext = 0
           } otherwise {
             slotnext = slotnext + 1
@@ -5283,6 +5309,12 @@ while running == 1 {
         }
         when string_eq(uri, uri3) {
           newtxt = txt3
+          have = 1
+        when string_eq(uri, uri4) {
+          newtxt = txt4
+          have = 1
+        when string_eq(uri, uri5) {
+          newtxt = txt5
           have = 1
         }
         hold cur = find(body, "\"contentChanges\"")
@@ -5331,6 +5363,12 @@ while running == 1 {
           when string_eq(uri, uri3) {
             txt3 = newtxt
           }
+          when string_eq(uri, uri4) {
+            txt4 = newtxt
+          }
+          when string_eq(uri, uri5) {
+            txt5 = newtxt
+          }
         }
 
         // Reload, then publish only for a document that is actually open: a
@@ -5351,6 +5389,12 @@ while running == 1 {
         }
         when string_eq(uri, uri3) {
           doc = txt3
+          placed = 1
+        when string_eq(uri, uri4) {
+          doc = txt4
+          placed = 1
+        when string_eq(uri, uri5) {
+          doc = txt5
           placed = 1
         }
         docuri = uri
@@ -5379,6 +5423,14 @@ while running == 1 {
           uri3 = ""
           txt3 = ""
         }
+        when string_eq(uri, uri4) {
+          uri4 = ""
+          txt4 = ""
+        }
+        when string_eq(uri, uri5) {
+          uri5 = ""
+          txt5 = ""
+        }
         doc = ""
         docuri = ""
         params = concat("{\"uri\":\"", json_esc(uri))
@@ -5394,14 +5446,14 @@ while running == 1 {
         d = reply(idraw, symbols(doc, docuri))
       }
       when string_eq(method, "textDocument/completion") {
-        res = concat("{\"isIncomplete\":false,\"items\":", completion_items(doc, docuri, ln, ch, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3))
+        res = concat("{\"isIncomplete\":false,\"items\":", completion_items(doc, docuri, ln, ch, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3, uri4, txt4, uri5, txt5))
         res = concat(res, "}")
         d = reply(idraw, res)
       }
       when string_eq(method, "textDocument/hover") {
         workspace_index = workspace_manifest(workspace_root)
         w = word_at(doc, ln, ch)
-        d = reply(idraw, hover_typed(w, doc, docuri, ln, ch, workspace_root, workspace_index, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3))
+        d = reply(idraw, hover_typed(w, doc, docuri, ln, ch, workspace_root, workspace_index, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3, uri4, txt4, uri5, txt5))
       }
       // Definition resolves local binders, struct fields (recv.field), use targets,
       // and top-level declarations across current doc, use imports, open buffers,
@@ -5409,15 +5461,15 @@ while running == 1 {
       when string_eq(method, "textDocument/definition") {
         workspace_index = workspace_manifest(workspace_root)
         w = word_at(doc, ln, ch)
-        d = reply(idraw, definition_typed(w, doc, docuri, ln, ch, workspace_index, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3))
+        d = reply(idraw, definition_typed(w, doc, docuri, ln, ch, workspace_index, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3, uri4, txt4, uri5, txt5))
       }
       // Open buffers overlay the bounded disk index. Helpers cannot capture
-      // the four-slot table, so the
+      // the six-slot table, so the
       // cascade lives here: each slot is scanned in turn and the comma rule
       // inside the helper joins the items. len(res) is the running item count.
       when string_eq(method, "textDocument/references") {
         workspace_index = workspace_manifest(workspace_root)
-        when string_eq(uri, uri0) == 0 && string_eq(uri, uri1) == 0 && string_eq(uri, uri2) == 0 && string_eq(uri, uri3) == 0 {
+        when string_eq(uri, uri0) == 0 && string_eq(uri, uri1) == 0 && string_eq(uri, uri2) == 0 && string_eq(uri, uri3) == 0 && string_eq(uri, uri4) == 0 && string_eq(uri, uri5) == 0 {
           doc = workspace_text(workspace_index, uri)
         }
         w = word_at(doc, ln, ch)
@@ -5453,7 +5505,7 @@ while running == 1 {
           res = res + part
           part = refs_for(w, txt3, uri3, incl, len(res), 0, 0 - 1)
           res = res + part
-          part = workspace_scan(workspace_index, w, "", 1, incl, len(res), uri0, uri1, uri2, uri3)
+          part = workspace_scan(workspace_index, w, "", 1, incl, len(res), uri0, uri1, uri2, uri3, uri4, uri5)
           res = res + part
         }
         res = concat("[", concat(res, "]"))
@@ -5469,7 +5521,7 @@ while running == 1 {
         res = res + part
         part = sym_scan(txt3, uri3, q, len(res))
         res = res + part
-        part = workspace_scan(workspace_index, "", q, 0, 1, len(res), uri0, uri1, uri2, uri3)
+        part = workspace_scan(workspace_index, "", q, 0, 1, len(res), uri0, uri1, uri2, uri3, uri4, uri5)
         res = res + part
         res = concat("[", concat(res, "]"))
         d = reply(idraw, res)
@@ -5479,7 +5531,7 @@ while running == 1 {
       }
       when string_eq(method, "textDocument/prepareRename") {
         workspace_index = workspace_manifest(workspace_root)
-        when string_eq(uri, uri0) == 0 && string_eq(uri, uri1) == 0 && string_eq(uri, uri2) == 0 && string_eq(uri, uri3) == 0 {
+        when string_eq(uri, uri0) == 0 && string_eq(uri, uri1) == 0 && string_eq(uri, uri2) == 0 && string_eq(uri, uri3) == 0 && string_eq(uri, uri4) == 0 && string_eq(uri, uri5) == 0 {
           doc = workspace_text(workspace_index, uri)
         }
         d = reply(idraw, prepare_rename_at(doc, ln, ch))
@@ -5489,7 +5541,7 @@ while running == 1 {
       // empty word or an empty newName answers an empty WorkspaceEdit.
       when string_eq(method, "textDocument/rename") {
         workspace_index = workspace_manifest(workspace_root)
-        when string_eq(uri, uri0) == 0 && string_eq(uri, uri1) == 0 && string_eq(uri, uri2) == 0 && string_eq(uri, uri3) == 0 {
+        when string_eq(uri, uri0) == 0 && string_eq(uri, uri1) == 0 && string_eq(uri, uri2) == 0 && string_eq(uri, uri3) == 0 && string_eq(uri, uri4) == 0 && string_eq(uri, uri5) == 0 {
           doc = workspace_text(workspace_index, uri)
         }
         w = word_at(doc, ln, ch)
@@ -5566,8 +5618,32 @@ while running == 1 {
             q = ","
           }
         }
+        when len(uri4) > 0 {
+          part2 = rename_edits(w, part, txt4, 0, 0, 0 - 1)
+          when len(part2) > 0 {
+            res = res + q
+            res = res + "\""
+            res = res + json_esc(uri4)
+            res = res + "\":["
+            res = res + part2
+            res = res + "]"
+            q = ","
+          }
+        }
+        when len(uri5) > 0 {
+          part2 = rename_edits(w, part, txt5, 0, 0, 0 - 1)
+          when len(part2) > 0 {
+            res = res + q
+            res = res + "\""
+            res = res + json_esc(uri5)
+            res = res + "\":["
+            res = res + part2
+            res = res + "]"
+            q = ","
+          }
+        }
         // ... and every file of the folder the client is not editing.
-        part2 = workspace_rename(workspace_index, w, part, q, uri0, uri1, uri2, uri3)
+        part2 = workspace_rename(workspace_index, w, part, q, uri0, uri1, uri2, uri3, uri4, uri5)
         res = res + part2
         res = res + "}}"
         d = reply(idraw, res)
@@ -5576,7 +5652,7 @@ while running == 1 {
       when string_eq(method, "textDocument/signatureHelp") {
         workspace_index = workspace_manifest(workspace_root)
         w = word_at(doc, ln, ch)
-        d = reply(idraw, sig_help_ws(w, doc, docuri, ln, ch, workspace_index, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3))
+        d = reply(idraw, sig_help_ws(w, doc, docuri, ln, ch, workspace_index, uri0, txt0, uri1, txt1, uri2, txt2, uri3, txt3, uri4, txt4, uri5, txt5))
       }
       when string_eq(method, "textDocument/codeAction") {
         d = reply(idraw, code_actions(doc, docuri, ln))
