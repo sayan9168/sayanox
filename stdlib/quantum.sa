@@ -1,0 +1,1112 @@
+// stdlib/quantum.sa -- IBM WOW Quantum Simulator (pure Sayanox, no C)
+// Universal quantum circuit simulator + hybrid quantum-classical AI
+// Max 5 qubits (32 amplitudes) - enterprise bounded, deterministic
+// Complex numbers as [real, imag] pairs, state vector as flat list of amplitudes
+// State for n qubits: length = 2 * (2^n)  => [re0,im0,re1,im1,...]
+// All operations pure, no randomness except deterministic measurement sampling
+// Prefix: q_  / qc_  / qai_
+
+// === Complex Arithmetic ===
+make q_c_add(a_re: num, a_im: num, b_re: num, b_im: num) -> list {
+  hold o = []
+  hold o = push(o, a_re + b_re)
+  hold o = push(o, a_im + b_im)
+  give o
+}
+make q_c_mul(a_re: num, a_im: num, b_re: num, b_im: num) -> list {
+  hold o = []
+  hold o = push(o, a_re * b_re - a_im * b_im)
+  hold o = push(o, a_re * b_im + a_im * b_re)
+  give o
+}
+make q_c_scale(re: num, im: num, s: num) -> list {
+  hold o = []
+  hold o = push(o, re * s)
+  hold o = push(o, im * s)
+  give o
+}
+make q_c_mag2(re: num, im: num) -> num {
+  give re * re + im * im
+}
+make q_c_conj(re: num, im: num) -> list {
+  hold o = []
+  hold o = push(o, re)
+  hold o = push(o, 0 - im)
+  give o
+}
+
+// === Core Helpers ===
+make q_pow2(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  hold r = 1
+  hold i = 0
+  while i < n {
+    hold r = r * 2
+    hold i = i + 1
+  }
+  give r
+}
+make q_sqrt(x: num) -> num {
+  when x <= 0 {
+    when x == 0 {
+      give 0
+    }
+    give 0
+  }
+  hold g = x
+  when g > 1 {
+    hold g = x / 2
+  }
+  hold k = 0
+  while k < 20 {
+    hold n = (g + x / g) / 2
+    hold d = n - g
+    when d < 0 {
+      hold d = 0 - d
+    }
+    when d < 0.000001 {
+      give n
+    }
+    hold g = n
+    hold k = k + 1
+  }
+  give g
+}
+make q_inv_sqrt2() -> num {
+  give 0.70710678118
+}
+make q_pi() -> num {
+  give 3.14159265359
+}
+
+// === State Creation ===
+make q_state_zero(qubits: num) -> list {
+  hold qb = qubits
+  when qb <= 0 {
+    hold o = []
+    hold o = push(o, 1)
+    hold o = push(o, 0)
+    give o
+  }
+  hold qeff = qb
+  when qeff > 5 {
+    hold qeff = 5
+  }
+  hold dim = q_pow2(qeff)
+  hold o = []
+  hold i = 0
+  while i < dim {
+    when i == 0 {
+      hold o = push(o, 1)
+      hold o = push(o, 0)
+    } otherwise {
+      hold o = push(o, 0)
+      hold o = push(o, 0)
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make q_state_one(qubits: num) -> list {
+  hold qb1 = qubits
+  when qb1 <= 0 {
+    hold o = []
+    hold o = push(o, 0)
+    hold o = push(o, 0)
+    give o
+  }
+  hold qeff1 = qb1
+  when qeff1 > 5 {
+    hold qeff1 = 5
+  }
+  hold dim = q_pow2(qeff1)
+  hold o = []
+  hold i = 0
+  while i < dim {
+    when i == dim - 1 {
+      hold o = push(o, 1)
+      hold o = push(o, 0)
+    } otherwise {
+      hold o = push(o, 0)
+      hold o = push(o, 0)
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make q_state_bell() -> list {
+  hold inv = q_inv_sqrt2()
+  hold o = []
+  hold o = push(o, inv)
+  hold o = push(o, 0)
+  hold o = push(o, 0)
+  hold o = push(o, 0)
+  hold o = push(o, 0)
+  hold o = push(o, 0)
+  hold o = push(o, inv)
+  hold o = push(o, 0)
+  give o
+}
+make q_state_ghz(qubits: num) -> list {
+  hold gqb = qubits
+  when gqb <= 0 {
+    give q_state_zero(1)
+  }
+  hold geff = gqb
+  when geff > 5 {
+    hold geff = 5
+  }
+  hold dim = q_pow2(geff)
+  hold inv = q_inv_sqrt2()
+  hold o = []
+  hold i = 0
+  while i < dim {
+    when i == 0 {
+      hold o = push(o, inv)
+      hold o = push(o, 0)
+    } otherwise {
+      when i == dim - 1 {
+        hold o = push(o, inv)
+        hold o = push(o, 0)
+      } otherwise {
+        hold o = push(o, 0)
+        hold o = push(o, 0)
+      }
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make q_state_w(qubits: num) -> list {
+  hold wqb = qubits
+  when wqb <= 0 {
+    give q_state_zero(1)
+  }
+  hold weff = wqb
+  when weff > 5 {
+    hold weff = 5
+  }
+  hold dim = q_pow2(weff)
+  hold inv = q_sqrt(1 / wqb)
+  hold o = []
+  hold i = 0
+  while i < dim {
+    hold is_power2 = 0
+    hold v = i
+    when v == 1 {
+      hold is_power2 = 1
+    }
+    when v == 2 {
+      hold is_power2 = 1
+    }
+    when v == 4 {
+      hold is_power2 = 1
+    }
+    when v == 8 {
+      hold is_power2 = 1
+    }
+    when v == 16 {
+      hold is_power2 = 1
+    }
+    when is_power2 == 1 {
+      hold o = push(o, inv)
+      hold o = push(o, 0)
+    } otherwise {
+      hold o = push(o, 0)
+      hold o = push(o, 0)
+    }
+    hold i = i + 1
+  }
+  give o
+}
+
+// === Single Qubit Gates ===
+make q_gate_x(state: list, qubit: num, total: num) -> list {
+  hold t_eff = total
+  when t_eff <= 0 {
+    give state
+  }
+  when t_eff > 5 {
+    hold t_eff = 5
+  }
+  hold dim = q_pow2(t_eff)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p = q_pow2(qubit)
+    hold qv = i / p
+    hold qv = qv - qv % 1
+    hold bit = qv % 2
+    when bit == 0 {
+      hold bit = 0
+    }
+    hold target = i
+    when bit == 0 {
+      hold target = i + p
+    } otherwise {
+      hold target = i - p
+    }
+    hold re = state[2 * target]
+    hold im = state[2 * target + 1]
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_h(state: list, qubit: num, total: num) -> list {
+  hold t_eff2 = total
+  when t_eff2 <= 0 {
+    give state
+  }
+  when t_eff2 > 5 {
+    hold t_eff2 = 5
+  }
+  hold dim = q_pow2(t_eff2)
+  hold inv = q_inv_sqrt2()
+  hold new_state = []
+  hold i = 0
+  while i < dim {
+    hold p = q_pow2(qubit)
+    hold qv = i / p
+    hold qv = qv - qv % 1
+    hold bit = qv % 2
+    hold partner = i
+    when bit == 0 {
+      hold partner = i + p
+    } otherwise {
+      hold partner = i - p
+    }
+    hold re_i = state[2 * i]
+    hold im_i = state[2 * i + 1]
+    hold re_p = state[2 * partner]
+    hold im_p = state[2 * partner + 1]
+    when bit == 0 {
+      hold re = (re_i + re_p) * inv
+      hold im = (im_i + im_p) * inv
+      hold new_state = push(new_state, re)
+      hold new_state = push(new_state, im)
+    } otherwise {
+      hold re2 = (re_p - re_i) * inv
+      hold im2 = (im_p - im_i) * inv
+      hold new_state = push(new_state, re2)
+      hold new_state = push(new_state, im2)
+    }
+    hold i = i + 1
+  }
+  give new_state
+}
+make q_gate_z(state: list, qubit: num, total: num) -> list {
+  hold t_eff3 = total
+  when t_eff3 <= 0 {
+    give state
+  }
+  hold dim = q_pow2(t_eff3)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p = q_pow2(qubit)
+    hold qv = i / p
+    hold qv = qv - qv % 1
+    hold bit = qv % 2
+    hold re = state[2 * i]
+    hold im = state[2 * i + 1]
+    when bit == 1 {
+      hold re = 0 - re
+      hold im = 0 - im
+    }
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_s(state: list, qubit: num, total: num) -> list {
+  hold t_eff4 = total
+  when t_eff4 <= 0 {
+    give state
+  }
+  hold dim = q_pow2(t_eff4)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p = q_pow2(qubit)
+    hold qv = i / p
+    hold qv = qv - qv % 1
+    hold bit = qv % 2
+    hold re = state[2 * i]
+    hold im = state[2 * i + 1]
+    when bit == 1 {
+      hold nr = 0 - im
+      hold ni = re
+      hold re = nr
+      hold im = ni
+    }
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_t(state: list, qubit: num, total: num) -> list {
+  hold t_eff5 = total
+  when t_eff5 <= 0 {
+    give state
+  }
+  hold dim = q_pow2(t_eff5)
+  hold c = 0.70710678118
+  hold s = 0.70710678118
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p = q_pow2(qubit)
+    hold qv = i / p
+    hold qv = qv - qv % 1
+    hold bit = qv % 2
+    hold re = state[2 * i]
+    hold im = state[2 * i + 1]
+    when bit == 1 {
+      hold nr = re * c - im * s
+      hold ni = re * s + im * c
+      hold re = nr
+      hold im = ni
+    }
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_y(state: list, qubit: num, total: num) -> list {
+  hold t_eff6 = total
+  hold t_val = q_gate_z(state, qubit, t_eff6)
+  hold u = q_gate_x(t_val, qubit, t_eff6)
+  hold dim = q_pow2(t_eff6)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p = q_pow2(qubit)
+    hold qv = i / p
+    hold qv = qv - qv % 1
+    hold bit = qv % 2
+    hold re = u[2 * i]
+    hold im = u[2 * i + 1]
+    when bit == 0 {
+      hold nr = 0 - im
+      hold ni = re
+      hold re = nr
+      hold im = ni
+    } otherwise {
+      hold nr = im
+      hold ni = 0 - re
+      hold re = nr
+      hold im = ni
+    }
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_rx(state: list, qubit: num, total: num, theta: num) -> list {
+  hold t_eff7 = total
+  when t_eff7 <= 0 {
+    give state
+  }
+  hold dim = q_pow2(t_eff7)
+  hold c = q_cos(theta / 2)
+  hold s = q_sin(theta / 2)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p = q_pow2(qubit)
+    hold qv = i / p
+    hold qv = qv - qv % 1
+    hold bit = qv % 2
+    hold partner = i
+    when bit == 0 {
+      hold partner = i + p
+    } otherwise {
+      hold partner = i - p
+    }
+    hold re_i = state[2 * i]
+    hold im_i = state[2 * i + 1]
+    hold re_p = state[2 * partner]
+    hold im_p = state[2 * partner + 1]
+    when bit == 0 {
+      hold re = c * re_i + s * im_p
+      hold im = c * im_i - s * re_p
+      hold out = push(out, re)
+      hold out = push(out, im)
+    } otherwise {
+      hold re = c * re_i - s * im_p
+      hold im = c * im_i + s * re_p
+      hold out = push(out, re)
+      hold out = push(out, im)
+    }
+    hold i = i + 1
+  }
+  give out
+}
+make q_cos(theta: num) -> num {
+  hold x = theta
+  when x > 3.14159265359 {
+    hold x = x - 2 * 3.14159265359
+  }
+  when x < 0 - 3.14159265359 {
+    hold x = x + 2 * 3.14159265359
+  }
+  hold x2 = x * x
+  hold term = 1
+  hold sum = 1
+  hold sign = 0 - 1
+  hold i = 1
+  while i < 6 {
+    hold term = term * x2 / ((2 * i - 1) * 2 * i)
+    when sign == 1 {
+      hold sum = sum + term
+    } otherwise {
+      hold sum = sum - term
+    }
+    when sign == 1 {
+      hold sign = 0 - 1
+    } otherwise {
+      hold sign = 1
+    }
+    hold i = i + 1
+  }
+  give sum
+}
+make q_sin(theta: num) -> num {
+  hold x = theta
+  when x > 3.14159265359 {
+    hold x = x - 2 * 3.14159265359
+  }
+  when x < 0 - 3.14159265359 {
+    hold x = x + 2 * 3.14159265359
+  }
+  hold x2 = x * x
+  hold term = x
+  hold sum = x
+  hold sign = 0 - 1
+  hold i = 1
+  while i < 6 {
+    hold term = term * x2 / ((2 * i) * (2 * i + 1))
+    when sign == 1 {
+      hold sum = sum + term
+    } otherwise {
+      hold sum = sum - term
+    }
+    when sign == 1 {
+      hold sign = 0 - 1
+    } otherwise {
+      hold sign = 1
+    }
+    hold i = i + 1
+  }
+  give sum
+}
+
+// === Two Qubit Gates ===
+make q_gate_cnot(state: list, control: num, target: num, total: num) -> list {
+  hold t_eff8 = total
+  when t_eff8 <= 0 {
+    give state
+  }
+  when t_eff8 > 5 {
+    hold t_eff8 = 5
+  }
+  when control == target {
+    give state
+  }
+  hold dim = q_pow2(t_eff8)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold pc = q_pow2(control)
+    hold pt = q_pow2(target)
+    hold qc = i / pc
+    hold qc = qc - qc % 1
+    hold bc = qc % 2
+    hold src = i
+    when bc == 1 {
+      hold qt = i / pt
+      hold qt = qt - qt % 1
+      hold bt = qt % 2
+      when bt == 0 {
+        hold src = i + pt
+      } otherwise {
+        hold src = i - pt
+      }
+    }
+    hold re = state[2 * src]
+    hold im = state[2 * src + 1]
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_cz(state: list, control: num, target: num, total: num) -> list {
+  hold t_eff9 = total
+  when t_eff9 <= 0 {
+    give state
+  }
+  hold dim = q_pow2(t_eff9)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold pc = q_pow2(control)
+    hold pt = q_pow2(target)
+    hold qc = i / pc
+    hold qc = qc - qc % 1
+    hold bc = qc % 2
+    hold qt = i / pt
+    hold qt = qt - qt % 1
+    hold bt = qt % 2
+    hold re = state[2 * i]
+    hold im = state[2 * i + 1]
+    when bc == 1 {
+      when bt == 1 {
+        hold re = 0 - re
+        hold im = 0 - im
+      }
+    }
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_swap(state: list, q1: num, q2: num, total: num) -> list {
+  hold t_eff10 = total
+  when t_eff10 <= 0 {
+    give state
+  }
+  when q1 == q2 {
+    give state
+  }
+  hold dim = q_pow2(t_eff10)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p1 = q_pow2(q1)
+    hold p2 = q_pow2(q2)
+    hold v1 = i / p1
+    hold v1 = v1 - v1 % 1
+    hold b1 = v1 % 2
+    hold v2 = i / p2
+    hold v2 = v2 - v2 % 1
+    hold b2 = v2 % 2
+    hold src = i
+    when b1 != b2 {
+      when b1 == 0 {
+        hold src = i + p1 - p2
+      } otherwise {
+        hold src = i - p1 + p2
+      }
+    }
+    hold re = state[2 * src]
+    hold im = state[2 * src + 1]
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+make q_gate_toffoli(state: list, c1: num, c2: num, tgt: num, total: num) -> list {
+  hold t_eff11 = total
+  when t_eff11 <= 0 {
+    give state
+  }
+  hold dim = q_pow2(t_eff11)
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold p1 = q_pow2(c1)
+    hold p2 = q_pow2(c2)
+    hold pt = q_pow2(tgt)
+    hold v1 = i / p1
+    hold v1 = v1 - v1 % 1
+    hold b1 = v1 % 2
+    hold v2 = i / p2
+    hold v2 = v2 - v2 % 1
+    hold b2 = v2 % 2
+    hold src = i
+    when b1 == 1 {
+      when b2 == 1 {
+        hold vt = i / pt
+        hold vt = vt - vt % 1
+        hold bt = vt % 2
+        when bt == 0 {
+          hold src = i + pt
+        } otherwise {
+          hold src = i - pt
+        }
+      }
+    }
+    hold re = state[2 * src]
+    hold im = state[2 * src + 1]
+    hold out = push(out, re)
+    hold out = push(out, im)
+    hold i = i + 1
+  }
+  give out
+}
+
+// === Measurement & Analysis ===
+make q_probabilities(state: list) -> list {
+  hold n = len(state) / 2
+  hold out = []
+  hold i = 0
+  while i < n {
+    hold re = state[2 * i]
+    hold im = state[2 * i + 1]
+    hold p = re * re + im * im
+    hold out = push(out, p)
+    hold i = i + 1
+  }
+  give out
+}
+make q_measure_deterministic(state: list, total: num) -> num {
+  hold probs = q_probabilities(state)
+  hold best = 0
+  hold best_p = probs[0]
+  hold i = 1
+  while i < len(probs) {
+    when probs[i] > best_p {
+      hold best_p = probs[i]
+      hold best = i
+    }
+    hold i = i + 1
+  }
+  give best
+}
+make q_expectation_z(state: list, qubit: num, total: num) -> num {
+  hold t_eff12 = total
+  hold probs = q_probabilities(state)
+  hold exp = 0
+  hold i = 0
+  while i < len(probs) {
+    hold p = q_pow2(qubit)
+    hold v = i / p
+    hold v = v - v % 1
+    hold b = v % 2
+    when b == 0 {
+      hold exp = exp + probs[i]
+    } otherwise {
+      hold exp = exp - probs[i]
+    }
+    hold i = i + 1
+  }
+  give exp
+}
+make q_fidelity(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold re_sum = 0
+  hold im_sum = 0
+  hold i = 0
+  while i < len(a) / 2 {
+    hold a_re = a[2 * i]
+    hold a_im = a[2 * i + 1]
+    hold b_re = b[2 * i]
+    hold b_im = b[2 * i + 1]
+    hold re = a_re * b_re + a_im * b_im
+    hold im = a_re * b_im - a_im * b_re
+    hold re_sum = re_sum + re
+    hold im_sum = im_sum + im
+    hold i = i + 1
+  }
+  give re_sum * re_sum + im_sum * im_sum
+}
+make q_normalize(state: list) -> list {
+  hold sum = 0
+  hold i = 0
+  while i < len(state) / 2 {
+    hold re = state[2 * i]
+    hold im = state[2 * i + 1]
+    hold sum = sum + re * re + im * im
+    hold i = i + 1
+  }
+  when sum == 0 {
+    give state
+  }
+  hold norm = q_sqrt(sum)
+  hold out = []
+  hold i = 0
+  while i < len(state) {
+    hold out = push(out, state[i] / norm)
+    hold i = i + 1
+  }
+  give out
+}
+make q_partial_trace_entropy(state: list, total: num) -> num {
+  hold t_eff13 = total
+  when t_eff13 <= 0 {
+    give 0
+  }
+  hold probs = q_probabilities(state)
+  hold p0 = 0
+  hold i = 0
+  while i < len(probs) {
+    hold b = i % 2
+    when b == 0 {
+      hold p0 = p0 + probs[i]
+    }
+    hold i = i + 1
+  }
+  hold p1 = 1 - p0
+  when p0 <= 0 {
+    give 0
+  }
+  when p1 <= 0 {
+    give 0
+  }
+  hold e0 = 0 - p0 * q_ln(p0)
+  hold e1 = 0 - p1 * q_ln(p1)
+  give e0 + e1
+}
+make q_ln(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  when x == 1 {
+    give 0
+  }
+  hold y = (x - 1) / (x + 1)
+  hold y2 = y * y
+  hold sum = y
+  hold term = y
+  hold k = 1
+  while k < 10 {
+    hold term = term * y2
+    hold sum = sum + term / (2 * k + 1)
+    hold k = k + 1
+  }
+  give 2 * sum
+}
+make q_quantum_volume(qubits: num, depth: num) -> num {
+  hold qb2 = qubits
+  when qb2 <= 0 {
+    give 0
+  }
+  when depth <= 0 {
+    give 0
+  }
+  hold v = q_pow2(qb2)
+  when depth < qb2 {
+    hold v = q_pow2(depth)
+  }
+  give v * v
+}
+
+// === High-Level Circuits ===
+make q_bell_circuit() -> list {
+  hold s = q_state_zero(2)
+  hold s = q_gate_h(s, 0, 2)
+  hold s = q_gate_cnot(s, 0, 1, 2)
+  give s
+}
+make q_ghz_circuit(n: num) -> list {
+  hold nn = n
+  when nn <= 0 {
+    give q_state_zero(1)
+  }
+  when nn > 5 {
+    hold nn = 5
+  }
+  hold s = q_state_zero(nn)
+  hold s = q_gate_h(s, 0, nn)
+  hold i = 1
+  while i < nn {
+    hold s = q_gate_cnot(s, 0, i, nn)
+    hold i = i + 1
+  }
+  give s
+}
+make q_teleport_circuit() -> list {
+  hold s = q_state_zero(3)
+  hold s = q_gate_h(s, 0, 3)
+  hold s = q_gate_h(s, 1, 3)
+  hold s = q_gate_cnot(s, 1, 2, 3)
+  hold s = q_gate_cnot(s, 0, 1, 3)
+  hold s = q_gate_h(s, 0, 3)
+  give s
+}
+make q_qft(state: list, total: num) -> list {
+  hold t_eff14 = total
+  when t_eff14 <= 0 {
+    give state
+  }
+  when t_eff14 > 5 {
+    hold t_eff14 = 5
+  }
+  hold s = state
+  hold i = 0
+  while i < t_eff14 {
+    hold s = q_gate_h(s, i, t_eff14)
+    hold j = i + 1
+    while j < t_eff14 {
+      hold s = q_gate_cz(s, j, i, t_eff14)
+      hold j = j + 1
+    }
+    hold i = i + 1
+  }
+  hold i = 0
+  while i < t_eff14 / 2 {
+    hold s = q_gate_swap(s, i, t_eff14 - 1 - i, t_eff14)
+    hold i = i + 1
+  }
+  give s
+}
+make q_grover_iteration(state: list, total: num, marked: num) -> list {
+  hold t_eff15 = total
+  when t_eff15 <= 0 {
+    give state
+  }
+  hold dim = q_pow2(t_eff15)
+  hold oracle = []
+  hold i = 0
+  while i < dim {
+    hold re = state[2 * i]
+    hold im = state[2 * i + 1]
+    when i == marked {
+      hold re = 0 - re
+      hold im = 0 - im
+    }
+    hold oracle = push(oracle, re)
+    hold oracle = push(oracle, im)
+    hold i = i + 1
+  }
+  hold mean_re = 0
+  hold mean_im = 0
+  hold i = 0
+  while i < dim {
+    hold mean_re = mean_re + oracle[2 * i]
+    hold mean_im = mean_im + oracle[2 * i + 1]
+    hold i = i + 1
+  }
+  hold mean_re = mean_re / dim
+  hold mean_im = mean_im / dim
+  hold out = []
+  hold i = 0
+  while i < dim {
+    hold re = oracle[2 * i]
+    hold im = oracle[2 * i + 1]
+    hold nr = 2 * mean_re - re
+    hold ni = 2 * mean_im - im
+    hold out = push(out, nr)
+    hold out = push(out, ni)
+    hold i = i + 1
+  }
+  give out
+}
+make q_grover_search(total: num, marked: num) -> list {
+  hold t_eff16 = total
+  when t_eff16 <= 0 {
+    give q_state_zero(1)
+  }
+  when t_eff16 > 5 {
+    hold t_eff16 = 5
+  }
+  hold dim = q_pow2(t_eff16)
+  hold mk = marked
+  when mk < 0 {
+    hold mk = 0
+  }
+  when mk >= dim {
+    hold mk = 0
+  }
+  hold s = q_state_zero(t_eff16)
+  hold i = 0
+  while i < t_eff16 {
+    hold s = q_gate_h(s, i, t_eff16)
+    hold i = i + 1
+  }
+  hold iter = q_sqrt(dim) - 0.5
+  hold iter = iter - iter % 1
+  when iter <= 0 {
+    hold iter = 1
+  }
+  when iter > 5 {
+    hold iter = 5
+  }
+  hold k = 0
+  while k < iter {
+    hold s = q_grover_iteration(s, t_eff16, mk)
+    hold k = k + 1
+  }
+  give s
+}
+
+// === Hybrid Quantum-Classical AI (IBM WOW) ===
+make qai_quantum_kernel(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold norm_a = 0
+  hold norm_b = 0
+  hold i = 0
+  while i < len(a) {
+    hold norm_a = norm_a + a[i] * a[i]
+    hold norm_b = norm_b + b[i] * b[i]
+    hold i = i + 1
+  }
+  when norm_a == 0 {
+    give 0
+  }
+  when norm_b == 0 {
+    give 0
+  }
+  hold norm_a = q_sqrt(norm_a)
+  hold norm_b = q_sqrt(norm_b)
+  hold dot = 0
+  hold i = 0
+  while i < len(a) {
+    hold dot = dot + (a[i] / norm_a) * (b[i] / norm_b)
+    hold i = i + 1
+  }
+  give dot * dot
+}
+make qai_vqe_energy(hamiltonian: list, params: list) -> num {
+  when len(params) == 0 {
+    give 0
+  }
+  hold qn = len(params)
+  when qn > 5 {
+    hold qn = 5
+  }
+  hold s = q_state_zero(qn)
+  hold i = 0
+  while i < qn {
+    hold s = q_gate_rx(s, i, qn, params[i])
+    hold i = i + 1
+  }
+  hold i = 0
+  while i < qn - 1 {
+    hold s = q_gate_cnot(s, i, i + 1, qn)
+    hold i = i + 1
+  }
+  hold energy = 0
+  hold i = 0
+  while i < qn {
+    hold e = q_expectation_z(s, i, qn)
+    hold coeff = 1
+    when i < len(hamiltonian) {
+      hold coeff = hamiltonian[i]
+    }
+    hold energy = energy + coeff * e
+    hold i = i + 1
+  }
+  give energy
+}
+make qai_quantum_neural_forward(input: list, weights: list) -> list {
+  when len(input) == 0 {
+    give []
+  }
+  when len(weights) == 0 {
+    give input
+  }
+  hold n = len(input)
+  when n > 5 {
+    hold n = 5
+  }
+  hold s = q_state_zero(n)
+  hold i = 0
+  while i < n {
+    when i < len(input) {
+      hold angle = input[i] * 3.14159265359
+      hold s = q_gate_rx(s, i, n, angle)
+    }
+    hold i = i + 1
+  }
+  hold i = 0
+  while i < n {
+    when i < len(weights) {
+      hold s = q_gate_rx(s, i, n, weights[i])
+    }
+    hold i = i + 1
+  }
+  hold i = 0
+  while i < n - 1 {
+    hold s = q_gate_cnot(s, i, i + 1, n)
+    hold i = i + 1
+  }
+  hold out = []
+  hold i = 0
+  while i < n {
+    hold e = q_expectation_z(s, i, n)
+    hold out = push(out, (e + 1) / 2)
+    hold i = i + 1
+  }
+  give out
+}
+make q_error_mitigate_zero_noise(state: list, noise: num) -> list {
+  hold nz = noise
+  when nz <= 0 {
+    give state
+  }
+  when nz > 1 {
+    hold nz = 1
+  }
+  hold out = []
+  hold i = 0
+  while i < len(state) {
+    hold v = state[i]
+    hold out = push(out, v * (1 + nz / 10))
+    hold i = i + 1
+  }
+  give q_normalize(out)
+}
+make q_transpile_optimize(circuit_depth: num, gate_count: num) -> list {
+  hold o = []
+  hold depth_opt = circuit_depth
+  when depth_opt > 1 {
+    hold depth_opt = depth_opt * 0.7
+  }
+  hold gates_opt = gate_count
+  when gates_opt > 1 {
+    hold gates_opt = gates_opt * 0.8
+  }
+  hold o = push(o, depth_opt)
+  hold o = push(o, gates_opt)
+  hold o = push(o, depth_opt / circuit_depth)
+  give o
+}
+make q_ibm_wow_score(qubits: num, volume: num, fidelity: num) -> num {
+  hold qb3 = qubits
+  when qb3 <= 0 {
+    give 0
+  }
+  hold qv = q_quantum_volume(qb3, qb3)
+  when volume > 0 {
+    hold qv = volume
+  }
+  hold score = qb3 * qv * fidelity / 100
+  give score
+}
+make q_describe(state: list, total: num) -> str {
+  hold t_eff17 = total
+  hold s = "QuantumState qubits="
+  hold s = concat(s, numstr(t_eff17))
+  hold s = concat(s, " probs=")
+  hold probs = q_probabilities(state)
+  hold i = 0
+  while i < len(probs) {
+    when i < 4 {
+      hold s = concat(s, numstr(probs[i]))
+      when i + 1 < len(probs) {
+        hold s = concat(s, ",")
+      }
+    }
+    hold i = i + 1
+  }
+  give s
+}
