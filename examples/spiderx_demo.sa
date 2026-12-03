@@ -1,0 +1,33 @@
+use "stdlib/spiderx.sa"
+
+// SpiderX demo -- Scrapy-like spider in pure Sayanox
+hold html = "<html><title>SpiderX Demo</title><body><h1>Shop</h1><a href=\"/p/1\">Item 1 $10</a><a href=\"/p/2\">Item 2 $20</a><p>Welcome to SpiderX, Scrapy competitor in Sayanox</p></body></html>"
+
+show sx_version()
+show sx_url_canon("  EXAMPLE.COM/Shop ")
+show sx_url_join("https://example.com/shop/", "../about")
+show sx_extract_title(html)
+show sx_text(html)
+show sx_links(html, "https://example.com")
+show sx_price("<p>Price $42.50 today</p>")
+
+// Spider queue like Scrapy
+hold sp = sx_spider_new("shop_spider", "example.com")
+hold sp = sx_spider_push(sp, "https://example.com/")
+hold sp = sx_spider_push(sp, "https://example.com/shop/p/1")
+hold sp = sx_spider_push(sp, "https://other.com/blocked") // blocked by allowed
+show sx_spider_queue_len(sp)
+
+hold popped = sx_spider_pop(sp)
+hold url = sx_spider_pop_url(popped)
+hold sp2 = sx_spider_pop_sp(popped)
+show url
+show sx_spider_queue_len(sp2)
+
+// Pipeline
+hold item = sx_item_new(url, html)
+show sx_item_title(item)
+show sx_item_to_json(item)
+show sx_sel_text(html, "h1")
+show sx_robots_allow("https://example.com/admin/secret")
+show sx_ua_pick(1)
