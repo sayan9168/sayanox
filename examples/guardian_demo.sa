@@ -1,0 +1,137 @@
+// examples/guardian_demo.sa -- GUARDIAN Auto-Shield Demo (saves vulnerable sites)
+use "stdlib/guardian_real.sa"
+
+show guard_version()
+show guard_describe()
+show guard_manifesto()
+
+// === Simulate a VULNERABLE website built by another developer ===
+// Developer wrote insecure code: direct output, SQL concat, file read with user input
+show "=== VULNERABLE SITE (developer mistake) ==="
+hold vuln_code = "show user_input\nread_file(user_path)\nSELECT * FROM users WHERE id=' + user_id + '"
+show "Vulnerable code:"
+show vuln_code[0]
+
+// Guardian scans it
+show "=== GUARDIAN SCANNER (finds vulns) ==="
+hold tmp_path = "/tmp/vuln_site_demo.sa"
+hold saved = write_file(tmp_path, vuln_code)
+show saved
+hold scan = guard_scan_file(tmp_path)
+show scan[0]
+show guard_find_xss(vuln_code)
+show guard_find_sqli(vuln_code)
+show guard_find_traversal(vuln_code)
+show "Score before fix:"
+show guard_score_file(tmp_path)
+show guard_fix_suggestion(tmp_path)[0]
+show guard_scan_website("/tmp")[0]
+
+// === GUARDIAN AUTO-SHIELD - Even vulnerable code becomes SAFE ===
+show "=== AUTO XSS SHIELD (even if dev forgets escape) ==="
+hold evil_input = "<script>alert('hacked')</script>"
+show "Attacker sends XSS:"
+show evil_input[0]
+// Vulnerable would do: show evil_input -> XSS! But Guardian auto-escapes:
+show "Without Guardian (VULNERABLE): <script> would execute"
+hold safe_out = guard_auto_escape(evil_input)
+show safe_out[0]
+show guard_output_filter(evil_input)[0]
+show guard_xss_shield(evil_input)[0]
+show guard_content_filter("<div><script>evil</script></div>")[0]
+
+show "=== AUTO SQLi SHIELD (even if dev does concat) ==="
+hold evil_sql = "' OR '1'='1"
+show evil_sql[0]
+show guard_detect_sqli(evil_sql)
+show guard_sql_escape(evil_sql)[0]
+hold safe_q = guard_query_param("SELECT * WHERE id=?", evil_sql)
+show safe_q[0]
+hold safe_q2 = guard_query_build("users", "id", evil_sql)
+show safe_q2[0]
+show guard_query_safe("users", "id", evil_sql)[0]
+show guard_sql_shield(evil_sql)[0]
+
+show "=== AUTO TRAVERSAL/RCE SHIELD (even if dev does read_file(user_input)) ==="
+hold evil_path = "../../../etc/passwd"
+show guard_detect_traversal(evil_path)
+show guard_path_normalize(evil_path)[0]
+show guard_safe_read(evil_path)[0]
+hold safe_path = guard_path_normalize("index.html")
+show safe_path[0]
+hold evil_cmd = "; rm -rf /"
+show guard_detect_rce(evil_cmd)
+show guard_cmd_shield(evil_cmd)[0]
+show guard_safe_write("/tmp/guard_test.dat", "safe data")
+show guard_safe_write("../../../etc/passwd", "hack")
+
+show "=== AUTO CSRF & AUTH SHIELD ==="
+hold csrf = guard_csrf_token("dev_user")
+show csrf[0]
+show guard_csrf_auto_check("POST /login csrf=abc123")
+show guard_csrf_auto_check("POST /login no-csrf")
+show guard_csrf_shield("POST /login csrf=tok", "dev_user")
+hold sess = guard_auto_session("sayan")
+show sess[0]
+show guard_session_check(sess)
+show guard_auth_required("GET /admin no-auth")
+show guard_auth_required("GET /admin Authorization: Bearer tok")
+
+show "=== AUTO SECURITY HEADERS (even if dev forgets) ==="
+show guard_auto_headers()[0]
+hold injected = guard_inject_headers("<h1>Hello</h1>")
+show injected[0]
+hold secured = guard_secure_response("<p>Hi</p>")
+show secured[0]
+
+show "=== AUTO WAF & RATE LIMIT ==="
+show guard_waf_auto("GET /safe")[0]
+show guard_waf_auto("<script>alert(1)</script>")[0]
+show guard_waf_auto("' OR 1=1")[0]
+show guard_waf_auto("../../../etc/passwd")[0]
+show guard_middleware("GET /api/data")[0]
+show guard_middleware("<script>attack</script>")[0]
+show guard_rate_check("192.168.1.1")
+show guard_honeypot("10.0.0.99")
+show guard_is_blocked("10.0.0.99")
+
+show "=== HONEYPOT & BLOCK ==="
+show guard_block_ip("1.2.3.4")
+show guard_is_blocked("1.2.3.4")
+show guard_unblock_ip("1.2.3.4")
+show guard_is_blocked("1.2.3.4")
+
+show "=== BACKUP & RECOVERY ==="
+hold orig = write_file("/tmp/guard_orig.dat", "important data")
+show orig
+show guard_backup("/tmp/guard_orig.dat")
+hold restored = guard_restore("/tmp/guard_orig.dat")
+show restored[0]
+show guard_alert("Attack blocked from 1.2.3.4")[0]
+
+show "=== GUARDIAN SITE PROTECTION (one call saves whole site) ==="
+hold site = "<html><body><h1>Dev's vulnerable site</h1><script>alert(1)</script></body></html>"
+hold protected = guard_protect_site(site)
+show protected[0]
+hold prot_file = guard_protect_file(tmp_path)
+show prot_file[0]
+hold enabled = guard_enable("/var/www/mysite")
+show enabled
+show guard_is_enabled("/var/www/mysite")
+show guard_status("/var/www/mysite")[0]
+show guard_is_enabled("/var/www/other")
+show guard_status("/var/www/other")[0]
+hold deployed = guard_deploy_protected(site)
+show deployed[0]
+show "REAL HTTPS:"
+show len(http_get("https://api.github.com/zen"))
+show http_get("https://api.github.com/zen")[0]
+
+show "=== BEFORE vs AFTER ==="
+show "Before Guardian: Hacker sends <script> -> site hacked, data stolen"
+show "After Guardian: Hacker sends <script> -> &lt;script&gt; escaped, WAF BLOCK_XSS, honeypot logged"
+show "Even VULNERABLE code: read_file(user_path='../../../etc/passwd') -> [AUTO-BLOCKED]"
+show "Even VULNERABLE SQL: SELECT * WHERE id='input' with ' OR 1=1 -> [AUTO-BLOCKED SQLi]"
+
+show "GUARDIAN - Developer vuln code thakleo bachabe! Auto-shield, language-level protection!"
+show "Guardian IS the safety net - 0 vuln becomes 0 exploit!"
