@@ -1,0 +1,6 @@
+// stdlib/adv_physics.sa -- Physics Lite (pure Sayanox, no C)
+make aph_kinetic(m: num, v: num) -> num { give 0.5*m*v*v }
+make aph_potential(m: num, h: num) -> num { give m*9.8*h }
+make aph_force(m: num, a: num) -> num { give m*a }
+make aph_momentum(m: num, v: num) -> num { give m*v }
+make aph_pressure(f: num, area: num) -> num { when area==0{give 0} give f/area }

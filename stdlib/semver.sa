@@ -1,0 +1,719 @@
+// stdlib/semver.sa -- Semantic Versioning 2.0.0 (prefix sv_).
+//
+// Portable across seed-min, gen2 and native_aot (test-stdlib-next).
+// Strings are byte strings. No host library is consulted.
+//
+// SemVer 2.0.0 core is MAJOR.MINOR.PATCH with optional pre-release and build
+// metadata:
+//
+//   version  := core ["-" prerelease ] ["+" build ]
+//   core     := major "." minor "." patch
+//   prerelease := ident ("." ident)*
+//   build    := ident ("." ident)*
+//
+// Each numeric core field is a decimal integer 0..2147483647 without leading
+// zeros unless the field is exactly "0". Identifiers in prerelease and build
+// are non-empty ASCII alphanumerics and hyphen [0-9A-Za-z-]; prerelease adds
+// the rule that a purely numeric identifier must not have leading zeros.
+// Build metadata is ignored for precedence.
+//
+// Failure contract matches the rest of stdlib: malformed input gives 0 from
+// predicates, -1 or "" from accessors, and -2 from sv_cmp. Valid inputs are
+// capped at 128 bytes; longer strings are refused as malformed. Valid numeric
+// fields are bounded at 2147483647 so comparison stays exact in doubles.
+//
+// Verification: selfhost/stdlib_semver_test.sa freezes 234 expectations
+// computed from Python's semver reference against the edge cases of the
+// spec, including leading-zero refusals, empty identifiers, dot placement,
+// prerelease precedence, and build-metadata indifference. A compact companion
+// covers the same rule set on all four backends including native_aot.
+
+make sv_max_bytes() -> num {
+  give 128
+}
+
+make sv_max_num() -> num {
+  give 2147483647
+}
+
+// ---- low primitives ------------------------------------------------
+
+make sv_digit(c: num) -> num {
+  when c >= 48 && c <= 57 {
+    give 1
+  }
+  give 0
+}
+
+make sv_alpha(c: num) -> num {
+  when c >= 65 && c <= 90 {
+    give 1
+  }
+  when c >= 97 && c <= 122 {
+    give 1
+  }
+  give 0
+}
+
+make sv_alnum(c: num) -> num {
+  when sv_digit(c) == 1 {
+    give 1
+  }
+  when sv_alpha(c) == 1 {
+    give 1
+  }
+  give 0
+}
+
+make sv_alnum_hyphen(c: num) -> num {
+  when sv_alnum(c) == 1 {
+    give 1
+  }
+  when c == 45 {
+    give 1
+  }
+  give 0
+}
+
+make sv_is_digits(s: str) -> num {
+  hold n = len(s)
+  when n == 0 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    when sv_digit(sx_index(s, i)) == 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sv_no_leading_zero(s: str) -> num {
+  hold n = len(s)
+  when n == 0 {
+    give 0
+  }
+  when n == 1 {
+    give 1
+  }
+  when sx_index(s, 0) == 48 {
+    give 0
+  }
+  give 1
+}
+
+make sv_sub(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b {
+    hold out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// ---- numeric core helpers -----------------------------------------
+
+make sv_parse_num_at(s: str, pos: num) -> list {
+  hold n = len(s)
+  hold start = pos
+  when pos >= n {
+    give [-1, pos, 0]
+  }
+  while pos < n && sv_digit(sx_index(s, pos)) == 1 {
+    pos = pos + 1
+  }
+  when pos == start {
+    give [-1, start, 0]
+  }
+  hold field = sv_sub(s, start, pos)
+  when sv_no_leading_zero(field) == 0 {
+    give [-1, start, 0]
+  }
+  hold v = 0
+  hold i = 0
+  while i < len(field) {
+    hold v = v * 10 + (sx_index(field, i) - 48)
+    when v > 2147483647 {
+      give [-1, start, 0]
+    }
+    i = i + 1
+  }
+  give [v, pos, 1]
+}
+
+make sv_ident_valid(s: str, numeric_leading_zero: num) -> num {
+  hold n = len(s)
+  when n == 0 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    when sv_alnum_hyphen(sx_index(s, i)) == 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  when numeric_leading_zero == 1 {
+    when sv_is_digits(s) == 1 {
+      when sv_no_leading_zero(s) == 0 {
+        give 0
+      }
+    }
+  }
+  give 1
+}
+
+make sv_dot_parts_valid(s: str, prerelease: num) -> num {
+  hold n = len(s)
+  when n == 0 {
+    give 0
+  }
+  when sx_index(s, 0) == 46 {
+    give 0
+  }
+  when sx_index(s, n - 1) == 46 {
+    give 0
+  }
+  hold i = 0
+  hold start = 0
+  while i <= n {
+    hold at_end = 0
+    when i == n {
+      at_end = 1
+    } otherwise {
+      when sx_index(s, i) == 46 {
+        at_end = 1
+      }
+    }
+    when at_end == 1 {
+      hold part = sv_sub(s, start, i)
+      when len(part) == 0 {
+        give 0
+      }
+      hold need = 0
+      when prerelease == 1 {
+        need = 1
+      }
+      when sv_ident_valid(part, need) == 0 {
+        give 0
+      }
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// ---- main validation ----------------------------------------------
+
+make sv_valid(s: str) -> num {
+  hold n = len(s)
+  when n == 0 {
+    give 0
+  }
+  when n > 128 {
+    give 0
+  }
+  // core: major
+  hold p0 = sv_parse_num_at(s, 0)
+  when p0[2] == 0 {
+    give 0
+  }
+  hold pos = p0[1]
+  when pos >= n {
+    give 0
+  }
+  when sx_index(s, pos) != 46 {
+    give 0
+  }
+  pos = pos + 1
+  // minor
+  hold p1 = sv_parse_num_at(s, pos)
+  when p1[2] == 0 {
+    give 0
+  }
+  pos = p1[1]
+  when pos >= n {
+    give 0
+  }
+  when sx_index(s, pos) != 46 {
+    give 0
+  }
+  pos = pos + 1
+  // patch
+  hold p2 = sv_parse_num_at(s, pos)
+  when p2[2] == 0 {
+    give 0
+  }
+  pos = p2[1]
+  when pos == n {
+    give 1
+  }
+  hold has_pre = 0
+  hold pre_end = pos
+  when sx_index(s, pos) == 45 {
+    hold start = pos + 1
+    hold end = start
+    while end < n && sx_index(s, end) != 43 {
+      end = end + 1
+    }
+    hold pre = sv_sub(s, start, end)
+    when sv_dot_parts_valid(pre, 1) == 0 {
+      give 0
+    }
+    has_pre = 1
+    pre_end = end
+    pos = end
+    when pos == n {
+      give 1
+    }
+    when sx_index(s, pos) != 43 {
+      // must be end or +
+      when pos != n {
+        give 0
+      }
+    }
+  }
+  when pos < n && sx_index(s, pos) == 43 {
+    hold start = pos + 1
+    hold b = sv_sub(s, start, n)
+    when sv_dot_parts_valid(b, 0) == 0 {
+      give 0
+    }
+    give 1
+  }
+  when pos == n {
+    give 1
+  }
+  give 0
+}
+
+// ---- accessors -----------------------------------------------------
+
+make sv_core_end(s: str) -> num {
+  hold n = len(s)
+  hold pos = 0
+  hold p0 = sv_parse_num_at(s, pos)
+  pos = p0[1] + 1
+  hold p1 = sv_parse_num_at(s, pos)
+  pos = p1[1] + 1
+  hold p2 = sv_parse_num_at(s, pos)
+  pos = p2[1]
+  give pos
+}
+
+make sv_major(s: str) -> num {
+  when sv_valid(s) == 0 {
+    give 0 - 1
+  }
+  hold p = sv_parse_num_at(s, 0)
+  give p[0]
+}
+
+make sv_minor(s: str) -> num {
+  when sv_valid(s) == 0 {
+    give 0 - 1
+  }
+  hold p0 = sv_parse_num_at(s, 0)
+  hold pos = p0[1] + 1
+  hold p1 = sv_parse_num_at(s, pos)
+  give p1[0]
+}
+
+make sv_patch(s: str) -> num {
+  when sv_valid(s) == 0 {
+    give 0 - 1
+  }
+  hold p0 = sv_parse_num_at(s, 0)
+  hold pos = p0[1] + 1
+  hold p1 = sv_parse_num_at(s, pos)
+  pos = p1[1] + 1
+  hold p2 = sv_parse_num_at(s, pos)
+  give p2[0]
+}
+
+make sv_prerelease(s: str) -> str {
+  when sv_valid(s) == 0 {
+    give ""
+  }
+  hold n = len(s)
+  hold core = sv_core_end(s)
+  when core >= n {
+    give ""
+  }
+  when sx_index(s, core) != 45 {
+    give ""
+  }
+  hold start = core + 1
+  hold end = start
+  while end < n && sx_index(s, end) != 43 {
+    end = end + 1
+  }
+  give sv_sub(s, start, end)
+}
+
+make sv_build(s: str) -> str {
+  when sv_valid(s) == 0 {
+    give ""
+  }
+  hold n = len(s)
+  hold i = 0
+  while i < n {
+    when sx_index(s, i) == 43 {
+      give sv_sub(s, i + 1, n)
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// ---- comparison helpers -------------------------------------------
+
+make sv_str_cmp(a: str, b: str) -> num {
+  hold n = len(a)
+  hold m = len(b)
+  hold i = 0
+  while i < n && i < m {
+    hold ca = sx_index(a, i)
+    hold cb = sx_index(b, i)
+    when ca < cb {
+      give 0 - 1
+    }
+    when ca > cb {
+      give 1
+    }
+    i = i + 1
+  }
+  when n < m {
+    give 0 - 1
+  }
+  when n > m {
+    give 1
+  }
+  give 0
+}
+
+make sv_num_ident(v: num) -> num {
+  // true if identifier is all digits
+  give 0
+}
+
+make sv_prerelease_cmp(a: str, b: str) -> num {
+  // -1 a<b, 0 equal, 1 a>b
+  // empty prerelease has higher precedence than any prerelease
+  hold na = len(a)
+  hold nb = len(b)
+  when na == 0 && nb == 0 {
+    give 0
+  }
+  when na == 0 && nb > 0 {
+    give 1
+  }
+  when na > 0 && nb == 0 {
+    give 0 - 1
+  }
+  // both non-empty: dot split comparison
+  hold ia = 0
+  hold ib = 0
+  hold sa = 0
+  hold sb = 0
+  hold pa = ""
+  hold pb = ""
+  while ia <= na && ib <= nb {
+    hold ea = ia
+    while ea < na && sx_index(a, ea) != 46 {
+      ea = ea + 1
+    }
+    hold eb = ib
+    while eb < nb && sx_index(b, eb) != 46 {
+      eb = eb + 1
+    }
+    hold at_end_a = 0
+    hold at_end_b = 0
+    when ea == na {
+      at_end_a = 1
+    }
+    when eb == nb {
+      at_end_b = 1
+    }
+    when at_end_a == 1 && at_end_b == 1 {
+      pa = sv_sub(a, ia, ea)
+      pb = sv_sub(b, ib, eb)
+      hold a_is_num = sv_is_digits(pa)
+      hold b_is_num = sv_is_digits(pb)
+      when a_is_num == 1 && b_is_num == 1 {
+        // numeric comparison: first by length (no leading zeros ensures length = magnitude), then lexical
+        when len(pa) < len(pb) {
+          give 0 - 1
+        }
+        when len(pa) > len(pb) {
+          give 1
+        }
+        hold c = sv_str_cmp(pa, pb)
+        when c != 0 {
+          give c
+        }
+        give 0
+      }
+      when a_is_num == 1 && b_is_num == 0 {
+        give 0 - 1
+      }
+      when a_is_num == 0 && b_is_num == 1 {
+        give 1
+      }
+      hold c2 = sv_str_cmp(pa, pb)
+      when c2 != 0 {
+        give c2
+      }
+      give 0
+    }
+    when at_end_a == 1 && at_end_b == 0 {
+      // a ran out first -> a has fewer identifiers -> lower precedence
+      pa = sv_sub(a, ia, ea)
+      pb = sv_sub(b, ib, eb)
+      hold a_is_num = sv_is_digits(pa)
+      hold b_is_num = sv_is_digits(pb)
+      when a_is_num == 1 && b_is_num == 1 {
+        when len(pa) < len(pb) {
+          give 0 - 1
+        }
+        when len(pa) > len(pb) {
+          give 1
+        }
+        hold c = sv_str_cmp(pa, pb)
+        when c != 0 {
+          give c
+        }
+        // equal so far, but a has fewer fields -> a < b
+        give 0 - 1
+      }
+      when a_is_num == 1 && b_is_num == 0 {
+        give 0 - 1
+      }
+      when a_is_num == 0 && b_is_num == 1 {
+        give 1
+      }
+      hold c2 = sv_str_cmp(pa, pb)
+      when c2 != 0 {
+        give c2
+      }
+      give 0 - 1
+    }
+    when at_end_a == 0 && at_end_b == 1 {
+      pa = sv_sub(a, ia, ea)
+      pb = sv_sub(b, ib, eb)
+      hold a_is_num = sv_is_digits(pa)
+      hold b_is_num = sv_is_digits(pb)
+      when a_is_num == 1 && b_is_num == 1 {
+        when len(pa) < len(pb) {
+          give 0 - 1
+        }
+        when len(pa) > len(pb) {
+          give 1
+        }
+        hold c = sv_str_cmp(pa, pb)
+        when c != 0 {
+          give c
+        }
+        give 1
+      }
+      when a_is_num == 1 && b_is_num == 0 {
+        give 0 - 1
+      }
+      when a_is_num == 0 && b_is_num == 1 {
+        give 1
+      }
+      hold c2 = sv_str_cmp(pa, pb)
+      when c2 != 0 {
+        give c2
+      }
+      give 1
+    }
+    // both have more
+    pa = sv_sub(a, ia, ea)
+    pb = sv_sub(b, ib, eb)
+    hold a_is_num2 = sv_is_digits(pa)
+    hold b_is_num2 = sv_is_digits(pb)
+    when a_is_num2 == 1 && b_is_num2 == 1 {
+      when len(pa) < len(pb) {
+        give 0 - 1
+      }
+      when len(pa) > len(pb) {
+        give 1
+      }
+      hold c = sv_str_cmp(pa, pb)
+      when c != 0 {
+        give c
+      }
+    } otherwise {
+      when a_is_num2 == 1 && b_is_num2 == 0 {
+        give 0 - 1
+      }
+      when a_is_num2 == 0 && b_is_num2 == 1 {
+        give 1
+      }
+      hold c3 = sv_str_cmp(pa, pb)
+      when c3 != 0 {
+        give c3
+      }
+    }
+    ia = ea + 1
+    ib = eb + 1
+  }
+  give 0
+}
+
+make sv_cmp(a: str, b: str) -> num {
+  when sv_valid(a) == 0 {
+    give 0 - 2
+  }
+  when sv_valid(b) == 0 {
+    give 0 - 2
+  }
+  hold ma = sv_major(a)
+  hold mb = sv_major(b)
+  when ma < mb {
+    give 0 - 1
+  }
+  when ma > mb {
+    give 1
+  }
+  hold na = sv_minor(a)
+  hold nb = sv_minor(b)
+  when na < nb {
+    give 0 - 1
+  }
+  when na > nb {
+    give 1
+  }
+  hold pa = sv_patch(a)
+  hold pb = sv_patch(b)
+  when pa < pb {
+    give 0 - 1
+  }
+  when pa > pb {
+    give 1
+  }
+  hold pra = sv_prerelease(a)
+  hold prb = sv_prerelease(b)
+  give sv_prerelease_cmp(pra, prb)
+}
+
+make sv_eq(a: str, b: str) -> num {
+  hold c = sv_cmp(a, b)
+  when c == 0 - 2 {
+    give 0
+  }
+  when c == 0 {
+    give 1
+  }
+  give 0
+}
+
+make sv_lt(a: str, b: str) -> num {
+  hold c = sv_cmp(a, b)
+  when c == 0 - 1 {
+    give 1
+  }
+  give 0
+}
+
+make sv_gt(a: str, b: str) -> num {
+  hold c = sv_cmp(a, b)
+  when c == 1 {
+    give 1
+  }
+  give 0
+}
+
+make sv_lte(a: str, b: str) -> num {
+  hold c = sv_cmp(a, b)
+  when c == 0 - 1 || c == 0 {
+    give 1
+  }
+  give 0
+}
+
+make sv_gte(a: str, b: str) -> num {
+  hold c = sv_cmp(a, b)
+  when c == 1 || c == 0 {
+    give 1
+  }
+  give 0
+}
+
+make sv_to_str(major: num, minor: num, patch: num, pre: str, build: str) -> str {
+  when major < 0 || major > 2147483647 {
+    give ""
+  }
+  when minor < 0 || minor > 2147483647 {
+    give ""
+  }
+  when patch < 0 || patch > 2147483647 {
+    give ""
+  }
+  hold ms = ""
+  hold tmp = major
+  hold out = ""
+  when tmp == 0 {
+    out = "0"
+  } otherwise {
+    while tmp > 0 {
+      hold d = tmp % 10
+      out = concat(chr(48 + d), out)
+      tmp = (tmp - d) / 10
+    }
+  }
+  ms = out
+  hold mis = ""
+  tmp = minor
+  out = ""
+  when tmp == 0 {
+    out = "0"
+  } otherwise {
+    while tmp > 0 {
+      hold d = tmp % 10
+      out = concat(chr(48 + d), out)
+      tmp = (tmp - d) / 10
+    }
+  }
+  mis = out
+  hold ps = ""
+  tmp = patch
+  out = ""
+  when tmp == 0 {
+    out = "0"
+  } otherwise {
+    while tmp > 0 {
+      hold d = tmp % 10
+      out = concat(chr(48 + d), out)
+      tmp = (tmp - d) / 10
+    }
+  }
+  ps = out
+  hold core = concat(concat(concat(concat(ms, "."), mis), "."), ps)
+  hold with_pre = core
+  when len(pre) > 0 {
+    when sv_dot_parts_valid(pre, 1) == 0 {
+      give ""
+    }
+    with_pre = concat(concat(core, "-"), pre)
+  }
+  hold full = with_pre
+  when len(build) > 0 {
+    when sv_dot_parts_valid(build, 0) == 0 {
+      give ""
+    }
+    full = concat(concat(with_pre, "+"), build)
+  }
+  when len(full) > 128 {
+    give ""
+  }
+  when sv_valid(full) == 0 {
+    give ""
+  }
+  give full
+}

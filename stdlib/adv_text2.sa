@@ -1,0 +1,20 @@
+// stdlib/adv_text2.sa -- Text2 (pure Sayanox, no C)
+make atx_slug(s: str) -> str {
+  hold low=""
+  hold i=0
+when c>=65 {   when c<=90 { hold c=c+32} when c>=97 { when c<=122 { hold low=concat(low,chr(c)) } otherwise { when c>=48 { when c<=57 { hold low=concat(low,chr(c)) } otherwise { hold low=concat(low,chr(45)) } } otherwise { hold low=concat(low,chr(45)) } } } otherwise { when c>=48 { when c<=57 { hold low=concat(low,chr(c)) } otherwise { hold low=concat(low,chr(45)) } } otherwise { hold low=concat(low,chr(45)) } } hold i=i+1 }  } 
+  give low
+}
+make atx_words(s: str) -> num {
+  hold cnt=0
+  hold ins=0
+  hold i=0
+  when c!=32 { when c!=10 { when c!=13 { when c!=9 {  when ins==0{hold cnt=cnt+1 hold ins=1} } otherwise{hold ins=0} hold i=i+1 } } } }
+  give cnt
+}
+make atx_upper(s: str) -> str {
+  hold out=""
+  hold i=0
+  when c>=97 { when c<=122 { hold c=c-32} hold out=concat(out,chr(c)) hold i=i+1 } }
+  give out
+}

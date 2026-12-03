@@ -1,0 +1,32 @@
+// stdlib/adv_geometry2.sa -- Geometry 2D Advanced (pure Sayanox, no C)
+make ag_dist2(ax: num, ay: num, bx: num, by: num) -> num {
+  hold dx = bx - ax
+  hold dy = by - ay
+  give dx * dx + dy * dy
+}
+make ag_mid_x(ax: num, bx: num) -> num { give (ax + bx) / 2 }
+make ag_mid_y(ay: num, by: num) -> num { give (ay + by) / 2 }
+make ag_area_rect(x0: num, y0: num, x1: num, y1: num) -> num {
+  hold w = x1 - x0
+  when w < 0 { hold w = 0 - w }
+  hold h = y1 - y0
+  when h < 0 { hold h = 0 - h }
+  give w * h
+}
+make ag_inside_rect(px: num, py: num, x0: num, y0: num, x1: num, y1: num) -> num {
+  hold lox = x0
+  hold hix = x1
+  when lox > hix { hold t = lox  hold lox = hix  hold hix = t }
+  hold loy = y0
+  hold hiy = y1
+  when loy > hiy { hold t = loy  hold loy = hiy  hold hiy = t }
+  when px >= lox { when px <= hix { when py >= loy { when py <= hiy {  give 1 } } } }
+  give 0
+}
+make ag_perim_rect(x0: num, y0: num, x1: num, y1: num) -> num {
+  hold w = x1 - x0
+  when w < 0 { hold w = 0 - w }
+  hold h = y1 - y0
+  when h < 0 { hold h = 0 - h }
+  give 2 * (w + h)
+}

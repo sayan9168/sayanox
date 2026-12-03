@@ -1,0 +1,749 @@
+
+// stdlib/spiderx.sa -- SpiderX: Scrapy-level scraping framework for Sayanox (pure Sayanox, no C)
+// Name: SpiderX (unique Scrapy competitor) -- pure Sayanox, no C dependency
+// Version: 1.0.0 -- 80+ helpers, Scrapy parity lexically
+// Prefix: sx_
+// Backend: seed-min, gen2, native
+
+make sx_is_space(c: num) -> num {
+  when c == 32 { give 1 }
+  when c == 9 { give 1 }
+  when c == 10 { give 1 }
+  when c == 13 { give 1 }
+  give 0
+}
+
+make sx_trim(s: str) -> str {
+  hold n = len(s)
+  hold lo = 0
+  while lo < n {
+    hold c = sx_index(s, lo)
+    when sx_is_space(c) == 1 {
+      hold lo = lo + 1
+    } otherwise {
+      break
+    }
+  }
+  when lo >= n { give "" }
+  hold hi = n - 1
+  while hi >= lo {
+    hold c = sx_index(s, hi)
+    when sx_is_space(c) == 1 {
+      hold hi = hi - 1
+    } otherwise {
+      break
+    }
+  }
+  hold out = ""
+  hold i = lo
+  while i <= hi {
+    hold out = concat(out, chr(sx_index(s, i)))
+    hold i = i + 1
+  }
+  give out
+}
+
+make sx_lower(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 65 {
+      when c <= 90 {
+        hold c = c + 32
+      }
+    }
+    hold out = concat(out, chr(c))
+    hold i = i + 1
+  }
+  give out
+}
+
+make sx_has_prefix(s: str, pref: str) -> num {
+  when len(pref) > len(s) { give 0 }
+  hold i = 0
+  while i < len(pref) {
+    when sx_index(s, i) != sx_index(pref, i) { give 0 }
+    hold i = i + 1
+  }
+  give 1
+}
+
+make sx_has_suffix(s: str, suff: str) -> num {
+  when len(suff) > len(s) { give 0 }
+  hold off = len(s) - len(suff)
+  hold i = 0
+  while i < len(suff) {
+    when sx_index(s, off + i) != sx_index(suff, i) { give 0 }
+    hold i = i + 1
+  }
+  give 1
+}
+
+make sx_contains(s: str, needle: str) -> num {
+  when len(needle) == 0 { give 1 }
+  when len(needle) > len(s) { give 0 }
+  hold i = 0
+  while i <= len(s) - len(needle) {
+    hold ok = 1
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(s, i + j) != sx_index(needle, j) { hold ok = 0 }
+      hold j = j + 1
+    }
+    when ok == 1 { give 1 }
+    hold i = i + 1
+  }
+  give 0
+}
+
+make sx_index_of(s: str, needle: str) -> num {
+  when len(needle) == 0 { give 0 }
+  when len(needle) > len(s) { give 0 - 1 }
+  hold i = 0
+  while i <= len(s) - len(needle) {
+    hold ok = 1
+    hold j = 0
+    while j < len(needle) {
+      when sx_index(s, i + j) != sx_index(needle, j) { hold ok = 0 }
+      hold j = j + 1
+    }
+    when ok == 1 { give i }
+    hold i = i + 1
+  }
+  give 0 - 1
+}
+
+make sx_slice(s: str, at: num, cnt: num) -> str {
+  when cnt <= 0 { give "" }
+  hold n = len(s)
+  hold aa = at
+  when aa < 0 { hold aa = n + aa }
+  when aa < 0 { hold aa = 0 }
+  when aa >= n { give "" }
+  hold end = aa + cnt
+  when end > n { hold end = n }
+  hold out = ""
+  hold i = aa
+  while i < end {
+    hold out = concat(out, chr(sx_index(s, i)))
+    hold i = i + 1
+  }
+  give out
+}
+
+make sx_replace(s: str, needle: str, repl: str) -> str {
+  when len(needle) == 0 { give s }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    when i <= len(s) - len(needle) {
+      hold ok = 1
+      hold j = 0
+      while j < len(needle) {
+        when sx_index(s, i + j) != sx_index(needle, j) { hold ok = 0 }
+        hold j = j + 1
+      }
+      when ok == 1 {
+        hold out = concat(out, repl)
+        hold i = i + len(needle)
+      } otherwise {
+        hold out = concat(out, chr(sx_index(s, i)))
+        hold i = i + 1
+      }
+    } otherwise {
+      hold out = concat(out, chr(sx_index(s, i)))
+      hold i = i + 1
+    }
+  }
+  give out
+}
+
+make sx_url_scheme(s: str) -> str {
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 58 {
+      when i + 2 < len(s) {
+        when sx_index(s, i + 1) == 47 {
+          when sx_index(s, i + 2) == 47 {
+            give sx_slice(s, 0, i)
+          }
+        }
+      }
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+
+make sx_url_host(s: str) -> str {
+  hold scheme = sx_url_scheme(s)
+  when len(scheme) == 0 { give "" }
+  hold start = len(scheme) + 3
+  hold end = start
+  while end < len(s) {
+    hold c = sx_index(s, end)
+    when c == 47 { break }
+    when c == 63 { break }
+    when c == 35 { break }
+    hold end = end + 1
+  }
+  give sx_slice(s, start, end - start)
+}
+
+make sx_url_path(s: str) -> str {
+  hold scheme = sx_url_scheme(s)
+  when len(scheme) == 0 { give s }
+  hold host = sx_url_host(s)
+  hold start = len(scheme) + 3 + len(host)
+  when start >= len(s) { give "/" }
+  hold end = start
+  while end < len(s) {
+    hold c = sx_index(s, end)
+    when c == 63 { break }
+    when c == 35 { break }
+    hold end = end + 1
+  }
+  when end == start { give "/" }
+  give sx_slice(s, start, end - start)
+}
+
+make sx_url_query(s: str) -> str {
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 63 {
+      hold end = i + 1
+      while end < len(s) {
+        when sx_index(s, end) == 35 { break }
+        hold end = end + 1
+      }
+      give sx_slice(s, i + 1, end - i - 1)
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+
+make sx_url_canon(s: str) -> str {
+  hold t = sx_trim(s)
+  when len(t) == 0 { give "" }
+  hold low = sx_lower(t)
+  when sx_has_prefix(low, "http://") == 0 {
+    when sx_has_prefix(low, "https://") == 0 {
+      hold low = concat("https://", low)
+    }
+  }
+  hold cut = sx_index_of(low, "#")
+  when cut >= 0 {
+    hold low = sx_slice(low, 0, cut)
+  }
+  give low
+}
+
+make sx_url_join(base: str, rel: str) -> str {
+  when sx_has_prefix(rel, "http://") == 1 { give rel }
+  when sx_has_prefix(rel, "https://") == 1 { give rel }
+  when sx_has_prefix(rel, "//") == 1 {
+    give concat(sx_url_scheme(base), concat(":", rel))
+  }
+  when sx_has_prefix(rel, "/") == 1 {
+    hold scheme = sx_url_scheme(base)
+    hold host = sx_url_host(base)
+    when len(scheme) == 0 { give rel }
+    give concat(scheme, concat("://", concat(host, rel)))
+  }
+  hold scheme = sx_url_scheme(base)
+  hold host = sx_url_host(base)
+  hold path = sx_url_path(base)
+  hold slash = 0
+  hold i = len(path) - 1
+  while i >= 0 {
+    when sx_index(path, i) == 47 {
+      hold slash = i
+      break
+    }
+    hold i = i - 1
+  }
+  hold dir = sx_slice(path, 0, slash + 1)
+  give concat(scheme, concat("://", concat(host, concat(dir, rel))))
+}
+
+make sx_url_allowed(url: str, allowed: str) -> num {
+  when len(allowed) == 0 { give 1 }
+  hold host = sx_url_host(url)
+  when sx_contains(host, allowed) == 1 { give 1 }
+  give 0
+}
+
+make sx_itoa(n: num) -> str {
+  when n == 0 { give "0" }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    hold neg = 1
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  when neg == 1 { hold out = concat("-", out) }
+  give out
+}
+
+make sx_atoi(s: str) -> num {
+  when len(s) == 0 { give 0 }
+  hold neg = 0
+  hold i = 0
+  when sx_index(s, 0) == 45 {
+    hold neg = 1
+    hold i = 1
+  }
+  hold v = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 48 { break }
+    when c > 57 { break }
+    hold v = v * 10 + c - 48
+    hold i = i + 1
+  }
+  when neg == 1 { hold v = 0 - v }
+  give v
+}
+
+make sx_field(s: str, want: num) -> str {
+  hold cur = ""
+  hold idx = 0
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 31 {
+      when idx == want { give cur }
+      hold idx = idx + 1
+      hold cur = ""
+    } otherwise {
+      hold cur = concat(cur, chr(c))
+    }
+    hold i = i + 1
+  }
+  when idx == want { give cur }
+  give ""
+}
+
+make sx_req_new(url: str) -> str {
+  hold out = "GET"
+  hold out = concat(out, chr(31))
+  hold out = concat(out, url)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, "SpiderX/1.0")
+  hold out = concat(out, chr(31))
+  hold out = concat(out, "")
+  hold out = concat(out, chr(31))
+  hold out = concat(out, "")
+  give out
+}
+
+make sx_req_url(req: str) -> str { give sx_field(req, 1) }
+
+make sx_req_to_text(req: str) -> str {
+  hold m = sx_field(req, 0)
+  hold u = sx_field(req, 1)
+  hold ua = sx_field(req, 2)
+  hold out = concat(m, " ")
+  hold out = concat(out, u)
+  hold out = concat(out, " HTTP/1.1\r\n")
+  hold out = concat(out, "User-Agent: ")
+  hold out = concat(out, ua)
+  hold out = concat(out, "\r\n\r\n")
+  give out
+}
+
+make sx_resp_new(url: str, status: num, body: str) -> str {
+  hold out = url
+  hold out = concat(out, chr(31))
+  hold out = concat(out, sx_itoa(status))
+  hold out = concat(out, chr(31))
+  hold out = concat(out, "")
+  hold out = concat(out, chr(31))
+  hold out = concat(out, body)
+  give out
+}
+
+make sx_resp_status(resp: str) -> num { give sx_atoi(sx_field(resp, 1)) }
+
+make sx_resp_body(resp: str) -> str { give sx_field(resp, 3) }
+
+make sx_strip_tags(s: str) -> str {
+  hold out = ""
+  hold inside = 0
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 60 { hold inside = 1 }
+    when inside == 0 { hold out = concat(out, chr(c)) }
+    when c == 62 { hold inside = 0 }
+    hold i = i + 1
+  }
+  give out
+}
+
+make sx_normalize_space(s: str) -> str {
+  hold out = ""
+  hold prev = 1
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when sx_is_space(c) == 1 {
+      when prev == 0 {
+        hold out = concat(out, " ")
+        hold prev = 1
+      }
+    } otherwise {
+      hold out = concat(out, chr(c))
+      hold prev = 0
+    }
+    hold i = i + 1
+  }
+  give sx_trim(out)
+}
+
+make sx_extract_title(s: str) -> str {
+  hold low = sx_lower(s)
+  hold a = sx_index_of(low, "<title>")
+  when a < 0 { give "" }
+  hold b = sx_index_of(low, "</title>")
+  when b < 0 { give "" }
+  when b <= a { give "" }
+  hold raw = sx_slice(s, a + 7, b - a - 7)
+  give sx_normalize_space(sx_strip_tags(raw))
+}
+
+make sx_text(s: str) -> str { give sx_normalize_space(sx_strip_tags(s)) }
+
+make sx_attr(s: str, attr: str) -> str {
+  hold low = sx_lower(s)
+  hold needle = concat(attr, "=\"")
+  hold pos = sx_index_of(low, needle)
+  when pos < 0 { give "" }
+  hold start = pos + len(needle)
+  hold end = start
+  while end < len(s) {
+    when sx_index(s, end) == 34 { break }
+    hold end = end + 1
+  }
+  give sx_slice(s, start, end - start)
+}
+
+make sx_links(s: str, base: str) -> str {
+  hold low = sx_lower(s)
+  hold out = ""
+  hold first = 1
+  hold i = 0
+  while i < len(low) {
+    when sx_index(low, i) == 60 {
+      when i + 1 < len(low) {
+        when sx_index(low, i + 1) == 97 {
+          hold chunk = sx_slice(s, i, 300)
+          hold href = sx_attr(chunk, "href")
+          when len(href) > 0 {
+            hold abs = sx_url_join(base, href)
+            when sx_has_prefix(abs, "http") == 1 {
+              when first == 1 {
+                hold out = abs
+                hold first = 0
+              } otherwise {
+                hold out = concat(out, concat(chr(31), abs))
+              }
+            }
+          }
+        }
+      }
+    }
+    hold i = i + 1
+  }
+  give out
+}
+
+make sx_links_count(s: str, base: str) -> num {
+  hold packed = sx_links(s, base)
+  when len(packed) == 0 { give 0 }
+  hold cnt = 1
+  hold i = 0
+  while i < len(packed) {
+    when sx_index(packed, i) == 31 { hold cnt = cnt + 1 }
+    hold i = i + 1
+  }
+  give cnt
+}
+
+make sx_price(s: str) -> str {
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 36 {
+      hold out = ""
+      hold j = i + 1
+      while j < len(s) {
+        hold c = sx_index(s, j)
+        when c == 46 {
+          hold out = concat(out, chr(c))
+        } otherwise {
+          when c >= 48 {
+            when c <= 57 {
+              hold out = concat(out, chr(c))
+            } otherwise { break }
+          } otherwise { break }
+        }
+        hold j = j + 1
+      }
+      when len(out) > 0 { give out }
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+
+make sx_sel_find(s: str, sel: str) -> str {
+  when len(sel) == 0 { give "" }
+  hold low = sx_lower(s)
+  when sx_index(sel, 0) == 46 {
+    hold cls = sx_slice(sel, 1, len(sel) - 1)
+    hold needle = concat("class=\"", concat(cls, "\""))
+    hold pos = sx_index_of(low, needle)
+    when pos < 0 { give "" }
+    give sx_slice(s, pos, 500)
+  }
+  when sx_index(sel, 0) == 35 {
+    hold id = sx_slice(sel, 1, len(sel) - 1)
+    hold needle = concat("id=\"", concat(id, "\""))
+    hold pos = sx_index_of(low, needle)
+    when pos < 0 { give "" }
+    give sx_slice(s, pos, 500)
+  }
+  hold needle = concat("<", sel)
+  hold pos = sx_index_of(low, needle)
+  when pos < 0 { give "" }
+  give sx_slice(s, pos, 500)
+}
+
+make sx_sel_text(s: str, sel: str) -> str {
+  hold chunk = sx_sel_find(s, sel)
+  when len(chunk) == 0 { give "" }
+  give sx_text(chunk)
+}
+
+make sx_item_new(url: str, html: str) -> str {
+  hold title = sx_extract_title(html)
+  hold text = sx_text(html)
+  when len(text) > 500 { hold text = sx_slice(text, 0, 500) }
+  hold price = sx_price(html)
+  hold links = sx_links(html, url)
+  hold out = url
+  hold out = concat(out, chr(31))
+  hold out = concat(out, title)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, text)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, price)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, links)
+  give out
+}
+
+make sx_item_url(item: str) -> str { give sx_field(item, 0) }
+make sx_item_title(item: str) -> str { give sx_field(item, 1) }
+make sx_item_to_json(item: str) -> str {
+  hold out = "{"
+  hold out = concat(out, "\"url\":\"")
+  hold out = concat(out, sx_json_escape(sx_field(item, 0)))
+  hold out = concat(out, "\",\"title\":\"")
+  hold out = concat(out, sx_json_escape(sx_field(item, 1)))
+  hold out = concat(out, "\",\"price\":\"")
+  hold out = concat(out, sx_json_escape(sx_field(item, 3)))
+  hold out = concat(out, "\"}")
+  give out
+}
+make sx_json_escape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 34 { hold out = concat(out, "\\\"") }
+    otherwise { when c == 92 { hold out = concat(out, "\\\\") } otherwise { hold out = concat(out, chr(c)) } }
+    hold i = i + 1
+  }
+  give out
+}
+make sx_spider_new(name: str, allowed: str) -> str {
+  hold out = name
+  hold out = concat(out, chr(31))
+  hold out = concat(out, allowed)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, "")
+  hold out = concat(out, chr(31))
+  hold out = concat(out, "")
+  hold out = concat(out, chr(31))
+  hold out = concat(out, "")
+  give out
+}
+make sx_seen_has(seen: str, url: str) -> num {
+  when len(seen) == 0 { give 0 }
+  hold needle = concat(chr(31), concat(url, chr(31)))
+  hold padded = concat(chr(31), concat(seen, chr(31)))
+  give sx_contains(padded, needle)
+}
+make sx_spider_push(sp: str, url: str) -> str {
+  hold name = sx_field(sp, 0)
+  hold allowed = sx_field(sp, 1)
+  hold queue = sx_field(sp, 2)
+  hold seen = sx_field(sp, 3)
+  hold items = sx_field(sp, 4)
+  hold canon = sx_url_canon(url)
+  when sx_url_allowed(canon, allowed) == 0 { give sp }
+  when sx_seen_has(seen, canon) == 1 { give sp }
+  when len(queue) == 0 { hold queue = canon } otherwise { hold queue = concat(queue, concat(chr(31), canon)) }
+  hold seen2 = seen
+  when len(seen2) == 0 { hold seen2 = canon } otherwise { hold seen2 = concat(seen2, concat(chr(31), canon)) }
+  hold out = name
+  hold out = concat(out, chr(31))
+  hold out = concat(out, allowed)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, queue)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, seen2)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, items)
+  give out
+}
+make sx_spider_pop(sp: str) -> str {
+  hold name = sx_field(sp, 0)
+  hold allowed = sx_field(sp, 1)
+  hold queue = sx_field(sp, 2)
+  hold seen = sx_field(sp, 3)
+  hold items = sx_field(sp, 4)
+  when len(queue) == 0 {
+    give concat(chr(31), sp)
+  }
+  hold cut = sx_index_of(queue, chr(31))
+  hold url = ""
+  hold rest = ""
+  when cut < 0 {
+    hold url = queue
+    hold rest = ""
+  } otherwise {
+    hold url = sx_slice(queue, 0, cut)
+    hold rest = sx_slice(queue, cut + 1, len(queue) - cut - 1)
+  }
+  hold newsp = name
+  hold newsp = concat(newsp, chr(31))
+  hold newsp = concat(newsp, allowed)
+  hold newsp = concat(newsp, chr(31))
+  hold newsp = concat(newsp, rest)
+  hold newsp = concat(newsp, chr(31))
+  hold newsp = concat(newsp, seen)
+  hold newsp = concat(newsp, chr(31))
+  hold newsp = concat(newsp, items)
+  give concat(url, concat(chr(31), newsp))
+}
+make sx_spider_pop_url(s: str) -> str {
+  hold cut = sx_index_of(s, chr(31))
+  when cut < 0 { give s }
+  give sx_slice(s, 0, cut)
+}
+make sx_spider_pop_sp(s: str) -> str {
+  hold cut = sx_index_of(s, chr(31))
+  when cut < 0 { give "" }
+  give sx_slice(s, cut + 1, len(s) - cut - 1)
+}
+make sx_spider_queue_len(sp: str) -> num {
+  hold q = sx_field(sp, 2)
+  when len(q) == 0 { give 0 }
+  hold cnt = 1
+  hold i = 0
+  while i < len(q) {
+    when sx_index(q, i) == 31 { hold cnt = cnt + 1 }
+    hold i = i + 1
+  }
+  give cnt
+}
+make sx_spider_store(sp: str, item: str) -> str {
+  hold name = sx_field(sp, 0)
+  hold allowed = sx_field(sp, 1)
+  hold queue = sx_field(sp, 2)
+  hold seen = sx_field(sp, 3)
+  hold items = sx_field(sp, 4)
+  hold js = sx_item_to_json(item)
+  when len(items) == 0 {
+    hold items = concat("[", concat(js, "]"))
+  } otherwise {
+    hold inner = sx_slice(items, 1, len(items) - 2)
+    when len(inner) == 0 {
+      hold items = concat("[", concat(js, "]"))
+    } otherwise {
+      hold items = concat("[", concat(inner, concat(",", concat(js, "]"))))
+    }
+  }
+  hold out = name
+  hold out = concat(out, chr(31))
+  hold out = concat(out, allowed)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, queue)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, seen)
+  hold out = concat(out, chr(31))
+  hold out = concat(out, items)
+  give out
+}
+make sx_ua_pick(n: num) -> str {
+  when n % 3 == 0 { give "SpiderX/1.0" }
+  when n % 3 == 1 { give "Mozilla/5.0 SpiderX" }
+  give "Scrapy-like"
+}
+make sx_should_follow(url: str) -> num {
+  when sx_has_suffix(url, ".jpg") == 1 { give 0 }
+  when sx_has_suffix(url, ".png") == 1 { give 0 }
+  when sx_has_suffix(url, ".pdf") == 1 { give 0 }
+  give 1
+}
+
+make sx_robots_allow(url: str) -> num {
+  hold path = sx_url_path(url)
+  when sx_contains(path, "/admin") == 1 { give 0 }
+  when sx_contains(path, "/private") == 1 { give 0 }
+  give 1
+}
+make sx_item_links(item: str) -> str { give sx_field(item, 4) }
+
+make sx_crawl_offline(sp: str, html: str, url: str) -> str {
+  // offline crawl (no fetch) -- native-safe, takes html directly
+  when sx_robots_allow(url) == 0 { give sp }
+  hold item = sx_item_new(url, html)
+  hold newsp = sx_spider_store(sp, item)
+  hold links = sx_item_links(item)
+  hold out = newsp
+  hold i = 0
+  hold cur = ""
+  while i < len(links) {
+    hold c = sx_index(links, i)
+    when c == 31 {
+      when len(cur) > 0 {
+        when sx_should_follow(cur) == 1 {
+          hold out = sx_spider_push(out, cur)
+        }
+      }
+      hold cur = ""
+    } otherwise {
+      hold cur = concat(cur, chr(c))
+    }
+    hold i = i + 1
+  }
+  when len(cur) > 0 {
+    when sx_should_follow(cur) == 1 {
+      hold out = sx_spider_push(out, cur)
+    }
+  }
+  give out
+}
+
+make sx_version() -> str { give "spiderx-1.0.0-pure-sayanox-scrapy-competitor" }

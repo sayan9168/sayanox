@@ -1,0 +1,1093 @@
+// stdlib/data_analysis.sa -- Data Analysis Toolkit (pure Sayanox, no C)
+// Comprehensive EDA, cleaning, transformation, and simple ML for numeric lists and CSV tables.
+// Prefix: da_
+make da_sum(xs: list) -> num {
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold s = s + xs[i]
+    hold i = i + 1
+  }
+  give s
+}
+make da_mean(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  give da_sum(xs) / len(xs)
+}
+make da_min(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = xs[0]
+  hold i = 1
+  while i < len(xs) {
+    when xs[i] < m {
+      hold m = xs[i]
+    }
+    hold i = i + 1
+  }
+  give m
+}
+make da_max(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = xs[0]
+  hold i = 1
+  while i < len(xs) {
+    when xs[i] > m {
+      hold m = xs[i]
+    }
+    hold i = i + 1
+  }
+  give m
+}
+make da_range(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  give da_max(xs) - da_min(xs)
+}
+make da_variance(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = da_mean(xs)
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold d = xs[i] - m
+    hold s = s + d * d
+    hold i = i + 1
+  }
+  give s / len(xs)
+}
+make da_sqrt(x: num) -> num {
+  when x <= 0 {
+    when x == 0 {
+      give 0
+    }
+    give 0
+  }
+  hold g = x
+  when g > 1 {
+    hold g = x / 2
+  }
+  hold k = 0
+  while k < 20 {
+    hold n = (g + x / g) / 2
+    hold d = n - g
+    when d < 0 {
+      hold d = 0 - d
+    }
+    when d < 0.000001 {
+      give n
+    }
+    hold g = n
+    hold k = k + 1
+  }
+  give g
+}
+make da_stddev(xs: list) -> num {
+  give da_sqrt(da_variance(xs))
+}
+make da_sort(xs: list) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold ins = 0
+    hold t = []
+    hold j = 0
+    while j < len(o) {
+      hold u = o[j]
+      when ins == 0 {
+        when v <= u {
+          hold t = push(t, v)
+          hold ins = 1
+        }
+      }
+      hold t = push(t, u)
+      hold j = j + 1
+    }
+    when ins == 0 {
+      hold t = push(t, v)
+    }
+    hold o = t
+    hold i = i + 1
+  }
+  give o
+}
+make da_median(xs: list) -> num {
+  hold ys = da_sort(xs)
+  hold n = len(ys)
+  when n == 0 {
+    give 0
+  }
+  when n % 2 == 1 {
+    give ys[(n - 1) / 2]
+  }
+  hold a = ys[n / 2 - 1]
+  hold b = ys[n / 2]
+  give (a + b) / 2
+}
+make da_mode(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold best = xs[0]
+  hold best_c = 0
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold c = 0
+    hold j = 0
+    while j < len(xs) {
+      when xs[j] == v {
+        hold c = c + 1
+      }
+      hold j = j + 1
+    }
+    when c > best_c {
+      hold best_c = c
+      hold best = v
+    }
+    hold i = i + 1
+  }
+  give best
+}
+make da_percentile(xs: list, p: num) -> num {
+  hold pp = p
+  when len(xs) == 0 {
+    give 0
+  }
+  when pp < 0 {
+    hold pp = 0
+  }
+  when pp > 100 {
+    hold pp = 100
+  }
+  hold ys = da_sort(xs)
+  hold n = len(ys)
+  when n == 0 {
+    give 0
+  }
+  when n == 1 {
+    give ys[0]
+  }
+  hold r = pp / 100 * (n - 1)
+  hold lo = r - r % 1
+  hold hi = lo
+  when lo + 1 < n {
+    hold hi = lo + 1
+  }
+  when lo == hi {
+    give ys[lo]
+  }
+  hold f = r - lo
+  give ys[lo] * (1 - f) + ys[hi] * f
+}
+make da_quartile(xs: list, q: num) -> num {
+  when q == 1 {
+    give da_percentile(xs, 25)
+  }
+  when q == 2 {
+    give da_median(xs)
+  }
+  when q == 3 {
+    give da_percentile(xs, 75)
+  }
+  give da_median(xs)
+}
+make da_iqr(xs: list) -> num {
+  give da_quartile(xs, 3) - da_quartile(xs, 1)
+}
+make da_covariance(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold ma = da_mean(a)
+  hold mb = da_mean(b)
+  hold s = 0
+  hold i = 0
+  while i < len(a) {
+    hold s = s + (a[i] - ma) * (b[i] - mb)
+    hold i = i + 1
+  }
+  give s / len(a)
+}
+make da_correlation(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold cov = da_covariance(a, b)
+  hold sa = da_stddev(a)
+  hold sb = da_stddev(b)
+  when sa == 0 {
+    give 0
+  }
+  when sb == 0 {
+    give 0
+  }
+  give cov / (sa * sb)
+}
+make da_describe(xs: list) -> list {
+  hold o = []
+  hold o = push(o, len(xs))
+  hold o = push(o, da_mean(xs))
+  hold o = push(o, da_median(xs))
+  hold o = push(o, da_mode(xs))
+  hold o = push(o, da_min(xs))
+  hold o = push(o, da_max(xs))
+  hold o = push(o, da_range(xs))
+  hold o = push(o, da_variance(xs))
+  hold o = push(o, da_stddev(xs))
+  hold o = push(o, da_quartile(xs, 1))
+  hold o = push(o, da_quartile(xs, 2))
+  hold o = push(o, da_quartile(xs, 3))
+  hold o = push(o, da_iqr(xs))
+  give o
+}
+make da_drop_null(xs: list) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] != 0 {
+      hold o = push(o, xs[i])
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_fill_mean(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold m = da_mean(xs)
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] == 0 {
+      hold o = push(o, m)
+    } otherwise {
+      hold o = push(o, xs[i])
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_fill_value(xs: list, v: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] == 0 {
+      hold o = push(o, v)
+    } otherwise {
+      hold o = push(o, xs[i])
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_remove_outliers(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold q1 = da_quartile(xs, 1)
+  hold q3 = da_quartile(xs, 3)
+  hold iqr = q3 - q1
+  hold lo = q1 - 1.5 * iqr
+  hold hi = q3 + 1.5 * iqr
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    when v >= lo {
+      when v <= hi {
+        hold o = push(o, v)
+      }
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_outliers(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold q1 = da_quartile(xs, 1)
+  hold q3 = da_quartile(xs, 3)
+  hold iqr = q3 - q1
+  hold lo = q1 - 1.5 * iqr
+  hold hi = q3 + 1.5 * iqr
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    when v < lo {
+      hold o = push(o, v)
+    } otherwise {
+      when v > hi {
+        hold o = push(o, v)
+      }
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_clip(xs: list, lo: num, hi: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    when v < lo {
+      hold v = lo
+    }
+    when v > hi {
+      hold v = hi
+    }
+    hold o = push(o, v)
+    hold i = i + 1
+  }
+  give o
+}
+make da_filter_gt(xs: list, thresh: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] > thresh {
+      hold o = push(o, xs[i])
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_filter_lt(xs: list, thresh: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] < thresh {
+      hold o = push(o, xs[i])
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_filter_between(xs: list, lo: num, hi: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] >= lo {
+      when xs[i] <= hi {
+        hold o = push(o, xs[i])
+      }
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_map_add(xs: list, c: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold o = push(o, xs[i] + c)
+    hold i = i + 1
+  }
+  give o
+}
+make da_map_mul(xs: list, c: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold o = push(o, xs[i] * c)
+    hold i = i + 1
+  }
+  give o
+}
+make da_map_pow(xs: list, p: num) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold r = 1
+    hold k = 0
+    when p == 0 {
+      hold r = 1
+    }
+    when p > 0 {
+      hold r = 1
+      hold k = 0
+      while k < p {
+        hold r = r * v
+        hold k = k + 1
+      }
+    }
+    when p < 0 {
+      hold q = 0 - p
+      hold r = 1
+      hold k = 0
+      while k < q {
+        hold r = r * v
+        hold k = k + 1
+      }
+      when r != 0 {
+        hold r = 1 / r
+      }
+    }
+    hold o = push(o, r)
+    hold i = i + 1
+  }
+  give o
+}
+make da_log(xs: list) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold x = xs[i]
+    when x <= 0 {
+      hold o = push(o, 0)
+    } otherwise {
+      hold v = da_ln(x)
+      hold o = push(o, v)
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_ln(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  when x == 1 {
+    give 0
+  }
+  hold y = (x - 1) / (x + 1)
+  hold y2 = y * y
+  hold sum = y
+  hold term = y
+  hold k = 1
+  while k < 10 {
+    hold term = term * y2
+    hold sum = sum + term / (2 * k + 1)
+    hold k = k + 1
+  }
+  give 2 * sum
+}
+make da_normalize_minmax(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold lo = da_min(xs)
+  hold hi = da_max(xs)
+  hold rg = hi - lo
+  when rg == 0 {
+    hold o = []
+    hold i = 0
+    while i < len(xs) {
+      hold o = push(o, 0)
+      hold i = i + 1
+    }
+    give o
+  }
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold o = push(o, (xs[i] - lo) / rg)
+    hold i = i + 1
+  }
+  give o
+}
+make da_standardize(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold m = da_mean(xs)
+  hold sd = da_stddev(xs)
+  when sd == 0 {
+    hold o = []
+    hold i = 0
+    while i < len(xs) {
+      hold o = push(o, 0)
+      hold i = i + 1
+    }
+    give o
+  }
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold o = push(o, (xs[i] - m) / sd)
+    hold i = i + 1
+  }
+  give o
+}
+make da_zscore(xs: list) -> list {
+  give da_standardize(xs)
+}
+make da_cumsum(xs: list) -> list {
+  hold o = []
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold s = s + xs[i]
+    hold o = push(o, s)
+    hold i = i + 1
+  }
+  give o
+}
+make da_diff(xs: list) -> list {
+  when len(xs) <= 1 {
+    give []
+  }
+  hold o = []
+  hold i = 1
+  while i < len(xs) {
+    hold o = push(o, xs[i] - xs[i - 1])
+    hold i = i + 1
+  }
+  give o
+}
+make da_pct_change(xs: list) -> list {
+  when len(xs) <= 1 {
+    give []
+  }
+  hold o = []
+  hold o = push(o, 0)
+  hold i = 1
+  while i < len(xs) {
+    hold prev = xs[i - 1]
+    when prev == 0 {
+      hold o = push(o, 0)
+    } otherwise {
+      hold o = push(o, (xs[i] - prev) / prev * 100)
+    }
+    hold i = i + 1
+  }
+  give o
+}
+make da_moving_average(xs: list, window: num) -> list {
+  hold win = window
+  when len(xs) == 0 {
+    give []
+  }
+  when win <= 0 {
+    give []
+  }
+  when win > len(xs) {
+    hold win = len(xs)
+  }
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold start = i - win + 1
+    when start < 0 {
+      hold start = 0
+    }
+    hold sum = 0
+    hold cnt = 0
+    hold j = start
+    while j <= i {
+      hold sum = sum + xs[j]
+      hold cnt = cnt + 1
+      hold j = j + 1
+    }
+    hold o = push(o, sum / cnt)
+    hold i = i + 1
+  }
+  give o
+}
+make da_ema(xs: list, alpha: num) -> list {
+  hold al = alpha
+  when len(xs) == 0 {
+    give []
+  }
+  when al < 0 {
+    hold al = 0
+  }
+  when al > 1 {
+    hold al = 1
+  }
+  hold o = []
+  hold o = push(o, xs[0])
+  hold i = 1
+  while i < len(xs) {
+    hold prev = o[i - 1]
+    hold o = push(o, al * xs[i] + (1 - al) * prev)
+    hold i = i + 1
+  }
+  give o
+}
+make da_histogram(xs: list, bins: num) -> list {
+  hold bc = bins
+  when len(xs) == 0 {
+    give []
+  }
+  when bc <= 0 {
+    give []
+  }
+  when bc > 100 {
+    hold bc = 100
+  }
+  hold lo = da_min(xs)
+  hold hi = da_max(xs)
+  hold rg = hi - lo
+  when rg == 0 {
+    hold o = []
+    hold ii = 0
+    while ii < bc {
+      when ii == 0 {
+        hold o = push(o, len(xs))
+      } otherwise {
+        hold o = push(o, 0)
+      }
+      hold ii = ii + 1
+    }
+    give o
+  }
+  hold o = []
+  hold i = 0
+  while i < bc {
+    hold o = push(o, 0)
+    hold i = i + 1
+  }
+  hold j = 0
+  while j < len(xs) {
+    hold v = xs[j]
+    hold idx = (v - lo) / rg * bc
+    hold idx = idx - idx % 1
+    when idx >= bc {
+      hold idx = bc - 1
+    }
+    when idx < 0 {
+      hold idx = 0
+    }
+    hold newc = []
+    hold kk = 0
+    while kk < len(o) {
+      when kk == idx {
+        hold newc = push(newc, o[kk] + 1)
+      } otherwise {
+        hold newc = push(newc, o[kk])
+      }
+      hold kk = kk + 1
+    }
+    hold o = newc
+    hold j = j + 1
+  }
+  give o
+}
+make da_value_counts(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold ys = da_sort(xs)
+  hold out = []
+  hold i = 0
+  while i < len(ys) {
+    hold v = ys[i]
+    hold c = 1
+    hold j = i + 1
+    while j < len(ys) {
+      when ys[j] == v {
+        hold c = c + 1
+        hold j = j + 1
+      } otherwise {
+        hold j = len(ys)
+      }
+    }
+    hold out = push(out, v)
+    hold out = push(out, c)
+    hold i = i + c
+  }
+  give out
+}
+make da_top_n(xs: list, n: num) -> list {
+  when n <= 0 {
+    give []
+  }
+  hold ys = da_sort(xs)
+  hold out = []
+  hold i = len(ys) - 1
+  hold cnt = 0
+  while i >= 0 {
+    when cnt < n {
+      hold out = push(out, ys[i])
+      hold cnt = cnt + 1
+    }
+    hold i = i - 1
+  }
+  give out
+}
+make da_bottom_n(xs: list, n: num) -> list {
+  when n <= 0 {
+    give []
+  }
+  hold ys = da_sort(xs)
+  hold out = []
+  hold i = 0
+  while i < len(ys) {
+    when i < n {
+      hold out = push(out, ys[i])
+    }
+    hold i = i + 1
+  }
+  give out
+}
+make da_sample(xs: list, n: num) -> list {
+  when n <= 0 {
+    give []
+  }
+  hold nn = n
+  when nn > len(xs) {
+    hold nn = len(xs)
+  }
+  hold o = []
+  hold i = 0
+  while i < nn {
+    hold o = push(o, xs[i])
+    hold i = i + 1
+  }
+  give o
+}
+make da_correlation_matrix(a: list, b: list, c: list) -> list {
+  hold o = []
+  hold o = push(o, 1)
+  hold o = push(o, da_correlation(a, b))
+  hold o = push(o, da_correlation(a, c))
+  hold o = push(o, da_correlation(b, a))
+  hold o = push(o, 1)
+  hold o = push(o, da_correlation(b, c))
+  hold o = push(o, da_correlation(c, a))
+  hold o = push(o, da_correlation(c, b))
+  hold o = push(o, 1)
+  give o
+}
+make da_linear_regression(x: list, y: list) -> list {
+  when len(x) != len(y) {
+    give []
+  }
+  when len(x) == 0 {
+    give []
+  }
+  hold mx = da_mean(x)
+  hold my = da_mean(y)
+  hold num = 0
+  hold den = 0
+  hold i = 0
+  while i < len(x) {
+    hold dx = x[i] - mx
+    hold dy = y[i] - my
+    hold num = num + dx * dy
+    hold den = den + dx * dx
+    hold i = i + 1
+  }
+  when den == 0 {
+    hold o0 = []
+    hold o0 = push(o0, 0)
+    hold o0 = push(o0, my)
+    hold o0 = push(o0, 0)
+    give o0
+  }
+  hold slope = num / den
+  hold intercept = my - slope * mx
+  hold cov = da_covariance(x, y)
+  hold sx = da_stddev(x)
+  hold sy = da_stddev(y)
+  hold r = 0
+  when sx != 0 {
+    when sy != 0 {
+      hold r = cov / (sx * sy)
+    }
+  }
+  hold r2 = r * r
+  hold o = []
+  hold o = push(o, slope)
+  hold o = push(o, intercept)
+  hold o = push(o, r2)
+  give o
+}
+make da_predict(slope: num, intercept: num, x: num) -> num {
+  give slope * x + intercept
+}
+make da_predict_list(slope: num, intercept: num, xs: list) -> list {
+  hold o = []
+  hold i = 0
+  while i < len(xs) {
+    hold o = push(o, da_predict(slope, intercept, xs[i]))
+    hold i = i + 1
+  }
+  give o
+}
+make da_mse(actual: list, predicted: list) -> num {
+  when len(actual) != len(predicted) {
+    give 0
+  }
+  when len(actual) == 0 {
+    give 0
+  }
+  hold s = 0
+  hold i = 0
+  while i < len(actual) {
+    hold d = actual[i] - predicted[i]
+    hold s = s + d * d
+    hold i = i + 1
+  }
+  give s / len(actual)
+}
+make da_rmse(actual: list, predicted: list) -> num {
+  give da_sqrt(da_mse(actual, predicted))
+}
+make da_mae(actual: list, predicted: list) -> num {
+  when len(actual) != len(predicted) {
+    give 0
+  }
+  when len(actual) == 0 {
+    give 0
+  }
+  hold s = 0
+  hold i = 0
+  while i < len(actual) {
+    hold d = actual[i] - predicted[i]
+    when d < 0 {
+      hold d = 0 - d
+    }
+    hold s = s + d
+    hold i = i + 1
+  }
+  give s / len(actual)
+}
+make da_r_squared(actual: list, predicted: list) -> num {
+  when len(actual) != len(predicted) {
+    give 0
+  }
+  when len(actual) == 0 {
+    give 0
+  }
+  hold m = da_mean(actual)
+  hold ss_tot = 0
+  hold ss_res = 0
+  hold i = 0
+  while i < len(actual) {
+    hold ss_tot = ss_tot + (actual[i] - m) * (actual[i] - m)
+    hold ss_res = ss_res + (actual[i] - predicted[i]) * (actual[i] - predicted[i])
+    hold i = i + 1
+  }
+  when ss_tot == 0 {
+    give 0
+  }
+  give 1 - ss_res / ss_tot
+}
+make da_groupby_sum(keys: list, vals: list) -> list {
+  when len(keys) != len(vals) {
+    give []
+  }
+  when len(keys) == 0 {
+    give []
+  }
+  hold uniq = []
+  hold i = 0
+  while i < len(keys) {
+    hold k = keys[i]
+    hold found = 0
+    hold j = 0
+    while j < len(uniq) {
+      when uniq[j] == k {
+        hold found = 1
+      }
+      hold j = j + 1
+    }
+    when found == 0 {
+      hold uniq = push(uniq, k)
+    }
+    hold i = i + 1
+  }
+  hold uniq = da_sort(uniq)
+  hold out = []
+  hold g = 0
+  while g < len(uniq) {
+    hold k = uniq[g]
+    hold sum = 0
+    hold i = 0
+    while i < len(keys) {
+      when keys[i] == k {
+        hold sum = sum + vals[i]
+      }
+      hold i = i + 1
+    }
+    hold out = push(out, k)
+    hold out = push(out, sum)
+    hold g = g + 1
+  }
+  give out
+}
+make da_groupby_mean(keys: list, vals: list) -> list {
+  when len(keys) != len(vals) {
+    give []
+  }
+  when len(keys) == 0 {
+    give []
+  }
+  hold uniq = []
+  hold i = 0
+  while i < len(keys) {
+    hold k = keys[i]
+    hold f = 0
+    hold j = 0
+    while j < len(uniq) {
+      when uniq[j] == k {
+        hold f = 1
+      }
+      hold j = j + 1
+    }
+    when f == 0 {
+      hold uniq = push(uniq, k)
+    }
+    hold i = i + 1
+  }
+  hold uniq = da_sort(uniq)
+  hold out = []
+  hold g = 0
+  while g < len(uniq) {
+    hold k = uniq[g]
+    hold sum = 0
+    hold cnt = 0
+    hold i = 0
+    while i < len(keys) {
+      when keys[i] == k {
+        hold sum = sum + vals[i]
+        hold cnt = cnt + 1
+      }
+      hold i = i + 1
+    }
+    hold out = push(out, k)
+    when cnt == 0 {
+      hold out = push(out, 0)
+    } otherwise {
+      hold out = push(out, sum / cnt)
+    }
+    hold g = g + 1
+  }
+  give out
+}
+make da_groupby_count(keys: list) -> list {
+  when len(keys) == 0 {
+    give []
+  }
+  hold uniq = []
+  hold i = 0
+  while i < len(keys) {
+    hold k = keys[i]
+    hold f = 0
+    hold j = 0
+    while j < len(uniq) {
+      when uniq[j] == k {
+        hold f = 1
+      }
+      hold j = j + 1
+    }
+    when f == 0 {
+      hold uniq = push(uniq, k)
+    }
+    hold i = i + 1
+  }
+  hold uniq = da_sort(uniq)
+  hold out = []
+  hold g = 0
+  while g < len(uniq) {
+    hold k = uniq[g]
+    hold cnt = 0
+    hold i = 0
+    while i < len(keys) {
+      when keys[i] == k {
+        hold cnt = cnt + 1
+      }
+      hold i = i + 1
+    }
+    hold out = push(out, k)
+    hold out = push(out, cnt)
+    hold g = g + 1
+  }
+  give out
+}
+make da_unique(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold ys = da_sort(xs)
+  hold out = []
+  hold out = push(out, ys[0])
+  hold i = 1
+  while i < len(ys) {
+    when ys[i] != ys[i - 1] {
+      hold out = push(out, ys[i])
+    }
+    hold i = i + 1
+  }
+  give out
+}
+make da_unique_count(xs: list) -> num {
+  give len(da_unique(xs))
+}
+make da_contains(xs: list, v: num) -> num {
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] == v {
+      give 1
+    }
+    hold i = i + 1
+  }
+  give 0
+}
+make da_count_eq(xs: list, v: num) -> num {
+  hold c = 0
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] == v {
+      hold c = c + 1
+    }
+    hold i = i + 1
+  }
+  give c
+}
+make da_count_gt(xs: list, thresh: num) -> num {
+  hold c = 0
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] > thresh {
+      hold c = c + 1
+    }
+    hold i = i + 1
+  }
+  give c
+}
+make da_count_lt(xs: list, thresh: num) -> num {
+  hold c = 0
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] < thresh {
+      hold c = c + 1
+    }
+    hold i = i + 1
+  }
+  give c
+}
+make da_between_count(xs: list, lo: num, hi: num) -> num {
+  hold c = 0
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] >= lo {
+      when xs[i] <= hi {
+        hold c = c + 1
+      }
+    }
+    hold i = i + 1
+  }
+  give c
+}

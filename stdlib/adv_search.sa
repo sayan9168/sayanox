@@ -1,0 +1,25 @@
+// stdlib/adv_search.sa -- Search (pure Sayanox, no C)
+make asr_index(s: str, pat: str) -> num {
+  when len(pat)==0{give 0}
+  hold i=0
+  while i<=len(s)-len(pat){
+    hold ok=1
+    hold j=0
+    while j<len(pat){ when sx_index(s,i+j)!=sx_index(pat,j){hold ok=0} hold j=j+1 }
+    when ok==1{give i}
+    hold i=i+1
+  }
+  give 0-1
+}
+make asr_words(s: str) -> num {
+  hold cnt=0
+  hold ins=0
+  hold i=0
+  while i<len(s){
+    hold c=sx_index(s,i)
+    when c!=32 { when c!=9 { when c!=10 {  when ins==0{hold cnt=cnt+1 hold ins=1} } otherwise{hold ins=0} } }
+    hold i=i+1
+  }
+  give cnt
+}
+make asr_has(s: str, pat: str) -> num { when asr_index(s,pat)>=0{give 1} give 0 }

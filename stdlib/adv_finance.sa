@@ -1,0 +1,19 @@
+// stdlib/adv_finance.sa -- Finance (pure Sayanox, no C)
+make af_interest(p: num, r: num, t: num) -> num { give p*r*t/100 }
+make af_compound(p: num, r: num, t: num) -> num {
+  hold a=p
+  hold i=0
+  while i<t{ hold a=a*(1+r/100) hold i=i+1 }
+  give a-p
+}
+make af_tax(amount: num, pct: num) -> num { give amount*pct/100 }
+make af_discount(amount: num, pct: num) -> num { give amount - amount*pct/100 }
+make af_split(total: num, parts: num) -> list {
+  when parts<=0{give []}
+  hold each=total/parts hold each=each - each%1
+  hold rem=total - each*parts
+  hold out=[]
+  hold i=0
+  while i<parts{ when i<rem{ hold out=push(out,each+1)} otherwise{ hold out=push(out,each)} hold i=i+1 }
+  give out
+}

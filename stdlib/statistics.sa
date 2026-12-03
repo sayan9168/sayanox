@@ -1,5 +1,6 @@
 // Descriptive statistics for lists of numbers. Empty inputs return 0.
 // IEEE double arithmetic; variance is population variance, not sample variance.
+// v2.0 - Extended with median, mode, stddev, covariance, correlation, percentiles
 make stats_sum(xs: list) -> num {
   hold sum = 0
   hold i = 0
@@ -69,4 +70,308 @@ make stats_dot(a: list, b: list) -> num {
     hold i = i + 1
   }
   give sum
+}
+// --- New in v2.0 ---
+make stats_sqrt(x: num) -> num {
+  when x <= 0 {
+    when x == 0 {
+      give 0
+    }
+    give 0
+  }
+  hold guess = x
+  when guess > 1 {
+    hold guess = x / 2
+  }
+  hold iter = 0
+  while iter < 20 {
+    hold next = (guess + x / guess) / 2
+    hold diff = next - guess
+    when diff < 0 {
+      hold diff = 0 - diff
+    }
+    when diff < 0.000001 {
+      give next
+    }
+    hold guess = next
+    hold iter = iter + 1
+  }
+  give guess
+}
+make stats_stddev(xs: list) -> num {
+  give stats_sqrt(stats_variance(xs))
+}
+make stats_range(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  give stats_max(xs) - stats_min(xs)
+}
+make stats_sort(xs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold inserted = 0
+    hold tmp = []
+    hold j = 0
+    while j < len(out) {
+      hold u = out[j]
+      when inserted == 0 {
+        when v <= u {
+          hold tmp = push(tmp, v)
+          hold inserted = 1
+        }
+      }
+      hold tmp = push(tmp, u)
+      hold j = j + 1
+    }
+    when inserted == 0 {
+      hold tmp = push(tmp, v)
+    }
+    hold out = tmp
+    hold i = i + 1
+  }
+  give out
+}
+make stats_median(xs: list) -> num {
+  hold ys = stats_sort(xs)
+  hold n = len(ys)
+  when n == 0 {
+    give 0
+  }
+  when n % 2 == 1 {
+    give ys[(n - 1) / 2]
+  }
+  hold a = ys[n / 2 - 1]
+  hold b = ys[n / 2]
+  give (a + b) / 2
+}
+make stats_mode(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold best = xs[0]
+  hold best_count = 0
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold cnt = 0
+    hold j = 0
+    while j < len(xs) {
+      when xs[j] == v {
+        hold cnt = cnt + 1
+      }
+      hold j = j + 1
+    }
+    when cnt > best_count {
+      hold best_count = cnt
+      hold best = v
+    }
+    hold i = i + 1
+  }
+  give best
+}
+make stats_percentile(xs: list, p: num) -> num {
+  hold pp = p
+  when pp < 0 {
+    hold pp = 0
+  }
+  when pp > 100 {
+    hold pp = 100
+  }
+  hold ys = stats_sort(xs)
+  hold n = len(ys)
+  when n == 0 {
+    give 0
+  }
+  when n == 1 {
+    give ys[0]
+  }
+  hold rank = pp / 100 * (n - 1)
+  hold lo = rank - rank % 1
+  hold hi = lo
+  when lo + 1 < n {
+    hold hi = lo + 1
+  }
+  when lo == hi {
+    give ys[lo]
+  }
+  hold frac = rank - lo
+  give ys[lo] * (1 - frac) + ys[hi] * frac
+}
+make stats_quartile(xs: list, q: num) -> num {
+  when q == 1 {
+    give stats_percentile(xs, 25)
+  }
+  when q == 2 {
+    give stats_median(xs)
+  }
+  when q == 3 {
+    give stats_percentile(xs, 75)
+  }
+  give stats_median(xs)
+}
+make stats_iqr(xs: list) -> num {
+  give stats_quartile(xs, 3) - stats_quartile(xs, 1)
+}
+make stats_covariance(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold mean_a = stats_mean(a)
+  hold mean_b = stats_mean(b)
+  hold sum = 0
+  hold i = 0
+  while i < len(a) {
+    hold sum = sum + (a[i] - mean_a) * (b[i] - mean_b)
+    hold i = i + 1
+  }
+  give sum / len(a)
+}
+make stats_correlation(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  when len(a) == 0 {
+    give 0
+  }
+  hold cov = stats_covariance(a, b)
+  hold sd_a = stats_stddev(a)
+  hold sd_b = stats_stddev(b)
+  when sd_a == 0 {
+    give 0
+  }
+  when sd_b == 0 {
+    give 0
+  }
+  give cov / (sd_a * sd_b)
+}
+make stats_zscore(xs: list) -> list {
+  hold n = len(xs)
+  when n == 0 {
+    give []
+  }
+  hold m = statsMeanVal(xs)
+  hold sd = stats_stddev(xs)
+  when sd == 0 {
+    hold out = []
+    hold i = 0
+    while i < n {
+      hold out = push(out, 0)
+      hold i = i + 1
+    }
+    give out
+  }
+  hold out = []
+  hold i = 0
+  while i < n {
+    hold out = push(out, (xs[i] - m) / sd)
+    hold i = i + 1
+  }
+  give out
+}
+make statsMeanVal(xs: list) -> num {
+  give stats_mean(xs)
+}
+make stats_min_max_scale(xs: list) -> list {
+  when len(xs) == 0 {
+    give []
+  }
+  hold lo = stats_min(xs)
+  hold hi = stats_max(xs)
+  hold rg = hi - lo
+  when rg == 0 {
+    hold out = []
+    hold i = 0
+    while i < len(xs) {
+      hold out = push(out, 0)
+      hold i = i + 1
+    }
+    give out
+  }
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold out = push(out, (xs[i] - lo) / rg)
+    hold i = i + 1
+  }
+  give out
+}
+make stats_standardize(xs: list) -> list {
+  give stats_zscore(xs)
+}
+make stats_describe(xs: list) -> list {
+  hold out = []
+  hold out = push(out, len(xs))
+  hold out = push(out, stats_mean(xs))
+  hold out = push(out, stats_min(xs))
+  hold out = push(out, stats_max(xs))
+  hold out = push(out, stats_range(xs))
+  hold out = push(out, stats_variance(xs))
+  hold out = push(out, stats_stddev(xs))
+  hold out = push(out, stats_median(xs))
+  give out
+}
+make stats_histogram(xs: list, bins: num) -> list {
+  hold bc = bins
+  when len(xs) == 0 {
+    give []
+  }
+  when bc <= 0 {
+    give []
+  }
+  when bc > 100 {
+    hold bc = 100
+  }
+  hold lo = stats_min(xs)
+  hold hi = stats_max(xs)
+  hold rg = hi - lo
+  when rg == 0 {
+    hold out = []
+    hold ii = 0
+    while ii < bc {
+      when ii == 0 {
+        hold out = push(out, len(xs))
+      } otherwise {
+        hold out = push(out, 0)
+      }
+      hold ii = ii + 1
+    }
+    give out
+  }
+  hold out = []
+  hold i = 0
+  while i < bc {
+    hold out = push(out, 0)
+    hold i = i + 1
+  }
+  hold j = 0
+  while j < len(xs) {
+    hold v = xs[j]
+    hold idx = (v - lo) / rg * bc
+    hold idx = idx - idx % 1
+    when idx >= bc {
+      hold idx = bc - 1
+    }
+    when idx < 0 {
+      hold idx = 0
+    }
+    hold newc = []
+    hold kk = 0
+    while kk < len(out) {
+      when kk == idx {
+        hold newc = push(newc, out[kk] + 1)
+      } otherwise {
+        hold newc = push(newc, out[kk])
+      }
+      hold kk = kk + 1
+    }
+    hold out = newc
+    hold j = j + 1
+  }
+  give out
 }

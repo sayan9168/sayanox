@@ -1,0 +1,59 @@
+// stdlib/adv_graph_plus.sa -- Graph Plus (pure Sayanox, no C) n<=64 matrix [n, n*n weights]
+make gp_n(g: list) -> num { when len(g)==0{give 0} give g[0] }
+make gp_edge(g: list, u: num, v: num) -> num {
+  hold n = g[0]
+  when u<0{ give 0 } when u>=n{ give 0 } 
+  when v<0{ give 0 } when v>=n{ give 0 } 
+  give g[1+u*n+v]
+}
+make gp_set(g: list, u: num, v: num, w: num) -> list {
+  hold n=g[0]
+  when u<0{ give g } when u>=n{ give g } 
+  when v<0{ give g } when v>=n{ give g } 
+  hold idx=1+u*n+v
+  hold out=[]
+  hold i=0
+  while i<len(g){ when i==idx{hold out=push(out,w)} otherwise{hold out=push(out,g[i])} hold i=i+1 }
+  give out
+}
+make gp_degree(g: list, u: num) -> num {
+  hold n=g[0]
+  when u<0{ give 0 } when u>=n{ give 0 } 
+  hold c=0
+  hold v=0
+  while v<n{ when gp_edge(g,u,v)!=0{hold c=c+1} hold v=v+1 }
+  give c
+}
+make gp_bfs(g: list, src: num) -> list {
+  hold n=g[0]
+  hold dist=[]
+  hold i=0
+  while i<n{hold dist=push(dist,0-1) hold i=i+1}
+  when src<0{ give dist } when src>=n{ give dist } 
+  hold tmp=[]
+  hold j=0
+  while j<n{ when j==src{hold tmp=push(tmp,0)} otherwise{hold tmp=push(tmp,dist[j])} hold j=j+1 }
+  hold dist=tmp
+  hold q=[]
+  hold q=push(q,src)
+  hold head=0
+  while head<len(q){
+    hold u=q[head]
+    hold head=head+1
+    hold v=0
+    while v<n{
+      when gp_edge(g,u,v)!=0{
+        when dist[v]==0-1{
+          hold nd=dist[u]+1
+          hold tmp2=[]
+          hold k=0
+          while k<n{ when k==v{hold tmp2=push(tmp2,nd)} otherwise{hold tmp2=push(tmp2,dist[k])} hold k=k+1 }
+          hold dist=tmp2
+          hold q=push(q,v)
+        }
+      }
+      hold v=v+1
+    }
+  }
+  give dist
+}

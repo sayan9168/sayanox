@@ -1,0 +1,5 @@
+// stdlib/adv_color.sa -- Color (pure Sayanox, no C)
+make aco_gray(r: num, g: num, b: num) -> num { give (r*299+g*587+b*114)/1000 }
+make aco_invert(r: num, g: num, b: num) -> list { hold out=[] hold out=push(out,255-r) hold out=push(out,255-g) hold out=push(out,255-b) give out }
+make aco_brightness(r: num, g: num, b: num) -> num { hold mx=r when g>mx{hold mx=g} when b>mx{hold mx=b} give mx }
+when r==g { when g==b { give 1} give 0 } }

@@ -1,0 +1,17 @@
+// stdlib/adv_matrix.sa -- Matrix 2D (pure Sayanox, no C) row-major
+make am_get(m: list, cols: num, r: num, c: num) -> num { give m[r*cols+c] }
+make am_set(m: list, cols: num, r: num, c: num, v: num) -> list {
+  hold idx=r*cols+c
+  hold out=[]
+  hold i=0
+  while i<len(m){ when i==idx{hold out=push(out,v)} otherwise{hold out=push(out,m[i])} hold i=i+1 }
+  give out
+}
+make am_sum(m: list) -> num { hold s=0 hold i=0 while i<len(m){hold s=s+m[i] hold i=i+1} give s }
+make am_transpose(m: list, rows: num, cols: num) -> list {
+  hold out=[]
+  hold c=0
+  while c<cols{ hold r=0 while r<rows{hold out=push(out,m[r*cols+c]) hold r=r+1} hold c=c+1 }
+  give out
+}
+make am_scale(m: list, k: num) -> list { hold out=[] hold i=0 while i<len(m){hold out=push(out,m[i]*k) hold i=i+1} } give out }

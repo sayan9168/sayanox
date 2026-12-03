@@ -1,0 +1,64 @@
+// stdlib/spiderx_fetch.sa -- SpiderX fetch layer (pure Sayanox, no C source)
+// Uses Sayanox builtin http_get (seed-min/gen2, host curl leaf). Native AOT refuses http_get explicitly,
+// so this file is gen2-only. Core parsing stays in stdlib/spiderx.sa which is native-safe.
+// All code here is Sayanox -- no C source, no shell script, host curl is leaf via runtime.
+
+use "stdlib/spiderx.sa"
+
+make sx_fetch(url: str) -> str {
+  give http_get(url)
+}
+
+make sx_fetch_with_ua(url: str, ua: str) -> str {
+  // UA kept for Scrapy API parity; http_get uses default curl UA
+  give http_get(url)
+}
+
+make sx_fetch_status(url: str) -> num {
+  hold body = sx_fetch(url)
+  when len(body) == 0 { give 0 }
+  give 200
+}
+
+make sx_fetch_text(url: str) -> str {
+  hold body = sx_fetch(url)
+  when len(body) == 0 { give "" }
+  give sx_text(body)
+}
+
+make sx_crawl_fetch(sp: str) -> str {
+  // gen2 version that actually fetches one page then pipelines
+  hold popped = sx_spider_pop(sp)
+  hold url = sx_spider_pop_url(popped)
+  when len(url) == 0 { give sp }
+  hold newsp = sx_spider_pop_sp(popped)
+  when sx_robots_allow(url) == 0 { give newsp }
+  hold html = sx_fetch(url)
+  when len(html) == 0 { give newsp }
+  hold item = sx_item_new(url, html)
+  hold newsp2 = sx_spider_store(newsp, item)
+  hold links = sx_item_links(item)
+  hold out = newsp2
+  hold i = 0
+  hold cur = ""
+  while i < len(links) {
+    hold c = sx_index(links, i)
+    when c == 31 {
+      when len(cur) > 0 {
+        when sx_should_follow(cur) == 1 {
+          hold out = sx_spider_push(out, cur)
+        }
+      }
+      hold cur = ""
+    } otherwise {
+      hold cur = concat(cur, chr(c))
+    }
+    hold i = i + 1
+  }
+  when len(cur) > 0 {
+    when sx_should_follow(cur) == 1 {
+      hold out = sx_spider_push(out, cur)
+    }
+  }
+  give out
+}

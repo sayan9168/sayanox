@@ -1,0 +1,33 @@
+// stdlib/adv_parse.sa -- Parser Lite (pure Sayanox, no C)
+make ap_is_number(s: str) -> num {
+  when len(s)==0{give 0}
+  hold i=0
+  when sx_index(s,0)==45{ hold i=1 when len(s)==1{give 0} }
+  while i<len(s){ hold c=sx_index(s,i) when c<48{give 0} when c>57{give 0} hold i=i+1 }
+  give 1
+}
+make ap_to_int(s: str) -> num {
+  when ap_is_number(s)==0{give 0}
+  hold neg=0
+  hold i=0
+  when sx_index(s,0)==45{ hold neg=1 hold i=1 }
+  hold v=0
+  while i<len(s){ hold v=v*10+sx_index(s,i)-48 hold i=i+1 }
+  when neg==1{ hold v=0-v }
+  give v
+}
+make ap_is_alpha(s: str) -> num {
+  when len(s)==0{give 0}
+  hold i=0
+  while i<len(s){ hold c=sx_index(s,i) when c<65{give 0} when c>122{give 0} hold i=i+1 }
+  give 1
+}
+make ap_trim(s: str) -> str {
+  hold n=len(s)
+  hold lo=0
+  while lo<n{
+    hold c=sx_index(s,lo)
+    when c==32{ hold lo=lo+1 } otherwise{ when c==9{ hold lo=lo+1 } otherwise{ when c==10{ hold lo=lo+1 } otherwise{ when c==13{ hold lo=lo+1 } otherwise{ hold hi=n-1 while hi>=lo{ hold c2=sx_index(s,hi) when c2==32{ hold hi=hi-1 } otherwise{ when c2==9{ hold hi=hi-1 } otherwise{ when c2==10{ hold hi=hi-1 } otherwise{ when c2==13{ hold hi=hi-1 } otherwise{ hold out="" hold k=lo while k<=hi{hold out=concat(out,chr(sx_index(s,k))) hold k=k+1} give out } } } } } }
+  }
+  give ""
+}

@@ -1,0 +1,9 @@
+// stdlib/adv_ml.sa -- ML Utils (pure Sayanox, no C)
+make aml_relu(x: num) -> num { when x>0{give x} give 0 }
+make aml_leaky(x: num) -> num { when x>0{give x} give x*0.01 }
+make aml_dot(a: list, b: list) -> num {
+  hold n=len(a) when len(b) < n { hold n = len(b) }
+  hold s=0 hold i=0 while i<n{hold s=s+a[i]*b[i] hold i=i+1} give s
+}
+make aml_sum(a: list) -> num { hold s=0 hold i=0 while i<len(a){hold s=s+a[i] hold i=i+1} give s }
+make aml_mean(a: list) -> num { when len(a)==0{give 0} give aml_sum(a)/len(a) }

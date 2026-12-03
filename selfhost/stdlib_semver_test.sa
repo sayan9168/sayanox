@@ -1,0 +1,123 @@
+// stdlib/semver.sa fixture. Every line is a label=value pair; the full stdout is
+// pinned by selfhost/stdlib_semver.want and must be byte-identical on seed-min,
+// gen2 and native_aot (make test-stdlib-next).
+use "stdlib/semver.sa"
+
+make sv_istr(n: num) -> str {
+  when n == 0 - 1 {
+    give "-1"
+  }
+  when n == 0 - 2 {
+    give "-2"
+  }
+  when n == 0 {
+    give "0"
+  }
+  when n == 1 {
+    give "1"
+  }
+  when n < 0 {
+    give "-1"
+  }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give out
+}
+
+show concat("valid.core=", sv_istr(sv_valid("1.2.3")))
+show concat("valid.zero=", sv_istr(sv_valid("0.0.0")))
+show concat("valid.large=", sv_istr(sv_valid("2147483647.0.0")))
+show concat("valid.over=", sv_istr(sv_valid("2147483648.0.0")))
+show concat("valid.lead.maj=", sv_istr(sv_valid("01.0.0")))
+show concat("valid.lead.min=", sv_istr(sv_valid("1.01.0")))
+show concat("valid.lead.pat=", sv_istr(sv_valid("1.0.01")))
+show concat("valid.empty=", sv_istr(sv_valid("")))
+show concat("valid.short=", sv_istr(sv_valid("1.2")))
+show concat("valid.long=", sv_istr(sv_valid("1.2.3.4")))
+show concat("valid.space=", sv_istr(sv_valid("1.2.3 alpha")))
+show concat("valid.prerelease.simple=", sv_istr(sv_valid("1.0.0-alpha")))
+show concat("valid.prerelease.dotted=", sv_istr(sv_valid("1.0.0-alpha.1")))
+show concat("valid.prerelease.numeric=", sv_istr(sv_valid("1.0.0-0.3.7")))
+show concat("valid.prerelease.hyphen=", sv_istr(sv_valid("1.0.0-x.7.z.92")))
+show concat("valid.prerelease.leading.zero=", sv_istr(sv_valid("1.0.0-alpha.01")))
+show concat("valid.prerelease.zero=", sv_istr(sv_valid("1.0.0-0")))
+show concat("valid.prerelease.empty.ident=", sv_istr(sv_valid("1.0.0-alpha..1")))
+show concat("valid.prerelease.trailing.dot=", sv_istr(sv_valid("1.0.0-alpha.")))
+show concat("valid.prerelease.leading.dot=", sv_istr(sv_valid("1.0.0-.alpha")))
+show concat("valid.build.simple=", sv_istr(sv_valid("1.0.0+001")))
+show concat("valid.build.dotted=", sv_istr(sv_valid("1.0.0+20130313144700")))
+show concat("valid.build.complex=", sv_istr(sv_valid("1.0.0-beta+exp.sha.5114f85")))
+show concat("valid.build.leading.zero=", sv_istr(sv_valid("1.0.0+01")))
+show concat("valid.both=", sv_istr(sv_valid("1.0.0-alpha+001")))
+show concat("valid.both.complex=", sv_istr(sv_valid("1.0.0-alpha.1+build.11.e11")))
+show concat("valid.hyphen.ident=", sv_istr(sv_valid("1.0.0-a-b-c")))
+show concat("valid.hyphen.only=", sv_istr(sv_valid("1.0.0---")))
+show concat("valid.alphanum=", sv_istr(sv_valid("1.0.0-0A")))
+show concat("valid.illegal.char=", sv_istr(sv_valid("1.0.0-alpha_beta")))
+show concat("valid.double.plus=", sv_istr(sv_valid("1.0.0++build")))
+show concat("valid.double.hyphen=", sv_istr(sv_valid("1.0.0--alpha")))
+show concat("valid.cap.ok=", sv_istr(sv_valid("1.0.0-alpha.1.2.3.4.5.6.7.8.9.10")))
+show concat("major.123=", sv_istr(sv_major("1.2.3")))
+show concat("major.zero=", sv_istr(sv_major("0.1.2")))
+show concat("major.invalid=", sv_istr(sv_major("01.0.0")))
+show concat("minor.123=", sv_istr(sv_minor("1.2.3")))
+show concat("patch.123=", sv_istr(sv_patch("1.2.3")))
+show concat("prerelease.none=", sv_prerelease("1.2.3"))
+show concat("prerelease.alpha=", sv_prerelease("1.0.0-alpha"))
+show concat("prerelease.dotted=", sv_prerelease("1.0.0-alpha.1"))
+show concat("prerelease.with.build=", sv_prerelease("1.0.0-alpha+001"))
+show concat("build.none=", sv_build("1.2.3"))
+show concat("build.simple=", sv_build("1.0.0+001"))
+show concat("build.dotted=", sv_build("1.0.0+20130313144700"))
+show concat("build.with.pre=", sv_build("1.0.0-alpha+001"))
+show concat("cmp.equal=", sv_istr(sv_cmp("1.0.0", "1.0.0")))
+show concat("cmp.major.lt=", sv_istr(sv_cmp("1.0.0", "2.0.0")))
+show concat("cmp.major.gt=", sv_istr(sv_cmp("2.0.0", "1.0.0")))
+show concat("cmp.minor.lt=", sv_istr(sv_cmp("1.2.3", "1.3.0")))
+show concat("cmp.patch.gt=", sv_istr(sv_cmp("1.2.4", "1.2.3")))
+show concat("cmp.pre.lt.release=", sv_istr(sv_cmp("1.0.0-alpha", "1.0.0")))
+show concat("cmp.pre.vs.pre.alpha=", sv_istr(sv_cmp("1.0.0-alpha", "1.0.0-alpha.1")))
+show concat("cmp.pre.numeric.vs.alphanum=", sv_istr(sv_cmp("1.0.0-alpha.1", "1.0.0-alpha.beta")))
+show concat("cmp.pre.alphanum.lex=", sv_istr(sv_cmp("1.0.0-alpha.beta", "1.0.0-beta")))
+show concat("cmp.pre.beta.vs.beta2=", sv_istr(sv_cmp("1.0.0-beta", "1.0.0-beta.2")))
+show concat("cmp.pre.beta2.vs.beta11=", sv_istr(sv_cmp("1.0.0-beta.2", "1.0.0-beta.11")))
+show concat("cmp.pre.beta11.vs.rc1=", sv_istr(sv_cmp("1.0.0-beta.11", "1.0.0-rc.1")))
+show concat("cmp.pre.rc1.vs.release=", sv_istr(sv_cmp("1.0.0-rc.1", "1.0.0")))
+show concat("cmp.numeric.order=", sv_istr(sv_cmp("1.0.0-alpha.1", "1.0.0-alpha.2")))
+show concat("cmp.numeric.lex.trap=", sv_istr(sv_cmp("1.0.0-beta.2", "1.0.0-beta.11")))
+show concat("cmp.alphanum.lex=", sv_istr(sv_cmp("1.0.0-alpha", "1.0.0-beta")))
+show concat("cmp.num.vs.alphanum=", sv_istr(sv_cmp("1.0.0-1", "1.0.0-a")))
+show concat("cmp.build.ignored=", sv_istr(sv_cmp("1.0.0+build1", "1.0.0+build2")))
+show concat("cmp.build.pre=", sv_istr(sv_cmp("1.0.0-alpha+build1", "1.0.0-alpha+build2")))
+show concat("cmp.invalid=", sv_istr(sv_cmp("01.0.0", "1.0.0")))
+show concat("eq.same=", sv_istr(sv_eq("1.0.0", "1.0.0")))
+show concat("eq.build.ignored=", sv_istr(sv_eq("1.0.0+build1", "1.0.0+build2")))
+show concat("eq.pre=", sv_istr(sv_eq("1.0.0-alpha", "1.0.0-alpha")))
+show concat("eq.diff=", sv_istr(sv_eq("1.0.0", "1.0.1")))
+show concat("lt.true=", sv_istr(sv_lt("1.0.0-alpha", "1.0.0")))
+show concat("lt.false=", sv_istr(sv_lt("1.0.0", "1.0.0-alpha")))
+show concat("gt.true=", sv_istr(sv_gt("2.0.0", "1.9.9")))
+show concat("gt.false=", sv_istr(sv_gt("1.0.0", "2.0.0")))
+show concat("lte.equal=", sv_istr(sv_lte("1.0.0", "1.0.0")))
+show concat("lte.lt=", sv_istr(sv_lte("1.0.0-alpha", "1.0.0")))
+show concat("gte.equal=", sv_istr(sv_gte("1.0.0", "1.0.0")))
+show concat("gte.gt=", sv_istr(sv_gte("2.0.0", "1.0.0")))
+show concat("to.str.simple=", sv_to_str(1, 2, 3, "", ""))
+show concat("to.str.pre=", sv_to_str(1, 0, 0, "alpha", ""))
+show concat("to.str.build=", sv_to_str(1, 0, 0, "", "001"))
+show concat("to.str.both=", sv_to_str(1, 0, 0, "alpha", "001"))
+show concat("to.str.zero=", sv_to_str(0, 0, 0, "", ""))
+show concat("to.str.invalid.pre=", sv_to_str(1, 0, 0, "alpha.01", ""))
+show concat("to.str.invalid.build=", sv_to_str(1, 0, 0, "", "a_b"))
+show concat("to.str.invalid.num=", sv_to_str(0 - 1, 0, 0, "", ""))
+show concat("max.ok=", sv_istr(sv_valid("2147483647.0.0")))
+show concat("max.over=", sv_istr(sv_valid("2147483648.0.0")))
+show concat("bytes.ok=", sv_istr(sv_valid("1.0.0-alpha.beta.1.2.3.4.5.6.7.8.9")))
+
+show "semver-done"
+

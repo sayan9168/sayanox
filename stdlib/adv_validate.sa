@@ -1,0 +1,20 @@
+// stdlib/adv_validate.sa -- Validation (pure Sayanox, no C)
+make av_email(s: str) -> num {
+  hold at=0
+  hold dot=0
+  hold i=0
+  while i<len(s){ hold c=sx_index(s,i) when c==64{hold at=at+1} when c==46{hold dot=1} hold i=i+1 }
+  when at==1 { when dot==1 { give 1} give 0 }
+}
+make av_phone(s: str) -> num {
+  when len(s)<7{give 0}
+  hold i=0
+when c<48 {    when c!=32 { when c!=45 { when c!=43 { give 0 } } } } hold i=i+1  } when c>57{   when c!=32 { when c!=45 { when c!=43 { give 0 } } } } hold i=i+1  } 
+  give 1
+}
+make av_url_like(s: str) -> num {
+  when len(s)<4{give 0}
+  hold i=0
+  when sx_index(s,i)==104 { when sx_index(s,i+1)==116 { when sx_index(s,i+2)==116 { when sx_index(s,i+3)==112 { give 1} hold i=i+1 } } } }
+  give 0
+}

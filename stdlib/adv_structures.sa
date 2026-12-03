@@ -1,0 +1,7 @@
+// stdlib/adv_structures.sa -- Structures (pure Sayanox, no C)
+make ast_stack_peek(st: list) -> num { when len(st)==0{give 0} give st[len(st)-1] }
+make ast_stack_push(st: list, v: num) -> list { hold out=st hold out=push(out,v) give out }
+make ast_stack_pop(st: list) -> list { when len(st)==0{give st} hold out=[] hold i=0 while i<len(st)-1{hold out=push(out,st[i]) hold i=i+1} } give out }
+make ast_queue_peek(q: list) -> num { when len(q)==0{give 0} give q[0] }
+make ast_queue_push(q: list, v: num) -> list { hold out=q hold out=push(out,v) give out }
+make ast_queue_pop(q: list) -> list { when len(q)==0{give q} hold out=[] hold i=1 while i<len(q){hold out=push(out,q[i]) hold i=i+1} } give out }

@@ -1,0 +1,17 @@
+use "stdlib/semver.sa"
+show sv_istr(sv_cmp("1.0.0-alpha", "1.0.0"))
+show sv_valid("2.1.0+build.11")
+show sv_to_str(1, 0, 0, "alpha.1", "001")
+make sv_istr(n: num) -> str {
+  when n == 0 - 1 { give "-1" }
+  when n == 0 { give "0" }
+  when n == 1 { give "1" }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give out
+}

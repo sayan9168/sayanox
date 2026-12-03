@@ -1,0 +1,76 @@
+use "stdlib/hug.sa"
+
+show hug_version()
+show hug_info()
+
+// Math
+show hug_gcd(48, 18)
+show hug_lcm(4, 6)
+show hug_factorial(5)
+show hug_fib(10)
+show hug_is_prime(17)
+show hug_next_prime(14)
+show hug_prime_count(20)
+show hug_binom(5, 2)
+show hug_perm(5, 2)
+
+// List
+hold xs = [3, 1, 4, 1, 5, 9]
+show hug_list_sort(xs)
+show hug_list_distinct(xs)
+show hug_list_reverse(xs)
+show hug_list_chunk_sum(xs, 2)
+show hug_list_scan_sum([1, 2, 3, 4])
+show hug_binary_search(hug_list_sort(xs), 4)
+show hug_lower_bound(hug_list_sort(xs), 4)
+
+// Str
+show hug_str_reverse("sayanox")
+show hug_str_is_palindrome("racecar")
+show hug_str_slug("Hello  World__TEST")
+show hug_str_replace("one one one", "one", "1")
+show hug_str_truncate("0123456789", 6)
+show hug_str_pad_left("42", 5, "0")
+
+// Stack / Queue / Ring
+hold st = hug_stack_new()
+hold st = hug_stack_push(st, 10)
+hold st = hug_stack_push(st, 20)
+show hug_stack_peek(st)
+hold st = hug_stack_pop(st)
+show hug_stack_peek(st)
+
+hold q = hug_queue_new()
+hold q = hug_queue_push(q, 1)
+hold q = hug_queue_push(q, 2)
+show hug_queue_peek(q)
+hold q = hug_queue_pop(q)
+show hug_queue_peek(q)
+
+hold rb = hug_ring_new(3)
+hold rb = hug_ring_push(rb, 1)
+hold rb = hug_ring_push(rb, 2)
+hold rb = hug_ring_push(rb, 3)
+hold rb = hug_ring_push(rb, 4)
+show hug_ring_to_list(rb)
+
+// Graph + UF
+hold g = hug_graph_new(4)
+hold g = hug_graph_set(g, 0, 1, 1)
+hold g = hug_graph_set(g, 1, 2, 1)
+hold g = hug_graph_set(g, 0, 2, 5)
+show hug_bfs(g, 0)
+
+hold uf = hug_uf_new(5)
+hold uf = hug_uf_union(uf, 0, 1)
+hold uf = hug_uf_union(uf, 1, 2)
+show hug_uf_connected(uf, 0, 2)
+show hug_uf_find(uf, 2)
+
+// Text metrics
+show hug_lev("kitten", "sitting")
+show hug_lcs_len("abcde", "ace")
+show hug_hamming("karolin", "kathrin")
+show hug_similarity_percent("hello", "hallo")
+show hug_hash_str("sayanox")
+show hug_tpl_render("Hi {name}!", "name", "Sayan")

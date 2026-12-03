@@ -137,7 +137,7 @@ subtlety: a ninth object in the same array is ignored rather than partially
 applied, and the server does not try to re-order or merge overlapping edits
 beyond the sequential rule the protocol specifies.
 
-Limits that remain: the open-buffer cap is still four, and this is text
+Limits that remain: the open-buffer cap is now six (raised from four in 2026-12-02), and this is text
 splicing - not compiler-grade incremental re-parsing - and not a
 workspace-wide diagnostic push. `test-lsp` drives real framed sessions that
 replace an identifier, delete a line, append at an out-of-range position and
@@ -155,7 +155,7 @@ answered from the second file's buffer — a wrong answer, not a missing one.
 (`didChange` was guarded against a foreign URI; `didOpen`, `hover`,
 `definition`, `documentSymbol` and `textDocument/diagnostic` were not.)
 
-It now keeps a table of four documents.
+It now keeps a table of six documents (raised from four in 2026-12-02).
 ... output truncated ...
 epth those
 braces return to. Tokens and comments are never rewritten.
@@ -190,7 +190,7 @@ indexing service runs.
   root is canonicalized with `realpath`. Invalid escapes, encoded NUL,
   nonexistent roots and nonlocal/HTTP roots give an empty disk index, without
   breaking later requests. No root means the prior open-buffer behavior.
-* `workspace/symbol` merges the four open buffers with eligible disk symbols.
+* `workspace/symbol` merges the six open buffers with eligible disk symbols.
   An exactly matching open URI suppresses its disk copy, so unsaved text wins
   and a declaration is not duplicated. Matching uses canonical percent-encoded
   file URIs; alternate URI aliases/symlink spellings are not unified.
@@ -272,7 +272,7 @@ nested `when`/`while` blocks of the same function body is not distinguished
 from the body's own binding, multi-line call expressions are not parsed by
 `signatureHelp`, code actions offer formatting only, and there is no
 workspace-wide diagnostic push beyond watched-file notifications (up to 32 per
-notification). Four open-buffer slots and the 128-file / 256 KiB folder cap
+notification). Six open-buffer slots and the 128-file / 256 KiB folder cap
 remain. These improvements do not establish IDE completeness.
 
 ## Semantic resolution, folder rename and file watching (2026-10-22)
@@ -340,7 +340,7 @@ The LSP implementation (`tools/sayanox_lsp.sa`) currently supports:
   `.github/workflows/docs.yml`.
 - Verification that `tools/sayanox_lsp.sa` handles `module ... from` imports
   in the `workspace/symbol` and `references` queries (currently limited to
-  four open buffers and 128-file folder index).
+  six open buffers and 128-file folder index).
 
 **CI/CD Integration:**
 - The LSP module import matrix belongs to the acceptance chain
@@ -355,7 +355,7 @@ See [REMAINING_WORK.md](REMAINING_WORK.md) for the R05 gap register and
 ## References, workspace symbols and formatting (2026-10-13)
 
 Three more methods, all answered from the buffers the server already keeps, so
-nothing about the four-slot table or the framing loop changed.
+nothing about the six-slot table or the framing loop changed.
 
 ### `textDocument/references`
 
@@ -373,7 +373,7 @@ difference between "find references" and "find references including the
 definition" in an editor. Both spellings of the flag are recognised
 (`"includeDeclaration":false` and `"includeDeclaration": false`).
 
-The open-buffer part of the request scans all four slots: a helper cannot read the four-slot table
+The open-buffer part of the request scans all four slots: a helper cannot read the six-slot table
 (a function cannot capture globals in this dialect), so the dispatch site calls
 `refs_for` once per slot and concatenates. The comma rule lives in the helper —
 `first` is the number of items the caller already has, and `len(res)` is exactly
@@ -440,7 +440,7 @@ indexing service runs.
   root is canonicalized with `realpath`. Invalid escapes, encoded NUL,
   nonexistent roots and nonlocal/HTTP roots give an empty disk index, without
   breaking later requests. No root means the prior open-buffer behavior.
-* `workspace/symbol` merges the four open buffers with eligible disk symbols.
+* `workspace/symbol` merges the six open buffers with eligible disk symbols.
   An exactly matching open URI suppresses its disk copy, so unsaved text wins
   and a declaration is not duplicated. Matching uses canonical percent-encoded
   file URIs; alternate URI aliases/symlink spellings are not unified.
@@ -522,7 +522,7 @@ nested `when`/`while` blocks of the same function body is not distinguished
 from the body's own binding, multi-line call expressions are not parsed by
 `signatureHelp`, code actions offer formatting only, and there is no
 workspace-wide diagnostic push beyond watched-file notifications (up to 32 per
-notification). Four open-buffer slots and the 128-file / 256 KiB folder cap
+notification). Six open-buffer slots and the 128-file / 256 KiB folder cap
 remain. These improvements do not establish IDE completeness.
 
 ## Semantic resolution, folder rename and file watching (2026-10-22)
@@ -590,7 +590,7 @@ The LSP implementation (`tools/sayanox_lsp.sa`) currently supports:
   `.github/workflows/docs.yml`.
 - Verification that `tools/sayanox_lsp.sa` handles `module ... from` imports
   in the `workspace/symbol` and `references` queries (currently limited to
-  four open buffers and 128-file folder index).
+  six open buffers and 128-file folder index).
 
 **CI/CD Integration:**
 - The LSP module import matrix belongs to the acceptance chain
