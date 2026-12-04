@@ -1,0 +1,4 @@
+// The path of read_file / write_file may be a string value, but not a number:
+// a literal path has nothing to copy and a numeric one has no bytes to open.
+hold w = write_file(3, "x")
+show w

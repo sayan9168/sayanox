@@ -1,0 +1,9 @@
+// R02: the status of `exit` may be any integer expression, computed or the
+// result of a call.
+make code(k: num) -> num {
+  give k + 4
+}
+hold n = 2
+show code(n)
+exit(code(n) - 1)
+show "unreachable"

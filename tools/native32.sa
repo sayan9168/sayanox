@@ -38,6 +38,7 @@
 //     when <expression> { ... }            zero is false, anything else true
 //     } otherwise { ... }
 //     while <expression> { ... }
+//     exit(<integer expression>)         terminate the image with that status
 //
 //     make NAME(a: num, s: str) -> num {   up to 6 parameters, each num or str
 //     make NAME(s: str) -> str {           a body may return a string instead
@@ -7985,6 +7986,17 @@ make emit_statements() -> num {
         extext = trim(sub(line, 6, len(line) - 1))
         act = 8
       }
+      when act == 0 && starts(line, "exit(") == 1 {
+        hold rest = trim(sub(line, 5, len(line)))
+        when len(rest) < 2 || sx_index(rest, len(rest) - 1) != 41 {
+          hold badexit = fail(1, concat(concat("line ", numstr(lineno)), ": exit needs one parenthesised expression, `exit(n)`"))
+        }
+        extext = trim(sub(rest, 0, len(rest) - 1))
+        when len(extext) == 0 {
+          hold badexit2 = fail(1, concat(concat("line ", numstr(lineno)), ": exit needs one parenthesised expression, `exit(n)`"))
+        }
+        act = 32
+      }
       when act == 0 && starts(line, "push(") == 1 {
         hold append_done = emit_list_append(line, "")
         act = 19
@@ -8395,6 +8407,16 @@ make emit_statements() -> num {
       hold wp = emit_int_to_dbl_pair()
       hold wc = abs_pair_to_frame(wp, slot)
       strcall_text = ""
+    }
+    // act 32: `exit(n)`. The status is the integer expression in the
+    // accumulator; a floating-point one has no 32-bit status to become, so it
+    // is refused by name rather than rounded.
+    when act == 32 {
+      when expr_is_fp(extext) != 0 {
+        hold badexitfp = fail(1, concat(concat("line ", numstr(lineno)), ": exit needs an integer expression in native32"))
+      }
+      hold exv = emit_expression(extext)
+      code = emit_exit_with_acc(code, arch)
     }
     when act == 1 {
       code = emit_store_var(code, arch, slot)
@@ -9906,6 +9928,195 @@ make io_abs(o: num) -> num {
   give dva_of(io_st[0] + o)
 }
 
+// exit(n): terminate the image with the accumulator as its status. The C lanes
+// flush stdout first; an image writes straight to fd 1 with `write`, so there
+// is nothing buffered to flush. i386 keeps the status in ebx (the accumulator
+// is eax, which the exit number needs), the two 64-bit targets pass it in
+// their first argument register, which is the accumulator already.
+make emit_exit_with_acc(xs: list, ah: num) -> list {
+  when ah == 0 {
+    // mov ebx,eax ; mov eax,1 ; int 0x80
+    xs = e1(xs, 137)
+    xs = e1(xs, 195)
+    xs = e1(xs, 184)
+    xs = e32(xs, 1)
+    xs = e1(xs, 205)
+    give e1(xs, 128)
+  }
+  when ah == 2 {
+    xs = e_w(xs, rv_i(93, 0, 0, 17, 19))
+    give e_w(xs, 115)
+  }
+  xs = a_movz(xs, 1, 8, 93)
+  give e_w(xs, 3556769793)
+}
+
+// The 1024-byte scratch a variable path is copied into. It is taken on the
+// first variable path in the program, so a program whose paths are all
+// literals keeps the image it had.
+hold io_path = 0
+make io_reserve_path() -> num {
+  when io_path == 0 {
+    io_path = len(data)
+    data = put_zeros(data, 1024)
+  }
+  give 0
+}
+
+// A variable path: the span in the block (+0 pointer, +4 length) is copied
+// into the path scratch, NUL-terminated there, and +0 is pointed at the
+// scratch, because the syscall stops at the NUL and a pooled literal is the
+// only other place one exists. A span of 1024 bytes or more is not copied: +0
+// is pointed at the scratch's first byte, which is still zero, so the open
+// fails and the builtin answers the empty string / 0 exactly as it does for a
+// path the kernel cannot open.
+make emit_io_path_copy(xs: list, ah: num, scratch: num) -> list {
+  when ah == 0 {
+    // mov esi,[ptr] ; mov ecx,[len] ; cmp ecx,1023 ; jg fail ; lea edi,[scratch]
+    // xor edx,edx
+    xs = e1(xs, 139)
+    xs = e1(xs, 53)
+    xs = e32(xs, io_abs(0))
+    xs = e1(xs, 139)
+    xs = e1(xs, 13)
+    xs = e32(xs, io_abs(4))
+    xs = e1(xs, 129)
+    xs = e1(xs, 249)
+    xs = e32(xs, 1023)
+    hold pjg = len(xs)
+    xs = e1(xs, 127)
+    xs = e1(xs, 0)
+    xs = e1(xs, 141)
+    xs = e1(xs, 61)
+    xs = e32(xs, scratch)
+    xs = e1(xs, 49)
+    xs = e1(xs, 210)
+    // loop: cmp edx,ecx ; jge done ; mov al,[esi+edx] ; mov [edi+edx],al ;
+    // inc edx ; jmp loop
+    hold ploop = len(xs)
+    xs = e1(xs, 57)
+    xs = e1(xs, 202)
+    hold pge = len(xs)
+    xs = e1(xs, 125)
+    xs = e1(xs, 0)
+    xs = e1(xs, 138)
+    xs = e1(xs, 4)
+    xs = e1(xs, 22)
+    xs = e1(xs, 136)
+    xs = e1(xs, 4)
+    xs = e1(xs, 23)
+    xs = e1(xs, 66)
+    hold pjmp = len(xs)
+    xs = e1(xs, 235)
+    xs = e1(xs, 0)
+    // done: mov byte[edi+edx],0 ; mov eax,scratch ; mov [ptr],eax ; jmp end
+    hold pdone = len(xs)
+    xs = e1(xs, 198)
+    xs = e1(xs, 4)
+    xs = e1(xs, 23)
+    xs = e1(xs, 0)
+    xs = io_imm(xs, ah, scratch)
+    xs = io_st_acc(xs, ah, io_abs(0))
+    hold pjend = len(xs)
+    xs = e1(xs, 235)
+    xs = e1(xs, 0)
+    // fail: mov eax,scratch ; mov [ptr],eax
+    hold pfail = len(xs)
+    xs = io_imm(xs, ah, scratch)
+    xs = io_st_acc(xs, ah, io_abs(0))
+    hold pend = len(xs)
+    xs = patch_rel8(xs, pjg, pfail - (pjg + 2))
+    xs = patch_rel8(xs, pge, pdone - (pge + 2))
+    xs = patch_rel8(xs, pjmp, ploop - (pjmp + 2))
+    xs = patch_rel8(xs, pjend, pend - (pjend + 2))
+    give xs
+  }
+  when ah == 2 {
+    // x6 = src, x7 = len, x28 = 1023, x11 = scratch, x12 = index
+    xs = rv_li32(xs, 5, io_abs(0))
+    xs = e_w(xs, rv_i(0, 5, 2, 6, 3))
+    xs = rv_li32(xs, 5, io_abs(4))
+    xs = e_w(xs, rv_i(0, 5, 2, 7, 3))
+    xs = e_w(xs, rv_i(1023, 0, 0, 28, 19))
+    hold pblt = len(xs)
+    xs = e_w(xs, rv_b_word(0, 7, 28, 4))
+    xs = rv_li32(xs, 11, scratch)
+    xs = e_w(xs, rv_i(0, 0, 0, 12, 19))
+    // loop: bge x12,x7,done ; add x13,x6,x12 ; lbu x14,0(x13) ;
+    // add x15,x11,x12 ; sb x14,0(x15) ; addi x12,x12,1 ; jal x0,loop
+    hold ploop = len(xs)
+    hold pbge = len(xs)
+    xs = e_w(xs, rv_b_word(0, 7, 12, 5))
+    xs = e_w(xs, rv_r(0, 12, 6, 0, 13, 51))
+    xs = e_w(xs, rv_i(0, 13, 4, 14, 3))
+    xs = e_w(xs, rv_r(0, 12, 11, 0, 15, 51))
+    xs = e_w(xs, rv_s(0, 14, 15, 0))
+    xs = e_w(xs, rv_i(1, 12, 0, 12, 19))
+    hold pjal = len(xs)
+    xs = e_w(xs, rv_j_word(0, 0))
+    // done: add x15,x11,x12 ; sb x0,0(x15)
+    hold pdone = len(xs)
+    xs = e_w(xs, rv_r(0, 12, 11, 0, 15, 51))
+    xs = e_w(xs, rv_s(0, 0, 15, 0))
+    xs = io_imm(xs, ah, scratch)
+    xs = io_st_acc(xs, ah, io_abs(0))
+    hold pjend = len(xs)
+    xs = e_w(xs, rv_j_word(0, 0))
+    // fail: +0 = scratch (its first byte is still zero)
+    hold pfail = len(xs)
+    xs = io_imm(xs, ah, scratch)
+    xs = io_st_acc(xs, ah, io_abs(0))
+    hold pend = len(xs)
+    xs = set_w(xs, pblt, rv_b_word(pfail - pblt, 7, 28, 4))
+    xs = set_w(xs, pbge, rv_b_word(pdone - pbge, 7, 12, 5))
+    xs = set_w(xs, pjal, rv_j_word(ploop - pjal, 0))
+    xs = set_w(xs, pjend, rv_j_word(pend - pjend, 0))
+    give xs
+  }
+  // AArch64: x9 = src, x10 = len, x11 = scratch, x12 = index, x13 = byte
+  xs = a_abs(xs, 9, io_abs(0))
+  xs = e_w(xs, 3107979561)
+  xs = a_abs(xs, 10, io_abs(4))
+  xs = e_w(xs, 3107979594)
+  xs = e_w(xs, 1896873311)
+  hold pbgt = len(xs)
+  xs = e_w(xs, 1409286156)
+  xs = a_abs(xs, 11, scratch)
+  xs = a_movz(xs, 0, 12, 0)
+  // loop: cmp w12,w10 ; b.ge done ; ldrb w13,[x9] ; strb w13,[x11] ;
+  // add x9,x9,#1 ; add x11,x11,#1 ; add w12,w12,#1 ; b loop
+  // (immediate-offset byte forms: the register-offset ones are not in the
+  // emulator's decoder, so both pointers advance instead of being indexed)
+  hold ploop = len(xs)
+  xs = e_w(xs, 1795817887)
+  hold pbge = len(xs)
+  xs = e_w(xs, 1409286154)
+  xs = e_w(xs, 960495917)
+  xs = e_w(xs, 956301677)
+  xs = e_w(xs, 2432697641)
+  xs = e_w(xs, 2432697707)
+  xs = e_w(xs, 285214092)
+  hold pb = len(xs)
+  xs = e_w(xs, 335544320)
+  // done: strb wzr,[x11]
+  hold pdone = len(xs)
+  xs = e_w(xs, 956301695)
+  xs = io_imm(xs, ah, scratch)
+  xs = io_st_acc(xs, ah, io_abs(0))
+  hold pbend = len(xs)
+  xs = e_w(xs, 335544320)
+  // fail: +0 = scratch (its first byte is still zero)
+  hold pfail = len(xs)
+  xs = io_imm(xs, ah, scratch)
+  xs = io_st_acc(xs, ah, io_abs(0))
+  hold pend = len(xs)
+  xs = a_imm19(xs, pbgt, pfail - pbgt)
+  xs = a_imm19(xs, pbge, pdone - pbge)
+  xs = a_imm26(xs, pb, ploop - pb)
+  xs = a_imm26(xs, pbend, pend - pbend)
+  give xs
+}
+
 // acc = the data word at the absolute address `a`. Loads only touch the
 // accumulator and the addressing temp, so any register can hold loop state.
 make io_ld(xs: list, ah: num, a: num) -> list {
@@ -10659,14 +10870,32 @@ make emit_io_call(fi: num, patharg: str, textarg: str) -> num {
     code = emit_http_inline(code, arch)
     give 0
   }
-  when is_text_literal(patharg) == 0 {
-    hold badpath = fail(1, concat(concat("line ", numstr(lineno)), ": read_file and write_file take a string-literal path in native32, because the NUL the syscall stops at has to be pooled with it"))
+  when is_text_literal(patharg) == 1 {
+    hold pathoff = len(data)
+    data = append_text(data, sub(patharg, 1, len(patharg) - 1))
+    data = push(data, 0)
+    code = io_imm(code, arch, dva_of(pathoff))
+    code = io_st_acc(code, arch, io_abs(0))
+  } otherwise {
+    // A variable path is legal: its span is copied into the block's path
+    // scratch and NUL-terminated there at run time. The same value forms the
+    // text operand accepts are accepted here -- a string variable, a
+    // concat(...), a chr(...) or a `-> str` call.
+    when all_digits(patharg) == 1 {
+      hold numpath = fail(1, concat(concat("line ", numstr(lineno)), ": the path of read_file / write_file must be a string, not a number"))
+    }
+    when slot_of(names, patharg) >= 0 && slot_of(strnames, patharg) < 0 {
+      hold numvarpath = fail(1, concat(concat("line ", numstr(lineno)), ": the path of read_file / write_file must be a string, not a numeric variable"))
+    }
+    hold pslot = materialize_str_value(patharg)
+    hold psrc = pslot
+    when fn_active >= 0 && pslot >= fn_frame_mark - 256 {
+      psrc = frame_pair_to_abs(pslot)
+    }
+    hold pcopy = abs_pair_copy(psrc, io_st[0])
+    hold pscr = io_reserve_path()
+    code = emit_io_path_copy(code, arch, dva_of(io_path))
   }
-  hold pathoff = len(data)
-  data = append_text(data, sub(patharg, 1, len(patharg) - 1))
-  data = push(data, 0)
-  code = io_imm(code, arch, dva_of(pathoff))
-  code = io_st_acc(code, arch, io_abs(0))
   hold which = fn_retstr[fi]
   when which == 0 {
     when all_digits(textarg) == 1 {

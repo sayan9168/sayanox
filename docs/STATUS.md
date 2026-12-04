@@ -107,6 +107,25 @@ too. The refusal matrix went 111 → 104 on every target plus 6 in the new
 re-verified under the emulator. See
 [the gate log](gate-logs/2026-12-03-r02-doubles-complete.md).
 
+**2026-12-03: `exit(n)` and a variable path for the file builtins — landed.**
+`exit(n)` terminates the image with the status of any integer expression,
+including a call's result: what was written before it is out, nothing after it
+runs, and a floating-point status is refused by name. It is the process-control
+builtin every lane has; `arg_count`/`arg`, `getenv`, `run_command` and `spawn`
+are not part of the subset. `read_file` / `write_file` now take any string value
+as their path, not only a literal: a literal keeps its pooled NUL, and any other
+value (a variable, a `concat(...)`, a `chr(...)`, a `-> str` call) is copied at
+run time into a 1024-byte scratch in the image and NUL-terminated there, with a
+path of 1024 bytes or more treated as one the kernel cannot open. A numeric path
+is refused. New fixtures `exit_code.sa` (status 3), `exit_code_var.sa` (status 5)
+and `file_io_var.sa` (13704-byte i386), all three executed on i386 and under
+`sxisaexec`; the exit oracles come from `native_aot` (the seed profile has no
+`exit`) and the variable-path oracle from the C lane. `refuse/io_dynamic_path.sa`
+became a legal program and was deleted, and `refuse/io_num_path.sa` /
+`refuse/io_num_path_var.sa` took its place, so the refusal matrix is 104 → 105.
+No pre-existing image moved. See
+[the gate log](gate-logs/2026-12-03-r02-exit-varpath-io.md).
+
 The count of open R02 items moves from three to two: the list-element row
 closed on i386.
 

@@ -1,3 +1,0 @@
-hold p = "selfhost/seed_tests/x.txt"
-hold w = write_file(p, "x")
-show w

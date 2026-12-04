@@ -244,7 +244,10 @@ make xc_containers(d: str, arch: str) -> num {
   // integer variable (fp_double_assign_int) and a list of doubles
   // (fp_double_list). fp_expr.sa, fp_cmp.sa and fp_list.sa are the positive
   // fixtures for the same forms.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 104)
+  // 104 -> 105: `refuse/io_dynamic_path.sa` became a supported program on all
+  // three targets (file_io_var.sa) and was deleted, and two refusals took its
+  // place -- a numeric path, as a literal and as a variable.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 105)
   when string_eq(arch, "i386") == 0 {
     hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 6)
   } otherwise {
@@ -549,6 +552,71 @@ make xc_containers(d: str, arch: str) -> num {
         hold fnat = gl_assert_files_eq(kp_join(d, "fp.out"), kp_join("selfhost/native32_tests", concat(fname, ".want")), "double expression output oracle")
       }
     }
+  }
+  // R02: process control. `exit(n)` terminates the image with the status the
+  // expression gives, so the bytes written before it are out and nothing after
+  // it runs. The oracle is native_aot -- the seed profile has no `exit` -- and
+  // the status is half the contract, not only the bytes.
+  hold ex_names = "exit_code\nexit_code_var\n"
+  hold ei = 0
+  while ei < len(ex_names) {
+    hold ebegin = ei
+    while ei < len(ex_names) && sx_index(ex_names, ei) != 10 { ei = ei + 1 }
+    hold ename = gl_slice(ex_names, ebegin, ei)
+    ei = ei + 1
+    hold esource = kp_join("selfhost/native32_tests", concat(ename, ".sa"))
+    hold eimage = kp_join(d, concat(ename, ".elf"))
+    hold ebuild = pg_command(xc_command(esource, eimage, arch), "exit encode")
+    ebuild = pg_command(xc_command(esource, kp_join(d, "exit-again.elf"), arch), "deterministic exit encode")
+    hold esame = gl_assert_files_eq(eimage, kp_join(d, "exit-again.elf"), "repeatable exit image")
+    hold eheader = xc_header(eimage, arch)
+    hold estatus = 3
+    when string_eq(ename, "exit_code_var") == 1 { estatus = 5 }
+    hold ecmd = concat("./tools/sxisaexec ", gl_sh_quote(eimage))
+    hold ecan = 1
+    when string_eq(arch, "i386") == 1 {
+      ecmd = gl_sh_quote(eimage)
+      when can_run == 0 { ecan = 0 }
+      hold eaot = pg_emit(2, esource, kp_join(d, concat(ename, "-aot")), 0)
+      hold eaot_pub = xb_publish(kp_join(d, concat(ename, "-aot")))
+      hold eaot_run = gl_run_merged(gl_sh_quote(kp_join(d, concat(ename, "-aot"))), kp_join(d, "exit-aot.out"))
+      hold eaot_status = gl_assert_eq_num(eaot_run, estatus, "native_aot agrees with the exit status")
+      hold eaot_out = gl_assert_files_eq(kp_join(d, "exit-aot.out"), kp_join("selfhost/native32_tests", concat(ename, ".want")), "native_aot agrees with the exit oracle")
+    }
+    when ecan == 1 {
+      when string_eq(arch, "i386") == 1 { hold epub = xb_publish(eimage) }
+      hold erun = gl_run_merged(ecmd, kp_join(d, "exit.out"))
+      hold est = gl_assert_eq_num(erun, estatus, "exit status")
+      hold eout = gl_assert_files_eq(kp_join(d, "exit.out"), kp_join("selfhost/native32_tests", concat(ename, ".want")), "exit output oracle")
+    }
+  }
+  // R02: a variable path for read_file / write_file. The span is copied into a
+  // 1024-byte scratch in the image and NUL-terminated there at run time, so the
+  // oracle is the C lane's own answer for the same program.
+  hold fv_source = "selfhost/native32_tests/file_io_var.sa"
+  hold fv_image = kp_join(d, "file_io_var.elf")
+  hold fv_build = pg_command(xc_command(fv_source, fv_image, arch), "variable path encode")
+  fv_build = pg_command(xc_command(fv_source, kp_join(d, "file_io_var-again.elf"), arch), "deterministic variable path encode")
+  hold fv_same = gl_assert_files_eq(fv_image, kp_join(d, "file_io_var-again.elf"), "repeatable variable path image")
+  hold fv_header = xc_header(fv_image, arch)
+  hold fv_cmd = concat("./tools/sxisaexec ", gl_sh_quote(fv_image))
+  hold fv_can = 1
+  when string_eq(arch, "i386") == 0 {
+    hold fv_alt = pg_command(xc_command(fv_source, kp_join(d, "file_io_var-i386.elf"), "i386"), "alternate encoder")
+    hold fv_data = xc_data(fv_image, kp_join(d, "file_io_var-i386.elf"))
+  } otherwise {
+    fv_cmd = gl_sh_quote(fv_image)
+    when can_run == 0 { fv_can = 0 }
+    hold fv_size = gl_assert_eq_num(path_size(fv_image), 13704, "variable path i386 image size")
+    hold fv_legal = pg_emit(0, fv_source, kp_join(d, "fv.c"), 0)
+    hold fv_built = gl_compile_c(kp_join(d, "fv.c"), kp_join(d, "fv"), "-Werror=implicit-function-declaration")
+    hold fv_crun = pg_capture(gl_sh_quote(kp_join(d, "fv")), kp_join(d, "fv.out"))
+    hold fv_cvalue = gl_assert_files_eq(kp_join(d, "fv.out"), "selfhost/native32_tests/file_io_var.want", "C lane agrees with file_io_var.want")
+  }
+  when fv_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold fv_pub = xb_publish(fv_image) }
+    hold fv_run = pg_capture(fv_cmd, kp_join(d, "file_io_var.out"))
+    hold fv_value = gl_assert_files_eq(kp_join(d, "file_io_var.out"), "selfhost/native32_tests/file_io_var.want", "variable path output oracle")
   }
   // A double divisor of zero: exit 1 with no output, as for an integer one.
   hold fz_source = "selfhost/native32_tests/fp_mod_zero.sa"

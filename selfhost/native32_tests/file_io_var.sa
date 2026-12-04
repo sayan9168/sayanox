@@ -1,0 +1,30 @@
+// R02: read_file / write_file with a path held in a variable.
+//
+// The NUL the open syscall stops at used to be pooled with a literal, which
+// made a variable path a refusal. It is written at run time now: the span is
+// copied into a 1024-byte scratch in the image and NUL-terminated there. A path
+// of 1024 bytes or more is treated as one the kernel cannot open, so the
+// builtin answers the empty string / 0. Paths stay relative and the unreadable
+// one names a directory that never exists, for the same reason file_io.sa does.
+hold p = "selfhost/seed_tests/n32_var_io_probe.txt"
+hold w = write_file(p, "var-path")
+show w
+hold s = read_file(p)
+show s
+show len(s)
+hold q = p
+hold t = write_file(q, concat(s, "!"))
+show t
+hold u = read_file(q)
+show u
+show len(u)
+// a path built at run time
+hold r = write_file(concat("selfhost/seed_tests/", "n32_var_io_probe.txt"), "built")
+show r
+show read_file(p)
+show len(read_file(p))
+// a path the kernel cannot open
+hold bad = "selfhost/seed_tests/n32_var_io_dir/nope.txt"
+hold g = write_file(bad, "never")
+show g
+show len(read_file(bad))

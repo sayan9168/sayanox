@@ -86,16 +86,21 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   use the numeric operators supported by this subset.
 - `read_file(PATH)` and `write_file(PATH, TEXT)` reach the target's own Linux
   syscall ABI (`openat`, one `read` or `write`, `close`, `exit`), so a generated
-  image needs no runtime. Both take a **string-literal** path only: the NUL that the
-  syscall stops at has to be pooled with the literal, and a variable path is
-  refused. `write_file`'s text must be a string, not a number. `read_file` performs
+  image needs no runtime. `PATH` is any string value the text operand accepts --
+  a literal, a string variable, a `concat(...)`, a `chr(...)` or a `-> str` call
+  -- and a number is refused. A literal is pooled with the NUL the syscall stops
+  at; any other value is copied at run time into a 1024-byte scratch in the
+  image and NUL-terminated there, and a path of 1024 bytes or more is treated as
+  one the kernel cannot open (empty string / 0). `write_file`'s text must be a
+  string, not a number. `read_file` performs
   one bounded read of 4096 bytes and returns the span up to the first NUL, so a
   file whose bytes contain a NUL reads back truncated and a file longer than 4096
   bytes reads back its first 4096; a path that cannot be opened gives the empty
   string, and `write_file` answers 0 for a failure rather than faulting. Each image
   carries at most one routine per builtin and one lazily reserved 4129-byte data
-  block holding the arguments, the descriptor, the counts and the buffer, so a
-  program that never names a builtin emits neither. See
+  block holding the arguments, the descriptor, the counts and the buffer (plus
+  the 1024-byte path scratch, taken only by a program that names a non-literal
+  path), so a program that never names a builtin emits neither. See
   [the gate log](gate-logs/2026-11-23-arm64-isa-coverage.md).
 - `http_get(URL)` reaches the target's own socket ABI (`socket`, `connect`,
   `send`, `recv`, `close`; i386 via `socketcall 102`, AArch64/RV64IM via direct
@@ -110,6 +115,13 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   `close`, then scans the buffer for `\r\n\r\n` and returns the body after it —
   headers are stripped, a missing terminator or any syscall failure returns the
   empty string, matching the file-API failure contract.
+- `exit(n)` terminates the image with `n` as its status: any integer expression,
+  including a call's result. The bytes already written are out (an image writes
+  straight to fd 1, so there is nothing buffered to flush) and no statement after
+  it runs. A floating-point status is refused. i386 keeps the status in `ebx`;
+  the two 64-bit targets pass it in their first argument register. Fixtures
+  `exit_code.sa` (status 3) and `exit_code_var.sa` (status 5), whose oracle is
+  `native_aot` because the seed profile has no `exit`.
 - `concat(STRING_ARG, STRING_ARG)` in a string declaration, an assignment or a
   `show`, where each argument is a previously declared string variable, a
   quoted string literal, a whole `chr(X)` value or another `concat(...)` call. Variables contribute their current runtime byte spans;
@@ -525,8 +537,11 @@ The `file_io.sa` fixture covers both file builtins on all six execution paths
 (i386 image pinned at 12735 bytes, reviewed AArch64/RV64IM goldens, and
 `file_io.want` as an independent expectation of the printed span), and runs a write
 and a read of a path under a directory that does not exist, which must answer 0 and
-the empty string rather than fault. The two refusals are
-`refuse/io_dynamic_path.sa` and `refuse/io_num_text.sa`.
+the empty string rather than fault. `file_io_var.sa` is the same contract with
+the path held in a variable, copied through another name and built by `concat`
+(13704-byte i386, cross-ISA data comparison, C-lane oracle, executed on i386 and
+under `sxisaexec`). The refusals are `refuse/io_num_text.sa`,
+`refuse/io_num_path.sa` and `refuse/io_num_path_var.sa`.
 
 The `http_get.sa` fixture covers the socket builtin on all six execution paths
 (i386 image pinned at 16582 bytes, reviewed AArch64/RV64IM goldens, and
@@ -783,8 +798,10 @@ still needs a tagged result: a value computed at run time from integers wraps
 where the C lanes print a double. A double literal with more than 15 significant
 digits or more than 22 decimal places is refused where the C lanes round;
 `concat` in expression positions other
-than `len(concat(...))`, the `string_eq` arguments and `show`; process control
-(`http_get` landed 2026-12-03 and is documented above); growth past 16 elements
+than `len(concat(...))`, the `string_eq` arguments and `show`, and a user call as
+an operand of a `concat` inside `len(...)`; process-control builtins beyond
+`exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
+longer than 4096 bytes; growth past 16 elements
 (the 17th `push` exits 1 while the C lanes reallocate); string/nested/list struct fields (refused by name, numeric fields
 only); a struct as a call result; passing or returning a list; aliasing a fixed
 list; a mark-and-sweep collector (R04); and broader ISA support with end-to-end
