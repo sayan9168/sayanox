@@ -783,9 +783,9 @@ still needs a tagged result: a value computed at run time from integers wraps
 where the C lanes print a double. A double literal with more than 15 significant
 digits or more than 22 decimal places is refused where the C lanes round;
 `concat` in expression positions other
-than `len(concat(...))`, the `string_eq` arguments and `show`; `http_get` and
-process control; growth past 16 elements (the 17th `push` exits 1 while the C lanes
-reallocate); string/nested/list struct fields (refused by name, numeric fields
+than `len(concat(...))`, the `string_eq` arguments and `show`; process control
+(`http_get` landed 2026-12-03 and is documented above); growth past 16 elements
+(the 17th `push` exits 1 while the C lanes reallocate); string/nested/list struct fields (refused by name, numeric fields
 only); a struct as a call result; passing or returning a list; aliasing a fixed
 list; a mark-and-sweep collector (R04); and broader ISA support with end-to-end
 parity for each. "General dynamically allocated lists" and "general structs" are
