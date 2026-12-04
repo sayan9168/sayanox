@@ -1,0 +1,8 @@
+// R02: assigning a double variable to a string struct field. The field holds
+// a (pointer, length) pair and the double holds (low, high), so the two must
+// not be confused: the name is in the string table with the double kind.
+struct Row { text }
+hold a = Row { "first" }
+hold q = 1.5
+a.text = q
+show a.text

@@ -1,0 +1,8 @@
+// R02: a variable that holds a double passed to a `str` parameter. The
+// argument is pushed as a (pointer, length) pair, so a double cannot be one.
+make f(s: str) -> num {
+  show s
+  give 0
+}
+hold q = 1.5
+show f(q)

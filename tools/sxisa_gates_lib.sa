@@ -250,7 +250,16 @@ make xc_containers(d: str, arch: str) -> num {
   // 104 -> 105: `refuse/io_dynamic_path.sa` became a supported program on all
   // three targets (file_io_var.sa) and was deleted, and two refusals took its
   // place -- a numeric path, as a literal and as a variable.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 105)
+  // 105 -> 114: an integer literal of 2^31 or more is a double value, and the
+  // places that cannot hold a double are now refused by name instead of
+  // storing a truncated word or publishing a double as a (pointer, length)
+  // pair. All nine were silent wrong answers on i386: a numeric struct field
+  // initialized from a decimal literal, from a double variable or by
+  // assignment, a string struct field assigned a double variable, a double
+  // variable passed to a `str` parameter, given by a `-> str` make or used as
+  // a concat operand, and a variable re-declared across the two 8-byte kinds
+  // in either direction.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 114)
   when string_eq(arch, "i386") == 0 {
     hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 6)
   } otherwise {
@@ -716,6 +725,52 @@ make xc_containers(d: str, arch: str) -> num {
     when string_eq(arch, "i386") == 1 { hold ig_pub = xb_publish(ig_image) }
     hold ig_run = pg_capture(ig_cmd, kp_join(d, "int_g_print.out"))
     hold ig_value = gl_assert_files_eq(kp_join(d, "int_g_print.out"), "selfhost/native32_tests/int_g_print.want", "integer %g print output oracle")
+  }
+  // R02: an integer literal of 2^31 or more. The C lanes keep every number as
+  // a double, so such a literal is a double value here too. big_literal.sa is
+  // all constants -- folded `show`s and constant conditions -- so every target
+  // answers it and the oracle is the C lane. big_literal_runtime.sa holds the
+  // literal in a variable, a list element, a parameter and a condition: i386
+  // evaluates it on the x87 unit, and the two targets without one refuse it by
+  // name.
+  hold bl_source = "selfhost/native32_tests/big_literal.sa"
+  hold bl_image = kp_join(d, "big_literal.elf")
+  hold bl_build = pg_command(xc_command(bl_source, bl_image, arch), "big literal encode")
+  bl_build = pg_command(xc_command(bl_source, kp_join(d, "big_literal-again.elf"), arch), "deterministic big literal encode")
+  hold bl_same = gl_assert_files_eq(bl_image, kp_join(d, "big_literal-again.elf"), "repeatable big literal image")
+  hold bl_header = xc_header(bl_image, arch)
+  hold bl_size = gl_assert_eq_num(path_size(bl_image), 8366, "big literal image size")
+  hold bl_cmd = concat("./tools/sxisaexec ", gl_sh_quote(bl_image))
+  hold bl_can = 1
+  when string_eq(arch, "i386") == 1 {
+    bl_cmd = gl_sh_quote(bl_image)
+    when can_run == 0 { bl_can = 0 }
+    hold bl_legal = pg_emit(0, bl_source, kp_join(d, "bl.c"), 0)
+    hold bl_built = gl_compile_c(kp_join(d, "bl.c"), kp_join(d, "bl"), "-Werror=implicit-function-declaration")
+    hold bl_crun = pg_capture(gl_sh_quote(kp_join(d, "bl")), kp_join(d, "bl.out"))
+    hold bl_cvalue = gl_assert_files_eq(kp_join(d, "bl.out"), "selfhost/native32_tests/big_literal.want", "C lane agrees with big_literal.want")
+  }
+  when bl_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold bl_pub = xb_publish(bl_image) }
+    hold bl_run = pg_capture(bl_cmd, kp_join(d, "big_literal.out"))
+    hold bl_value = gl_assert_files_eq(kp_join(d, "big_literal.out"), "selfhost/native32_tests/big_literal.want", "big literal output oracle")
+  }
+  hold br_source = "selfhost/native32_tests/big_literal_runtime.sa"
+  when string_eq(arch, "i386") == 1 {
+    hold br_image = kp_join(d, "big_literal_runtime.elf")
+    hold br_build = pg_command(xc_command(br_source, br_image, arch), "run-time big literal encode")
+    hold br_size = gl_assert_eq_num(path_size(br_image), 8960, "run-time big literal i386 image size")
+    hold br_legal = pg_emit(0, br_source, kp_join(d, "br.c"), 0)
+    hold br_built = gl_compile_c(kp_join(d, "br.c"), kp_join(d, "br"), "-Werror=implicit-function-declaration")
+    hold br_crun = pg_capture(gl_sh_quote(kp_join(d, "br")), kp_join(d, "br.out"))
+    hold br_cvalue = gl_assert_files_eq(kp_join(d, "br.out"), "selfhost/native32_tests/big_literal_runtime.want", "C lane agrees with big_literal_runtime.want")
+    when can_run == 1 {
+      hold br_pub = xb_publish(br_image)
+      hold br_run = pg_capture(gl_sh_quote(br_image), kp_join(d, "big_literal_runtime.out"))
+      hold br_value = gl_assert_files_eq(kp_join(d, "big_literal_runtime.out"), "selfhost/native32_tests/big_literal_runtime.want", "run-time big literal output oracle")
+    }
+  } otherwise {
+    hold br_refused = xb_fail_command(xc_command(br_source, kp_join(d, "big-literal-runtime-refused.elf"), arch), kp_join(d, "big-literal-runtime-refused.log"), "only i386 has a floating-point unit")
   }
   give 0
 }

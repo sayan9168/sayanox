@@ -1,0 +1,6 @@
+// R02: a numeric struct field is one 32-bit word, so it cannot hold a double.
+// The field used to keep the truncated word of the literal, which printed a
+// number the C lanes never print (1.5 came out as 1.07322e+09 on i386).
+struct Point { x, y }
+hold p = Point { 1.5, 2 }
+show p.x

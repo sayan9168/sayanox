@@ -875,13 +875,46 @@ No other image changed size or output, because no other fixture prints an
 integer of 1000000 or more at run time; see
 [the gate log](gate-logs/2026-12-03-r02-int-g-print.md).
 
+**Integer literals of 2^31 or more landed 2026-12-04.** A literal the 32-bit
+integer path cannot hold is a double value on all three targets, because the C
+lanes keep every number as a double: `hold m = 3000000000` then `show m` prints
+`3e+09`, `show 3000000000 * 2` prints `6e+09`, and `show 2147483648` prints the
+same `2.14748e+09` as `show 2147483647`. The value is built from the literal's
+own text and never passes through a 32-bit integer. Every constant over such
+literals folds on all three targets -- an arithmetic expression, a comparison,
+a `when`/`while` condition and a `&&`/`||` chain with `&&` binding tighter -- so
+AArch64 and RV64IM, which have no x87 unit, answer them exactly as i386 does. A
+condition or chain that also holds a name, a call or an index is a run-time
+double, which i386 evaluates and the other two refuse by name. Fixtures
+`big_literal.sa` (8366 bytes on all three targets, 30 output lines, every one a
+constant) and `big_literal_runtime.sa` (8960 bytes on i386, 16 output lines: a
+variable, a parameter, a list element, a `chr` argument and a condition), both
+with the C lane as oracle; see
+[the gate log](gate-logs/2026-12-04-r02-big-literals.md).
+
+**A double is never a string or a struct field (same day).** A double and a
+string are both 8-byte pairs and the name table records both kinds in one
+place, so the tests that asked "is this a string value?" accepted either. Nine
+programs that the C lanes refuse, or answer with a number, were compiled on
+i386 and printed a wrong answer or exited 1 on a pointer into the frame: a
+numeric struct field initialized from a decimal literal, from a double variable
+or by assignment; a string struct field assigned a double variable; a double
+variable passed to a `str` parameter, given by a `-> str` make or used as a
+`concat` operand; and a variable re-declared across the two kinds in either
+direction. Each is refused by name now, on all three targets, and pinned by one
+negative control, so the refusal matrix is 105 -> 114. A struct field is one
+32-bit word (or a (pointer, length) pair), so a double in one stays a refusal
+rather than a truncated store.
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
 still needs a tagged result: a value computed at run time from integers wraps
 (`hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes
-print `2.14748e+09`), and an integer literal of 2^31 or more in an integer
-context is refused. `numstr` (the two full C lanes have it, the
+print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
+it is a double value, as in the C lanes. A double in a struct field is refused
+by name, and a double is not converted to text for a `concat` operand, the same
+number-to-text gap an integer operand has. `numstr` (the two full C lanes have it, the
 seed profile and this subset do not, so `concat(numstr(n), "x")` is refused
 here); process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`

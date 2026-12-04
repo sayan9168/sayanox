@@ -1,0 +1,34 @@
+// R02: an integer literal of 2^31 or more as a run-time value (i386).
+//
+// A variable, a parameter, a list element or a condition that holds such a
+// literal is a double, exactly as it is in the C lanes, so the image's own x87
+// evaluator and `%g` routine produce the value. AArch64 and RV64IM have no
+// floating-point unit and refuse this program by name. The oracle is the C
+// lane.
+hold m = 3000000000
+show m
+show m + 1
+m = m * 2
+show m
+hold n = 3000000000
+show m - n
+show m % n
+show m / n
+when m > n {
+  show 1
+}
+hold a = 1
+show a + 3000000000
+show a + 3000000000 * 2
+hold xs = [1, 3000000000, 3]
+show xs[0]
+show xs[1]
+show xs[2]
+show len(xs)
+make f(x: num) -> num {
+  give x + 1
+}
+show f(3000000000)
+hold g = f(2147483648)
+show g
+show len(chr(3000000000))

@@ -379,6 +379,64 @@ make all_digits(s: str) -> num {
   give 1
 }
 
+// An integer literal the 32-bit integer path cannot hold: digits only, and a
+// magnitude of 2^31 or more. The comparison is on the text, so a literal of any
+// length is classified without overflowing the 32-bit accumulator the numeric
+// parsers use. The C lanes keep every number as a double, so such a literal is
+// a double value here too: it is materialised from its own text, never through
+// a 32-bit integer.
+make lit_is_big(t: str) -> num {
+  when all_digits(t) == 0 { give 0 }
+  hold n = len(t)
+  hold i = 0
+  while i < n && sx_index(t, i) == 48 { i = i + 1 }
+  hold digits = n - i
+  when digits > 10 { give 1 }
+  when digits < 10 { give 0 }
+  // Ten digits: compare with 2147483647, the largest 32-bit signed value.
+  hold ref = "2147483647"
+  hold k = 0
+  while k < 10 {
+    hold a = sx_index(t, i + k)
+    hold b = sx_index(ref, k)
+    when a > b { give 1 }
+    when a < b { give 0 }
+    k = k + 1
+  }
+  give 0
+}
+
+// Does this text hold an integer literal of 2^31 or more? Scans outside string
+// literals and counts only a digit run that is a whole number token: not part
+// of a name, not the fraction of a decimal literal.
+make fp_has_bigint(t: str) -> num {
+  hold n = len(t)
+  hold i = 0
+  hold instr = 0
+  while i < n {
+    hold c = sx_index(t, i)
+    when c == 34 {
+      instr = 1 - instr
+      i = i + 1
+    } otherwise {
+      when instr == 0 && c >= 48 && c <= 57 {
+        hold j = i
+        while j < n && sx_index(t, j) >= 48 && sx_index(t, j) <= 57 { j = j + 1 }
+        hold whole = 1
+        when i > 0 && is_name_char(sx_index(t, i - 1)) == 1 { whole = 0 }
+        when i > 0 && sx_index(t, i - 1) == 46 { whole = 0 }
+        when j < n && is_name_char(sx_index(t, j)) == 1 { whole = 0 }
+        when j < n && sx_index(t, j) == 46 { whole = 0 }
+        when whole == 1 && lit_is_big(sub(t, i, j)) == 1 { give 1 }
+        i = j
+      } otherwise {
+        i = i + 1
+      }
+    }
+  }
+  give 0
+}
+
 make is_bare_name(s: str) -> num {
   hold n = len(s)
   when n == 0 { give 0 }
@@ -511,7 +569,7 @@ make arg_is_static_string(x: str) -> num {
   // A string struct field (`p.text`) is a declared string value exactly like a
   // variable: the operand resolver finds its pair through strnames, so the
   // shape is accepted here and a numeric field is not (it is not in strnames).
-  when slot_of(strnames, x) >= 0 { give 1 }
+  when slot_of(strnames, x) == 1 { give 1 }
   when string_eq(first_word(x), x) == 1 { give 1 }
   when starts(x, "chr(") == 1 && string_eq(chr_arg(x), "!") == 0 { give 1 }
   when starts(x, "concat(") == 1 { give 1 }
@@ -1594,6 +1652,9 @@ make emit_call_tokens(toks: str, openat: num, close: num, fi: num, nm: str, sour
       when slot_of(names, argtext) >= 0 {
         when slot_of(strnames, argtext) < 0 {
           hold numvarasstr = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": a string argument to '", nm)), "' must be a string, not a numeric variable"))
+        }
+        when slot_of(strnames, argtext) == 2 {
+          hold dblvarasstr = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": a string argument to '", nm)), "' must be a string, not a double"))
         }
       }
       when dbl_call_index(argtext) >= 0 {
@@ -2736,7 +2797,14 @@ make materialize_str_value(text: str) -> num {
 }
 
 make materialize_concat_operand(text: str) -> num {
-  when slot_of(strnames, text) >= 0 {
+  // strnames holds two kinds: 1 is a string, whose (pointer, length) pair is
+  // the value, and 2 is a double, whose 8 bytes are (low, high). Reading a
+  // double as a pair would publish a pointer into the frame and a length made
+  // of the high word, so it is refused here, whatever the caller believed.
+  when slot_of(strnames, text) == 2 {
+    hold dbloperand = fail(1, concat(concat("line ", numstr(lineno)), ": a double is not a string value"))
+  }
+  when slot_of(strnames, text) == 1 {
     // strnames records only that the name holds a string; the data offset is
     // the name's entry in `names`.
     give slot_of(names, text)
@@ -3987,6 +4055,9 @@ make fp_has_double(t: str) -> num {
 // the integer print routine also prints `%g` of a 32-bit integer, an in-range
 // integer answers 0 and keeps the integer lowering, which is the same text.
 make fp_needs_g(t: str) -> num {
+  // An integer literal of 2^31 or more cannot reach the integer path at all,
+  // whatever its folded text looks like.
+  when fp_has_bigint(t) == 1 { give 1 }
   hold n = len(t)
   hold i = 0
   while i < n {
@@ -4047,6 +4118,199 @@ make fp_eval_text(t: str) -> str {
   hold ws_used = fp_skip_ws(t)
   when fp_i < len(t) { give "" }
   give fp_g(v)
+}
+
+// Drop parentheses that enclose the whole text, so `(a > b)` is read as the
+// comparison it is. Only a pair whose closing parenthesis is the last character
+// is dropped, so `(a) + (b)` keeps both groups.
+make fp_strip_outer_parens(t: str) -> str {
+  hold a = 0
+  hold b = len(t)
+  hold changed = 1
+  while changed == 1 {
+    changed = 0
+    while a < b && (sx_index(t, a) == 32 || sx_index(t, a) == 9) { a = a + 1 }
+    while b > a && (sx_index(t, b - 1) == 32 || sx_index(t, b - 1) == 9) { b = b - 1 }
+    when b - a >= 2 && sx_index(t, a) == 40 && sx_index(t, b - 1) == 41 {
+      hold depth = 0
+      hold ok = 1
+      hold i = a
+      while i < b {
+        hold c = sx_index(t, i)
+        when c == 40 { depth = depth + 1 }
+        when c == 41 {
+          depth = depth - 1
+          when depth == 0 && i != b - 1 { ok = 0 }
+        }
+        i = i + 1
+      }
+      when depth != 0 { ok = 0 }
+      when ok == 1 {
+        a = a + 1
+        b = b - 1
+        changed = 1
+      }
+    }
+  }
+  give sub(t, a, b)
+}
+
+// The truth of one constant operand of a condition or a chain: 0 or 1, or -1
+// when it cannot be folded here. A value is true when it is not zero, as in the
+// C lanes; one top-level comparison splits it into two constant operands. A
+// top-level `&&` / `||` is a chain one level down, so it goes to fp_fold_logic,
+// which comes back here for each side. A non-finite operand is not folded,
+// because this tool's own comparisons on an infinity or a NaN are not the ones
+// the C lanes make.
+make fp_fold_atom(text: str) -> num {
+  hold inner = fp_strip_outer_parens(text)
+  hold toks = tokenize(inner)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 - 1 }
+  hold tn = tok_count(toks)
+  when tn == 0 { give 0 - 1 }
+  hold nested = 0
+  hold cmp_at = 0 - 1
+  hold cmp_op = 0
+  hold depth = 0
+  hold k = 0
+  while k < tn {
+    hold t = tok_at(toks, k)
+    when string_eq(t, "(") == 1 || string_eq(t, "[") == 1 { depth = depth + 1 }
+    when string_eq(t, ")") == 1 || string_eq(t, "]") == 1 { depth = depth - 1 }
+    when depth == 0 && sx_index(t, 0) == 111 {
+      hold oc = op_code(t)
+      when oc == 13 || oc == 14 { nested = 1 }
+      when oc >= 5 && oc <= 10 {
+        when cmp_at >= 0 { give 0 - 1 }
+        cmp_at = k
+        cmp_op = oc
+      }
+    }
+    k = k + 1
+  }
+  when nested == 1 { give fp_fold_logic(inner, 0) }
+  hold ltext = inner
+  hold rtext = ""
+  when cmp_at >= 0 {
+    ltext = arg_token_text(toks, inner, 0, cmp_at)
+    rtext = arg_token_text(toks, inner, cmp_at + 1, tn)
+  }
+  when fp_is_foldable(ltext) == 0 { give 0 - 1 }
+  fp_i = 0
+  hold lv = fp_parse_sum(ltext)
+  when fp_i < 0 { give 0 - 1 }
+  hold lws = fp_skip_ws(ltext)
+  when fp_i < len(ltext) { give 0 - 1 }
+  hold ltxt = fp_g(lv)
+  when find_byte(ltxt, 105) >= 0 || find_byte(ltxt, 110) >= 0 { give 0 - 1 }
+  when cmp_at < 0 {
+    when lv != 0.0 { give 1 }
+    give 0
+  }
+  when fp_is_foldable(rtext) == 0 { give 0 - 1 }
+  fp_i = 0
+  hold rv = fp_parse_sum(rtext)
+  when fp_i < 0 { give 0 - 1 }
+  hold rws = fp_skip_ws(rtext)
+  when fp_i < len(rtext) { give 0 - 1 }
+  hold rtxt = fp_g(rv)
+  when find_byte(rtxt, 105) >= 0 || find_byte(rtxt, 110) >= 0 { give 0 - 1 }
+  when cmp_op == 5 {
+    when lv == rv { give 1 }
+    give 0
+  }
+  when cmp_op == 6 {
+    when lv != rv { give 1 }
+    give 0
+  }
+  when cmp_op == 7 {
+    when lv < rv { give 1 }
+    give 0
+  }
+  when cmp_op == 8 {
+    when lv <= rv { give 1 }
+    give 0
+  }
+  when cmp_op == 9 {
+    when lv > rv { give 1 }
+    give 0
+  }
+  when lv >= rv { give 1 }
+  give 0
+}
+
+// A constant condition or chain: a value, a comparison, `a && b`, `a || b` and
+// any parenthesised nesting of them, over literals only. `&&` binds tighter
+// than `||`, as in the C lanes, and every operand has to fold, so no side of a
+// chain is ever skipped. need_logic is 1 for a `show`, where only a comparison
+// or a chain has a 0/1 answer and a bare value keeps its own `%g` text; a
+// `when` / `while` condition passes 0, because there a bare value is a truth
+// test. -1 means "not folded here", and the caller keeps its own paths.
+//
+// The callers use this only for text that holds an integer literal of 2^31 or
+// more, so the two targets without an x87 unit answer a constant condition or
+// comparison the way they already answer a constant `show`.
+make fp_fold_logic(text: str, need_logic: num) -> num {
+  hold toks = tokenize(text)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 - 1 }
+  hold tn = tok_count(toks)
+  when tn == 0 { give 0 - 1 }
+  // A comparison or chain operator anywhere, parenthesised or not, makes the
+  // answer a 0 or a 1.
+  hold logic = 0
+  hold k = 0
+  while k < tn {
+    hold t = tok_at(toks, k)
+    when sx_index(t, 0) == 111 {
+      hold oc = op_code(t)
+      when oc >= 5 && oc <= 10 { logic = 1 }
+      when oc == 13 || oc == 14 { logic = 1 }
+    }
+    k = k + 1
+  }
+  when need_logic == 1 && logic == 0 { give 0 - 1 }
+  // `||` parts, each a run of `&&` parts, each one fp_fold_atom operand.
+  hold or_start = 0
+  hold or_value = 0
+  hold depth1 = 0
+  hold i = 0
+  while i <= tn {
+    hold cut = 0
+    when i == tn { cut = 1 }
+    when cut == 0 {
+      hold t1 = tok_at(toks, i)
+      when string_eq(t1, "(") == 1 || string_eq(t1, "[") == 1 { depth1 = depth1 + 1 }
+      when string_eq(t1, ")") == 1 || string_eq(t1, "]") == 1 { depth1 = depth1 - 1 }
+      when depth1 == 0 && sx_index(t1, 0) == 111 && op_code(t1) == 14 { cut = 1 }
+    }
+    when cut == 1 {
+      hold and_start = or_start
+      hold and_value = 1
+      hold depth2 = 0
+      hold j = or_start
+      while j <= i {
+        hold cut2 = 0
+        when j == i { cut2 = 1 }
+        when cut2 == 0 {
+          hold t2 = tok_at(toks, j)
+          when string_eq(t2, "(") == 1 || string_eq(t2, "[") == 1 { depth2 = depth2 + 1 }
+          when string_eq(t2, ")") == 1 || string_eq(t2, "]") == 1 { depth2 = depth2 - 1 }
+          when depth2 == 0 && sx_index(t2, 0) == 111 && op_code(t2) == 13 { cut2 = 1 }
+        }
+        when cut2 == 1 {
+          hold av = fp_fold_atom(arg_token_text(toks, text, and_start, j))
+          when av < 0 { give 0 - 1 }
+          when av == 0 { and_value = 0 }
+          and_start = j + 1
+        }
+        j = j + 1
+      }
+      when and_value == 1 { or_value = 1 }
+      or_start = i + 1
+    }
+    i = i + 1
+  }
+  give or_value
 }
 
 make fp_skip_ws(t: str) -> num {
@@ -8127,7 +8391,9 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
     hold target = base + 4 * field_index
     when fn_active >= 0 { target = base - 4 * field_index }
     hold is_string = 0
-    when is_text_literal(expr) == 1 || slot_of(strnames, expr) >= 0 { is_string = 1 }
+    // Kind 1 is a string; kind 2 is a double, which is not a string field but
+    // a numeric one the check below refuses.
+    when is_text_literal(expr) == 1 || slot_of(strnames, expr) == 1 { is_string = 1 }
     // Any other string value is a string field too: concat(...), chr(...) and a
     // `-> str` call are resolved by materialize_str_value exactly like a
     // variable or a literal, and a `-> num` call stays numeric.
@@ -8145,6 +8411,15 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
       }
       string_fields[field_index] = 1
     } otherwise {
+      // A numeric field is one 32-bit word, so a field initialized from a
+      // double is refused by name: a decimal literal, an integer literal of
+      // 2^31 or more, a stored double, a double-returning call, a double list
+      // element, or any expression over them (`/` included). Emitting the
+      // 32-bit expression here stored a truncated word, which printed a
+      // number the C lanes never print.
+      when expr_fp_walk(expr) != 0 {
+        hold dblfield = fail(1, concat(concat(concat("line ", numstr(lineno)), ": struct field '"), concat(struct_field_name(row, field_index), "' cannot hold a double: a field is one 32-bit word")))
+      }
       hold expression_done = emit_expression(expr)
       code = emit_store_var(code, arch, target)
     }
@@ -8524,6 +8799,16 @@ make emit_statements() -> num {
           // holds a double: an integer variable cannot become an 8-byte pair.
           when isdblcall_hold == 1 && slot_of(strnames, nm) >= 0 && slot_of(strnames, nm) != 2 {
             hold baddblcall = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
+          }
+          // The two checks above are about a one-word slot. An 8-byte slot
+          // has the same width for both kinds, so the pair has to be checked
+          // by kind: a double holds (low, high) and a string (pointer,
+          // length), and neither can become the other.
+          when slot_of(strnames, nm) == 2 && (istext == 1 || isconcat_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || (isalias_hold == 1 && slot_of(strnames, callleft) == 1)) {
+            hold dbltostr2 = fail(1, concat(concat("line ", numstr(lineno)), ": a double variable cannot become a string"))
+          }
+          when slot_of(strnames, nm) == 1 && (isdblcall_hold == 1 || isfp_hold == 1 || (isalias_hold == 1 && slot_of(strnames, callleft) == 2)) {
+            hold strtodbl2 = fail(1, concat(concat("line ", numstr(lineno)), ": a string variable cannot become a double"))
           }
         }
         when ischr_hold == 1 {
@@ -8924,6 +9209,17 @@ make emit_statements() -> num {
               act = 3
             }
           }
+          // A constant comparison or chain over literals that include one of
+          // 2^31 or more. The C lanes answer 1 or 0, so this folds to that text
+          // on every target, the way a constant `when` condition does. A bare
+          // value is not a comparison and keeps the paths below.
+          when act == 0 && fp_has_bigint(shown) == 1 {
+            hold lfold = fp_fold_logic(shown, 1)
+            when lfold >= 0 {
+              lit = numstr(lfold)
+              act = 3
+            }
+          }
           hold shown_slot = slot_of(names, shown)
           when act == 0 && shown_slot >= 0 && slot_of(strnames, shown) == 2 {
             // A stored double: format the slot's own (low, high) pair through
@@ -9025,7 +9321,10 @@ make emit_statements() -> num {
             // A string field holds a (pointer, length) pair, so the value is
             // materialized and both words are stored. A number is refused: the
             // C lanes reject it as a type error rather than coercing it.
-            when is_text_literal(extext) == 0 && slot_of(strnames, extext) < 0 && starts(extext, "concat(") == 0 && starts(extext, "chr(") == 0 && str_call_index(extext) < 0 {
+            when slot_of(strnames, extext) == 2 {
+              hold bad_dbl_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a double"))
+            }
+            when is_text_literal(extext) == 0 && slot_of(strnames, extext) != 1 && starts(extext, "concat(") == 0 && starts(extext, "chr(") == 0 && str_call_index(extext) < 0 {
               hold bad_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a number"))
             }
             // The expression block before the action emits whatever is left in
@@ -9035,6 +9334,12 @@ make emit_statements() -> num {
             extext = ""
             act = 33
           } otherwise {
+            // The same rule as the initializer: a numeric field is one 32-bit
+            // word, so a double on the right is refused by name rather than
+            // stored as a truncated word.
+            when expr_fp_walk(extext) != 0 {
+              hold dblfieldassign = fail(1, concat(concat(concat("line ", numstr(lineno)), ": struct field '"), concat(field_name, "' cannot hold a double: a field is one 32-bit word")))
+            }
             act = 1
           }
         }
@@ -9227,6 +9532,9 @@ make emit_statements() -> num {
             when slot_of(strnames, gv) < 0 {
               hold numvarret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> str`, so give needs a string, not a numeric variable"))
             }
+            when slot_of(strnames, gv) == 2 {
+              hold dblvarret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> str`, so give needs a string, not a double"))
+            }
           }
           when dbl_call_index(gv) >= 0 {
             hold dblasstr = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> str`, so give needs a string, not a double"))
@@ -9270,6 +9578,17 @@ make emit_statements() -> num {
     // A `when` / `while` condition that is a double VALUE is true when the
     // value is not zero, as in the C lanes; the comparison against 0.0 is the
     // same NaN-aware one every other double comparison uses.
+    // A constant condition that holds an integer literal of 2^31 or more is
+    // folded on every target, exactly as a constant `show` is: the two targets
+    // without an x87 unit have no other way to answer it. A condition with a
+    // name, a call or an index in it keeps the paths below, as does one whose
+    // operands do not all fold.
+    when (act == 7 || act == 8) && fp_has_bigint(extext) == 1 && (expr_fp_walk(extext) != 0 || text_has_logic(extext) == 1) {
+      hold cfold = fp_fold_logic(extext, 0)
+      when cfold >= 0 {
+        extext = numstr(cfold)
+      }
+    }
     when (act == 7 || act == 8) && expr_fp_walk(extext) == 1 {
       when arch != 0 {
         hold notruthfp = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
@@ -13192,6 +13511,8 @@ make dbl_expr_is_double(text: str, dv: str) -> num {
   when is_bare_name(t) == 1 && slot_of(dv, t) == 1 { isdbl = 1 }
   when dbl_call_index(t) >= 0 { isdbl = 1 }
   when fp_has_double(t) == 1 { isdbl = 1 }
+  // An integer literal of 2^31 or more is a double value in every lane.
+  when fp_has_bigint(t) == 1 { isdbl = 1 }
   // `x + 1` where `x` holds a double, and `f() + 1` where f returns one, are
   // double expressions too: the scan has to see them before the emitter
   // decides the result kind.
@@ -13633,7 +13954,7 @@ make materialize_dbl_value(text: str) -> num {
   hold t = trim(text)
   hold mag = t
   when len(t) > 1 && sx_index(t, 0) == 45 { mag = sub(t, 1, len(t)) }
-  when is_decimal_literal(mag) == 1 {
+  when is_decimal_literal(mag) == 1 || lit_is_big(mag) == 1 {
     hold pair = len(data)
     data = put_zeros(data, 8)
     hold w0 = fp_literal(t, 4)
@@ -13950,6 +14271,11 @@ make expr_fp_walk(text: str) -> num {
       }
     } otherwise {
       when t0 == 100 { fp = 1 }
+      // An integer literal of 2^31 or more is a double value: the C lanes hold
+      // every number as a double, and a 32-bit integer cannot carry it.
+      when t0 == 110 {
+        when lit_is_big(sub(t, 1, len(t))) == 1 { fp = 1 }
+      }
       when t0 == 111 {
         hold oc = op_code(t)
         when oc == 11 { fp = 1 }
@@ -14216,13 +14542,22 @@ make emit_fp_arith(text: str) -> num {
       hold pair = 0 - 1
       hold big = 0
       when t0 == 110 {
-        hold ival = tok_num(t)
-        when ival > 2147483647 {
-          hold bigfplit = fail(1, concat(concat("line ", numstr(lineno)), ": an integer literal of 2^31 or more"))
+        hold ltext3 = sub(t, 1, len(t))
+        when lit_is_big(ltext3) == 1 {
+          // 2^31 or more: the double the literal denotes, built from its text.
+          hold lpair3 = materialize_dbl_value(ltext3)
+          when lpair3 < 0 {
+            hold badbiglit = fail(1, concat(concat("line ", numstr(lineno)), ": an integer literal this backend cannot build"))
+          }
+          pair = lpair3
+          hold lval3 = fp_literal(ltext3, 3)
+          when lval3 >= 9223372036854775808.0 || lval3 < 0.0 - 9223372036854775808.0 { big = 1 }
+        } otherwise {
+          hold ival = tok_num(t)
+          code = emit_push_dword(code, arch, ival)
+          code = emit_pop_acc(code, arch)
+          pair = emit_int_to_dbl_pair()
         }
-        code = emit_push_dword(code, arch, ival)
-        code = emit_pop_acc(code, arch)
-        pair = emit_int_to_dbl_pair()
       } otherwise when t0 == 100 {
         hold ltext2 = sub(t, 1, len(t))
         hold lpair = materialize_dbl_value(ltext2)
@@ -14473,6 +14808,7 @@ make fix_dtoa(xs: list, base: num, dbase: num, ar: num) -> list {
 // Is any element of a numeric list literal a decimal? Those exist as `d`
 // tokens, which the element reader cannot store in a one-word slot.
 make list_has_decimal(t: str) -> num {
+  when fp_has_bigint(t) == 1 { give 1 }
   hold n = len(t)
   hold i = 0
   while i < n {

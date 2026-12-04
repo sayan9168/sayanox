@@ -33,11 +33,11 @@ always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
 long fraction, negative, copy, arithmetic interaction, negative copy) matches
 the C lane byte for byte.
 
-Two R02 items are **still open** after the 2026-12-03 work below, and they are not equal in size:
+Two R02 items are **still open** after the 2026-12-04 work below, and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
-| Integer width | arithmetic on integers is 32-bit: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints `-1.53049e+09` where they print `1e+15`. An integer literal of 2^31 or more in an integer context (`hold m = 3000000000`) is refused. An expression of literals alone folds in double precision and agrees (`show 2147483647 + 1` → `2.14748e+09`, `show 3000000000 + 1` → `3e+09`), and an expression with one double operand is evaluated on the x87 unit. The *spelling* of a 32-bit integer is no longer part of this gap: since 2026-12-03 all three targets print one with the C lanes' `%g` form | needs a tagged result, not a wider add |
+| Integer width | arithmetic on integers is 32-bit: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is no longer part of this gap: since 2026-12-04 it is a double value (`hold m = 3000000000` then `show m` → `3e+09`, as in the C lanes). An expression of literals alone folds in double precision and agrees (`show 2147483647 + 1` → `2.14748e+09`, `show 3000000000 + 1` → `3e+09`), and an expression with one double operand is evaluated on the x87 unit. The *spelling* of a 32-bit integer is no longer part of this gap: since 2026-12-03 all three targets print one with the C lanes' `%g` form | needs a tagged result, not a wider add |
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
 
 A third item, a double as a **list element**, closed on i386 on 2026-12-03
@@ -55,6 +55,53 @@ print a number, `%g` of its double value -- the plain digits below 1000000
 `int_g_print.sa` (8308-byte image on all three targets; the oracle is the C
 lane). The arithmetic is still 32-bit, so the first row of the table above
 stands.
+
+A sixth item, an **integer literal of 2^31 or more**, closed on 2026-12-04:
+such a literal is a double value everywhere, because the C lanes keep every
+number as a double. `hold m = 3000000000` then `show m` prints `3e+09` on
+i386, and every constant over such literals -- an arithmetic expression, a
+comparison, a `when`/`while` condition, a `&&`/`||` chain -- folds on all three
+targets. The same work closed nine silent wrong answers on i386: a double can
+no longer be stored in a numeric struct field, assigned to a string field,
+passed to a `str` parameter, given by a `-> str` make, used as a `concat`
+operand, or cross the two 8-byte kinds in a `hold`.
+
+**2026-12-04: an integer literal of 2^31 or more is a double value — landed.**
+`hold m = 3000000000` is legal on i386/AArch64/RV64IM and `show m` prints
+`3e+09`, as in the C lanes; before, the program was refused with *an integer
+literal of 2^31 or more*. The literal is classified by comparing its digits
+with 2147483647 as text, so any length is classified without overflowing the
+32-bit accumulator, and the value is materialised from the literal's own text
+and never passes through a 32-bit integer: `show 3000000000 * 2` → `6e+09`,
+`show 0 - 3000000000` → `-3e+09`, `show 3000000000 % 7` → `4`, `show
+2147483648` → the same `2.14748e+09` as `show 2147483647`. Every constant over
+such literals folds on all three targets, so AArch64 and RV64IM answer them
+without an x87 unit: a comparison (`show 3000000000 > 2147483647` → `1`), a
+`when`/`while` condition and a `&&`/`||` chain with `&&` binding tighter and
+every operand folding. A run-time value -- a variable, a parameter, a list
+element, a reassignment, a `chr` argument, a condition with a name in it -- is
+evaluated on the x87 stack on i386 and refused by name on the other two, like
+every other run-time double. Fixtures `big_literal.sa` (8366 bytes on all three
+targets, 30 output lines, every one a constant) and `big_literal_runtime.sa`
+(8960 bytes on i386, 16 output lines), oracles from the C lane; 789-pair sweep
+against the previous tool: 19 differences, all eleven new fixtures. See
+[the gate log](gate-logs/2026-12-04-r02-big-literals.md).
+
+**2026-12-04: a double is never a string or a struct field — landed.** A double
+and a string are both 8-byte pairs and the name table records both kinds in
+one place, so the tests that asked "is this a string value?" accepted either.
+Nine programs were compiled on i386 and printed a wrong answer or exited 1 on a
+pointer into the frame: a numeric struct field initialized from a decimal
+literal (`1.5` printed as `1.07322e+09`), from a double variable or by
+assignment; a string struct field assigned a double variable; a double
+variable passed to a `str` parameter, given by a `-> str` make or used as a
+`concat` operand; and a variable re-declared across the two kinds in either
+direction (`hold q = 1.5` then `hold q = "x"` printed `2.18846e-314`). Each is
+refused by name now, on all three targets, with one negative-control fixture
+per site: the refusal matrix is 105 → 114. A struct field is one 32-bit word
+(or a (pointer, length) pair), so a double in one stays a refusal rather than a
+truncated store, and a double is not converted to text for a `concat` operand
+-- the same number-to-text gap an integer operand has.
 
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 

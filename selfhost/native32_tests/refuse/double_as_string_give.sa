@@ -1,0 +1,8 @@
+// R02: a `-> str` make that gives a variable holding a double. The shared
+// return pair carries (pointer, length) for a string body and (low, high) for
+// a double body, so the two result kinds never mix.
+make f() -> str {
+  hold q = 1.5
+  give q
+}
+show f()

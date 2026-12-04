@@ -1,0 +1,9 @@
+// R02: the same field, initialized from a variable that holds a double.
+// A double is recorded beside its name with the same 8-byte width as a string
+// pair, so this used to be taken for a string field and published a pointer
+// into the frame: `show p.x` printed nothing and only `show p.y` appeared.
+struct Point { x, y }
+hold q = 1.5
+hold p = Point { q, 2 }
+show p.x
+show p.y

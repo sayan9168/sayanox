@@ -1,0 +1,6 @@
+// R02: assigning a double to a numeric struct field. The field is one 32-bit
+// word; the assignment used to store the literal's truncated word.
+struct Point { x, y }
+hold p = Point { 1, 2 }
+p.x = 1.5
+show p.x

@@ -1,0 +1,6 @@
+// R02: a variable that holds a double as a concat operand. `concat` builds a
+// string from (pointer, length) pairs; a double's 8 bytes are (low, high).
+// The C lanes refuse a number in the first position, and native32 refuses a
+// number in either one.
+hold q = 1.5
+show concat(q, "x")
