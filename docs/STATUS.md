@@ -41,9 +41,10 @@ Two R02 items are **still open** after the 2026-12-03 work below, and they are n
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
 
 A third item, a double as a **list element**, closed on i386 on 2026-12-03
-(below). On AArch64 and RV64IM a run-time double is still refused by name, and
-a double literal with more than 15 significant digits or more than 22 decimal
-places is refused where the C lanes round.
+(below), and a fourth, a decimal literal of any length, with it: a literal past
+15 significant digits or 22 decimal places is now converted to the correctly
+rounded double the C lanes' `strtod` returns instead of being refused. On
+AArch64 and RV64IM a run-time double is still refused by name.
 
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 

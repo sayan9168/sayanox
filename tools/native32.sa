@@ -20,9 +20,11 @@
 // bump-heap concat, and functions with per-depth call frames whose parameters
 // and results may be numbers or strings; numeric list literals are bounded to
 // fixed words with checked runtime indices (below), plus bounded structs with
-// numeric fields and literal/copied string fields. It has no collector, general
-// file API, or floating-point code. Unsupported forms are
-// refused with a diagnostic and non-zero exit.
+// numeric fields and literal/copied string fields. It has no collector; its
+// file API is the three bounded builtins read_file, write_file and http_get;
+// and floating-point values are a run-time feature of i386 only (x87), while
+// AArch64 and RV64IM fold a constant double expression and refuse the rest by
+// name. Unsupported forms are refused with a diagnostic and non-zero exit.
 //
 // The subset, exactly:
 //
@@ -3914,27 +3916,25 @@ make emit_pop_acc(xs: list, arch: num) -> list {
 // way for every program that does not contain a double, so no existing fixture,
 // golden or pinned image moves.
 //
-// A double enters a program only as a *literal* (a decimal point) or through
-// `/`. Both are closed under constant folding: `1.5`, `7 / 2`, `1.25 + 2` can
-// all be evaluated while compiling. That is the design used here, and it is why
-// there is no runtime double at all:
+// Two paths, picked by the target and by what the compiler can see:
 //
-//   * the value is computed in the compiler as a Sayanox double,
-//   * `%g` text is produced by `numstr`, which the compiler's own lane
-//     implements with the same semantics as the C lanes' printf("%g"),
-//   * `show` emits that text as a string literal, the shape the backend already
-//     has for `show "..."`,
-//   * a double used as an integer emits the truncated 32-bit word.
+//   * An expression of literals alone is folded while compiling: the value is
+//     computed as a Sayanox double, `%g` text comes from `numstr`, which the
+//     compiler's own lane implements with the same semantics as the C lanes'
+//     printf("%g"), and `show` emits that text as a string literal -- the shape
+//     the backend already has for `show "..."`. This is the only path AArch64
+//     and RV64IM have.
+//   * On i386 a double is also a run-time value: an 8-byte `(low, high)` pair
+//     in a variable slot, a parameter, a result or a list element, computed on
+//     the x87 unit, and printed by the `%g` routine emitted into the image
+//     (n32_dtoa_bytes). A double used as an integer is the truncated 32-bit
+//     word.
 //
-// The alternative -- an x87 runtime path with a hand-written %g formatter --
-// needs about 300 lines of machine code per ISA and a bit-exact reimplementation
-// of printf's rounding. The fold produces the same output with no new runtime,
-// no new data layout, and an oracle that is the C lane itself.
-//
-// What this therefore does NOT cover, stated plainly: a double value that is not
-// computable at compile time (a double held in a variable and printed after it
-// changes, a double parameter, a double in a list). Those remain refusals until
-// the 8-byte memory model lands. See the limits in the gate log.
+// A decimal literal of any length is converted to the correctly rounded double
+// (`fp_literal`, which hands anything past 15 significant digits or 22 decimal
+// places to the exact big-integer comparison in `fp_exact`). What this still
+// does NOT cover: a run-time double on AArch64 or RV64IM, which is refused by
+// name. See the limits in the gate log.
 
 // Does this expression contain a double construct the emitter can fold?
 //
@@ -4045,7 +4045,7 @@ make fp_eval_text(t: str) -> str {
   when fp_i < 0 { give "" }
   hold ws_used = fp_skip_ws(t)
   when fp_i < len(t) { give "" }
-  give numstr(v)
+  give fp_g(v)
 }
 
 make fp_skip_ws(t: str) -> num {
@@ -4135,21 +4135,21 @@ make fp_parse_primary(t: str) -> num {
     give inner
   }
   when c >= 48 && c <= 57 {
-    hold ip = 0.0
+    // The literal is converted by fp_literal, not by accumulating digits here:
+    // `3.14159` summed digit by digit rounds five times and can land one ulp
+    // from what C's strtod gives, and digits past the 53rd cannot be held at
+    // all.
+    hold start = fp_i
     while fp_i < len(t) && sx_index(t, fp_i) >= 48 && sx_index(t, fp_i) <= 57 {
-      ip = ip * 10.0 + (sx_index(t, fp_i) - 48) * 1.0
       fp_i = fp_i + 1
     }
     when fp_i < len(t) && sx_index(t, fp_i) == 46 {
       fp_i = fp_i + 1
-      hold scale = 10.0
       while fp_i < len(t) && sx_index(t, fp_i) >= 48 && sx_index(t, fp_i) <= 57 {
-        ip = ip + (sx_index(t, fp_i) - 48) * 1.0 / scale
-        scale = scale * 10.0
         fp_i = fp_i + 1
       }
     }
-    give ip
+    give fp_literal(sub(t, start, fp_i), 3)
   }
   fp_i = 0 - 1
   give 0.0
@@ -4170,850 +4170,1844 @@ make fp_parse_primary(t: str) -> num {
 // `fsubp`/`fdivp` compute st(1) OP st(0), and the emitter pushes the left
 // operand first, so a-b and a/b use these directly while b-a and b/a swap.
 
-// Assembled from the verified prototype: 656 bytes of i386 that format a
-// double with the same algorithm and output as printf("%g"), plus the 77-byte
-// non-finite test at its entry (733 bytes in all). The absolute data
-// references are R_386_32 relocations at fixed offsets and are patched by the
-// emitter, so no data address is baked in.
+// The run-time `%g` formatter: 1707 bytes of i386, assembled from a C
+// prototype and checked against printf("%g") on two million doubles
+// (random bit patterns, subnormals, every power of ten and its
+// neighbours, and exact ties) before it was written down here. It is
+// exact for every double, because nothing is rounded in floating point:
+//
+//   v = m * 2^e2 with 2^52 <= m < 2^53 (a subnormal is shifted up first);
+//   e2 >= 0 : v is the integer m << e2. It is divided by 10^4 until one
+//             group is left; the quotient and the last two remainders
+//             hold the leading seven digits and the sticky bit.
+//   e2 <  0 : the seven digits are floor(m * 5^a * 2^(e2 + a)) with
+//             a = 6 - x and x = floor(log10 v): one multiply loop over
+//             16-bit limbs and one shift, whose lost bits are the
+//             sticky bit. A value of 10^6 or more takes a single 64/32
+//             division instead.
+//   x comes from an estimate that can be one too high or one too low,
+//   which the seven digits themselves correct.
+//
+// The 4-byte absolute data references are R_386_32 relocations at the
+// offsets listed in n32_dtoa_relsite, each carrying the offset of its
+// target inside the work area, so no data address is baked in.
 make n32_dtoa_bytes() -> list {
   hold b = []
-  hold k = 0
-  b = push(b, 85)
-  b = push(b, 137)
+  // ---- dtoa ----
+  b = push(b, 85)   // push   ebp
+  b = push(b, 137)   // mov    ebp,esp
   b = push(b, 229)
-  b = push(b, 221)
+  b = push(b, 87)   // push   edi
+  b = push(b, 86)   // push   esi
+  b = push(b, 83)   // push   ebx
+  b = push(b, 131)   // sub    esp,0x2c
+  b = push(b, 236)
+  b = push(b, 44)
+  b = push(b, 221)   // fstp   QWORD PTR ds:0x18
   b = push(b, 29)
+  b = push(b, 24)   // reloc 0 -> work + 24
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 0)
-  // ---- non-finite values, 77 bytes, inserted after the `fstp` that parks the
-  // value in the work area. `%g` spells an infinity `inf` and a NaN `nan`, each
-  // with a leading `-` when the sign bit is set, and the x87 default NaN has
-  // its sign bit set, so `0 / 0` is `-nan` on this lane as it is in the C lane.
-  // The two spellings are ten bytes in the work area at +80 (`-inf\n-nan\n`);
-  // the positive one is the same text one byte in.
-  b = push(b, 161)          // mov eax, [value + 4]        reloc 29
+  b = push(b, 161)   // mov    eax,ds:0x1c
+  b = push(b, 28)   // reloc 1 -> work + 28
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
+  b = push(b, 139)   // mov    esi,DWORD PTR ds:0x18
+  b = push(b, 53)
+  b = push(b, 24)   // reloc 2 -> work + 24
   b = push(b, 0)
-  b = push(b, 137)          // mov ecx, eax
-  b = push(b, 193)
-  b = push(b, 37)           // and eax, 0x7ff00000
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)   // mov    edx,eax
+  b = push(b, 194)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x20],esi
+  b = push(b, 117)
+  b = push(b, 224)
+  b = push(b, 137)   // mov    esi,eax
+  b = push(b, 198)
+  b = push(b, 137)   // mov    ebx,eax
+  b = push(b, 195)
+  b = push(b, 193)   // shr    esi,0x1f
+  b = push(b, 238)
+  b = push(b, 31)
+  b = push(b, 129)   // and    edx,0x7ff00000
+  b = push(b, 226)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 240)
   b = push(b, 127)
-  b = push(b, 61)           // cmp eax, 0x7ff00000
+  b = push(b, 129)   // and    ebx,0x7fffffff
+  b = push(b, 227)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 127)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x28],esi
+  b = push(b, 117)
+  b = push(b, 216)
+  b = push(b, 129)   // cmp    edx,0x7ff00000
+  b = push(b, 250)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 240)
   b = push(b, 127)
-  b = push(b, 117)          // jne +58 : a finite value
-  b = push(b, 58)
-  b = push(b, 137)          // mov eax, ecx
-  b = push(b, 200)
-  b = push(b, 37)           // and eax, 0x000fffff
+  b = push(b, 117)   // jne    85 <dtoa+0x85>
+  b = push(b, 72)
+  b = push(b, 37)   // and    eax,0xfffff
   b = push(b, 255)
   b = push(b, 255)
   b = push(b, 15)
   b = push(b, 0)
-  b = push(b, 11)           // or eax, [value]             reloc 30
-  b = push(b, 5)
+  b = push(b, 186)   // mov    edx,0x49
+  b = push(b, 73)   // reloc 3 -> work + 73
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 247)          // neg eax : carry set when any mantissa bit is
-  b = push(b, 216)
-  b = push(b, 25)           // sbb esi, esi : -1 for NaN, 0 for infinity
-  b = push(b, 246)
-  b = push(b, 131)          // and esi, 5 : the distance from `-inf` to `-nan`
-  b = push(b, 230)
-  b = push(b, 5)
-  b = push(b, 184)          // mov eax, imm32               reloc 31
+  b = push(b, 11)   // or     eax,DWORD PTR [ebp-0x20]
+  b = push(b, 69)
+  b = push(b, 224)
+  b = push(b, 184)   // mov    eax,0x4e
+  b = push(b, 78)   // reloc 4 -> work + 78
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 1)            // add esi, eax
-  b = push(b, 198)
-  b = push(b, 137)          // mov eax, ecx
-  b = push(b, 200)
-  b = push(b, 193)          // shr eax, 31 : the sign bit
-  b = push(b, 232)
-  b = push(b, 31)
-  b = push(b, 186)          // mov edx, 4
-  b = push(b, 4)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 1)            // add edx, eax : 5 with a sign, 4 without
-  b = push(b, 194)
-  b = push(b, 247)          // neg eax
-  b = push(b, 216)
-  b = push(b, 141)          // lea esi, [esi + eax + 1] : skip the `-`
-  b = push(b, 116)
-  b = push(b, 6)
-  b = push(b, 1)
-  b = push(b, 191)          // mov edi, imm32               reloc 32
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 137)          // mov ecx, edx
-  b = push(b, 209)
-  b = push(b, 243)          // rep movsb
-  b = push(b, 164)
-  b = push(b, 137)          // mov eax, edx : the length
+  b = push(b, 15)   // cmovne edx,eax
+  b = push(b, 69)
   b = push(b, 208)
-  b = push(b, 201)          // leave
-  b = push(b, 195)          // ret
-  // ---- the finite path, unchanged from here on ----
-  b = push(b, 83)
-  b = push(b, 86)
-  b = push(b, 87)
-  b = push(b, 131)
-  b = push(b, 236)
-  b = push(b, 24)
-  b = push(b, 161)
+  b = push(b, 184)   // mov    eax,0x28
+  b = push(b, 40)   // reloc 5 -> work + 40
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 133)   // test   esi,esi
+  b = push(b, 246)
+  b = push(b, 116)   // je     67 <dtoa+0x67>
+  b = push(b, 12)
+  b = push(b, 198)   // mov    BYTE PTR ds:0x28,0x2d
+  b = push(b, 5)
+  b = push(b, 40)   // reloc 6 -> work + 40
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 45)
+  b = push(b, 184)   // mov    eax,0x29
+  b = push(b, 41)   // reloc 7 -> work + 41
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 138)   // mov    cl,BYTE PTR [edx]
+  b = push(b, 10)
+  b = push(b, 136)   // mov    BYTE PTR [eax],cl
+  b = push(b, 8)
+  b = push(b, 138)   // mov    cl,BYTE PTR [edx+0x1]
+  b = push(b, 74)
+  b = push(b, 1)
+  b = push(b, 136)   // mov    BYTE PTR [eax+0x1],cl
+  b = push(b, 72)
+  b = push(b, 1)
+  b = push(b, 138)   // mov    dl,BYTE PTR [edx+0x2]
+  b = push(b, 82)
+  b = push(b, 2)
+  b = push(b, 198)   // mov    BYTE PTR [eax+0x3],0xa
+  b = push(b, 64)
+  b = push(b, 3)
+  b = push(b, 10)
+  b = push(b, 136)   // mov    BYTE PTR [eax+0x2],dl
+  b = push(b, 80)
+  b = push(b, 2)
+  b = push(b, 45)   // sub    eax,0x24
+  b = push(b, 36)   // reloc 8 -> work + 36
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 233)   // jmp    56b <dtoa+0x56b>
+  b = push(b, 230)
   b = push(b, 4)
   b = push(b, 0)
   b = push(b, 0)
+  b = push(b, 139)   // mov    esi,DWORD PTR [ebp-0x20]
+  b = push(b, 117)
+  b = push(b, 224)
+  b = push(b, 9)   // or     esi,ebx
+  b = push(b, 222)
+  b = push(b, 117)   // jne    b2 <dtoa+0xb2>
+  b = push(b, 38)
+  b = push(b, 131)   // cmp    DWORD PTR [ebp-0x28],0x0
+  b = push(b, 125)
+  b = push(b, 216)
   b = push(b, 0)
-  b = push(b, 137)
-  b = push(b, 194)
-  b = push(b, 193)
+  b = push(b, 184)   // mov    eax,0x28
+  b = push(b, 40)   // reloc 9 -> work + 40
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 116)   // je     a3 <dtoa+0xa3>
+  b = push(b, 12)
+  b = push(b, 198)   // mov    BYTE PTR ds:0x28,0x2d
+  b = push(b, 5)
+  b = push(b, 40)   // reloc 10 -> work + 40
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 45)
+  b = push(b, 184)   // mov    eax,0x29
+  b = push(b, 41)   // reloc 11 -> work + 41
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 102)   // mov    WORD PTR [eax],0xa30
+  b = push(b, 199)
+  b = push(b, 0)
+  b = push(b, 48)
+  b = push(b, 10)
+  b = push(b, 45)   // sub    eax,0x26
+  b = push(b, 38)   // reloc 12 -> work + 38
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 233)   // jmp    56b <dtoa+0x56b>
+  b = push(b, 185)
+  b = push(b, 4)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 37)   // and    eax,0xfffff
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 15)
+  b = push(b, 0)
+  b = push(b, 193)   // shr    ebx,0x14
+  b = push(b, 235)
+  b = push(b, 20)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x1c],eax
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 117)   // jne    e6 <dtoa+0xe6>
+  b = push(b, 39)
+  b = push(b, 187)   // mov    ebx,0xfffffbce
+  b = push(b, 206)
+  b = push(b, 251)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x1c]
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 139)   // mov    edx,DWORD PTR [ebp-0x20]
+  b = push(b, 85)
+  b = push(b, 224)
+  b = push(b, 75)   // dec    ebx
+  b = push(b, 139)   // mov    esi,DWORD PTR [ebp-0x20]
+  b = push(b, 117)
+  b = push(b, 224)
+  b = push(b, 1)   // add    DWORD PTR [ebp-0x20],esi
+  b = push(b, 117)
+  b = push(b, 224)
+  b = push(b, 1)   // add    eax,eax
+  b = push(b, 192)
+  b = push(b, 193)   // shr    edx,0x1f
   b = push(b, 234)
   b = push(b, 31)
-  b = push(b, 137)
+  b = push(b, 9)   // or     edx,eax
+  b = push(b, 194)
+  b = push(b, 15)   // bt     eax,0x14
+  b = push(b, 186)
+  b = push(b, 224)
+  b = push(b, 20)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x1c],edx
   b = push(b, 85)
-  b = push(b, 232)
-  b = push(b, 37)
-  b = push(b, 255)
-  b = push(b, 255)
-  b = push(b, 255)
-  b = push(b, 127)
-  b = push(b, 163)
+  b = push(b, 228)
+  b = push(b, 115)   // jae    c4 <dtoa+0xc4>
+  b = push(b, 227)
+  b = push(b, 233)   // jmp    252 <dtoa+0x252>
+  b = push(b, 108)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 129)   // or     DWORD PTR [ebp-0x1c],0x100000
+  b = push(b, 77)
+  b = push(b, 228)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 16)
+  b = push(b, 0)
+  b = push(b, 129)   // sub    ebx,0x433
+  b = push(b, 235)
+  b = push(b, 51)
   b = push(b, 4)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 161)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 11)
-  b = push(b, 5)
-  b = push(b, 4)
+  b = push(b, 15)   // js     252 <dtoa+0x252>
+  b = push(b, 136)
+  b = push(b, 89)
+  b = push(b, 1)
   b = push(b, 0)
   b = push(b, 0)
+  b = push(b, 87)   // push   edi
+  b = push(b, 191)   // mov    edi,0x3f
+  b = push(b, 63)
   b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 255)   // push   DWORD PTR [ebp-0x20]
   b = push(b, 117)
-  b = push(b, 35)
-  b = push(b, 191)
+  b = push(b, 224)
+  b = push(b, 255)   // push   DWORD PTR [ebp-0x1c]
+  b = push(b, 117)
+  b = push(b, 228)
+  b = push(b, 104)   // push   0x58
+  b = push(b, 88)   // reloc 13 -> work + 88
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 131)
-  b = push(b, 125)
-  b = push(b, 232)
-  b = push(b, 0)
-  b = push(b, 116)
+  b = push(b, 232)   // call   573 <limbs_init>
+  b = push(b, 100)
   b = push(b, 4)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 45)
-  b = push(b, 71)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 48)
-  b = push(b, 71)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 10)
-  b = push(b, 71)
-  b = push(b, 137)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)   // mov    eax,ebx
+  b = push(b, 216)
+  b = push(b, 131)   // add    esp,0xc
+  b = push(b, 196)
+  b = push(b, 12)
+  b = push(b, 193)   // sar    ebx,0x4
+  b = push(b, 251)
+  b = push(b, 4)
+  b = push(b, 131)   // and    eax,0xf
+  b = push(b, 224)
+  b = push(b, 15)
+  b = push(b, 80)   // push   eax
+  b = push(b, 83)   // push   ebx
+  b = push(b, 104)   // push   0x58
+  b = push(b, 88)   // reloc 14 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 232)   // call   598 <limbs_shl>
+  b = push(b, 114)
+  b = push(b, 4)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)   // add    esp,0x10
+  b = push(b, 196)
+  b = push(b, 16)
+  b = push(b, 102)   // mov    dx,WORD PTR [edi+edi*1+0x58]
+  b = push(b, 139)
+  b = push(b, 148)
+  b = push(b, 63)
+  b = push(b, 88)   // reloc 15 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)   // mov    eax,edi
   b = push(b, 248)
-  b = push(b, 45)
+  b = push(b, 79)   // dec    edi
+  b = push(b, 102)   // test   dx,dx
+  b = push(b, 133)
+  b = push(b, 210)
+  b = push(b, 117)   // jne    13f <dtoa+0x13f>
+  b = push(b, 6)
+  b = push(b, 133)   // test   edi,edi
+  b = push(b, 255)
+  b = push(b, 117)   // jne    129 <dtoa+0x129>
+  b = push(b, 236)
+  b = push(b, 235)   // jmp    141 <dtoa+0x141>
+  b = push(b, 2)
+  b = push(b, 137)   // mov    edi,eax
+  b = push(b, 199)
+  b = push(b, 49)   // xor    esi,esi
+  b = push(b, 246)
+  b = push(b, 49)   // xor    ebx,ebx
+  b = push(b, 219)
+  b = push(b, 49)   // xor    ecx,ecx
+  b = push(b, 201)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x20],ebx
+  b = push(b, 93)
+  b = push(b, 224)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x24],esi
+  b = push(b, 117)
+  b = push(b, 220)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x1c],esi
+  b = push(b, 117)
+  b = push(b, 228)
+  b = push(b, 137)   // mov    ebx,edi
+  b = push(b, 251)
+  b = push(b, 49)   // xor    eax,eax
+  b = push(b, 192)
+  b = push(b, 15)   // movzx  edx,WORD PTR [ebx+ebx*1+0x58]
+  b = push(b, 183)
+  b = push(b, 148)
+  b = push(b, 27)
+  b = push(b, 88)   // reloc 16 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 193)   // shl    eax,0x10
+  b = push(b, 224)
+  b = push(b, 16)
+  b = push(b, 190)   // mov    esi,0x2710
+  b = push(b, 16)
+  b = push(b, 39)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 9)   // or     eax,edx
+  b = push(b, 208)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 247)   // div    esi
+  b = push(b, 246)
+  b = push(b, 102)   // mov    WORD PTR [ebx+ebx*1+0x58],ax
+  b = push(b, 137)
+  b = push(b, 132)
+  b = push(b, 27)
+  b = push(b, 88)   // reloc 17 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)   // mov    eax,edx
+  b = push(b, 208)
+  b = push(b, 131)   // sub    ebx,0x1
+  b = push(b, 235)
+  b = push(b, 1)
+  b = push(b, 115)   // jae    154 <dtoa+0x154>
+  b = push(b, 219)
+  b = push(b, 133)   // test   edi,edi
+  b = push(b, 255)
+  b = push(b, 116)   // je     18b <dtoa+0x18b>
+  b = push(b, 14)
+  b = push(b, 102)   // cmp    WORD PTR [edi+edi*1+0x58],0x0
+  b = push(b, 131)
+  b = push(b, 188)
+  b = push(b, 63)
+  b = push(b, 88)   // reloc 18 -> work + 88
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 233)
-  b = push(b, 50)
+  b = push(b, 117)   // jne    18b <dtoa+0x18b>
+  b = push(b, 3)
+  b = push(b, 79)   // dec    edi
+  b = push(b, 235)   // jmp    179 <dtoa+0x179>
+  b = push(b, 238)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x24]
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 9)   // or     ecx,eax
+  b = push(b, 193)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x20]
+  b = push(b, 69)
+  b = push(b, 224)
+  b = push(b, 64)   // inc    eax
+  b = push(b, 133)   // test   edi,edi
+  b = push(b, 255)
+  b = push(b, 116)   // je     1a6 <dtoa+0x1a6>
+  b = push(b, 14)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x20],eax
+  b = push(b, 69)
+  b = push(b, 224)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x1c]
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x1c],edx
+  b = push(b, 85)
+  b = push(b, 228)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x24],eax
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 235)   // jmp    150 <dtoa+0x150>
+  b = push(b, 170)
+  b = push(b, 15)   // movzx  ebx,WORD PTR ds:0x58
+  b = push(b, 183)
+  b = push(b, 29)
+  b = push(b, 88)   // reloc 19 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 102)   // cmp    bx,0x270f
+  b = push(b, 129)
+  b = push(b, 251)
+  b = push(b, 15)
+  b = push(b, 39)
+  b = push(b, 119)   // ja     198 <dtoa+0x198>
+  b = push(b, 228)
+  b = push(b, 105)   // imul   ebx,ebx,0x2710
+  b = push(b, 219)
+  b = push(b, 16)
+  b = push(b, 39)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 1)   // add    ebx,edx
+  b = push(b, 211)
+  b = push(b, 129)   // cmp    ebx,0x98967f
+  b = push(b, 251)
+  b = push(b, 127)
+  b = push(b, 150)
+  b = push(b, 152)
+  b = push(b, 0)
+  b = push(b, 118)   // jbe    1e7 <dtoa+0x1e7>
+  b = push(b, 35)
+  b = push(b, 137)   // mov    eax,ebx
+  b = push(b, 216)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 191)   // mov    edi,0xa
+  b = push(b, 10)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)   // div    edi
+  b = push(b, 247)
+  b = push(b, 137)   // mov    ebx,eax
+  b = push(b, 195)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x1c]
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 9)   // or     eax,ecx
+  b = push(b, 200)
+  b = push(b, 137)   // mov    ecx,eax
+  b = push(b, 193)
+  b = push(b, 184)   // mov    eax,0x8
+  b = push(b, 8)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 9)   // or     ecx,edx
+  b = push(b, 209)
+  b = push(b, 15)   // setne  cl
+  b = push(b, 149)
+  b = push(b, 193)
+  b = push(b, 15)   // movzx  ecx,cl
+  b = push(b, 182)
+  b = push(b, 201)
+  b = push(b, 235)   // jmp    246 <dtoa+0x246>
+  b = push(b, 95)
+  b = push(b, 129)   // cmp    ebx,0xf423f
+  b = push(b, 251)
+  b = push(b, 63)
+  b = push(b, 66)
+  b = push(b, 15)
+  b = push(b, 0)
+  b = push(b, 118)   // jbe    1ff <dtoa+0x1ff>
+  b = push(b, 16)
+  b = push(b, 11)   // or     ecx,DWORD PTR [ebp-0x1c]
+  b = push(b, 77)
+  b = push(b, 228)
+  b = push(b, 184)   // mov    eax,0x7
+  b = push(b, 7)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 15)   // setne  cl
+  b = push(b, 149)
+  b = push(b, 193)
+  b = push(b, 15)   // movzx  ecx,cl
+  b = push(b, 182)
+  b = push(b, 201)
+  b = push(b, 235)   // jmp    246 <dtoa+0x246>
+  b = push(b, 71)
+  b = push(b, 129)   // cmp    ebx,0x1869f
+  b = push(b, 251)
+  b = push(b, 159)
+  b = push(b, 134)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 118)   // jbe    228 <dtoa+0x228>
+  b = push(b, 33)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x1c]
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 107)   // imul   edi,ebx,0xa
+  b = push(b, 251)
+  b = push(b, 10)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 187)   // mov    ebx,0x3e8
+  b = push(b, 232)
+  b = push(b, 3)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)   // div    ebx
+  b = push(b, 243)
+  b = push(b, 9)   // or     edx,ecx
+  b = push(b, 202)
+  b = push(b, 141)   // lea    ebx,[edi+eax*1]
+  b = push(b, 28)
+  b = push(b, 7)
+  b = push(b, 184)   // mov    eax,0x6
+  b = push(b, 6)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 15)   // setne  cl
+  b = push(b, 149)
+  b = push(b, 193)
+  b = push(b, 15)   // movzx  ecx,cl
+  b = push(b, 182)
+  b = push(b, 201)
+  b = push(b, 235)   // jmp    246 <dtoa+0x246>
+  b = push(b, 30)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x1c]
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 107)   // imul   ebx,ebx,0x64
+  b = push(b, 219)
+  b = push(b, 100)
+  b = push(b, 191)   // mov    edi,0x64
+  b = push(b, 100)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 247)   // div    edi
+  b = push(b, 247)
+  b = push(b, 1)   // add    ebx,eax
+  b = push(b, 195)
+  b = push(b, 9)   // or     edx,ecx
+  b = push(b, 202)
+  b = push(b, 184)   // mov    eax,0x5
+  b = push(b, 5)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 15)   // setne  cl
+  b = push(b, 149)
+  b = push(b, 193)
+  b = push(b, 15)   // movzx  ecx,cl
+  b = push(b, 182)
+  b = push(b, 201)
+  b = push(b, 139)   // mov    esi,DWORD PTR [ebp-0x20]
+  b = push(b, 117)
+  b = push(b, 224)
+  b = push(b, 141)   // lea    esi,[eax+esi*4-0x1]
+  b = push(b, 116)
+  b = push(b, 176)
+  b = push(b, 255)
+  b = push(b, 233)   // jmp    3fe <dtoa+0x3fe>
+  b = push(b, 172)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 141)   // lea    ecx,[ebx+0x34]
+  b = push(b, 75)
+  b = push(b, 52)
+  b = push(b, 190)   // mov    esi,0x186a0
+  b = push(b, 160)
+  b = push(b, 134)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 105)   // imul   ecx,ecx,0x7597
+  b = push(b, 201)
+  b = push(b, 151)
+  b = push(b, 117)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)   // mov    eax,ecx
+  b = push(b, 200)
+  b = push(b, 153)   // cdq
+  b = push(b, 247)   // idiv   esi
+  b = push(b, 254)
+  b = push(b, 137)   // mov    esi,eax
+  b = push(b, 198)
+  b = push(b, 105)   // imul   eax,eax,0x186a0
+  b = push(b, 192)
+  b = push(b, 160)
+  b = push(b, 134)
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 57)   // cmp    ecx,eax
+  b = push(b, 193)
+  b = push(b, 125)   // jge    272 <dtoa+0x272>
+  b = push(b, 1)
+  b = push(b, 78)   // dec    esi
+  b = push(b, 137)   // mov    eax,esi
+  b = push(b, 240)
+  b = push(b, 41)   // sub    eax,ebx
+  b = push(b, 216)
+  b = push(b, 131)   // sub    eax,0x6
+  b = push(b, 232)
+  b = push(b, 6)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x24],eax
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 141)   // lea    eax,[esi-0x9]
+  b = push(b, 70)
+  b = push(b, 247)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x2c],eax
+  b = push(b, 69)
+  b = push(b, 212)
+  b = push(b, 184)   // mov    eax,0x6
+  b = push(b, 6)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 41)   // sub    eax,esi
+  b = push(b, 240)
+  b = push(b, 137)   // mov    edi,eax
+  b = push(b, 199)
+  b = push(b, 15)   // js     333 <dtoa+0x333>
+  b = push(b, 136)
+  b = push(b, 162)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 81)   // push   ecx
+  b = push(b, 255)   // push   DWORD PTR [ebp-0x20]
+  b = push(b, 117)
+  b = push(b, 224)
+  b = push(b, 255)   // push   DWORD PTR [ebp-0x1c]
+  b = push(b, 117)
+  b = push(b, 228)
+  b = push(b, 104)   // push   0x58
+  b = push(b, 88)   // reloc 20 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 232)   // call   573 <limbs_init>
+  b = push(b, 209)
   b = push(b, 2)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 199)
-  b = push(b, 69)
-  b = push(b, 240)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 221)
-  b = push(b, 5)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 220)
-  b = push(b, 29)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 223)
-  b = push(b, 224)
-  b = push(b, 246)
+  b = push(b, 131)   // add    esp,0x10
   b = push(b, 196)
-  b = push(b, 1)
-  b = push(b, 117)
-  b = push(b, 23)
-  b = push(b, 221)
-  b = push(b, 5)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 220)
-  b = push(b, 53)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 221)
-  b = push(b, 29)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 255)
-  b = push(b, 69)
-  b = push(b, 240)
-  b = push(b, 235)
-  b = push(b, 214)
-  b = push(b, 221)
-  b = push(b, 5)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 220)
-  b = push(b, 29)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 223)
-  b = push(b, 224)
-  b = push(b, 246)
-  b = push(b, 196)
-  b = push(b, 1)
-  b = push(b, 116)
-  b = push(b, 23)
-  b = push(b, 221)
-  b = push(b, 5)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 220)
-  b = push(b, 13)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 221)
-  b = push(b, 29)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 255)
-  b = push(b, 77)
-  b = push(b, 240)
-  b = push(b, 235)
-  b = push(b, 214)
-  b = push(b, 221)
-  b = push(b, 5)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 220)
-  b = push(b, 13)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 219)
-  b = push(b, 93)
-  b = push(b, 236)
-  b = push(b, 139)
-  b = push(b, 69)
-  b = push(b, 236)
-  b = push(b, 49)
+  b = push(b, 16)
+  b = push(b, 49)   // xor    ecx,ecx
+  b = push(b, 201)
+  b = push(b, 57)   // cmp    ecx,edi
+  b = push(b, 249)
+  b = push(b, 116)   // je     2d5 <dtoa+0x2d5>
+  b = push(b, 42)
+  b = push(b, 49)   // xor    edx,edx
   b = push(b, 210)
-  b = push(b, 185)
+  b = push(b, 49)   // xor    ebx,ebx
+  b = push(b, 219)
+  b = push(b, 15)   // movzx  eax,WORD PTR [edx+0x58]
+  b = push(b, 183)
+  b = push(b, 130)
+  b = push(b, 88)   // reloc 21 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)   // add    edx,0x2
+  b = push(b, 194)
+  b = push(b, 2)
+  b = push(b, 141)   // lea    eax,[eax+eax*4]
+  b = push(b, 4)
+  b = push(b, 128)
+  b = push(b, 1)   // add    eax,ebx
+  b = push(b, 216)
+  b = push(b, 102)   // mov    WORD PTR [edx+0x56],ax
+  b = push(b, 137)
+  b = push(b, 130)
+  b = push(b, 86)   // reloc 22 -> work + 86
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 193)   // shr    eax,0x10
+  b = push(b, 232)
+  b = push(b, 16)
+  b = push(b, 137)   // mov    ebx,eax
+  b = push(b, 195)
+  b = push(b, 129)   // cmp    edx,0x80
+  b = push(b, 250)
+  b = push(b, 128)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 117)   // jne    2af <dtoa+0x2af>
+  b = push(b, 221)
+  b = push(b, 65)   // inc    ecx
+  b = push(b, 235)   // jmp    2a7 <dtoa+0x2a7>
+  b = push(b, 210)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x24]
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 247)   // neg    eax
+  b = push(b, 216)
+  b = push(b, 120)   // js     2f8 <dtoa+0x2f8>
+  b = push(b, 28)
+  b = push(b, 82)   // push   edx
+  b = push(b, 137)   // mov    edx,eax
+  b = push(b, 194)
+  b = push(b, 193)   // sar    eax,0x4
+  b = push(b, 248)
+  b = push(b, 4)
+  b = push(b, 49)   // xor    edi,edi
+  b = push(b, 255)
+  b = push(b, 131)   // and    edx,0xf
+  b = push(b, 226)
+  b = push(b, 15)
+  b = push(b, 82)   // push   edx
+  b = push(b, 80)   // push   eax
+  b = push(b, 104)   // push   0x58
+  b = push(b, 88)   // reloc 23 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 232)   // call   598 <limbs_shl>
+  b = push(b, 165)
+  b = push(b, 2)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)   // add    esp,0x10
+  b = push(b, 196)
+  b = push(b, 16)
+  b = push(b, 235)   // jmp    316 <dtoa+0x316>
+  b = push(b, 30)
+  b = push(b, 80)   // push   eax
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x24]
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 131)   // and    eax,0xf
+  b = push(b, 224)
+  b = push(b, 15)
+  b = push(b, 80)   // push   eax
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x24]
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 193)   // sar    eax,0x4
+  b = push(b, 248)
+  b = push(b, 4)
+  b = push(b, 80)   // push   eax
+  b = push(b, 104)   // push   0x58
+  b = push(b, 88)   // reloc 24 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 232)   // call   5fc <limbs_shr>
+  b = push(b, 235)
+  b = push(b, 2)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)   // add    esp,0x10
+  b = push(b, 196)
+  b = push(b, 16)
+  b = push(b, 137)   // mov    edi,eax
+  b = push(b, 199)
+  b = push(b, 131)   // sub    esp,0xc
+  b = push(b, 236)
+  b = push(b, 12)
+  b = push(b, 139)   // mov    ebx,DWORD PTR ds:0x58
+  b = push(b, 29)
+  b = push(b, 88)   // reloc 25 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 104)   // push   0x58
+  b = push(b, 88)   // reloc 26 -> work + 88
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 232)   // call   68e <limbs_above32>
+  b = push(b, 101)
+  b = push(b, 3)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 131)   // add    esp,0x10
+  b = push(b, 196)
+  b = push(b, 16)
+  b = push(b, 9)   // or     eax,edi
+  b = push(b, 248)
+  b = push(b, 233)   // jmp    3bf <dtoa+0x3bf>
+  b = push(b, 140)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 191)   // mov    edi,0x1
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 49)   // xor    eax,eax
+  b = push(b, 192)
+  b = push(b, 141)   // lea    edx,[esi-0x6]
+  b = push(b, 86)
+  b = push(b, 250)
+  b = push(b, 64)   // inc    eax
+  b = push(b, 141)   // lea    edi,[edi+edi*4]
+  b = push(b, 60)
+  b = push(b, 191)
+  b = push(b, 57)   // cmp    eax,edx
+  b = push(b, 208)
+  b = push(b, 124)   // jl     33d <dtoa+0x33d>
+  b = push(b, 248)
+  b = push(b, 131)   // cmp    DWORD PTR [ebp-0x24],0x1f
+  b = push(b, 125)
+  b = push(b, 220)
+  b = push(b, 31)
+  b = push(b, 126)   // jle    387 <dtoa+0x387>
+  b = push(b, 60)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x24]
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 141)   // lea    ecx,[eax-0x20]
+  b = push(b, 72)
+  b = push(b, 224)
+  b = push(b, 131)   // cmp    ecx,0x1f
+  b = push(b, 249)
+  b = push(b, 31)
+  b = push(b, 119)   // ja     378 <dtoa+0x378>
+  b = push(b, 34)
+  b = push(b, 131)   // or     edx,0xffffffff
+  b = push(b, 202)
+  b = push(b, 255)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x1c]
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 211)   // shl    edx,cl
+  b = push(b, 226)
+  b = push(b, 211)   // shr    eax,cl
+  b = push(b, 232)
+  b = push(b, 137)   // mov    ecx,edx
+  b = push(b, 209)
+  b = push(b, 139)   // mov    edx,DWORD PTR [ebp-0x1c]
+  b = push(b, 85)
+  b = push(b, 228)
+  b = push(b, 247)   // not    ecx
+  b = push(b, 209)
+  b = push(b, 33)   // and    ecx,edx
+  b = push(b, 209)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 131)   // cmp    DWORD PTR [ebp-0x20],0x0
+  b = push(b, 125)
+  b = push(b, 224)
+  b = push(b, 0)
+  b = push(b, 15)   // setne  dl
+  b = push(b, 149)
+  b = push(b, 194)
+  b = push(b, 9)   // or     ecx,edx
+  b = push(b, 209)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 235)   // jmp    3b9 <dtoa+0x3b9>
+  b = push(b, 65)
+  b = push(b, 49)   // xor    eax,eax
+  b = push(b, 192)
+  b = push(b, 185)   // mov    ecx,0x1
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)   // mov    edx,eax
+  b = push(b, 194)
+  b = push(b, 247)   // div    edi
+  b = push(b, 247)
+  b = push(b, 137)   // mov    ebx,eax
+  b = push(b, 195)
+  b = push(b, 235)   // jmp    3c5 <dtoa+0x3c5>
+  b = push(b, 62)
+  b = push(b, 138)   // mov    cl,BYTE PTR [ebp-0x24]
+  b = push(b, 77)
+  b = push(b, 220)
+  b = push(b, 139)   // mov    edx,DWORD PTR [ebp-0x1c]
+  b = push(b, 85)
+  b = push(b, 228)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x24]
+  b = push(b, 69)
+  b = push(b, 220)
+  b = push(b, 139)   // mov    ebx,DWORD PTR [ebp-0x20]
+  b = push(b, 93)
+  b = push(b, 224)
+  b = push(b, 211)   // shr    edx,cl
+  b = push(b, 234)
+  b = push(b, 185)   // mov    ecx,0x20
+  b = push(b, 32)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 41)   // sub    ecx,eax
+  b = push(b, 193)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x1c]
+  b = push(b, 69)
+  b = push(b, 228)
+  b = push(b, 211)   // shl    eax,cl
+  b = push(b, 224)
+  b = push(b, 138)   // mov    cl,BYTE PTR [ebp-0x24]
+  b = push(b, 77)
+  b = push(b, 220)
+  b = push(b, 211)   // shr    ebx,cl
+  b = push(b, 235)
+  b = push(b, 138)   // mov    cl,BYTE PTR [ebp-0x24]
+  b = push(b, 77)
+  b = push(b, 220)
+  b = push(b, 9)   // or     eax,ebx
+  b = push(b, 216)
+  b = push(b, 131)   // or     ebx,0xffffffff
+  b = push(b, 203)
+  b = push(b, 255)
+  b = push(b, 211)   // shl    ebx,cl
+  b = push(b, 227)
+  b = push(b, 137)   // mov    ecx,ebx
+  b = push(b, 217)
+  b = push(b, 139)   // mov    ebx,DWORD PTR [ebp-0x20]
+  b = push(b, 93)
+  b = push(b, 224)
+  b = push(b, 247)   // not    ecx
+  b = push(b, 209)
+  b = push(b, 33)   // and    ecx,ebx
+  b = push(b, 217)
+  b = push(b, 247)   // div    edi
+  b = push(b, 247)
+  b = push(b, 137)   // mov    ebx,eax
+  b = push(b, 195)
+  b = push(b, 9)   // or     edx,ecx
+  b = push(b, 202)
+  b = push(b, 15)   // setne  cl
+  b = push(b, 149)
+  b = push(b, 193)
+  b = push(b, 15)   // movzx  ecx,cl
+  b = push(b, 182)
+  b = push(b, 201)
+  b = push(b, 129)   // cmp    ebx,0x98967f
+  b = push(b, 251)
+  b = push(b, 127)
+  b = push(b, 150)
+  b = push(b, 152)
+  b = push(b, 0)
+  b = push(b, 118)   // jbe    3e7 <dtoa+0x3e7>
+  b = push(b, 26)
+  b = push(b, 137)   // mov    eax,ebx
+  b = push(b, 216)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 191)   // mov    edi,0xa
   b = push(b, 10)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
+  b = push(b, 247)   // div    edi
   b = push(b, 247)
-  b = push(b, 241)
-  b = push(b, 131)
+  b = push(b, 133)   // test   edx,edx
+  b = push(b, 210)
+  b = push(b, 137)   // mov    ebx,eax
+  b = push(b, 195)
+  b = push(b, 184)   // mov    eax,0x1
+  b = push(b, 1)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 15)   // cmovne ecx,eax
+  b = push(b, 69)
+  b = push(b, 200)
+  b = push(b, 70)   // inc    esi
+  b = push(b, 235)   // jmp    3fe <dtoa+0x3fe>
+  b = push(b, 23)
+  b = push(b, 129)   // cmp    ebx,0xf423f
+  b = push(b, 251)
+  b = push(b, 63)
+  b = push(b, 66)
+  b = push(b, 15)
+  b = push(b, 0)
+  b = push(b, 119)   // ja     3fe <dtoa+0x3fe>
+  b = push(b, 15)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp-0x2c]
+  b = push(b, 69)
+  b = push(b, 212)
+  b = push(b, 78)   // dec    esi
+  b = push(b, 255)   // dec    DWORD PTR [ebp-0x24]
+  b = push(b, 77)
+  b = push(b, 220)
+  b = push(b, 57)   // cmp    esi,eax
+  b = push(b, 198)
+  b = push(b, 15)   // jne    282 <dtoa+0x282>
+  b = push(b, 133)
+  b = push(b, 132)
+  b = push(b, 254)
+  b = push(b, 255)
+  b = push(b, 255)
+  b = push(b, 137)   // mov    eax,ebx
+  b = push(b, 216)
+  b = push(b, 191)   // mov    edi,0xa
+  b = push(b, 10)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 247)   // div    edi
+  b = push(b, 247)
+  b = push(b, 137)   // mov    ebx,eax
+  b = push(b, 195)
+  b = push(b, 131)   // cmp    edx,0x5
   b = push(b, 250)
   b = push(b, 5)
-  b = push(b, 124)
-  b = push(b, 10)
-  b = push(b, 127)
-  b = push(b, 7)
-  b = push(b, 169)
+  b = push(b, 119)   // ja     41b <dtoa+0x41b>
+  b = push(b, 11)
+  b = push(b, 117)   // jne    41e <dtoa+0x41e>
+  b = push(b, 12)
+  b = push(b, 137)   // mov    edx,eax
+  b = push(b, 194)
+  b = push(b, 131)   // and    edx,0x1
+  b = push(b, 226)
   b = push(b, 1)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 116)
+  b = push(b, 9)   // or     edx,ecx
+  b = push(b, 202)
+  b = push(b, 116)   // je     41e <dtoa+0x41e>
+  b = push(b, 3)
+  b = push(b, 141)   // lea    eax,[ebx+0x1]
+  b = push(b, 67)
   b = push(b, 1)
-  b = push(b, 64)
-  b = push(b, 61)
+  b = push(b, 61)   // cmp    eax,0xf4240
   b = push(b, 64)
   b = push(b, 66)
   b = push(b, 15)
   b = push(b, 0)
-  b = push(b, 117)
-  b = push(b, 8)
-  b = push(b, 184)
+  b = push(b, 117)   // jne    42b <dtoa+0x42b>
+  b = push(b, 6)
+  b = push(b, 70)   // inc    esi
+  b = push(b, 184)   // mov    eax,0x186a0
   b = push(b, 160)
   b = push(b, 134)
   b = push(b, 1)
   b = push(b, 0)
-  b = push(b, 255)
-  b = push(b, 69)
-  b = push(b, 240)
-  b = push(b, 137)
-  b = push(b, 69)
-  b = push(b, 236)
-  b = push(b, 141)
-  b = push(b, 61)
+  b = push(b, 185)   // mov    ecx,0x5
+  b = push(b, 5)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
+  b = push(b, 187)   // mov    ebx,0xa
+  b = push(b, 10)
   b = push(b, 0)
-  b = push(b, 187)
-  b = push(b, 160)
-  b = push(b, 134)
-  b = push(b, 1)
   b = push(b, 0)
-  b = push(b, 49)
+  b = push(b, 0)
+  b = push(b, 49)   // xor    edx,edx
   b = push(b, 210)
-  b = push(b, 139)
-  b = push(b, 69)
-  b = push(b, 236)
-  b = push(b, 247)
+  b = push(b, 247)   // div    ebx
   b = push(b, 243)
-  b = push(b, 137)
-  b = push(b, 85)
-  b = push(b, 236)
-  b = push(b, 4)
+  b = push(b, 131)   // add    edx,0x30
+  b = push(b, 194)
   b = push(b, 48)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 137)
-  b = push(b, 216)
-  b = push(b, 49)
-  b = push(b, 210)
-  b = push(b, 185)
-  b = push(b, 10)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 247)
-  b = push(b, 241)
-  b = push(b, 137)
-  b = push(b, 195)
-  b = push(b, 133)
-  b = push(b, 219)
-  b = push(b, 117)
-  b = push(b, 224)
-  b = push(b, 199)
-  b = push(b, 69)
-  b = push(b, 236)
-  b = push(b, 6)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 131)
-  b = push(b, 125)
-  b = push(b, 236)
-  b = push(b, 1)
-  b = push(b, 126)
-  b = push(b, 20)
-  b = push(b, 139)
-  b = push(b, 69)
-  b = push(b, 236)
-  b = push(b, 15)
-  b = push(b, 182)
-  b = push(b, 144)
-  b = push(b, 255)
-  b = push(b, 255)
-  b = push(b, 255)
-  b = push(b, 255)
-  b = push(b, 131)
-  b = push(b, 250)
-  b = push(b, 48)
-  b = push(b, 117)
-  b = push(b, 5)
-  b = push(b, 255)
-  b = push(b, 77)
-  b = push(b, 236)
-  b = push(b, 235)
-  b = push(b, 230)
-  b = push(b, 139)
-  b = push(b, 69)
-  b = push(b, 240)
-  b = push(b, 131)
-  b = push(b, 248)
-  b = push(b, 252)
-  b = push(b, 15)
-  b = push(b, 140)
-  b = push(b, 164)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 131)
-  b = push(b, 248)
-  b = push(b, 6)
-  b = push(b, 15)
-  b = push(b, 141)
-  b = push(b, 155)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 235)
-  b = push(b, 0)
-  b = push(b, 191)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 131)
-  b = push(b, 125)
-  b = push(b, 232)
-  b = push(b, 0)
-  b = push(b, 116)
-  b = push(b, 4)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 45)
-  b = push(b, 71)
-  b = push(b, 139)
-  b = push(b, 69)
-  b = push(b, 240)
-  b = push(b, 133)
-  b = push(b, 192)
-  b = push(b, 120)
-  b = push(b, 77)
-  b = push(b, 185)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 59)
-  b = push(b, 77)
-  b = push(b, 240)
-  b = push(b, 127)
-  b = push(b, 27)
-  b = push(b, 139)
-  b = push(b, 85)
-  b = push(b, 236)
-  b = push(b, 57)
-  b = push(b, 209)
-  b = push(b, 124)
-  b = push(b, 7)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 48)
-  b = push(b, 71)
-  b = push(b, 65)
-  b = push(b, 235)
-  b = push(b, 237)
-  b = push(b, 15)
-  b = push(b, 182)
+  b = push(b, 136)   // mov    BYTE PTR [ecx+0x20],dl
   b = push(b, 145)
+  b = push(b, 32)   // reloc 27 -> work + 32
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 136)
-  b = push(b, 23)
-  b = push(b, 71)
-  b = push(b, 65)
-  b = push(b, 235)
-  b = push(b, 224)
-  b = push(b, 139)
-  b = push(b, 77)
-  b = push(b, 240)
-  b = push(b, 65)
-  b = push(b, 139)
-  b = push(b, 85)
-  b = push(b, 236)
-  b = push(b, 57)
-  b = push(b, 209)
-  b = push(b, 125)
-  b = push(b, 24)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 46)
-  b = push(b, 71)
-  b = push(b, 139)
-  b = push(b, 85)
-  b = push(b, 236)
-  b = push(b, 57)
-  b = push(b, 209)
-  b = push(b, 125)
-  b = push(b, 13)
-  b = push(b, 15)
-  b = push(b, 182)
-  b = push(b, 129)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 65)
-  b = push(b, 235)
-  b = push(b, 236)
+  b = push(b, 131)   // sub    ecx,0x1
   b = push(b, 233)
-  b = push(b, 202)
+  b = push(b, 1)
+  b = push(b, 115)   // jae    435 <dtoa+0x435>
+  b = push(b, 238)
+  b = push(b, 186)   // mov    edx,0x6
+  b = push(b, 6)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 198)
-  b = push(b, 7)
+  b = push(b, 128)   // cmp    BYTE PTR [edx+0x1f],0x30
+  b = push(b, 186)
+  b = push(b, 31)   // reloc 28 -> work + 31
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
   b = push(b, 48)
-  b = push(b, 71)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 46)
-  b = push(b, 71)
-  b = push(b, 139)
-  b = push(b, 77)
-  b = push(b, 240)
-  b = push(b, 247)
-  b = push(b, 217)
-  b = push(b, 73)
-  b = push(b, 133)
-  b = push(b, 201)
-  b = push(b, 116)
-  b = push(b, 7)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 48)
-  b = push(b, 71)
-  b = push(b, 73)
-  b = push(b, 235)
-  b = push(b, 245)
-  b = push(b, 185)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 139)
-  b = push(b, 85)
-  b = push(b, 236)
-  b = push(b, 57)
-  b = push(b, 209)
-  b = push(b, 15)
-  b = push(b, 141)
-  b = push(b, 161)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 15)
-  b = push(b, 182)
-  b = push(b, 129)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 65)
-  b = push(b, 235)
-  b = push(b, 235)
-  b = push(b, 191)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 131)
-  b = push(b, 125)
-  b = push(b, 232)
-  b = push(b, 0)
-  b = push(b, 116)
-  b = push(b, 4)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 45)
-  b = push(b, 71)
-  b = push(b, 15)
-  b = push(b, 182)
-  b = push(b, 5)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 139)
-  b = push(b, 85)
-  b = push(b, 236)
-  b = push(b, 131)
+  b = push(b, 117)   // jne    45b <dtoa+0x45b>
+  b = push(b, 6)
+  b = push(b, 74)   // dec    edx
+  b = push(b, 131)   // cmp    edx,0x1
   b = push(b, 250)
   b = push(b, 1)
-  b = push(b, 126)
-  b = push(b, 27)
+  b = push(b, 117)   // jne    44c <dtoa+0x44c>
+  b = push(b, 241)
+  b = push(b, 131)   // cmp    DWORD PTR [ebp-0x28],0x0
+  b = push(b, 125)
+  b = push(b, 216)
+  b = push(b, 0)
+  b = push(b, 185)   // mov    ecx,0x28
+  b = push(b, 40)   // reloc 29 -> work + 40
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 116)   // je     472 <dtoa+0x472>
+  b = push(b, 12)
+  b = push(b, 198)   // mov    BYTE PTR ds:0x28,0x2d
+  b = push(b, 5)
+  b = push(b, 40)   // reloc 30 -> work + 40
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 45)
+  b = push(b, 185)   // mov    ecx,0x29
+  b = push(b, 41)   // reloc 31 -> work + 41
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 141)   // lea    eax,[esi+0x4]
+  b = push(b, 70)
+  b = push(b, 4)
+  b = push(b, 131)   // cmp    eax,0x9
+  b = push(b, 248)
+  b = push(b, 9)
+  b = push(b, 119)   // ja     4f1 <dtoa+0x4f1>
+  b = push(b, 119)
+  b = push(b, 133)   // test   esi,esi
+  b = push(b, 246)
+  b = push(b, 120)   // js     4c4 <dtoa+0x4c4>
+  b = push(b, 70)
+  b = push(b, 49)   // xor    eax,eax
+  b = push(b, 192)
+  b = push(b, 179)   // mov    bl,0x30
+  b = push(b, 48)
+  b = push(b, 57)   // cmp    edx,eax
+  b = push(b, 194)
+  b = push(b, 126)   // jle    48c <dtoa+0x48c>
+  b = push(b, 6)
+  b = push(b, 138)   // mov    bl,BYTE PTR [eax+0x20]
+  b = push(b, 152)
+  b = push(b, 32)   // reloc 32 -> work + 32
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)   // mov    BYTE PTR [ecx+eax*1],bl
+  b = push(b, 28)
+  b = push(b, 1)
+  b = push(b, 64)   // inc    eax
+  b = push(b, 57)   // cmp    esi,eax
   b = push(b, 198)
-  b = push(b, 7)
+  b = push(b, 125)   // jge    480 <dtoa+0x480>
+  b = push(b, 236)
+  b = push(b, 141)   // lea    ebx,[esi+0x1]
+  b = push(b, 94)
+  b = push(b, 1)
+  b = push(b, 141)   // lea    eax,[ecx+ebx*1]
+  b = push(b, 4)
+  b = push(b, 25)
+  b = push(b, 57)   // cmp    ebx,edx
+  b = push(b, 211)
+  b = push(b, 15)   // jge    563 <dtoa+0x563>
+  b = push(b, 141)
+  b = push(b, 193)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 198)   // mov    BYTE PTR [eax],0x2e
+  b = push(b, 0)
   b = push(b, 46)
-  b = push(b, 71)
-  b = push(b, 185)
+  b = push(b, 141)   // lea    edi,[esi+0x2]
+  b = push(b, 126)
+  b = push(b, 2)
+  b = push(b, 138)   // mov    al,BYTE PTR [ebx+0x20]
+  b = push(b, 131)
+  b = push(b, 32)   // reloc 33 -> work + 32
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)   // mov    BYTE PTR [ecx+ebx*1+0x1],al
+  b = push(b, 68)
+  b = push(b, 25)
+  b = push(b, 1)
+  b = push(b, 67)   // inc    ebx
+  b = push(b, 57)   // cmp    edx,ebx
+  b = push(b, 218)
+  b = push(b, 117)   // jne    4a8 <dtoa+0x4a8>
+  b = push(b, 241)
+  b = push(b, 41)   // sub    edx,esi
+  b = push(b, 242)
+  b = push(b, 141)   // lea    eax,[edi+edx*1-0x1]
+  b = push(b, 68)
+  b = push(b, 23)
+  b = push(b, 255)
+  b = push(b, 1)   // add    eax,ecx
+  b = push(b, 200)
+  b = push(b, 233)   // jmp    563 <dtoa+0x563>
+  b = push(b, 159)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 102)   // mov    WORD PTR [ecx],0x2e30
+  b = push(b, 199)
+  b = push(b, 1)
+  b = push(b, 48)
+  b = push(b, 46)
+  b = push(b, 49)   // xor    ebx,ebx
+  b = push(b, 219)
+  b = push(b, 247)   // not    esi
+  b = push(b, 214)
+  b = push(b, 57)   // cmp    esi,ebx
+  b = push(b, 222)
+  b = push(b, 126)   // jle    4d9 <dtoa+0x4d9>
+  b = push(b, 8)
+  b = push(b, 198)   // mov    BYTE PTR [ecx+ebx*1+0x2],0x30
+  b = push(b, 68)
+  b = push(b, 25)
+  b = push(b, 2)
+  b = push(b, 48)
+  b = push(b, 67)   // inc    ebx
+  b = push(b, 235)   // jmp    4cd <dtoa+0x4cd>
+  b = push(b, 244)
+  b = push(b, 141)   // lea    eax,[ecx+esi*1+0x2]
+  b = push(b, 68)
+  b = push(b, 49)
+  b = push(b, 2)
+  b = push(b, 49)   // xor    ecx,ecx
+  b = push(b, 201)
+  b = push(b, 138)   // mov    bl,BYTE PTR [ecx+0x20]
+  b = push(b, 153)
+  b = push(b, 32)   // reloc 34 -> work + 32
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 136)   // mov    BYTE PTR [eax+ecx*1],bl
+  b = push(b, 28)
+  b = push(b, 8)
+  b = push(b, 65)   // inc    ecx
+  b = push(b, 57)   // cmp    edx,ecx
+  b = push(b, 202)
+  b = push(b, 117)   // jne    4df <dtoa+0x4df>
+  b = push(b, 242)
+  b = push(b, 1)   // add    eax,edx
+  b = push(b, 208)
+  b = push(b, 235)   // jmp    563 <dtoa+0x563>
+  b = push(b, 114)
+  b = push(b, 160)   // mov    al,ds:0x20
+  b = push(b, 32)   // reloc 35 -> work + 32
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 141)   // lea    ebx,[ecx+0x1]
+  b = push(b, 89)
+  b = push(b, 1)
+  b = push(b, 136)   // mov    BYTE PTR [ecx],al
+  b = push(b, 1)
+  b = push(b, 131)   // cmp    edx,0x1
+  b = push(b, 250)
+  b = push(b, 1)
+  b = push(b, 116)   // je     51e <dtoa+0x51e>
+  b = push(b, 30)
+  b = push(b, 198)   // mov    BYTE PTR [ecx+0x1],0x2e
+  b = push(b, 65)
+  b = push(b, 1)
+  b = push(b, 46)
+  b = push(b, 187)   // mov    ebx,0x1
   b = push(b, 1)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 59)
-  b = push(b, 77)
-  b = push(b, 236)
-  b = push(b, 125)
-  b = push(b, 13)
-  b = push(b, 15)
-  b = push(b, 182)
-  b = push(b, 129)
+  b = push(b, 138)   // mov    al,BYTE PTR [ebx+0x20]
+  b = push(b, 131)
+  b = push(b, 32)   // reloc 36 -> work + 32
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 65)
-  b = push(b, 235)
-  b = push(b, 238)
-  b = push(b, 198)
-  b = push(b, 7)
+  b = push(b, 137)   // mov    edi,ebx
+  b = push(b, 223)
+  b = push(b, 136)   // mov    BYTE PTR [ecx+ebx*1+0x1],al
+  b = push(b, 68)
+  b = push(b, 25)
+  b = push(b, 1)
+  b = push(b, 67)   // inc    ebx
+  b = push(b, 57)   // cmp    edx,ebx
+  b = push(b, 218)
+  b = push(b, 117)   // jne    509 <dtoa+0x509>
+  b = push(b, 239)
+  b = push(b, 141)   // lea    ebx,[ecx+edi*1+0x2]
+  b = push(b, 92)
+  b = push(b, 57)
+  b = push(b, 2)
+  b = push(b, 198)   // mov    BYTE PTR [ebx],0x65
+  b = push(b, 3)
   b = push(b, 101)
-  b = push(b, 71)
-  b = push(b, 139)
-  b = push(b, 69)
-  b = push(b, 240)
-  b = push(b, 133)
-  b = push(b, 192)
-  b = push(b, 120)
-  b = push(b, 6)
-  b = push(b, 198)
-  b = push(b, 7)
+  b = push(b, 176)   // mov    al,0x2b
   b = push(b, 43)
-  b = push(b, 71)
-  b = push(b, 235)
-  b = push(b, 6)
-  b = push(b, 198)
-  b = push(b, 7)
+  b = push(b, 133)   // test   esi,esi
+  b = push(b, 246)
+  b = push(b, 121)   // jns    52b <dtoa+0x52b>
+  b = push(b, 4)
+  b = push(b, 247)   // neg    esi
+  b = push(b, 222)
+  b = push(b, 176)   // mov    al,0x2d
   b = push(b, 45)
-  b = push(b, 71)
-  b = push(b, 247)
-  b = push(b, 216)
-  b = push(b, 49)
-  b = push(b, 210)
-  b = push(b, 185)
-  b = push(b, 10)
+  b = push(b, 136)   // mov    BYTE PTR [ebx+0x1],al
+  b = push(b, 67)
+  b = push(b, 1)
+  b = push(b, 141)   // lea    ecx,[ebx+0x2]
+  b = push(b, 75)
+  b = push(b, 2)
+  b = push(b, 131)   // cmp    esi,0x63
+  b = push(b, 254)
+  b = push(b, 99)
+  b = push(b, 126)   // jle    54b <dtoa+0x54b>
+  b = push(b, 21)
+  b = push(b, 137)   // mov    eax,esi
+  b = push(b, 240)
+  b = push(b, 191)   // mov    edi,0x64
+  b = push(b, 100)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 247)
-  b = push(b, 241)
-  b = push(b, 131)
-  b = push(b, 248)
-  b = push(b, 10)
-  b = push(b, 124)
-  b = push(b, 39)
-  b = push(b, 49)
-  b = push(b, 210)
-  b = push(b, 185)
-  b = push(b, 10)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 0)
-  b = push(b, 247)
-  b = push(b, 241)
-  b = push(b, 4)
+  b = push(b, 141)   // lea    ecx,[ebx+0x3]
+  b = push(b, 75)
+  b = push(b, 3)
+  b = push(b, 153)   // cdq
+  b = push(b, 247)   // idiv   edi
+  b = push(b, 255)
+  b = push(b, 131)   // add    eax,0x30
+  b = push(b, 192)
   b = push(b, 48)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 137)
-  b = push(b, 208)
-  b = push(b, 49)
-  b = push(b, 210)
-  b = push(b, 185)
+  b = push(b, 137)   // mov    esi,edx
+  b = push(b, 214)
+  b = push(b, 136)   // mov    BYTE PTR [ebx+0x2],al
+  b = push(b, 67)
+  b = push(b, 2)
+  b = push(b, 137)   // mov    eax,esi
+  b = push(b, 240)
+  b = push(b, 187)   // mov    ebx,0xa
   b = push(b, 10)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
-  b = push(b, 247)
-  b = push(b, 241)
-  b = push(b, 4)
+  b = push(b, 153)   // cdq
+  b = push(b, 247)   // idiv   ebx
+  b = push(b, 251)
+  b = push(b, 131)   // add    edx,0x30
+  b = push(b, 194)
   b = push(b, 48)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 137)
-  b = push(b, 208)
-  b = push(b, 4)
+  b = push(b, 131)   // add    eax,0x30
+  b = push(b, 192)
   b = push(b, 48)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 235)
+  b = push(b, 136)   // mov    BYTE PTR [ecx+0x1],dl
+  b = push(b, 81)
+  b = push(b, 1)
+  b = push(b, 136)   // mov    BYTE PTR [ecx],al
+  b = push(b, 1)
+  b = push(b, 141)   // lea    eax,[ecx+0x2]
+  b = push(b, 65)
+  b = push(b, 2)
+  b = push(b, 198)   // mov    BYTE PTR [eax],0xa
+  b = push(b, 0)
+  b = push(b, 10)
+  b = push(b, 45)   // sub    eax,0x27
+  b = push(b, 39)   // reloc 37 -> work + 39
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 141)   // lea    esp,[ebp-0xc]
+  b = push(b, 101)
+  b = push(b, 244)
+  b = push(b, 91)   // pop    ebx
+  b = push(b, 94)   // pop    esi
+  b = push(b, 95)   // pop    edi
+  b = push(b, 93)   // pop    ebp
+  b = push(b, 195)   // ret
+  // ---- limbs_init ----
+  b = push(b, 85)   // push   ebp
+  b = push(b, 49)   // xor    eax,eax
+  b = push(b, 192)
+  b = push(b, 185)   // mov    ecx,0x7e
+  b = push(b, 126)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 137)   // mov    ebp,esp
+  b = push(b, 229)
+  b = push(b, 87)   // push   edi
+  b = push(b, 83)   // push   ebx
+  b = push(b, 139)   // mov    edx,DWORD PTR [ebp+0x8]
+  b = push(b, 85)
+  b = push(b, 8)
+  b = push(b, 141)   // lea    ebx,[edx+0x2]
+  b = push(b, 90)
+  b = push(b, 2)
+  b = push(b, 137)   // mov    edi,ebx
+  b = push(b, 223)
+  b = push(b, 243)   // rep stos BYTE PTR es:[edi],al
+  b = push(b, 170)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp+0x10]
+  b = push(b, 69)
+  b = push(b, 16)
+  b = push(b, 137)   // mov    DWORD PTR [edx],eax
+  b = push(b, 2)
+  b = push(b, 139)   // mov    eax,DWORD PTR [ebp+0xc]
+  b = push(b, 69)
   b = push(b, 12)
+  b = push(b, 137)   // mov    DWORD PTR [edx+0x4],eax
+  b = push(b, 66)
   b = push(b, 4)
-  b = push(b, 48)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 137)
-  b = push(b, 208)
-  b = push(b, 4)
-  b = push(b, 48)
-  b = push(b, 136)
-  b = push(b, 7)
-  b = push(b, 71)
-  b = push(b, 198)
-  b = push(b, 7)
-  b = push(b, 10)
-  b = push(b, 71)
-  b = push(b, 137)
-  b = push(b, 248)
-  b = push(b, 45)
+  b = push(b, 91)   // pop    ebx
+  b = push(b, 95)   // pop    edi
+  b = push(b, 93)   // pop    ebp
+  b = push(b, 195)   // ret
+  // ---- limbs_shl ----
+  b = push(b, 85)   // push   ebp
+  b = push(b, 184)   // mov    eax,0x3f
+  b = push(b, 63)
   b = push(b, 0)
   b = push(b, 0)
   b = push(b, 0)
+  b = push(b, 137)   // mov    ebp,esp
+  b = push(b, 229)
+  b = push(b, 87)   // push   edi
+  b = push(b, 86)   // push   esi
+  b = push(b, 83)   // push   ebx
+  b = push(b, 82)   // push   edx
+  b = push(b, 186)   // mov    edx,0x10
+  b = push(b, 16)
   b = push(b, 0)
-  b = push(b, 131)
-  b = push(b, 196)
-  b = push(b, 24)
-  b = push(b, 95)
-  b = push(b, 94)
-  b = push(b, 91)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 43)   // sub    edx,DWORD PTR [ebp+0x10]
+  b = push(b, 85)
+  b = push(b, 16)
+  b = push(b, 107)   // imul   ebx,DWORD PTR [ebp+0xc],0xfffffffe
   b = push(b, 93)
-  b = push(b, 195)
+  b = push(b, 12)
+  b = push(b, 254)
+  b = push(b, 139)   // mov    edi,DWORD PTR [ebp+0x8]
+  b = push(b, 125)
+  b = push(b, 8)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x10],edx
+  b = push(b, 85)
+  b = push(b, 240)
+  b = push(b, 57)   // cmp    DWORD PTR [ebp+0xc],eax
+  b = push(b, 69)
+  b = push(b, 12)
+  b = push(b, 127)   // jg     5ce <limbs_shl+0x36>
+  b = push(b, 19)
+  b = push(b, 15)   // movzx  esi,WORD PTR [edi+ebx*1+0x7e]
+  b = push(b, 183)
+  b = push(b, 116)
+  b = push(b, 31)
+  b = push(b, 126)
+  b = push(b, 186)   // mov    edx,0x0
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 125)   // jge    5d2 <limbs_shl+0x3a>
+  b = push(b, 11)
+  b = push(b, 15)   // movzx  edx,WORD PTR [edi+ebx*1+0x7c]
+  b = push(b, 183)
+  b = push(b, 84)
+  b = push(b, 31)
+  b = push(b, 124)
+  b = push(b, 235)   // jmp    5d2 <limbs_shl+0x3a>
+  b = push(b, 4)
+  b = push(b, 49)   // xor    esi,esi
+  b = push(b, 246)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 138)   // mov    cl,BYTE PTR [ebp+0x10]
+  b = push(b, 77)
+  b = push(b, 16)
+  b = push(b, 211)   // shl    esi,cl
+  b = push(b, 230)
+  b = push(b, 138)   // mov    cl,BYTE PTR [ebp-0x10]
+  b = push(b, 77)
+  b = push(b, 240)
+  b = push(b, 211)   // shr    edx,cl
+  b = push(b, 234)
+  b = push(b, 137)   // mov    ecx,edx
+  b = push(b, 209)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 131)   // cmp    DWORD PTR [ebp+0x10],0x0
+  b = push(b, 125)
+  b = push(b, 16)
+  b = push(b, 0)
+  b = push(b, 15)   // cmovne edx,ecx
+  b = push(b, 69)
+  b = push(b, 209)
+  b = push(b, 131)   // sub    ebx,0x2
+  b = push(b, 235)
+  b = push(b, 2)
+  b = push(b, 9)   // or     edx,esi
+  b = push(b, 242)
+  b = push(b, 102)   // mov    WORD PTR [edi+eax*2],dx
+  b = push(b, 137)
+  b = push(b, 20)
+  b = push(b, 71)
+  b = push(b, 72)   // dec    eax
+  b = push(b, 131)   // cmp    eax,0xffffffff
+  b = push(b, 248)
+  b = push(b, 255)
+  b = push(b, 117)   // jne    5b6 <limbs_shl+0x1e>
+  b = push(b, 192)
+  b = push(b, 88)   // pop    eax
+  b = push(b, 91)   // pop    ebx
+  b = push(b, 94)   // pop    esi
+  b = push(b, 95)   // pop    edi
+  b = push(b, 93)   // pop    ebp
+  b = push(b, 195)   // ret
+  // ---- limbs_shr ----
+  b = push(b, 85)   // push   ebp
+  b = push(b, 49)   // xor    eax,eax
+  b = push(b, 192)
+  b = push(b, 137)   // mov    ebp,esp
+  b = push(b, 229)
+  b = push(b, 87)   // push   edi
+  b = push(b, 86)   // push   esi
+  b = push(b, 83)   // push   ebx
+  b = push(b, 131)   // sub    esp,0x8
+  b = push(b, 236)
+  b = push(b, 8)
+  b = push(b, 139)   // mov    esi,DWORD PTR [ebp+0x10]
+  b = push(b, 117)
+  b = push(b, 16)
+  b = push(b, 139)   // mov    edx,DWORD PTR [ebp+0x8]
+  b = push(b, 85)
+  b = push(b, 8)
+  b = push(b, 133)   // test   esi,esi
+  b = push(b, 246)
+  b = push(b, 116)   // je     659 <limbs_shr+0x5d>
+  b = push(b, 72)
+  b = push(b, 137)   // mov    ecx,esi
+  b = push(b, 241)
+  b = push(b, 131)   // or     eax,0xffffffff
+  b = push(b, 200)
+  b = push(b, 255)
+  b = push(b, 49)   // xor    ebx,ebx
+  b = push(b, 219)
+  b = push(b, 211)   // shl    eax,cl
+  b = push(b, 224)
+  b = push(b, 15)   // movzx  ecx,WORD PTR [edx]
+  b = push(b, 183)
+  b = push(b, 10)
+  b = push(b, 247)   // not    eax
+  b = push(b, 208)
+  b = push(b, 33)   // and    eax,ecx
+  b = push(b, 200)
+  b = push(b, 185)   // mov    ecx,0x10
+  b = push(b, 16)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 41)   // sub    ecx,esi
+  b = push(b, 241)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x10],ecx
+  b = push(b, 77)
+  b = push(b, 240)
+  b = push(b, 15)   // movzx  edi,WORD PTR [edx+ebx*2+0x2]
+  b = push(b, 183)
+  b = push(b, 124)
+  b = push(b, 90)
+  b = push(b, 2)
+  b = push(b, 138)   // mov    cl,BYTE PTR [ebp-0x10]
+  b = push(b, 77)
+  b = push(b, 240)
+  b = push(b, 211)   // shl    edi,cl
+  b = push(b, 231)
+  b = push(b, 137)   // mov    ecx,esi
+  b = push(b, 241)
+  b = push(b, 137)   // mov    DWORD PTR [ebp-0x14],edi
+  b = push(b, 125)
+  b = push(b, 236)
+  b = push(b, 15)   // movzx  edi,WORD PTR [edx+ebx*2]
+  b = push(b, 183)
+  b = push(b, 60)
+  b = push(b, 90)
+  b = push(b, 211)   // shr    edi,cl
+  b = push(b, 239)
+  b = push(b, 11)   // or     edi,DWORD PTR [ebp-0x14]
+  b = push(b, 125)
+  b = push(b, 236)
+  b = push(b, 102)   // mov    WORD PTR [edx+ebx*2],di
+  b = push(b, 137)
+  b = push(b, 60)
+  b = push(b, 90)
+  b = push(b, 67)   // inc    ebx
+  b = push(b, 131)   // cmp    ebx,0x3f
+  b = push(b, 251)
+  b = push(b, 63)
+  b = push(b, 117)   // jne    62b <limbs_shr+0x2f>
+  b = push(b, 222)
+  b = push(b, 15)   // movzx  ebx,WORD PTR [edx+0x7e]
+  b = push(b, 183)
+  b = push(b, 90)
+  b = push(b, 126)
+  b = push(b, 137)   // mov    ecx,esi
+  b = push(b, 241)
+  b = push(b, 211)   // shr    ebx,cl
+  b = push(b, 235)
+  b = push(b, 102)   // mov    WORD PTR [edx+0x7e],bx
+  b = push(b, 137)
+  b = push(b, 90)
+  b = push(b, 126)
+  b = push(b, 139)   // mov    ebx,DWORD PTR [ebp+0xc]
+  b = push(b, 93)
+  b = push(b, 12)
+  b = push(b, 49)   // xor    ecx,ecx
+  b = push(b, 201)
+  b = push(b, 1)   // add    ebx,ebx
+  b = push(b, 219)
+  b = push(b, 1)   // add    ebx,edx
+  b = push(b, 211)
+  b = push(b, 139)   // mov    edi,DWORD PTR [ebp+0xc]
+  b = push(b, 125)
+  b = push(b, 12)
+  b = push(b, 49)   // xor    esi,esi
+  b = push(b, 246)
+  b = push(b, 1)   // add    edi,ecx
+  b = push(b, 207)
+  b = push(b, 131)   // cmp    edi,0x3f
+  b = push(b, 255)
+  b = push(b, 63)
+  b = push(b, 127)   // jg     672 <limbs_shr+0x76>
+  b = push(b, 4)
+  b = push(b, 15)   // movzx  esi,WORD PTR [ebx+ecx*2]
+  b = push(b, 183)
+  b = push(b, 52)
+  b = push(b, 75)
+  b = push(b, 57)   // cmp    DWORD PTR [ebp+0xc],ecx
+  b = push(b, 77)
+  b = push(b, 12)
+  b = push(b, 126)   // jle    67d <limbs_shr+0x81>
+  b = push(b, 6)
+  b = push(b, 15)   // movzx  edi,WORD PTR [edx+ecx*2]
+  b = push(b, 183)
+  b = push(b, 60)
+  b = push(b, 74)
+  b = push(b, 9)   // or     eax,edi
+  b = push(b, 248)
+  b = push(b, 102)   // mov    WORD PTR [edx+ecx*2],si
+  b = push(b, 137)
+  b = push(b, 52)
+  b = push(b, 74)
+  b = push(b, 65)   // inc    ecx
+  b = push(b, 131)   // cmp    ecx,0x40
+  b = push(b, 249)
+  b = push(b, 64)
+  b = push(b, 117)   // jne    662 <limbs_shr+0x66>
+  b = push(b, 219)
+  b = push(b, 90)   // pop    edx
+  b = push(b, 89)   // pop    ecx
+  b = push(b, 91)   // pop    ebx
+  b = push(b, 94)   // pop    esi
+  b = push(b, 95)   // pop    edi
+  b = push(b, 93)   // pop    ebp
+  b = push(b, 195)   // ret
+  // ---- limbs_above32 ----
+  b = push(b, 85)   // push   ebp
+  b = push(b, 184)   // mov    eax,0x2
+  b = push(b, 2)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 0)
+  b = push(b, 49)   // xor    edx,edx
+  b = push(b, 210)
+  b = push(b, 137)   // mov    ebp,esp
+  b = push(b, 229)
+  b = push(b, 139)   // mov    ecx,DWORD PTR [ebp+0x8]
+  b = push(b, 77)
+  b = push(b, 8)
+  b = push(b, 15)   // movzx  ecx,WORD PTR [ecx+eax*2]
+  b = push(b, 183)
+  b = push(b, 12)
+  b = push(b, 65)
+  b = push(b, 64)   // inc    eax
+  b = push(b, 9)   // or     edx,ecx
+  b = push(b, 202)
+  b = push(b, 131)   // cmp    eax,0x40
+  b = push(b, 248)
+  b = push(b, 64)
+  b = push(b, 117)   // jne    698 <limbs_above32+0xa>
+  b = push(b, 241)
+  b = push(b, 137)   // mov    eax,edx
+  b = push(b, 208)
+  b = push(b, 93)   // pop    ebp
+  b = push(b, 195)   // ret
   give b
 }
 
 // ---- placing the runtime %g routine --------------------------------------
 //
-// The routine is one contiguous block of i386. Its 29 data references are
-// plain 4-byte absolute fixups at known offsets inside the block -- 0x005,
-// 0x010, 0x022, 0x027, 0x02d, 0x034, 0x04d, 0x05f, 0x065, 0x072, 0x078,
-// 0x07e, 0x089, 0x08f, 0x09c, 0x0a2, 0x0a8, 0x0b3, 0x0b9, 0x0ef, 0x12b,
-// 0x151, 0x181, 0x1a4, 0x1df, 0x1ea, 0x1fb, 0x21b, 0x284 -- each already
-// carrying its own addend, which is exactly the offset of the target inside
-// the dbl_base block. So placing the block is: copy the bytes, then point
-// each of those sites at dbl_base. The offsets and addends were read out of
-// the linked object file rather than guessed.
+// The routine is one contiguous block of i386. Its 38 data references are
+// plain 4-byte absolute fixups at known offsets inside the block -- the sites
+// n32_dtoa_relsite lists -- each already carrying its own addend, which is
+// exactly the offset of the target inside the dbl_base block. So placing the
+// block is: copy the bytes, then point each of those sites at dbl_base. The
+// offsets and addends were read out of the linked object file rather than
+// guessed.
 //
 // It is emitted once, after the main program and behind a jump, and reached
 // only by `call`. Because it is i386-only, a program that needs it on another
 // target is refused at compile time -- we do not emit an image whose output
 // would differ from the C lanes.
+// The offset of relocation k's target inside the work-area block, which is
+// laid out: +24 the value, +32 the six digits, +40 the line, +64 scratch,
+// +72 the two non-finite spellings, +88 the 128-byte big-integer buffer.
+// Read out of the linked object file, not guessed.
 make n32_dtoa_reldisp(k: num) -> num {
-  // The offset of relocation k's target inside the work-area block, which is
-  // laid out: +0 ten, +8 one, +16 1e6, +24 the value, +32 the digits, +40 the
-  // output line. Read out of the linked object file, not guessed.
   when k == 0 { give 24 }
   when k == 1 { give 28 }
-  when k == 2 { give 28 }
-  when k == 3 { give 24 }
-  when k == 4 { give 28 }
+  when k == 2 { give 24 }
+  when k == 3 { give 73 }
+  when k == 4 { give 78 }
   when k == 5 { give 40 }
   when k == 6 { give 40 }
-  when k == 7 { give 24 }
-  when k == 8 { give 0 }
-  when k == 9 { give 24 }
-  when k == 10 { give 0 }
-  when k == 11 { give 24 }
-  when k == 12 { give 24 }
-  when k == 13 { give 8 }
-  when k == 14 { give 24 }
-  when k == 15 { give 0 }
-  when k == 16 { give 24 }
-  when k == 17 { give 24 }
-  when k == 18 { give 16 }
-  when k == 19 { give 32 }
-  when k == 20 { give 31 }
-  when k == 21 { give 40 }
-  when k == 22 { give 32 }
-  when k == 23 { give 32 }
-  when k == 24 { give 32 }
-  when k == 25 { give 40 }
-  when k == 26 { give 32 }
+  when k == 7 { give 41 }
+  when k == 8 { give 36 }
+  when k == 9 { give 40 }
+  when k == 10 { give 40 }
+  when k == 11 { give 41 }
+  when k == 12 { give 38 }
+  when k == 13 { give 88 }
+  when k == 14 { give 88 }
+  when k == 15 { give 88 }
+  when k == 16 { give 88 }
+  when k == 17 { give 88 }
+  when k == 18 { give 88 }
+  when k == 19 { give 88 }
+  when k == 20 { give 88 }
+  when k == 21 { give 88 }
+  when k == 22 { give 86 }
+  when k == 23 { give 88 }
+  when k == 24 { give 88 }
+  when k == 25 { give 88 }
+  when k == 26 { give 88 }
   when k == 27 { give 32 }
-  when k == 28 { give 40 }
-  // the non-finite test: [value + 4], [value], the two spellings at +80, the line
-  when k == 29 { give 28 }
-  when k == 30 { give 24 }
-  when k == 31 { give 80 }
-  when k == 32 { give 40 }
+  when k == 28 { give 31 }
+  when k == 29 { give 40 }
+  when k == 30 { give 40 }
+  when k == 31 { give 41 }
+  when k == 32 { give 32 }
+  when k == 33 { give 32 }
+  when k == 34 { give 32 }
+  when k == 35 { give 32 }
+  when k == 36 { give 32 }
+  when k == 37 { give 39 }
   give 0
 }
 
+// The byte offset of relocation k inside the routine.
 make n32_dtoa_relsite(k: num) -> num {
-  // the byte offset of relocation k inside the routine
-  when k == 0 { give 5 }
-  when k == 1 { give 93 }
-  when k == 2 { give 111 }
-  when k == 3 { give 116 }
-  when k == 4 { give 122 }
-  when k == 5 { give 129 }
-  when k == 6 { give 154 }
-  when k == 7 { give 172 }
-  when k == 8 { give 178 }
-  when k == 9 { give 191 }
-  when k == 10 { give 197 }
-  when k == 11 { give 203 }
-  when k == 12 { give 214 }
-  when k == 13 { give 220 }
-  when k == 14 { give 233 }
-  when k == 15 { give 239 }
-  when k == 16 { give 245 }
-  when k == 17 { give 256 }
-  when k == 18 { give 262 }
-  when k == 19 { give 316 }
-  when k == 20 { give 376 }
-  when k == 21 { give 414 }
-  when k == 22 { give 462 }
-  when k == 23 { give 497 }
-  when k == 24 { give 556 }
-  when k == 25 { give 567 }
-  when k == 26 { give 584 }
-  when k == 27 { give 616 }
-  when k == 28 { give 721 }
-  // the non-finite test: [value + 4], [value], the two spellings, the line
-  when k == 29 { give 10 }
-  when k == 30 { give 37 }
-  when k == 31 { give 49 }
-  when k == 32 { give 74 }
+  when k == 0 { give 11 }
+  when k == 1 { give 16 }
+  when k == 2 { give 22 }
+  when k == 3 { give 67 }
+  when k == 4 { give 75 }
+  when k == 5 { give 83 }
+  when k == 6 { give 93 }
+  when k == 7 { give 99 }
+  when k == 8 { give 124 }
+  when k == 9 { give 145 }
+  when k == 10 { give 153 }
+  when k == 11 { give 159 }
+  when k == 12 { give 169 }
+  when k == 13 { give 262 }
+  when k == 14 { give 285 }
+  when k == 15 { give 301 }
+  when k == 16 { give 344 }
+  when k == 17 { give 366 }
+  when k == 18 { give 385 }
+  when k == 19 { give 425 }
+  when k == 20 { give 665 }
+  when k == 21 { give 690 }
+  when k == 22 { give 705 }
+  when k == 23 { give 746 }
+  when k == 24 { give 776 }
+  when k == 25 { give 795 }
+  when k == 26 { give 800 }
+  when k == 27 { give 1086 }
+  when k == 28 { give 1102 }
+  when k == 29 { give 1120 }
+  when k == 30 { give 1128 }
+  when k == 31 { give 1134 }
+  when k == 32 { give 1160 }
+  when k == 33 { give 1194 }
+  when k == 34 { give 1249 }
+  when k == 35 { give 1266 }
+  when k == 36 { give 1291 }
+  when k == 37 { give 1383 }
   give 0
 }
 
@@ -11304,9 +12298,10 @@ make fp_literal(txt: str, part: num) -> num {
     hold sig3 = fp_literal(txt, 2)
     hold places3 = fp_literal(txt, 1)
     when sig3 == 0 { give 0.0 }
-    when sig3 > 15 || places3 > 22 {
-      hold longlit = fail(1, concat(concat("line ", numstr(lineno)), ": this double literal has more significant digits (or more places) than can be converted exactly; use at most 15 significant digits and 22 decimal places"))
-    }
+    // Past 15 significant digits or 22 places the single division is no longer
+    // exact, so the literal is converted by exact big-integer comparison
+    // (fp_exact) instead of being refused.
+    when sig3 > 15 || places3 > 22 { give fp_exact(txt, 3) }
     hold m3 = fp_literal(txt, 0)
     when places3 == 0 { give m3 }
     hold r3 = 1.0
@@ -11318,6 +12313,7 @@ make fp_literal(txt: str, part: num) -> num {
     give m3 / r3
   }
   // ---- 4 and 5: the two 32-bit halves of the IEEE-754 word ----
+  when fp_literal(txt, 2) > 15 || fp_literal(txt, 1) > 22 { give fp_exact(txt, part) }
   hold v0 = fp_literal(txt, 3)
   when v0 == 0.0 { give 0 }
   // Normalise into [1, 2). Multiplying and dividing by two is exact, so this
@@ -11340,29 +12336,589 @@ make fp_literal(txt: str, part: num) -> num {
   give frac - highfrac * 4294967296.0
 }
 
+// ---- exact decimal -> double for a literal of any length ------------------
+//
+// A Sayanox number is a C double, so the digits of a long literal cannot be
+// held in one integer past 2^53, and the single division above stops being
+// exact. The exact route is big-integer *comparison*, never division: with M
+// the digits as one integer and k the places, D = M / 10^k, and every question
+// the conversion asks is "is D below, at or above c * 2^p?" for an integer c
+// and any p. That is M * 2^max(-p, 0) against 10^k * c * 2^max(p, 0), which
+// limb arithmetic answers exactly. The exponent comes from an estimate that is
+// then adjusted by comparison, the 53-bit mantissa from one comparison per
+// bit, and the rounding from one last comparison with the midpoint, so the
+// result is the correctly rounded double (ties to even) -- what C's strtod
+// returns.
+//
+// A big integer is a list `[n, l1, .., ln]`: n is the limb count and the limbs
+// are 24 bits each, little endian. Every intermediate value stays below 2^53,
+// the largest integer a Sayanox number holds exactly. The list is never
+// shrunk, only its count is lowered.
+make big_trim(a: list) -> list {
+  while a[0] > 0 && a[a[0]] == 0 {
+    a[0] = a[0] - 1
+  }
+  give a
+}
+
+// The digits of a literal as one integer; the point is skipped.
+make big_from_digits(txt: str) -> list {
+  hold a = [0]
+  hold i = 0
+  while i < len(txt) {
+    hold c = sx_index(txt, i)
+    when c != 46 {
+      hold carry = c - 48
+      hold j = 1
+      while j <= a[0] {
+        hold t = a[j] * 10 + carry
+        a[j] = bit_and(t, 16777215)
+        carry = shr(t, 24)
+        j = j + 1
+      }
+      when carry > 0 {
+        a = push(a, carry)
+        a[0] = a[0] + 1
+      }
+    }
+    i = i + 1
+  }
+  give big_trim(a)
+}
+
+// A non-negative integer below 2^54 as a big integer.
+make big_from_small(x: num) -> list {
+  hold a = [0]
+  hold v = x
+  while v > 0 {
+    a = push(a, bit_and(v, 16777215))
+    a[0] = a[0] + 1
+    v = shr(v, 24)
+  }
+  give a
+}
+
+// a * ci for a one-limb multiplier: the product of two 24-bit limbs plus a
+// carry is below 2^48.
+make big_mul_limb(a: list, ci: num) -> list {
+  hold p = [0]
+  hold carry = 0
+  hold j = 1
+  while j <= a[0] {
+    hold t = a[j] * ci + carry
+    p = push(p, bit_and(t, 16777215))
+    p[0] = p[0] + 1
+    carry = shr(t, 24)
+    j = j + 1
+  }
+  when carry > 0 {
+    p = push(p, carry)
+    p[0] = p[0] + 1
+  }
+  give big_trim(p)
+}
+
+// 10^k, six factors of ten at a time.
+make big_pow10(k: num) -> list {
+  hold a = [1, 1]
+  hold left = k
+  while left >= 6 {
+    a = big_mul_limb(a, 1000000)
+    left = left - 6
+  }
+  while left > 0 {
+    a = big_mul_limb(a, 10)
+    left = left - 1
+  }
+  give big_trim(a)
+}
+
+// 5^j, six factors of five at a time.
+make big_pow5(j: num) -> list {
+  hold a = [1, 1]
+  hold left = j
+  while left >= 6 {
+    a = big_mul_limb(a, 15625)
+    left = left - 6
+  }
+  while left > 0 {
+    a = big_mul_limb(a, 5)
+    left = left - 1
+  }
+  give big_trim(a)
+}
+
+make big_add(a: list, b: list) -> list {
+  hold r = [0]
+  hold n = a[0]
+  when b[0] > n {
+    n = b[0]
+  }
+  hold carry = 0
+  hold i = 1
+  while i <= n {
+    hold x = carry
+    when i <= a[0] {
+      x = x + a[i]
+    }
+    when i <= b[0] {
+      x = x + b[i]
+    }
+    r = push(r, bit_and(x, 16777215))
+    r[0] = r[0] + 1
+    carry = shr(x, 24)
+    i = i + 1
+  }
+  when carry > 0 {
+    r = push(r, carry)
+    r[0] = r[0] + 1
+  }
+  give big_trim(r)
+}
+
+// r + p * 1024^sh. The carry out of p's top limb walks into whatever limbs r
+// already has above it, so a later, shorter product cannot misplace it.
+make big_add_shift(r: list, p: list, sh: num) -> list {
+  hold i = 1
+  hold c2 = 0
+  while i <= p[0] {
+    hold idx = i + sh
+    while r[0] < idx {
+      r = push(r, 0)
+      r[0] = r[0] + 1
+    }
+    hold t2 = r[idx] + p[i] + c2
+    r[idx] = bit_and(t2, 16777215)
+    c2 = shr(t2, 24)
+    i = i + 1
+  }
+  hold idx2 = p[0] + sh + 1
+  while c2 > 0 {
+    while r[0] < idx2 {
+      r = push(r, 0)
+      r[0] = r[0] + 1
+    }
+    hold t3 = r[idx2] + c2
+    r[idx2] = bit_and(t3, 16777215)
+    c2 = shr(t3, 24)
+    idx2 = idx2 + 1
+  }
+  give r
+}
+
+// a * c for any integer c below 2^54: one 24-bit chunk of c at a time.
+make big_mul_small(a: list, c: num) -> list {
+  hold r = [0]
+  hold v = c
+  hold chunk = 0
+  while v > 0 {
+    hold ci = bit_and(v, 16777215)
+    v = shr(v, 24)
+    when ci > 0 {
+      r = big_add_shift(r, big_mul_limb(a, ci), chunk)
+    }
+    chunk = chunk + 1
+  }
+  give big_trim(r)
+}
+
+// a * 2^s for any s >= 0.
+make big_shl(a: list, s: num) -> list {
+  hold q = (s - s % 24) / 24
+  hold r = s % 24
+  hold out = [0]
+  hold i = 0
+  while i < q {
+    out = push(out, 0)
+    out[0] = out[0] + 1
+    i = i + 1
+  }
+  hold mult = 1
+  hold k = 0
+  while k < r {
+    mult = mult * 2
+    k = k + 1
+  }
+  hold carry = 0
+  hold j = 1
+  while j <= a[0] {
+    hold t = a[j] * mult + carry
+    out = push(out, bit_and(t, 16777215))
+    out[0] = out[0] + 1
+    carry = shr(t, 24)
+    j = j + 1
+  }
+  when carry > 0 {
+    out = push(out, carry)
+    out[0] = out[0] + 1
+  }
+  give big_trim(out)
+}
+
+// -1, 0 or 1 as a is below, equal to or above b.
+make big_cmp(a: list, b: list) -> num {
+  when a[0] != b[0] {
+    when a[0] < b[0] {
+      give 0 - 1
+    }
+    give 1
+  }
+  hold i = a[0]
+  while i >= 1 {
+    when a[i] != b[i] {
+      when a[i] < b[i] {
+        give 0 - 1
+      }
+      give 1
+    }
+    i = i - 1
+  }
+  give 0
+}
+
+// The sign of m / p10 - c * 2^p.
+make big_cmp_scaled(m: list, p10: list, c: num, p: num) -> num {
+  hold rhs = big_mul_small(p10, c)
+  when p >= 0 {
+    give big_cmp(m, big_shl(rhs, p))
+  }
+  give big_cmp(big_shl(m, 0 - p), rhs)
+}
+
+// The sign of m / p10 - (two_c + 1) * 2^p. The midpoint of two neighbouring
+// doubles is (2 * mant + 1) * 2^(ulp - 1), and 2 * mant + 1 reaches 2^53,
+// where a Sayanox number cannot hold it; 2 * mant always fits, so the odd
+// factor is rebuilt inside the big integer instead.
+make big_cmp_half(m: list, p10: list, two_c: num, p: num) -> num {
+  hold rhs = big_add(big_mul_small(p10, two_c), p10)
+  when p >= 0 {
+    give big_cmp(m, big_shl(rhs, p))
+  }
+  give big_cmp(big_shl(m, 0 - p), rhs)
+}
+
+// The sign of m * 2^e - c * 10^j, for an integer m below 2^53, a small integer
+// c and any j: the comparison `%g` needs to place a decimal digit.
+make big_cmp_pow10(m: num, e: num, c: num, j: num) -> num {
+  hold lhs = big_from_small(m)
+  hold rhs = big_from_small(c)
+  when j >= 0 {
+    // m * 2^e against c * 2^j * 5^j: take the 2^j across, which leaves
+    // m * 2^(e - j) against c * 5^j, both integers.
+    rhs = big_mul_small(big_pow5(j), c)
+    when e >= j {
+      lhs = big_shl(lhs, e - j)
+    } otherwise {
+      rhs = big_shl(rhs, j - e)
+    }
+  } otherwise {
+    // j < 0: multiply both sides by 5^-j and 2^-j.
+    hold jn = 0 - j
+    lhs = big_mul_small(big_pow5(jn), m)
+    when e + jn > 0 {
+      lhs = big_shl(lhs, e + jn)
+    }
+    when e + jn < 0 {
+      rhs = big_shl(rhs, 0 - e - jn)
+    }
+  }
+  give big_cmp(lhs, rhs)
+}
+
+// The correctly rounded double for a literal of any length: part 4 is the low
+// word of its IEEE-754 bits, part 5 the high word and part 3 the value. The
+// text carries no sign; fp_literal puts that back.
+make fp_exact(txt: str, part: num) -> num {
+  hold m = big_from_digits(txt)
+  hold k = fp_literal(txt, 1)
+  when m[0] == 0 {
+    give 0
+  }
+  hold p10 = big_pow10(k)
+  // The exponent: D = d.ddd * 10^(nd - 1 - k) with d.ddd in [1, 10), so
+  // floor(log2 D) is within four of floor((nd - 1 - k) * log2 10). The floor
+  // is taken by stepping, not with `%`, whose meaning on a fraction differs
+  // between the lanes this tool is built for.
+  hold nd = fp_literal(txt, 2)
+  hold est = (nd - 1 - k) * 3.321928094887362
+  hold e = 0.0
+  while e > est {
+    e = e - 1.0
+  }
+  while e + 1.0 <= est {
+    e = e + 1.0
+  }
+  hold guard = 0
+  while big_cmp_scaled(m, p10, 1, e) < 0 {
+    e = e - 1
+    guard = guard + 1
+    when guard > 64 {
+      hold stuck = fail(1, "double literal exponent search did not converge")
+    }
+  }
+  guard = 0
+  while big_cmp_scaled(m, p10, 1, e + 1) >= 0 {
+    e = e + 1
+    guard = guard + 1
+    when guard > 64 {
+      hold stuck2 = fail(1, "double literal exponent search did not converge")
+    }
+  }
+  // The mantissa, one bit at a time: the largest mant with mant * ulp <= D.
+  hold sub = 0
+  hold ulp = e - 52
+  when e < 0 - 1022 {
+    sub = 1
+    ulp = 0 - 1074
+  }
+  hold mant = 0.0
+  hold pw = 4503599627370496.0
+  when sub == 1 {
+    pw = 2251799813685248.0
+  }
+  while pw >= 1.0 {
+    hold cand = mant + pw
+    when big_cmp_scaled(m, p10, cand, ulp) >= 0 {
+      mant = cand
+    }
+    pw = pw / 2.0
+  }
+  // Round to nearest, ties to even: compare D with (mant + 1/2) * ulp.
+  hold c = big_cmp_half(m, p10, 2.0 * mant, ulp - 1)
+  when c > 0 {
+    mant = mant + 1.0
+  }
+  when c == 0 {
+    when bit_and(mant, 1) == 1 {
+      mant = mant + 1.0
+    }
+  }
+  hold lo = bit_and(mant, 4294967295.0)
+  hold hi = 0.0
+  hold value_ulp = ulp
+  when sub == 1 {
+    hi = shr(mant, 32)
+    when mant >= 4503599627370496.0 {
+      // The rounding carried into the smallest normal number.
+      hi = 1048576.0
+      lo = 0.0
+    }
+  } otherwise {
+    when mant >= 9007199254740992.0 {
+      mant = 4503599627370496.0
+      e = e + 1
+      value_ulp = value_ulp + 1
+    }
+    // The stored mantissa has no implicit leading bit: (mant >> 32) counts
+    // it, so the exponent field is one less than e + 1023.
+    hi = (e + 1022) * 1048576.0 + shr(mant, 32)
+    when e > 1023 {
+      // Overflow: the infinite double.
+      hi = 2146435072.0
+      lo = 0.0
+    }
+  }
+  when part == 4 {
+    give lo
+  }
+  when part == 5 {
+    give hi
+  }
+  // part 3: the value, one exact scaling by a power of two.
+  hold scale = 1.0
+  hold t = value_ulp
+  when t >= 0 {
+    while t > 0 {
+      scale = scale * 2.0
+      t = t - 1
+    }
+  } otherwise {
+    while t < 0 {
+      scale = scale / 2.0
+      t = t + 1
+    }
+  }
+  when e > 1023 {
+    // Past the largest double: the infinite one, the way C's strtod answers.
+    hold infv = 1.0
+    hold up = 0
+    while up < 1024 {
+      infv = infv * 2.0
+      up = up + 1
+    }
+    give infv
+  }
+  give mant * scale
+}
+
+// printf("%g") of a finite number, computed exactly: the exact binary value is
+// rounded to six significant digits (ties to even) and written in %g's fixed or
+// scientific style with trailing zeros removed. The tool's own `numstr` loses
+// subnormal values (`1e-320` comes out as `0.1e-309`), so the constant folder
+// formats through this instead.
+make fp_g(v: num) -> str {
+  // A non-finite value is handed straight back as the tool's own `numstr`
+  // spells it. It is classified by that spelling, not by a comparison: this
+  // tool's runtime answers `inf - inf != 0.0` with 0, so a NaN test would let
+  // an infinity into the scaling loop below, which never ends.
+  hold spelled = numstr(v)
+  when string_eq(spelled, "inf") == 1 || string_eq(spelled, "-inf") == 1 || string_eq(spelled, "nan") == 1 || string_eq(spelled, "-nan") == 1 {
+    give spelled
+  }
+  when v == 0.0 {
+    give spelled
+  }
+  hold neg = 0
+  when v < 0.0 {
+    neg = 1
+    v = 0.0 - v
+  }
+  // v = m * 2^e with 2^52 <= m < 2^53. Scaling by two is exact, subnormals
+  // included, so this only reads the value out.
+  hold e = 0
+  while v >= 9007199254740992.0 {
+    v = v / 2.0
+    e = e + 1
+  }
+  while v < 4503599627370496.0 {
+    v = v * 2.0
+    e = e - 1
+  }
+  hold m = v
+  // x = floor(log10 v), from an estimate adjusted by exact comparison.
+  hold est = (e + 52) * 0.3010299956639812
+  hold x = 0.0
+  while x > est {
+    x = x - 1.0
+  }
+  while x + 1.0 <= est {
+    x = x + 1.0
+  }
+  hold guard = 0
+  while big_cmp_pow10(m, e, 1, x) < 0 {
+    x = x - 1
+    guard = guard + 1
+    when guard > 64 {
+      hold stuck = fail(1, "double formatting exponent search did not converge")
+    }
+  }
+  guard = 0
+  while big_cmp_pow10(m, e, 1, x + 1) >= 0 {
+    x = x + 1
+    guard = guard + 1
+    when guard > 64 {
+      hold stuck2 = fail(1, "double formatting exponent search did not converge")
+    }
+  }
+  // The first seven digits: c = floor(v / 10^(x - 6)), 10^6 <= c < 10^7.
+  hold j = x - 6
+  hold c = 0.0
+  hold place = 1000000.0
+  while place >= 1.0 {
+    hold d = 0
+    while d < 9 && big_cmp_pow10(m, e, c + place * (d + 1), j) >= 0 {
+      d = d + 1
+    }
+    c = c + place * d
+    place = place / 10.0
+  }
+  hold last = c % 10
+  hold keep = (c - last) / 10
+  hold sticky = 0
+  when big_cmp_pow10(m, e, c, j) != 0 {
+    sticky = 1
+  }
+  hold up = 0
+  when last > 5 {
+    up = 1
+  }
+  when last == 5 {
+    when sticky == 1 {
+      up = 1
+    } otherwise {
+      when keep % 2 == 1 {
+        up = 1
+      }
+    }
+  }
+  when up == 1 {
+    keep = keep + 1
+    when keep >= 1000000 {
+      keep = 100000
+      x = x + 1
+    }
+  }
+  // Six digits, then the style: %g uses scientific when the exponent of the
+  // rounded value is below -4 or at least the precision.
+  hold ds = numstr(keep)
+  hold tz = 0
+  hold k = 5
+  while k >= 0 && sx_index(ds, k) == 48 {
+    tz = tz + 1
+    k = k - 1
+  }
+  hold ndig = 6 - tz
+  hold out = ""
+  when x < 0 - 4 || x >= 6 {
+    out = sub(ds, 0, 1)
+    when ndig > 1 {
+      out = concat(out, concat(".", sub(ds, 1, ndig)))
+    }
+    hold ex = x
+    hold es = "+"
+    when ex < 0 {
+      es = "-"
+      ex = 0 - ex
+    }
+    hold ed = numstr(ex)
+    when ex < 10 {
+      ed = concat("0", ed)
+    }
+    out = concat(concat(concat(out, "e"), es), ed)
+  } otherwise {
+    when x >= 0 {
+      out = sub(ds, 0, x + 1)
+      when ndig > x + 1 {
+        out = concat(out, concat(".", sub(ds, x + 1, ndig)))
+      }
+    } otherwise {
+      out = "0."
+      hold z = 0 - x - 1
+      hold zi = 0
+      while zi < z {
+        out = concat(out, "0")
+        zi = zi + 1
+      }
+      out = concat(out, sub(ds, 0, ndig))
+    }
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
 // `show <double>`: pop the high word and the low word into the work area and
 // call the routine, which leaves the line and its length in eax.
 // Reserve the %g work area the first time it is needed: 8 bytes for the value,
-// 8 for the digit buffer, 32 for the line and its padding, 8 for the scratch
-// integer and control word. Zeroed, so the data image stays arch-neutral.
+// 8 for the digit buffer, 24 for the line, 8 for scratch, 16 for the two
+// non-finite spellings and 128 for the big-integer buffer. Zeroed, so the
+// data image stays arch-neutral.
 make dbl_reserve() -> num {
   dbl_st[1] = 1
   when dbl_st[0] < 0 {
     dbl_st[0] = len(data)
-    // The routine's constants, laid out where it reads them: 10.0, 1.0 and
-    // 1e6 at +0, +8 and +16. Then +24 the value, +32 the six digits as ASCII,
-    // +40 the output line with room for sign, point, exponent and newline,
-    // +64 the scratch integer and the x87 control word.
-    data = put_zeros(data, 4)
-    data = put_u32(data, 1076101120)
-    data = put_zeros(data, 4)
-    data = put_u32(data, 1072693248)
-    data = put_zeros(data, 4)
-    data = put_u32(data, 1093567616)
-    data = put_zeros(data, 56)
-    // +80: the two non-finite spellings the routine copies into the line.
+    // The work area, laid out where the routine reads and writes it: +24 the
+    // value, +32 the six digits as ASCII, +40 the output line with room for
+    // sign, point, exponent and newline, +64 scratch, +72 the two non-finite
+    // spellings, +88 the 128-byte big-integer buffer. All of it zeroed, so
+    // the data image stays arch-neutral.
+    data = put_zeros(data, 72)
+    // +72: the two non-finite spellings the routine copies into the line.
     data = append_text(data, "-inf\n")
     data = append_text(data, "-nan\n")
+    data = put_zeros(data, 6)
+    data = put_zeros(data, 128)
   }
   give dbl_st[0]
 }
@@ -12901,7 +14457,7 @@ make emit_fp_expression(text: str, want_int: num) -> num {
 // after the code length is final, like every other fixup.
 make fix_dtoa(xs: list, base: num, dbase: num, ar: num) -> list {
   hold k = 0
-  while k < 33 {
+  while k < 38 {
     hold site = base + n32_dtoa_relsite(k)
     xs = patch32(xs, site, dva_of_arch(dbase, ar) + n32_dtoa_reldisp(k))
     k = k + 1

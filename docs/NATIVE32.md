@@ -58,9 +58,11 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   declaration. An expression of literals alone still folds at compile time on
   all three targets; AArch64 and RV64IM refuse any run-time floating-point
   expression by name (*"a floating-point expression needs the x87 unit; only
-  i386 has one"*). A double literal with more than 15 significant digits or more
-  than 22 decimal places is refused, and so are `len(<double>)` and
-  `string_eq(<double>, ...)`. Fixtures `fp_expr.sa` and `fp_cmp.sa`.
+  i386 has one"*). A decimal literal of any length is converted to the correctly
+  rounded double the C lanes' `strtod` returns — past 15 significant digits or
+  22 decimal places by exact big-integer comparison, ties to even — while
+  `len(<double>)` and `string_eq(<double>, ...)` are refused. Fixtures
+  `fp_expr.sa`, `fp_cmp.sa` and `long_literal.sa`.
 - `%` follows the C lanes' `sx_mod`: truncating division, the remainder takes
   the sign of the dividend, and a double `%` truncates both operands to 64-bit
   integers first. A divisor of zero, integer or double, exits 1 with no output
@@ -745,10 +747,11 @@ involved and no pre-existing image moved.
 **Landed 2026-12-01.** A double is now a real run-time value on i386. `show
 1.5` pushes the literal's two 32-bit words, stores them in a work area, loads the
 qword with `fld`, calls a `%g` formatter emitted into the image and writes the
-line it returns. That formatter is 656 bytes with 29 data references, all
+line it returns. That first formatter was 656 bytes with 29 data references, all
 ordinary 4-byte fixups, and its output was compared against `printf("%g")` on 42
 values across two harnesses — ordinary, both notation switches, and the
-half-to-even rounding ties that a truncating implementation gets wrong.
+half-to-even rounding ties that a truncating implementation gets wrong. It was
+replaced on 2026-12-03 by the exact routine described below.
 
 The other two targets fold the same literal instead, and all three are gated to
 print identical bytes: i386 by execution on this host, AArch64 and RV64IM by
@@ -823,13 +826,31 @@ The refusal matrix went 111 -> 104 on every target plus 6 in
 `refuse_no_x87/`, which only AArch64 and RV64IM run; see
 [the gate log](gate-logs/2026-12-03-r02-doubles-complete.md).
 
+**Long literals and an exact formatter landed 2026-12-03.** A decimal literal of
+any length is now converted to the double C's `strtod` returns: past 15
+significant digits or 22 decimal places the value is built by exact big-integer
+comparison (24-bit limbs, the decimal exponent chosen by comparing against the
+powers of ten, one comparison per mantissa bit, ties to even, with the subnormal
+and overflow branches), so `0.99999999999999995` is `1`, `9007199254740993.0`
+is 2^53, and a 313-character subnormal is `1e-311` — a literal the old path
+refused on i386 and printed as `0` on the two folding targets. The i386 `%g`
+routine was replaced by a 1707-byte one (38 absolute 4-byte fixups) that formats
+the value from its IEEE bits with a 64-limb working integer instead of scaling
+by repeated multiplication, so subnormals (`1e-311`, `9.88131e-324`), the
+half-to-even ties and both notation switches print exactly as the C lanes print
+them. Fixtures `long_literal.sa` (8565-byte i386, folded on all three targets)
+and `long_literal_runtime.sa` (9020-byte i386, every literal multiplied by a
+variable so the image's own routine formats it); both oracles come from the C
+lane. The i386 pins of the fixtures that carry the routine moved by the size
+difference (`fp_show` 8434 -> 8560, `fp_expr` 9886 -> 10012, and so on) and no
+other image changed; see
+[the gate log](gate-logs/2026-12-03-r02-long-literals.md).
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
 still needs a tagged result: a value computed at run time from integers wraps
-where the C lanes print a double. A double literal with more than 15 significant
-digits or more than 22 decimal places is refused where the C lanes round;
-`numstr` (the two full C lanes have it, the
+where the C lanes print a double. `numstr` (the two full C lanes have it, the
 seed profile and this subset do not, so `concat(numstr(n), "x")` is refused
 here); process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
