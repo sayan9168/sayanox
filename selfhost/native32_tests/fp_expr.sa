@@ -1,0 +1,80 @@
+// R02: floating-point arithmetic expressions on native32 (i386).
+//
+// A Sayanox number is a double, so an expression whose value is a double is
+// ordinary arithmetic. This fixture is the run-time half of that: none of the
+// values here can be folded by the compiler, because each one reads a
+// variable, a list element or a call. The i386 backend evaluates such an
+// expression on the x87 unit and publishes an 8-byte pair, the same pair a
+// stored double already uses. AArch64 and RV64IM have no x87 unit and refuse
+// the program by name.
+//
+// The oracle is `fp_expr.want`, produced by the C lane.
+hold f = 1.5
+hold n = 7
+// every operator over a stored double, with the integers converted
+show f + 1
+show f - 0.5
+show f * 2
+show f / 2
+show f % 1
+show n / 2
+show n + 1.5
+show 1.5 + n
+show n * f
+show n % f
+// precedence and associativity
+show f - 1 - 0.5
+show f * 2 + n / 4
+show (f + 1) * 2
+show f / 2 / 2
+show 1 + f * 2
+// a prefix minus
+show f * -2
+show 2 * -1.5
+show f - -1
+// `%` truncates both operands to 64-bit integers, as the C lanes do
+show 7.9 % 2.9
+show -100.5 % 7.25
+hold big = 4294967296.0
+show big % 7
+// hold and assign a computed double
+hold y = f * 2 + n / 4
+show y
+y = y - 1
+show y
+y = y / 2
+show y
+// a variable assigned a double is a double from its declaration
+hold m = 3
+m = f
+show m
+show m + 1
+m = 7
+show m
+// calls: an integer result and a double result
+make twice(k: num) -> num {
+  give k + k
+}
+make half(k: num) -> num {
+  give k / 2
+}
+show twice(3) / 4
+show twice(n) + f
+show half(7) + 1
+show half(half(3))
+show half(f) * 2
+// a double result assigned to a variable declared with an integer
+hold w = 1
+w = half(f)
+show w
+// list elements
+hold xs = [10, 20, 30]
+hold j = 1
+show xs[j] / 4
+show xs[0] * f
+show xs[j + 1] - 0.5
+// chr of a double expression
+show chr(f * 2)
+// the %g notation switches
+show f * 1000000
+show f / 100000

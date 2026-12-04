@@ -1,8 +1,0 @@
-// R02: a double PARAMETER in integer arithmetic stays a refusal.
-// `x` is a double because a call site passes 1.5, and there is still no
-// floating-point arithmetic in an expression, so `x + 1` is refused by name
-// instead of being truncated to a 32-bit word.
-make f(x: num) -> num {
-  give x + 1
-}
-show f(1.5)

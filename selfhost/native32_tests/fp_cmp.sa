@@ -1,0 +1,76 @@
+// R02: floating-point comparisons and conditions on native32 (i386).
+//
+// A comparison that involves a double is evaluated on the x87 unit and
+// answers 0 or 1, which is an integer, so it can be held, shown and combined
+// with `&&` / `||`. A double VALUE in a condition is true when it is not
+// zero, and a double index truncates toward zero. The oracle is
+// `fp_cmp.want`, produced by the C lane.
+hold f = 1.5
+hold n = 7
+// the six comparisons
+when f < 2.5 {
+  show "lt"
+}
+when f > 2.5 {
+  show "gt"
+} otherwise {
+  show "notgt"
+}
+when f == 1.5 {
+  show "eq"
+}
+when f != 1.5 {
+  show "ne"
+} otherwise {
+  show "notne"
+}
+when f <= 1.5 {
+  show "le"
+}
+when f >= 2 {
+  show "ge"
+}
+// computed doubles, and an integer against a double
+when n / 2 > 3 {
+  show "divgt"
+}
+when f + 1 == 2.5 {
+  show "sumeq"
+}
+when n < f + 6 {
+  show "mixed"
+}
+hold c = f < 2.5
+show c
+// `&&` and `||` over double comparisons
+when f < 2.5 && f > 1 {
+  show "both"
+}
+when f > 2.5 || f == 1.5 {
+  show "either"
+}
+when f > 2.5 && f == 1.5 {
+  show "wrong"
+}
+show f > 1 && f < 2
+show f > 5 || f < 2
+// a double value is true when it is not zero
+when f {
+  show "truthy"
+}
+when f - 1.5 {
+  show "wrong"
+}
+when f - 1.5 || f {
+  show "or"
+}
+// a comparison drives a loop and the body divides
+hold i = 0
+while i < 3 {
+  show i / 2
+  i = i + 1
+}
+// a double index truncates toward zero
+hold xs = [10, 20, 30]
+show xs[1.5]
+show xs[f]

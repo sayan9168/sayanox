@@ -1,0 +1,6 @@
+// Refused on AArch64 and RV64IM only: `n / 2` inside `chr` is floating-point
+// arithmetic, and those two targets have no x87 unit. i386 accepts the program
+// and prints 0, which is what the C lanes print.
+hold n = 4
+hold f = string_eq(chr(n / 2), "A")
+show f

@@ -1,0 +1,5 @@
+// Refused on AArch64 and RV64IM only: a list element is one 32-bit word there,
+// and a double has no slot on a target with no x87 unit. i386 gives the list
+// 8-byte elements and prints 1.5; fp_list.sa is the positive fixture.
+hold xs = [1.5]
+show xs[0]

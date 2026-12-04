@@ -1,3 +1,0 @@
-hold n = 4
-hold f = string_eq(chr(n / 2), "A")
-show f

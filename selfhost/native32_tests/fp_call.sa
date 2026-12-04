@@ -7,9 +7,10 @@
 // whole program before anything is emitted, so the order of the sites does not
 // matter.
 //
-// The body of a double-returning make is deliberately restricted to moving the
-// value: there is still no floating-point arithmetic in an expression, so
-// `x + 1` where `x` is a double stays a named refusal.
+// The bodies here move the value only. A double parameter may now be used in
+// arithmetic (`x + 1` is evaluated on the x87 unit), but keeping this fixture
+// to pure moves keeps its image size pinned where the double-call slice left
+// it; fp_expr.sa is the positive fixture for arithmetic on a double parameter.
 make passthru(x: num) -> num {
   give x
 }

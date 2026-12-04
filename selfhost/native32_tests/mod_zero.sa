@@ -1,0 +1,9 @@
+// R02: `%` with a divisor of zero is a runtime error, not a trap.
+//
+// The C lanes' `sx_mod` prints "division by zero" on stderr and exits 1.
+// native32 exits 1 with no output on all three targets; it writes no
+// diagnostic of its own. Both operands are variables, so nothing is folded.
+hold n = 17
+hold z = 0
+show n % z
+show "unreachable"

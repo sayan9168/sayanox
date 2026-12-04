@@ -1,9 +1,0 @@
-// R02: a double result cannot land in an integer variable.
-// `n` is one 32-bit word; a double-returning call publishes an 8-byte pair, so
-// the assignment is refused instead of keeping only the low word.
-make f(x: num) -> num {
-  give x
-}
-hold n = 1
-n = f(1.5)
-show n

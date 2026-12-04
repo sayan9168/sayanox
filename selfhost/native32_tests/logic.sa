@@ -1,0 +1,58 @@
+// R02: `&&` and `||` in native32 conditions.
+//
+// The C lanes evaluate `a && b` and `a || b` from left to right and stop as
+// soon as the left operand decides the answer, so the right operand's code
+// must not run. This fixture pins that: the guarded index would exit 1 if it
+// were evaluated, and the guarded call would print its argument.
+//
+// The oracle is `logic.want`, produced by the C lane.
+hold a = 1
+hold b = 0
+hold xs = [10, 20, 30]
+hold i = 3
+when a == 1 && b == 0 {
+  show "and"
+}
+when a == 1 && b == 1 {
+  show "wrong"
+}
+when b == 1 || a == 0 {
+  show "wrong"
+}
+when b == 1 || a == 1 {
+  show "or"
+}
+when i < len(xs) && xs[i] > 5 {
+  show "wrong"
+}
+show "guarded"
+when a == 1 && i < len(xs) && xs[0] > 5 {
+  show "three"
+}
+when b == 1 || a == 1 && i == 3 {
+  show "mixed"
+}
+when (a == 1 || b == 1) && i == 3 {
+  show "group"
+} otherwise {
+  show "wrong"
+}
+make tick(n: num) -> num {
+  show n
+  give n
+}
+when b == 1 && tick(7) == 7 {
+  show "wrong"
+}
+when b == 0 || tick(8) == 8 {
+  show "called"
+}
+hold s = "abc"
+when len(s) == 3 && string_eq(s, "abc") {
+  show "str"
+}
+hold k = 0
+while k < 4 && k != 2 {
+  show k
+  k = k + 1
+}

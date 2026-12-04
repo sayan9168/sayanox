@@ -38,6 +38,40 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   (three-stage equality plus the DDC controls), and
   `selfhost/stdlib_text_test.sa` carries the `"a\rb"` / `"\r\t\r"` literals as
   the regression test on seed-min, gen2 and native AOT.
+- Logical `&&` and `||`, in a condition and as a value (`show a && b`,
+  `hold r = a || b`), on all three targets. Evaluation runs left to right and
+  stops as soon as the left operand decides the answer, `&&` binds tighter than
+  `||`, parentheses group, and the answer is 0 or 1. A term is any integer
+  expression or comparison; on i386 it may also be a floating-point comparison
+  or a double value, which is true when it is not zero. `!` is not part of this
+  subset. Fixtures `logic.sa` (condition form, oracle from the C lane) and
+  `logic_value.sa` (value form, oracle from `native_aot`); the AArch64/RV64IM
+  images are executed under `sxisaexec`, so the short-circuit is checked there
+  too.
+- Floating-point expressions on i386: `+ - * / %`, the six comparisons,
+  parentheses and a prefix minus over any mix of double literals, stored
+  doubles, double parameters and results, double list elements and 32-bit
+  integers. An integer operand is converted with x87 `fild`, and the result is
+  the same 8-byte `(low, high)` pair a stored double uses, so it can be shown,
+  held, assigned, passed, returned, compared or used as an index. A variable
+  that is assigned a double anywhere in its scope is a double from its
+  declaration. An expression of literals alone still folds at compile time on
+  all three targets; AArch64 and RV64IM refuse any run-time floating-point
+  expression by name (*"a floating-point expression needs the x87 unit; only
+  i386 has one"*). A double literal with more than 15 significant digits or more
+  than 22 decimal places is refused, and so are `len(<double>)` and
+  `string_eq(<double>, ...)`. Fixtures `fp_expr.sa` and `fp_cmp.sa`.
+- `%` follows the C lanes' `sx_mod`: truncating division, the remainder takes
+  the sign of the dividend, and a double `%` truncates both operands to 64-bit
+  integers first. A divisor of zero, integer or double, exits 1 with no output
+  on every target; the C lanes print `division by zero` on stderr and exit 1.
+  Fixtures `mod_zero.sa` (all three targets) and `fp_mod_zero.sa` (i386).
+- A list whose elements are doubles (i386) gives every element an 8-byte pair
+  and doubles the index before the checked-index code runs: literal elements,
+  computed elements, `push` into a growable list, an indexed store, an alias of
+  a growable list and a double index (truncated toward zero, then
+  bounds-checked) all work. AArch64 and RV64IM refuse it by name. Fixture
+  `fp_list.sa`.
 - `hold` declarations and same-type assignment for numeric and static-string
   variables. Numeric globals occupy one 32-bit slot.
 - Static string values backed by bytes in the image data segment. A string
@@ -454,9 +488,9 @@ reserved word and are stored at run time, so a body list costs one frame word
 per element against the same 60-word budget. Top-level literal elements are
 placed in the data image; computed elements and body-local elements emit runtime
 initialization. General dynamic lists and whole-list rebinding remain unsupported by native32.
-Structs are limited to the numeric subset above; floating-point expressions,
-general file APIs, and garbage collection remain unsupported by this compiler;
-recursion
+Structs are limited to the numeric subset above; general file APIs and garbage
+collection remain unsupported by this compiler, and floating-point expressions
+are i386-only; recursion
 is supported but capped at 64 live frames, so an unbounded recurrence is a
 runtime exit, not a compile-time guarantee. `chr` is accepted as
 a whole string value and as one whole argument of `concat`, `string_eq` and
@@ -468,8 +502,10 @@ arbitrary string expression. Holding the value first (`hold c = chr(65)`)
 remains the way to use it anywhere else. A `string_eq` inside a `make` body is
 supported (see *String equality inside `make` bodies*).
 Cross-type assignment and using a string as a numeric value are rejected. `/`
-and fractional literals are rejected because Sayanox numbers are doubles and
-this compiler does not yet implement floating-point expression semantics.
+and fractional literals are floating-point: an expression of literals alone
+folds on every target and a run-time one is i386-only (see above). An integer
+computed at run time from integers stays 32-bit (see *Target and runtime
+limits*).
 
 ## Verification
 
@@ -583,8 +619,13 @@ compiler slice, not a claim of complete language or ABI coverage.
 
 ## Target and runtime limits
 
-- Integer values are 32-bit two's complement. Keep computed arithmetic in
-  range; overflow behavior differs from double-based backends.
+- Integer values are 32-bit two's complement, and an integer expression whose
+  operands are all integers is evaluated in 32 bits. Literal arithmetic is
+  folded in double precision and agrees with the C lanes (`show 2147483647 + 1`
+  prints `2.14748e+09` on both), but a value computed at run time from integers
+  wraps: `hold n = 2147483647` then `show n + 1` prints `-2147483648` where the
+  C lanes print `2.14748e+09`. Keep computed integer arithmetic in range, or
+  make one operand a double so the expression is evaluated on the x87 unit.
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -624,10 +665,12 @@ compiler slice, not a claim of complete language or ABI coverage.
   [the divide gate log](gate-logs/2026-11-23-aarch64-64bit-divide.md)); what is
   still unsupported is RV64's missing 64-bit `mul`/`mulh`/`div`/`rem`, per-case FP
   arithmetic probes, and `SMULH`/`UMULH`, which still decode as `MADD`/`SMADDL` and
-  so answer the low half instead of the high one (R20). Note that none of this is
-  reachable from `native32` output yet: the compiler still refuses `/`
-  (`refuse/division.sa`), and `sxisaexec` coverage is what makes a hand-written or
-  future divide image checkable.
+  so answer the low half instead of the high one (R20). Note that an integer
+  divide is still not reachable from `native32` output: `/` is a double
+  operation in Sayanox, so the backend emits x87 `fdiv` on i386 and refuses it
+  by name on the other two targets, and `sxisaexec` coverage is what makes a
+  hand-written divide image checkable. Integer `%` does emit `idiv` (i386),
+  `sdiv`+`msub` (AArch64) and `rem` (RV64IM) with a zero-divisor exit.
 - `tools/sxisaexec.sa` is written in Sayanox and enforces ELF, memory,
   alignment, instruction, syscall, and step-budget checks. See its source and
   `tools/sxisaexec_test.sa` for the exact emulator boundary.
@@ -710,11 +753,36 @@ parameter, because they have neither the x87 unit nor the formatter. Fixtures
 deterministic and their oracles come from the C lane, which has no pair model at
 all; the refusal matrix goes 105 -> 111.
 
-**Still open.** A double as a **list element**: `hold xs = [1.5]` is still
-refused by name because a list element is one 32-bit word. The formatter
-itself is i386-only; a target without one is refused rather than given an image
-that would be wrong. **Integer arithmetic beyond 32 bits** also still needs that
-model; `concat` in expression positions other
+**Doubles as a number landed 2026-12-03 (i386).** A double can now be computed
+with and compared: `+ - * / %`, the six comparisons, parentheses and a prefix
+minus over any mix of double literals, stored doubles, double parameters and
+results, double list elements and 32-bit integers (converted with `fild`), with
+the 8-byte pair as the result, so it can be shown, held, assigned, passed,
+returned, compared or used as an index. A variable assigned a double anywhere
+in its scope is a double from its declaration. `%` follows the C lanes'
+`sx_mod` (truncating division, the remainder takes the sign of the dividend,
+both operands truncated to 64-bit integers for a double `%`), and a zero
+divisor — integer or double — exits 1 with no output on all three targets. A
+list of doubles gives every element 8 bytes (literal, computed element, `push`
+into a growable list, indexed store, alias of a growable list, double index).
+`&&` and `||` work in a condition and as a value on **all three** targets, left
+to right and short-circuiting, with 0 or 1 as the answer and a floating-point
+term allowed on i386. Fixtures `fp_expr.sa` (9886-byte i386), `fp_cmp.sa`
+(9220), `fp_list.sa` (9270), `fp_mod_zero.sa` (8418), `logic.sa` (8353, all
+three targets), `logic_value.sa` (8244, all three) and `mod_zero.sa` (8248, all
+three); every oracle comes from the C lane except `logic_value.want`, which
+comes from `native_aot` because the seed profile has no value-position chain.
+The refusal matrix went 111 -> 104 on every target plus 6 in
+`refuse_no_x87/`, which only AArch64 and RV64IM run; see
+[the gate log](gate-logs/2026-12-03-r02-doubles-complete.md).
+
+**Still open.** The formatter itself is i386-only; a target without one is
+refused rather than given an image that would be wrong, so a run-time double on
+AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
+still needs a tagged result: a value computed at run time from integers wraps
+where the C lanes print a double. A double literal with more than 15 significant
+digits or more than 22 decimal places is refused where the C lanes round;
+`concat` in expression positions other
 than `len(concat(...))`, the `string_eq` arguments and `show`; `http_get` and
 process control; growth past 16 elements (the 17th `push` exits 1 while the C lanes
 reallocate); string/nested/list struct fields (refused by name, numeric fields

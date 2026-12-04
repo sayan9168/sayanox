@@ -1,5 +1,0 @@
-// A stored double is an 8-byte value and the expression emitter is 32-bit, so
-// using one as an operand is refused with its own diagnostic -- not the
-// "string variable" text it used to reuse.
-hold f = 1.5
-show f + 1

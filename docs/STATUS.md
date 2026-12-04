@@ -33,23 +33,27 @@ always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
 long fraction, negative, copy, arithmetic interaction, negative copy) matches
 the C lane byte for byte.
 
-Three R02 items are **still open** (reassign and the call boundary landed 2026-12-03), and they are not equal in size:
+Two R02 items are **still open** after the 2026-12-03 work below, and they are not equal in size:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
-| Doubles as a **list element** | `hold x = 1.5` and a double as a parameter or a `-> num` result now work (see above), but a list element is still one 32-bit word, so `hold xs = [1.5]` is refused by name (`refuse/fp_double_list.sa`) | needs the same 8-byte model in the list path |
-| Integer width | arithmetic is 32-bit: `show 3000000000 + 1` is refused where the C lanes print `3e+09`. Printing is now `%g`-correct, arithmetic is not | needs the same 8-byte model |
+| Integer width | arithmetic on integers is 32-bit: `hold n = 2147483647` then `show n + 1` prints `-2147483648` where the C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints `-1530494976` where they print `1e+15`. An expression of literals alone folds in double precision and agrees (`show 2147483647 + 1` → `2.14748e+09`, `show 3000000000 + 1` → `3e+09`), and an expression with one double operand is evaluated on the x87 unit | needs a tagged result, not a wider add |
 | Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
+
+A third item, a double as a **list element**, closed on i386 on 2026-12-03
+(below). On AArch64 and RV64IM a run-time double is still refused by name, and
+a double literal with more than 15 significant digits or more than 22 decimal
+places is refused where the C lanes round.
 
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 
 **2026-12-03: `http_get` as bounded runtime API — landed.** `http_get(URL)` lowers to the target's own socket ABI (i386 via `socketcall 102`, AArch64/RV64IM via direct syscalls) and publishes a `(pointer, length)` pair like `read_file`: `URL` must be a string literal `http://a.b.c.d:port/path` where `a.b.c.d` is a dotted IPv4 literal, `port` is decimal and `path` starts with `/`; the request `GET path HTTP/1.0\r\nHost: a.b.c.d\r\n\r\n` and a 16-byte `sockaddr_in` are pooled at compile time. At run time the image does `socket(AF_INET,SOCK_STREAM,0)`, `connect`, `send`, one `recv` into an 8192-byte buffer shared with the file builtins (a program that never names `http_get`/`read_file`/`write_file` emits neither the buffer nor the routine), `close`, then scans the buffer for `\r\n\r\n` and returns the body after it — headers are stripped, an empty string is returned on any syscall failure or on a missing header terminator. New fixture `http_get.sa` is a deterministic 16582-byte i386 image with reviewed AArch64/RV64IM goldens; on i386 it hits a loopback `127.0.0.1:18080/hello.txt` → `hello world` (11 bytes, `len` 11) and `127.0.0.1:18081` → empty (`len` 0), matching the file-API failure contract. Process control remains the only open runtime API gap.
 
-Four R02 items were open before this; now three remain.
+Four R02 items were open before this; now two remain.
 
 **2026-12-03: reassigning a double — landed.** `hold a = 1.5` then `a = 0.125` and `a = b` where both hold doubles now works on i386 (AArch64/RV64IM still refuse any stored double, as before). The assignment path is now kind-aware: a double slot (`kind 2`) accepts a decimal literal or another double, a string slot (`kind 1`) accepts the string forms, and a numeric slot accepts only numeric expressions; any cross-kind `a variable cannot change between numeric and string values` is still refused. New fixture `fp_reassign.sa` (11 lines: literal reassignment, alias copy, frame-local reassignment, re-show after call) is deterministic 8464-byte i386 on all three encoders with the same 11-line oracle (`1.5`, `0.125`, etc.) — on i386 it runs and prints those bytes, on AArch64/RV64IM it is refused by name (`storing a double is not supported on this target yet; only i386 has a floating-point unit`). The old `refuse/fp_double_rebind.sa` became a legal program and was deleted, so the refusal matrix is 106 -> 105.
 
-Three R02 items were open before this; now three remain.
+Three R02 items were open before this; now two remain.
 
 **2026-12-03: a double as a parameter or a return value — landed.** A `num`
 parameter is an 8-byte double when at least one call site passes a double-valued
@@ -72,12 +76,44 @@ naming the function or the parameter. New fixtures `fp_call.sa` (8610-byte i386)
 and `fp_call_prop.sa` (8440-byte i386) are deterministic and their oracles come
 from the C lane, which has no pair model at all; all three ISA gates pass.
 
-The count of open R02 items does not move: the first row of the table above is
-now only about the list element, not about the parameter or the return value.
+**2026-12-03: a double as a number, a list of doubles, `&&` / `||` — landed.**
+On i386 a double can now be computed with and compared: `+ - * / %`, the six
+comparisons, parentheses and a prefix minus over any mix of double literals,
+stored doubles, double parameters and results, double list elements and 32-bit
+integers (converted with x87 `fild`). The result is the same 8-byte `(low, high)`
+pair a stored double uses, so it can be shown, held, assigned, passed, returned,
+compared or used as an index, and a variable assigned a double anywhere in its
+scope is a double from its declaration (`hold n = 3`, `n = f`, `show n + 1` →
+`2.5`). `%` follows the C lanes' `sx_mod` (truncating division, the remainder
+takes the sign of the dividend, both operands truncated to 64-bit integers for a
+double `%`), and a zero divisor — integer or double — exits 1 with no output on
+all three targets. A **list of doubles** gives every element 8 bytes and doubles
+the index before the checked-index code runs: literal elements, a computed
+element with a double parameter, `push` into a growable list, an indexed store,
+an alias of a growable list and a double index (truncated toward zero, then
+bounds-checked). `&&` and `||` work in a condition **and as a value** on all
+three targets, left to right and short-circuiting, with 0 or 1 as the answer;
+on i386 a term may be a floating-point comparison or a double value (true when
+not zero). New fixtures `fp_expr.sa` (9886-byte i386), `fp_cmp.sa` (9220),
+`fp_list.sa` (9270), `fp_mod_zero.sa` (8418), `logic.sa` (8353, all three
+targets), `logic_value.sa` (8244, all three) and `mod_zero.sa` (8248, all
+three). Every oracle comes from the C lane except `logic_value.want`, which
+comes from `native_aot` because the seed profile has no value-position chain.
+The AArch64/RV64IM images of the three all-target fixtures are executed under
+`sxisaexec`, so the short-circuit and the zero-divisor exit are checked there
+too. The refusal matrix went 111 → 104 on every target plus 6 in the new
+`refuse_no_x87/`, which only AArch64 and RV64IM run; six AArch64/RV64IM goldens
+(`expr`, `flow`, `fp_show`) were regenerated for the `%` zero-divisor check and
+re-verified under the emulator. See
+[the gate log](gate-logs/2026-12-03-r02-doubles-complete.md).
+
+The count of open R02 items moves from three to two: the list-element row
+closed on i386.
 
 Also still refused: string/nested/list **struct fields** (numeric only — a string
 field is refused by name), a struct as a call result, passing or returning a
-list, and aliasing a fixed (literal) list. **R04 (precise GC) stays open.**
+list, aliasing a fixed (literal) list, `len(<double>)` and
+`string_eq(<double>, ...)`. **R04 (precise GC) stays open.**
 
 **2026-11-25: checked resource-budget contract (`@budget`)**
 
