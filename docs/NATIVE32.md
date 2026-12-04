@@ -672,9 +672,15 @@ compiler slice, not a claim of complete language or ABI coverage.
   operands are all integers is evaluated in 32 bits. Literal arithmetic is
   folded in double precision and agrees with the C lanes (`show 2147483647 + 1`
   prints `2.14748e+09` on both), but a value computed at run time from integers
-  wraps: `hold n = 2147483647` then `show n + 1` prints `-2147483648` where the
-  C lanes print `2.14748e+09`. Keep computed integer arithmetic in range, or
-  make one operand a double so the expression is evaluated on the x87 unit.
+  wraps: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the
+  C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints
+  `-1.53049e+09` where they print `1e+15`. An integer literal of 2^31 or more
+  in an integer context (`hold m = 3000000000`) is refused. Printing is not part
+  of that gap any more: since 2026-12-03 a 32-bit integer is *printed* with the
+  C lanes' spelling on all three targets (see *Integer printing* below), so a
+  wrapped value reads as the `%g` form of the 32-bit result, not as its raw
+  digits. Keep computed integer arithmetic in range, or make one operand a
+  double so the expression is evaluated on the x87 unit.
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -691,7 +697,8 @@ compiler slice, not a claim of complete language or ABI coverage.
   backend diagnoses overflow), because the previous one-page ceiling was
   completely consumed (the `streq` image ended exactly at `4096 - 116`). Static
   strings and globals enlarge the data segment. Data offsets `0..31` are the
-  decimal print buffer and `32..35` hold the `concat` bump pointer, which the
+  print buffer the integer routine writes into and `32..35` hold the `concat`
+  bump pointer, which the
   entry code initialises from the target's own data base, so no data address is
   baked into the image. `tools/sxisaexec.sa` therefore maps
   `0x400000..0x424000` (36 pages) so the 60 KiB concat heap still fits above the
@@ -846,11 +853,35 @@ difference (`fp_show` 8434 -> 8560, `fp_expr` 9886 -> 10012, and so on) and no
 other image changed; see
 [the gate log](gate-logs/2026-12-03-r02-long-literals.md).
 
+**Integer printing landed 2026-12-03.** An integer computed at run time is now
+printed the way the C lanes print a number -- `printf("%g")` of its double value
+-- on all three targets: the plain decimal digits below 1000000, and from
+1000000 up six significant digits rounded to nearest with ties to even,
+trailing zeros dropped and an `e+XX` exponent (`1000000` -> `1e+06`, `1234567`
+-> `1.23457e+06`, `9999995` -> `1e+07`, `1234565` -> `1.23456e+06`, `1234575` ->
+`1.23458e+06`, `-2147483648` -> `-2.14748e+09`). The routine that used to print
+a signed decimal was replaced by one that does this: 319 bytes with 5 absolute
+4-byte fixups on i386, 128 words on AArch64, 145 words on RV64IM. It takes the
+magnitude as an unsigned word, so the most negative value needs no case of its
+own on i386 and AArch64; RV64IM has neither a 32-bit unsigned compare nor
+`SRLI` in the emulator, so there the one magnitude that is still negative after
+the negate is folded onto 2147483647, which prints the same six digits. Both
+paths share the 32-byte buffer at data + 0. The spelling was checked on 4111
+values per target against a model that matches `printf(\"%g\", (double)i)`
+exactly (the four powers of ten where the form changes, both ends of the 32-bit
+range, the halfway cases, 4000 seeded values). Fixture `int_g_print.sa` (8308
+bytes on all three targets; the oracle is the C lane, asserted in the gate).
+No other image changed size or output, because no other fixture prints an
+integer of 1000000 or more at run time; see
+[the gate log](gate-logs/2026-12-03-r02-int-g-print.md).
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
 still needs a tagged result: a value computed at run time from integers wraps
-where the C lanes print a double. `numstr` (the two full C lanes have it, the
+(`hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes
+print `2.14748e+09`), and an integer literal of 2^31 or more in an integer
+context is refused. `numstr` (the two full C lanes have it, the
 seed profile and this subset do not, so `concat(numstr(n), "x")` is refused
 here); process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`

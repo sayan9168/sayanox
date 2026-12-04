@@ -31,7 +31,7 @@
 //     hold NAME = <integer expression>     numeric names use 4-byte slots
 //     hold NAME = "literal"                strings use pointer + length slots
 //     NAME = <same-type value>             re-`hold` assigns the same slot
-//     show <integer expression>            decimal, then a newline
+//     show <integer expression>            the C lanes' %g form, then a newline
 //     show "literal"                       the literal, then a newline
 //     show STRING_NAME                     writes the string's current span
 //     STRING_NAME[INDEX_EXPR]              byte value; negative index from end
@@ -3980,11 +3980,12 @@ make fp_has_double(t: str) -> num {
   give 0
 }
 
-// Would `printf("%g")` print something different from this backend's integer
-// path? True when the expression contains a decimal point or `/`, or when it
-// folds to a magnitude where %g switches to scientific notation (|v| >= 1e6) or
-// where the sign/format differ. A plain in-range integer answers 0 and keeps the
-// existing lowering.
+// Does this constant expression need the folded `%g` text instead of the
+// integer path? True when it contains a decimal point or `/`, or when its `%g`
+// text is not plain digits -- an exponent form, which is every value of 1e6 or
+// more and therefore every value the 32-bit integer path cannot hold. Since
+// the integer print routine also prints `%g` of a 32-bit integer, an in-range
+// integer answers 0 and keeps the integer lowering, which is the same text.
 make fp_needs_g(t: str) -> num {
   hold n = len(t)
   hold i = 0
@@ -8883,8 +8884,8 @@ make emit_statements() -> num {
           // `show` of a numeric constant.
           //
           // Every Sayanox number prints via printf("%g"), so this is not only
-          // about decimals: `show 1000000` is "1e+06" on the C lanes and would
-          // be "1000000" through the integer path. When the expression folds at
+          // about decimals: `show 3000000000` is "3e+09" on the C lanes and is
+          // out of the 32-bit integer path's range. When the expression folds at
           // compile time the folded %g text is emitted as the string literal the
           // backend already knows how to print, which makes the output
           // byte-identical to the C lanes with no runtime formatter.
@@ -8892,10 +8893,11 @@ make emit_statements() -> num {
           // An expression that cannot fold (a name, a call, a list element)
           // falls through to the existing paths unchanged, so integer programs
           // keep their exact bytes and pinned sizes.
-          // Only take the literal path when %g and the integer print would
-          // DISAGREE. For a plain integer the formats coincide, and leaving it
-          // on the integer path keeps every existing image byte-identical
-          // (`expr` and `flow` are pure-integer and pinned by size).
+          // The literal path is taken whenever the folded text is not plain
+          // digits. The integer print routine prints `%g` of a 32-bit integer
+          // too, so for an in-range integer the two agree and leaving it on the
+          // integer path keeps every existing image byte-identical (`expr` and
+          // `flow` are pure-integer and pinned by size).
           // A `show` whose expression contains a decimal point is a runtime
           // double: the literal is pushed as two words and printed by the %g
           // routine. This is deliberately narrow -- only a bare decimal
@@ -14576,8 +14578,9 @@ make run() -> num {
   show_pair_slot = 0 - 1
   show_pair_slot = 0 - 1
 
-  // data 0..31 is the decimal buffer; byte 31 is the newline the routine
-  // writes, so digits grow downwards from 30.
+  // data 0..31 is the print buffer. The decimal path writes the newline in
+  // byte 31 and the digits downwards from 30; the scientific path writes
+  // upwards from byte 0 and ends with its own newline.
   data = put_zeros(data, 32)
   hold bufnl = 31
   hold bufend = 32
@@ -14590,164 +14593,612 @@ make run() -> num {
   heap_cursor_slot = len(data)
   data = put_zeros(data, 4)
 
-  // ---- the print-decimal routine, emitted once at code offset 0 ----
-  // eax = value. Prints it in decimal with a trailing newline, then returns.
+  // ---- the print-number routine, emitted once at code offset 0 ----
+  // eax / w0 / a0 = a 32-bit integer. Prints it the way the C lanes print a
+  // number -- printf("%g") of its double value -- with a trailing newline.
+  // Below 1000000 that is the plain decimal digits; from 1000000 up it is six
+  // significant digits rounded to nearest with ties to even, trailing zeros
+  // dropped, and an e+XX exponent: 1000000 -> 1e+06, 1234567 -> 1.23457e+06,
+  // -2147483648 -> -2.14748e+09. The magnitude is taken as an unsigned word,
+  // so the most negative value needs no case of its own on i386 and AArch64;
+  // RV64IM has no 32-bit unsigned compare and no SRLI in the emulator, so there
+  // the one magnitude that is still negative after the negate is folded onto
+  // 2147483647, which prints the same six digits. The two paths share the
+  // 32-byte buffer at data + 0: the scientific one writes upwards from byte 0,
+  // the decimal one downwards from the newline in byte 31.
   when arch == 0 {
+    code = e1(code, 85)
     code = e1(code, 49)
     code = e1(code, 219)
     code = e1(code, 133)
     code = e1(code, 192)
-    code = e1(code, 15)
-    code = e1(code, 141)
-    hold jge_site = len(code)
-    code = e32(code, 0)
+    code = e1(code, 121)
+    code = e1(code, 7)
     code = e1(code, 247)
     code = e1(code, 216)
     code = e1(code, 187)
-    code = e32(code, 1)
-    code = patch32(code, jge_site, len(code) - (jge_site + 4))
+    code = e1(code, 1)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 61)
+    code = e1(code, 64)
+    code = e1(code, 66)
+    code = e1(code, 15)
+    code = e1(code, 0)
+    code = e1(code, 15)
+    code = e1(code, 130)
+    code = e1(code, 236)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 61)
+    code = e1(code, 0)
+    code = e1(code, 202)
+    code = e1(code, 154)
+    code = e1(code, 59)
+    code = e1(code, 115)
+    code = e1(code, 26)
+    code = e1(code, 61)
+    code = e1(code, 0)
+    code = e1(code, 225)
+    code = e1(code, 245)
+    code = e1(code, 5)
+    code = e1(code, 115)
+    code = e1(code, 31)
+    code = e1(code, 61)
+    code = e1(code, 128)
+    code = e1(code, 150)
+    code = e1(code, 152)
+    code = e1(code, 0)
+    code = e1(code, 115)
+    code = e1(code, 36)
+    code = e1(code, 185)
+    code = e1(code, 10)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 189)
+    code = e1(code, 6)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 235)
+    code = e1(code, 34)
+    code = e1(code, 185)
+    code = e1(code, 16)
+    code = e1(code, 39)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 189)
+    code = e1(code, 9)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 235)
+    code = e1(code, 22)
+    code = e1(code, 185)
+    code = e1(code, 232)
+    code = e1(code, 3)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 189)
+    code = e1(code, 8)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 235)
+    code = e1(code, 10)
+    code = e1(code, 185)
+    code = e1(code, 100)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 189)
+    code = e1(code, 7)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
     code = e1(code, 191)
     fixsite = push(fixsite, len(code))
-    fixoff = push(fixoff, bufnl)
+    fixoff = push(fixoff, 0)
     code = e32(code, 0)
-    hold loop_at = len(code)
+    code = e1(code, 133)
+    code = e1(code, 219)
+    code = e1(code, 116)
+    code = e1(code, 4)
+    code = e1(code, 198)
+    code = e1(code, 7)
+    code = e1(code, 45)
+    code = e1(code, 71)
+    code = e1(code, 49)
+    code = e1(code, 210)
+    code = e1(code, 247)
+    code = e1(code, 241)
+    code = e1(code, 141)
+    code = e1(code, 52)
+    code = e1(code, 18)
+    code = e1(code, 57)
+    code = e1(code, 206)
+    code = e1(code, 119)
+    code = e1(code, 9)
+    code = e1(code, 114)
+    code = e1(code, 8)
+    code = e1(code, 169)
+    code = e1(code, 1)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 116)
+    code = e1(code, 1)
+    code = e1(code, 64)
+    code = e1(code, 61)
+    code = e1(code, 64)
+    code = e1(code, 66)
+    code = e1(code, 15)
+    code = e1(code, 0)
+    code = e1(code, 114)
+    code = e1(code, 6)
+    code = e1(code, 184)
+    code = e1(code, 160)
+    code = e1(code, 134)
+    code = e1(code, 1)
+    code = e1(code, 0)
+    code = e1(code, 69)
+    code = e1(code, 185)
+    code = e1(code, 160)
+    code = e1(code, 134)
+    code = e1(code, 1)
+    code = e1(code, 0)
+    code = e1(code, 49)
+    code = e1(code, 210)
+    code = e1(code, 247)
+    code = e1(code, 241)
+    code = e1(code, 131)
+    code = e1(code, 192)
+    code = e1(code, 48)
+    code = e1(code, 136)
+    code = e1(code, 7)
+    code = e1(code, 71)
+    code = e1(code, 137)
+    code = e1(code, 208)
+    code = e1(code, 133)
+    code = e1(code, 192)
+    code = e1(code, 116)
+    code = e1(code, 60)
+    code = e1(code, 198)
+    code = e1(code, 7)
+    code = e1(code, 46)
+    code = e1(code, 71)
+    code = e1(code, 137)
+    code = e1(code, 254)
+    code = e1(code, 185)
+    code = e1(code, 16)
+    code = e1(code, 39)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 187)
+    code = e1(code, 5)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 49)
+    code = e1(code, 210)
+    code = e1(code, 247)
+    code = e1(code, 241)
+    code = e1(code, 131)
+    code = e1(code, 192)
+    code = e1(code, 48)
+    code = e1(code, 136)
+    code = e1(code, 7)
+    code = e1(code, 71)
+    code = e1(code, 137)
+    code = e1(code, 208)
+    code = e1(code, 80)
+    code = e1(code, 137)
+    code = e1(code, 200)
     code = e1(code, 49)
     code = e1(code, 210)
     code = e1(code, 185)
-    code = e32(code, 10)
+    code = e1(code, 10)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 247)
+    code = e1(code, 241)
+    code = e1(code, 137)
+    code = e1(code, 193)
+    code = e1(code, 88)
+    code = e1(code, 75)
+    code = e1(code, 117)
+    code = e1(code, 226)
+    code = e1(code, 57)
+    code = e1(code, 247)
+    code = e1(code, 118)
+    code = e1(code, 10)
+    code = e1(code, 138)
+    code = e1(code, 71)
+    code = e1(code, 255)
+    code = e1(code, 60)
+    code = e1(code, 48)
+    code = e1(code, 117)
+    code = e1(code, 3)
+    code = e1(code, 79)
+    code = e1(code, 235)
+    code = e1(code, 242)
+    code = e1(code, 198)
+    code = e1(code, 7)
+    code = e1(code, 101)
+    code = e1(code, 198)
+    code = e1(code, 71)
+    code = e1(code, 1)
+    code = e1(code, 43)
+    code = e1(code, 198)
+    code = e1(code, 71)
+    code = e1(code, 2)
+    code = e1(code, 48)
+    code = e1(code, 137)
+    code = e1(code, 232)
+    code = e1(code, 131)
+    code = e1(code, 192)
+    code = e1(code, 48)
+    code = e1(code, 136)
+    code = e1(code, 71)
+    code = e1(code, 3)
+    code = e1(code, 198)
+    code = e1(code, 71)
+    code = e1(code, 4)
+    code = e1(code, 10)
+    code = e1(code, 131)
+    code = e1(code, 199)
+    code = e1(code, 5)
+    code = e1(code, 137)
+    code = e1(code, 250)
+    code = e1(code, 129)
+    code = e1(code, 234)
+    fixsite = push(fixsite, len(code))
+    fixoff = push(fixoff, 0)
+    code = e32(code, 0)
+    code = e1(code, 185)
+    fixsite = push(fixsite, len(code))
+    fixoff = push(fixoff, 0)
+    code = e32(code, 0)
+    code = e1(code, 235)
+    code = e1(code, 44)
+    code = e1(code, 191)
+    fixsite = push(fixsite, len(code))
+    fixoff = push(fixoff, 31)
+    code = e32(code, 0)
+    code = e1(code, 198)
+    code = e1(code, 7)
+    code = e1(code, 10)
+    code = e1(code, 79)
+    code = e1(code, 49)
+    code = e1(code, 210)
+    code = e1(code, 185)
+    code = e1(code, 10)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
     code = e1(code, 247)
     code = e1(code, 241)
     code = e1(code, 131)
     code = e1(code, 194)
     code = e1(code, 48)
-    code = e1(code, 79)
     code = e1(code, 136)
     code = e1(code, 23)
     code = e1(code, 133)
     code = e1(code, 192)
-    code = e1(code, 15)
-    code = e1(code, 133)
-    hold jnz_site = len(code)
-    code = e32(code, 0)
-    code = patch32(code, jnz_site, loop_at - (jnz_site + 4))
+    code = e1(code, 117)
+    code = e1(code, 237)
     code = e1(code, 133)
     code = e1(code, 219)
-    code = e1(code, 15)
-    code = e1(code, 132)
-    hold jz_site = len(code)
-    code = e32(code, 0)
+    code = e1(code, 116)
+    code = e1(code, 4)
     code = e1(code, 79)
     code = e1(code, 198)
     code = e1(code, 7)
     code = e1(code, 45)
-    code = patch32(code, jz_site, len(code) - (jz_site + 4))
-    code = e1(code, 198)
-    code = e1(code, 5)
-    fixsite = push(fixsite, len(code))
-    fixoff = push(fixoff, bufnl)
-    code = e32(code, 0)
-    code = e1(code, 10)
-    code = e1(code, 137)
-    code = e1(code, 249)
     code = e1(code, 186)
     fixsite = push(fixsite, len(code))
-    fixoff = push(fixoff, bufend)
+    fixoff = push(fixoff, 32)
     code = e32(code, 0)
     code = e1(code, 41)
-    code = e1(code, 202)
+    code = e1(code, 250)
+    code = e1(code, 137)
+    code = e1(code, 249)
     code = e1(code, 187)
-    code = e32(code, 1)
+    code = e1(code, 1)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
     code = e1(code, 184)
-    code = e32(code, 4)
+    code = e1(code, 4)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
     code = e1(code, 205)
     code = e1(code, 128)
+    code = e1(code, 93)
     code = e1(code, 195)
   } otherwise {
-    // 33 words; the i386 twin above is 86 bytes. w0 in, decimal out with a
-    // trailing newline, x9 walking down the buffer from the newline slot.
-    code = e_w(code, 704644068)
-    code = a_movz(code, 0, 5, 0)
-    code = e_w(code, 1895825439)
-    hold a_jge = len(code)
-    code = e_w(code, 1409286154)
-    code = e_w(code, 1258292196)
-    code = a_movz(code, 0, 5, 1)
-    code = a_imm19(code, a_jge, len(code) - a_jge)
+    code = e_w(code, 1384120329)   // mov w9, #0
+    code = e_w(code, 1895825439)   // cmp w0, #0
+    code = e_w(code, 1409286250)   // b.ge nonneg
+    code = e_w(code, 1258292192)   // neg w0, w0
+    code = e_w(code, 1384120361)   // mov w9, #1
+    // nonneg:
     fixsite = push(fixsite, len(code))
-    fixoff = push(fixoff, bufnl)
-    code = a_addr(code, 9)
-    code = a_movz(code, 0, 6, 10)
-    hold a_loop = len(code)
-    code = e_w(code, 449185927)
-    code = e_w(code, 453415139)
-    code = e_w(code, 285261923)
-    code = e_w(code, 3506439465)
-    code = e_w(code, 956301603)
-    code = e_w(code, 705102820)
-    code = e_w(code, 1895825567)
-    hold a_jne = len(code)
-    code = e_w(code, 1409286145)
-    code = a_imm19(code, a_jne, a_loop - a_jne)
-    code = e_w(code, 1895825599)
-    hold a_jz = len(code)
-    code = e_w(code, 1409286144)
-    code = e_w(code, 3506439465)
-    code = a_movz(code, 0, 3, 45)
-    code = e_w(code, 956301603)
-    code = a_imm19(code, a_jz, len(code) - a_jz)
-    fixsite = push(fixsite, len(code))
-    fixoff = push(fixoff, bufnl)
-    code = a_addr(code, 10)
-    code = a_movz(code, 0, 3, 10)
-    code = e_w(code, 956301635)
-    code = e_w(code, 2432697674)
-    code = e_w(code, 3406364994)
-    code = e_w(code, 2852717537)
-    code = a_movz(code, 1, 0, 1)
-    code = a_movz(code, 1, 8, 64)
-    code = e_w(code, 3556769793)
-    code = e_w(code, 3596551104)
+    fixoff = push(fixoff, 0)
+    code = a_addr(code, 15)   // x15 = data + 0 (the 32-byte print buffer)
+    code = e_w(code, 1384663057)   // mov w17, #1000000
+    code = e_w(code, 1923088881)   // mov w17, #1000000
+    code = e_w(code, 1796276255)   // cmp w0, w17
+    code = e_w(code, 1409289155)   // b.lo dec
+    code = e_w(code, 1384120650)   // mov w10, #10
+    code = e_w(code, 1384120523)   // mov w11, #6
+    code = e_w(code, 1385353233)   // mov w17, #10000000
+    code = e_w(code, 1923093265)   // mov w17, #10000000
+    code = e_w(code, 1796276255)   // cmp w0, w17
+    code = e_w(code, 1409286627)   // b.lo sci
+    code = e_w(code, 1384123530)   // mov w10, #100
+    code = e_w(code, 1384120555)   // mov w11, #7
+    code = e_w(code, 1385963537)   // mov w17, #100000000
+    code = e_w(code, 1923137201)   // mov w17, #100000000
+    code = e_w(code, 1796276255)   // cmp w0, w17
+    code = e_w(code, 1409286435)   // b.lo sci
+    code = e_w(code, 1384152330)   // mov w10, #1000
+    code = e_w(code, 1384120587)   // mov w11, #8
+    code = e_w(code, 1385775121)   // mov w17, #1000000000
+    code = e_w(code, 1923576657)   // mov w17, #1000000000
+    code = e_w(code, 1796276255)   // cmp w0, w17
+    code = e_w(code, 1409286243)   // b.lo sci
+    code = e_w(code, 1384440330)   // mov w10, #10000
+    code = e_w(code, 1384120619)   // mov w11, #9
+    // sci:
+    code = e_w(code, 449447948)   // udiv w12, w0, w10
+    code = e_w(code, 453673357)   // msub w13, w12, w10, w0
+    code = e_w(code, 185401774)   // add w14, w13, w13
+    code = e_w(code, 1795817951)   // cmp w14, w10
+    code = e_w(code, 1409286348)   // b.gt up
+    code = e_w(code, 1409286347)   // b.lt noround
+    code = e_w(code, 1384120369)   // mov w17, #1
+    code = e_w(code, 168886669)   // and w13, w12, w17
+    code = e_w(code, 1895825855)   // cmp w13, #0
+    code = e_w(code, 1409286208)   // b.eq noround
+    // up:
+    code = e_w(code, 285214092)   // add w12, w12, #1
+    // noround:
+    code = e_w(code, 1384663057)   // mov w17, #1000000
+    code = e_w(code, 1923088881)   // mov w17, #1000000
+    code = e_w(code, 1796276639)   // cmp w12, w17
+    code = e_w(code, 1409286275)   // b.lo emit
+    code = e_w(code, 1385223180)   // mov w12, #100000
+    code = e_w(code, 1923088428)   // mov w12, #100000
+    code = e_w(code, 285214059)   // add w11, w11, #1
+    // emit:
+    code = e_w(code, 2853110768)   // mov x16, x15
+    code = e_w(code, 1895825727)   // cmp w9, #0
+    code = e_w(code, 1409286272)   // b.eq nosign
+    code = e_w(code, 1384121777)   // mov w17, #45
+    code = e_w(code, 956301841)   // strb w17, [x16]
+    code = e_w(code, 2432697872)   // add x16, x16, #1
+    // nosign:
+    code = e_w(code, 1385223185)   // mov w17, #100000
+    code = e_w(code, 1923088433)   // mov w17, #100000
+    code = e_w(code, 449907085)   // udiv w13, w12, w17
+    code = e_w(code, 454144430)   // msub w14, w13, w17, w12
+    code = e_w(code, 285262253)   // add w13, w13, #48
+    code = e_w(code, 956301837)   // strb w13, [x16]
+    code = e_w(code, 2432697872)   // add x16, x16, #1
+    code = e_w(code, 1895825887)   // cmp w14, #0
+    code = e_w(code, 1409286912)   // b.eq exp
+    code = e_w(code, 1384121809)   // mov w17, #46
+    code = e_w(code, 956301841)   // strb w17, [x16]
+    code = e_w(code, 2432697872)   // add x16, x16, #1
+    code = e_w(code, 2853176294)   // mov x6, x16
+    code = e_w(code, 1384440337)   // mov w17, #10000
+    code = e_w(code, 1384120487)   // mov w7, #5
+    // frac:
+    code = e_w(code, 449907149)   // udiv w13, w14, w17
+    code = e_w(code, 454146478)   // msub w14, w13, w17, w14
+    code = e_w(code, 285262253)   // add w13, w13, #48
+    code = e_w(code, 956301837)   // strb w13, [x16]
+    code = e_w(code, 2432697872)   // add x16, x16, #1
+    code = e_w(code, 1384120653)   // mov w13, #10
+    code = e_w(code, 449645105)   // udiv w17, w17, w13
+    code = e_w(code, 1895826663)   // subs w7, w7, #1
+    code = e_w(code, 1426063105)   // b.ne frac
+    // trim:
+    code = e_w(code, 3943039519)   // cmp x16, x6
+    code = e_w(code, 1409286377)   // b.ls exp
+    code = e_w(code, 3506439693)   // sub x13, x16, #1
+    code = e_w(code, 960496045)   // ldrb w13, [x13]
+    code = e_w(code, 1895875007)   // cmp w13, #48
+    code = e_w(code, 1409286241)   // b.ne exp
+    code = e_w(code, 3506439696)   // sub x16, x16, #1
+    code = e_w(code, 402653177)   // b trim
+    // exp:
+    code = e_w(code, 1384123565)   // mov w13, #101
+    code = e_w(code, 956301837)   // strb w13, [x16]
+    code = e_w(code, 1384121709)   // mov w13, #43
+    code = e_w(code, 956302861)   // strb w13, [x16, #1]
+    code = e_w(code, 1384121869)   // mov w13, #48
+    code = e_w(code, 956303885)   // strb w13, [x16, #2]
+    code = e_w(code, 285262187)   // add w11, w11, #48
+    code = e_w(code, 956304907)   // strb w11, [x16, #3]
+    code = e_w(code, 1384120653)   // mov w13, #10
+    code = e_w(code, 956305933)   // strb w13, [x16, #4]
+    code = e_w(code, 2432701968)   // add x16, x16, #5
+    code = e_w(code, 3406758402)   // sub x2, x16, x15
+    code = e_w(code, 2853110753)   // mov x1, x15
+    code = e_w(code, 3531604000)   // mov x0, #1
+    code = e_w(code, 3531606024)   // mov x8, #64
+    code = e_w(code, 3556769793)   // svc #0
+    code = e_w(code, 3596551104)   // ret
+    // dec:
+    code = e_w(code, 2432728560)   // add x16, x15, #31
+    code = e_w(code, 1384120653)   // mov w13, #10
+    code = e_w(code, 956301837)   // strb w13, [x16]
+    // dloop:
+    code = e_w(code, 3506439696)   // sub x16, x16, #1
+    code = e_w(code, 1384120657)   // mov w17, #10
+    code = e_w(code, 449906701)   // udiv w13, w0, w17
+    code = e_w(code, 454132142)   // msub w14, w13, w17, w0
+    code = e_w(code, 705496032)   // mov w0, w13
+    code = e_w(code, 285262286)   // add w14, w14, #48
+    code = e_w(code, 956301838)   // strb w14, [x16]
+    code = e_w(code, 1895825439)   // cmp w0, #0
+    code = e_w(code, 1426063105)   // b.ne dloop
+    code = e_w(code, 1895825727)   // cmp w9, #0
+    code = e_w(code, 1409286272)   // b.eq dw
+    code = e_w(code, 3506439696)   // sub x16, x16, #1
+    code = e_w(code, 1384121773)   // mov w13, #45
+    code = e_w(code, 956301837)   // strb w13, [x16]
+    // dw:
+    code = e_w(code, 2432729570)   // add x2, x15, #32
+    code = e_w(code, 3406823490)   // sub x2, x2, x16
+    code = e_w(code, 2853176289)   // mov x1, x16
+    code = e_w(code, 3531604000)   // mov x0, #1
+    code = e_w(code, 3531606024)   // mov x8, #64
+    code = e_w(code, 3556769793)   // svc #0
+    code = e_w(code, 3596551104)   // ret
   }
   when arch == 2 {
-    // RV64IM decimal print routine: 27 words (108 bytes). a0 in, writes
-    // signed decimal + '\n' via Linux write(1, ptr, len) (a7=64), returns.
+    // The AArch64 words above were emitted into `code` for this target too, so
+    // the RV64IM routine starts from an empty image and an empty fixup list.
     code = []
     fixsite = []
     fixoff = []
-    code = e_w(code, rv_i(0, 10, 0, 5, 27))
-    code = e_w(code, rv_i(0, 0, 0, 6, 19))
-    code = e_w(code, rv_b_word(12, 0, 5, 5))
-    code = e_w(code, rv_r(32, 5, 0, 0, 5, 59))
-    code = e_w(code, rv_i(1, 0, 0, 6, 19))
+    code = e_w(code, rv_i(0, 0, 0, 5, 19))   // li t0, 0
+    code = e_w(code, rv_b_word(12, 0, 10, 5))   // bgez a0, nonneg
+    code = e_w(code, rv_r(32, 10, 0, 0, 10, 59))   // negw a0, a0
+    code = e_w(code, rv_i(1, 0, 0, 5, 19))   // li t0, 1
+    // nonneg:
+    code = e_w(code, rv_b_word(12, 0, 10, 5))   // bgez a0, ok
+    code = rv_li32(code, 10, 2147483647)   // li a0, 2147483647
+    // ok:
     fixsite = push(fixsite, len(code))
-    fixoff = push(fixoff, bufnl)
-    code = rv_li32(code, 7, 0)
-    code = e_w(code, rv_i(10, 0, 0, 12, 19))
-    hold rv_loop = len(code)
-    code = e_w(code, rv_r(1, 12, 5, 5, 13, 59))
-    code = e_w(code, rv_r(1, 12, 5, 7, 14, 59))
-    code = e_w(code, rv_i(48, 14, 0, 14, 19))
-    code = e_w(code, rv_i(0 - 1, 7, 0, 7, 19))
-    code = e_w(code, rv_s(0, 14, 7, 0))
-    code = e_w(code, rv_i(0, 13, 0, 5, 27))
-    hold rv_bne = len(code)
-    code = e_w(code, rv_b_word(rv_loop - rv_bne, 0, 5, 1))
-    code = e_w(code, rv_b_word(16, 0, 6, 0))
-    code = e_w(code, rv_i(0 - 1, 7, 0, 7, 19))
-    code = e_w(code, rv_i(45, 0, 0, 14, 19))
-    code = e_w(code, rv_s(0, 14, 7, 0))
-    fixsite = push(fixsite, len(code))
-    fixoff = push(fixoff, bufnl)
-    code = rv_li32(code, 15, 0)
-    code = e_w(code, rv_i(10, 0, 0, 14, 19))
-    code = e_w(code, rv_s(0, 14, 15, 0))
-    code = e_w(code, rv_i(1, 15, 0, 12, 19))
-    code = e_w(code, rv_r(32, 7, 12, 0, 12, 51))
-    code = e_w(code, rv_i(0, 7, 0, 11, 19))
-    code = e_w(code, rv_i(1, 0, 0, 10, 19))
-    code = e_w(code, rv_i(64, 0, 0, 17, 19))
-    code = e_w(code, 115)
-    code = e_w(code, 32871)
+    fixoff = push(fixoff, 0)
+    code = rv_li32(code, 14, 0)   // a4 = data + 0 (the 32-byte print buffer)
+    code = rv_li32(code, 28, 1000000)   // li t3, 1000000
+    code = e_w(code, rv_b_word(428, 28, 10, 4))   // blt a0, t3, dec
+    code = rv_li32(code, 12, 10)   // li a2, 10
+    code = rv_li32(code, 13, 6)   // li a3, 6
+    code = rv_li32(code, 28, 10000000)   // li t3, 10000000
+    code = e_w(code, rv_b_word(8, 28, 10, 5))   // bge a0, t3, e7
+    code = e_w(code, rv_j_word(84, 0))   // j sci
+    // e7:
+    code = rv_li32(code, 12, 100)   // li a2, 100
+    code = rv_li32(code, 13, 7)   // li a3, 7
+    code = rv_li32(code, 28, 100000000)   // li t3, 100000000
+    code = e_w(code, rv_b_word(8, 28, 10, 5))   // bge a0, t3, e8
+    code = e_w(code, rv_j_word(52, 0))   // j sci
+    // e8:
+    code = rv_li32(code, 12, 1000)   // li a2, 1000
+    code = rv_li32(code, 13, 8)   // li a3, 8
+    code = rv_li32(code, 28, 1000000000)   // li t3, 1000000000
+    code = e_w(code, rv_b_word(8, 28, 10, 5))   // bge a0, t3, e9
+    code = e_w(code, rv_j_word(20, 0))   // j sci
+    // e9:
+    code = rv_li32(code, 12, 10000)   // li a2, 10000
+    code = rv_li32(code, 13, 9)   // li a3, 9
+    // sci:
+    code = e_w(code, rv_r(1, 12, 10, 5, 6, 59))   // divuw t1, a0, a2
+    code = e_w(code, rv_r(1, 12, 10, 7, 7, 59))   // remuw t2, a0, a2
+    code = e_w(code, rv_r(0, 7, 7, 0, 7, 51))   // add t2, t2, t2
+    code = e_w(code, rv_b_word(16, 7, 12, 4))   // bgt t2, a2, up
+    code = e_w(code, rv_b_word(16, 12, 7, 4))   // blt t2, a2, noround
+    code = e_w(code, rv_i(1, 6, 7, 28, 19))   // andi t3, t1, 1
+    code = e_w(code, rv_b_word(8, 0, 28, 0))   // beqz t3, noround
+    // up:
+    code = e_w(code, rv_i(1, 6, 0, 6, 19))   // addi t1, t1, 1
+    // noround:
+    code = rv_li32(code, 28, 1000000)   // li t3, 1000000
+    code = e_w(code, rv_b_word(16, 28, 6, 4))   // blt t1, t3, emit
+    code = rv_li32(code, 6, 100000)   // li t1, 100000
+    code = e_w(code, rv_i(1, 13, 0, 13, 19))   // addi a3, a3, 1
+    // emit:
+    code = e_w(code, rv_i(0, 14, 0, 15, 19))   // mv a5, a4
+    code = e_w(code, rv_b_word(20, 0, 5, 0))   // beqz t0, nosign
+    code = rv_li32(code, 28, 45)   // li t3, 45
+    code = e_w(code, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    code = e_w(code, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    // nosign:
+    code = rv_li32(code, 28, 100000)   // li t3, 100000
+    code = e_w(code, rv_r(1, 28, 6, 7, 7, 59))   // remuw t2, t1, t3
+    code = e_w(code, rv_r(1, 28, 6, 5, 6, 59))   // divuw t1, t1, t3
+    code = e_w(code, rv_i(48, 6, 0, 6, 19))   // addi t1, t1, 48
+    code = e_w(code, rv_s(0, 6, 15, 0))   // sb t1, 0(a5)
+    code = e_w(code, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    code = e_w(code, rv_b_word(112, 0, 7, 0))   // beqz t2, exp
+    code = rv_li32(code, 28, 46)   // li t3, 46
+    code = e_w(code, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    code = e_w(code, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    code = e_w(code, rv_i(0, 15, 0, 29, 19))   // mv t4, a5
+    code = rv_li32(code, 28, 10000)   // li t3, 10000
+    code = rv_li32(code, 30, 5)   // li t5, 5
+    // frac:
+    code = e_w(code, rv_r(1, 28, 7, 5, 6, 59))   // divuw t1, t2, t3
+    code = e_w(code, rv_r(1, 28, 7, 7, 7, 59))   // remuw t2, t2, t3
+    code = e_w(code, rv_i(48, 6, 0, 6, 19))   // addi t1, t1, 48
+    code = e_w(code, rv_s(0, 6, 15, 0))   // sb t1, 0(a5)
+    code = e_w(code, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    code = rv_li32(code, 6, 10)   // li t1, 10
+    code = e_w(code, rv_r(1, 6, 28, 5, 28, 59))   // divuw t3, t3, t1
+    code = e_w(code, rv_i(-1, 30, 0, 30, 19))   // addi t5, t5, -1
+    code = e_w(code, rv_b_word(-36, 0, 30, 1))   // bnez t5, frac
+    // trim:
+    code = e_w(code, rv_b_word(32, 15, 29, 7))   // bgeu t4, a5, exp
+    code = e_w(code, rv_i(-1, 15, 0, 6, 19))   // addi t1, a5, -1
+    code = e_w(code, rv_i(0, 6, 4, 6, 3))   // lbu t1, 0(t1)
+    code = rv_li32(code, 28, 48)   // li t3, 48
+    code = e_w(code, rv_b_word(12, 28, 6, 1))   // bne t1, t3, exp
+    code = e_w(code, rv_i(-1, 15, 0, 15, 19))   // addi a5, a5, -1
+    code = e_w(code, rv_j_word(-28, 0))   // j trim
+    // exp:
+    code = rv_li32(code, 6, 101)   // li t1, 101
+    code = e_w(code, rv_s(0, 6, 15, 0))   // sb t1, 0(a5)
+    code = rv_li32(code, 6, 43)   // li t1, 43
+    code = e_w(code, rv_s(1, 6, 15, 0))   // sb t1, 1(a5)
+    code = rv_li32(code, 6, 48)   // li t1, 48
+    code = e_w(code, rv_s(2, 6, 15, 0))   // sb t1, 2(a5)
+    code = e_w(code, rv_i(48, 13, 0, 6, 19))   // addi t1, a3, 48
+    code = e_w(code, rv_s(3, 6, 15, 0))   // sb t1, 3(a5)
+    code = rv_li32(code, 6, 10)   // li t1, 10
+    code = e_w(code, rv_s(4, 6, 15, 0))   // sb t1, 4(a5)
+    code = e_w(code, rv_i(5, 15, 0, 15, 19))   // addi a5, a5, 5
+    code = e_w(code, rv_r(32, 14, 15, 0, 12, 51))   // sub a2, a5, a4
+    code = e_w(code, rv_i(0, 14, 0, 11, 19))   // mv a1, a4
+    code = rv_li32(code, 10, 1)   // li a0, 1
+    code = rv_li32(code, 17, 64)   // li a7, 64
+    code = e_w(code, 115)   // ecall
+    code = e_w(code, rv_i(0, 1, 0, 0, 103))   // ret
+    // dec:
+    code = e_w(code, rv_i(31, 14, 0, 15, 19))   // addi a5, a4, 31
+    code = rv_li32(code, 28, 10)   // li t3, 10
+    code = e_w(code, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    // dloop:
+    code = e_w(code, rv_i(-1, 15, 0, 15, 19))   // addi a5, a5, -1
+    code = rv_li32(code, 28, 10)   // li t3, 10
+    code = e_w(code, rv_r(1, 28, 10, 5, 6, 59))   // divuw t1, a0, t3
+    code = e_w(code, rv_r(1, 28, 10, 7, 7, 59))   // remuw t2, a0, t3
+    code = e_w(code, rv_i(0, 6, 0, 10, 19))   // mv a0, t1
+    code = e_w(code, rv_i(48, 7, 0, 7, 19))   // addi t2, t2, 48
+    code = e_w(code, rv_s(0, 7, 15, 0))   // sb t2, 0(a5)
+    code = e_w(code, rv_b_word(-32, 0, 10, 1))   // bnez a0, dloop
+    code = e_w(code, rv_b_word(20, 0, 5, 0))   // beqz t0, dw
+    code = e_w(code, rv_i(-1, 15, 0, 15, 19))   // addi a5, a5, -1
+    code = rv_li32(code, 28, 45)   // li t3, 45
+    code = e_w(code, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    // dw:
+    code = e_w(code, rv_i(32, 14, 0, 12, 19))   // addi a2, a4, 32
+    code = e_w(code, rv_r(32, 15, 12, 0, 12, 51))   // sub a2, a2, a5
+    code = e_w(code, rv_i(0, 15, 0, 11, 19))   // mv a1, a5
+    code = rv_li32(code, 10, 1)   // li a0, 1
+    code = rv_li32(code, 17, 64)   // li a7, 64
+    code = e_w(code, 115)   // ecall
+    code = e_w(code, rv_i(0, 1, 0, 0, 103))   // ret
   }
 
   hold entry_off = len(code)

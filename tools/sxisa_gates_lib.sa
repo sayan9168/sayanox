@@ -60,17 +60,17 @@ make xc_header(file: str, arch: str) -> num {
     hold type = xc_int(file, 16, 2, 2)
     hold machine = xc_int(file, 18, 2, 3)
     hold ph = xc_int(file, 44, 2, 2)
-    give xc_int(file, 24, 4, 134512842)
+    give xc_int(file, 24, 4, 134513075)
   }
   hold magic = xc_hex(file, 0, "7f454c4602010100")
   hold type = xc_int(file, 16, 2, 2)
   hold machine = 183
-  hold entry = 4194612
-  hold first = "e403002a"
+  hold entry = 4194992
+  hold first = "09008052"
   hold exit_bytes = "000080d2a80b80d2010000d4"
   when string_eq(arch, "riscv64") == 1 { machine = 243
-    entry = 4194600
-    first = "9b020500"
+    entry = 4195060
+    first = "93020000"
     exit_bytes = "130500009308d00573000000" }
   hold em = xc_int(file, 18, 2, machine)
   hold entsize = xc_int(file, 54, 2, 56)
@@ -687,6 +687,35 @@ make xc_containers(d: str, arch: str) -> num {
     when lr_try == 0 {
       hold lr_should_fail = gl_fail("a run-time long literal must be refused on a target with no floating-point unit")
     }
+  }
+  // R02: an integer printed at run time is spelled the way the C lanes spell
+  // a number -- printf("%g") of its double value. int_g_print.sa walks the
+  // four powers of ten where the spelling changes and pins the rounding
+  // corners; the oracle is the C lane, and on all three targets the image's
+  // own print routine produces it. The image size is the same on the three
+  // targets because the data image is arch-neutral and the code lives in the
+  // fixed two pages.
+  hold ig_source = "selfhost/native32_tests/int_g_print.sa"
+  hold ig_image = kp_join(d, "int_g_print.elf")
+  hold ig_build = pg_command(xc_command(ig_source, ig_image, arch), "integer %g print encode")
+  ig_build = pg_command(xc_command(ig_source, kp_join(d, "int_g_print-again.elf"), arch), "deterministic integer %g print encode")
+  hold ig_same = gl_assert_files_eq(ig_image, kp_join(d, "int_g_print-again.elf"), "repeatable integer %g print image")
+  hold ig_header = xc_header(ig_image, arch)
+  hold ig_size = gl_assert_eq_num(path_size(ig_image), 8308, "integer %g print image size")
+  hold ig_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ig_image))
+  hold ig_can = 1
+  when string_eq(arch, "i386") == 1 {
+    ig_cmd = gl_sh_quote(ig_image)
+    when can_run == 0 { ig_can = 0 }
+    hold ig_legal = pg_emit(0, ig_source, kp_join(d, "ig.c"), 0)
+    hold ig_built = gl_compile_c(kp_join(d, "ig.c"), kp_join(d, "ig"), "-Werror=implicit-function-declaration")
+    hold ig_crun = pg_capture(gl_sh_quote(kp_join(d, "ig")), kp_join(d, "ig.out"))
+    hold ig_cvalue = gl_assert_files_eq(kp_join(d, "ig.out"), "selfhost/native32_tests/int_g_print.want", "C lane agrees with int_g_print.want")
+  }
+  when ig_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold ig_pub = xb_publish(ig_image) }
+    hold ig_run = pg_capture(ig_cmd, kp_join(d, "int_g_print.out"))
+    hold ig_value = gl_assert_files_eq(kp_join(d, "int_g_print.out"), "selfhost/native32_tests/int_g_print.want", "integer %g print output oracle")
   }
   give 0
 }

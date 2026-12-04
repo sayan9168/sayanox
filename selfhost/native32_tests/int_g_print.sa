@@ -1,0 +1,65 @@
+// R02: an integer printed at run time is spelled the way the C lanes spell a
+// number -- printf("%g") of its double value -- on all three targets.
+//
+// Below 1000000 that is the plain decimal digits. From 1000000 up it is six
+// significant digits rounded to nearest with ties to even, trailing zeros
+// dropped, and an e+XX exponent. The `.want` beside this file is the C lane's
+// output, not a recording of this backend: the four loops walk the four
+// powers of ten where the spelling changes, and the constants below are the
+// rounding corners (a tie that stays even, a tie that goes up, a carry out of
+// the sixth digit, the two ends of the 32-bit range).
+hold i = 999990
+while i < 1000010 {
+  show i
+  i = i + 1
+}
+hold j = 9999990
+while j < 10000010 {
+  show j
+  j = j + 1
+}
+hold k = 99999990
+while k < 100000010 {
+  show k
+  k = k + 1
+}
+hold m = 999999990
+while m < 1000000010 {
+  show m
+  m = m + 1
+}
+hold z = 0
+show z
+hold one = 1
+show one
+show 0 - one
+hold a = 999999
+show a
+hold b = 1000000
+show b
+hold c = 2147483647
+show c
+show 0 - c
+show 0 - c - 1
+hold d = 1234565
+show d
+hold e = 1234575
+show e
+hold f = 1234567
+show f
+hold g = 1000005
+show g
+hold h = 1000004
+show h
+hold p = 1999999
+show p
+hold q = 2000000
+show q
+hold r = 9999995
+show r
+hold s = 9999994
+show s
+hold t = 1234567890
+show t
+hold u = 2147483646
+show u
