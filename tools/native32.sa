@@ -506,6 +506,10 @@ make tok_name_is(t: str, name: str) -> num {
 make arg_is_static_string(x: str) -> num {
   when len(x) == 0 { give 0 }
   when is_text_literal(x) == 1 { give 1 }
+  // A string struct field (`p.text`) is a declared string value exactly like a
+  // variable: the operand resolver finds its pair through strnames, so the
+  // shape is accepted here and a numeric field is not (it is not in strnames).
+  when slot_of(strnames, x) >= 0 { give 1 }
   when string_eq(first_word(x), x) == 1 { give 1 }
   when starts(x, "chr(") == 1 && string_eq(chr_arg(x), "!") == 0 { give 1 }
   when starts(x, "concat(") == 1 { give 1 }
@@ -5538,6 +5542,10 @@ make concat_literal_body(source: str, want: num) -> str {
 
 // Render the selected token range, using original literal bodies. The literal
 // ordinal includes all literals before the range in the enclosing expression.
+// A user call as an operand is rendered like any other operand: emit_str_call
+// copies the callee's shared result pair into a fresh absolute scratch before
+// anything else can run, so a call on either side -- or on both -- cannot
+// overwrite the other operand or an enclosing concat's result.
 make concat_token_text(toks: str, source: str, from: num, upto: num) -> str {
   hold ordinal = 0
   hold i = 0
@@ -5551,14 +5559,6 @@ make concat_token_text(toks: str, source: str, from: num, upto: num) -> str {
   while i < upto {
     hold token = tok_at(toks, i)
     hold kind = sx_index(token, 0)
-    // An operand evaluated by a recursive user call could overwrite the
-    // absolute scratch pairs of an enclosing concat. Refuse until those
-    // temporaries are frame-local.
-    when kind == 118 && i + 1 < upto && string_eq(tok_at(toks, i + 1), "(") == 1 {
-      when slot_of(fn_names, sub(token, 1, len(token))) >= 0 {
-        hold nested_call = fail(1, concat(concat("line ", numstr(lineno)), ": user function calls inside concat in len are not supported"))
-      }
-    }
     when kind == 108 {
       hold body = concat_literal_body(source, ordinal)
       ordinal = ordinal + 1
@@ -7133,6 +7133,10 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
     when fn_active >= 0 { target = base - 4 * field_index }
     hold is_string = 0
     when is_text_literal(expr) == 1 || slot_of(strnames, expr) >= 0 { is_string = 1 }
+    // Any other string value is a string field too: concat(...), chr(...) and a
+    // `-> str` call are resolved by materialize_str_value exactly like a
+    // variable or a literal, and a `-> num` call stays numeric.
+    when starts(expr, "concat(") == 1 || starts(expr, "chr(") == 1 || str_call_index(expr) >= 0 { is_string = 1 }
     hold recorded = struct_field_set_kind(ti, field_index, 1 + is_string)
     when is_string == 1 {
       target = temp_pair_slot()
@@ -8020,9 +8024,23 @@ make emit_statements() -> num {
           hold field_name = concat(concat(word, "."), field)
           slot = slot_of(names, field_name)
           when slot < 0 { hold bad_field = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
-          when slot_of(strnames, field_name) >= 0 { hold bad_string_field = fail(1, "assignment to a string struct field is not supported") }
           extext = trim(sub(rest, 1, len(rest)))
-          act = 1
+          when slot_of(strnames, field_name) >= 0 {
+            // A string field holds a (pointer, length) pair, so the value is
+            // materialized and both words are stored. A number is refused: the
+            // C lanes reject it as a type error rather than coercing it.
+            when is_text_literal(extext) == 0 && slot_of(strnames, extext) < 0 && starts(extext, "concat(") == 0 && starts(extext, "chr(") == 0 && str_call_index(extext) < 0 {
+              hold bad_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a number"))
+            }
+            // The expression block before the action emits whatever is left in
+            // extext, so the value moves to the shared text the other string
+            // acts use and extext is emptied.
+            strcall_text = extext
+            extext = ""
+            act = 33
+          } otherwise {
+            act = 1
+          }
         }
         when act == 0 && starts(tail, "=") == 1 && starts(tail, "==") == 0 {
           hold rhs = trim(sub(tail, 1, len(tail)))
@@ -8420,6 +8438,19 @@ make emit_statements() -> num {
     }
     when act == 1 {
       code = emit_store_var(code, arch, slot)
+    }
+    when act == 33 {
+      // A string struct field: materialize the value -- literal, variable,
+      // another field, concat(...), chr(...) or a `-> str` call -- and store
+      // both words of its pair into the field's two slots.
+      hold sfpair = materialize_str_value(strcall_text)
+      hold sfoff = 0
+      while sfoff < 8 {
+        hold sfloaded = push_pair_field(sfpair, sfoff)
+        code = emit_pop_acc(code, arch)
+        code = emit_store_var(code, arch, slot + sfoff)
+        sfoff = sfoff + 4
+      }
     }
     when act == 2 {
       code = emit_call(code, arch, 0)

@@ -132,14 +132,23 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   generated image and is not reclaimed; exhaustion exits the generated program
   with status 1. This remains narrower than general dynamic string support:
   `concat` is also accepted directly inside `len(concat(...))` in numeric
-  expressions, using the same heap and operand limits. Calls to user functions
-  inside those concat operands are refused to avoid clobbering shared scratch
-  pairs during recursion. `string_eq` arguments are no longer limited to a
-  variable, a literal or a `chr(...)` value: a whole `concat(...)` or a whole
-  `-> str` call is accepted there too (see *String equality over string
-  expressions* below). Remaining expression positions are still refused, and
+  expressions, using the same heap and operand limits. A user call may be an
+  operand in every position a `concat` is accepted -- `show`, `hold`, `=`,
+  `give`, a `str` argument, `len(...)` and either `string_eq` argument -- and a
+  `-> num` call inside `chr(...)` is accepted the same way: `emit_str_call`
+  copies the callee's shared result pair into a fresh absolute scratch before
+  anything else can run, so a call on either side, or on both, cannot overwrite
+  the other operand or an enclosing concat's result. A string struct field
+  selector (`p.text`) is an operand like a variable. `string_eq` arguments are
+  no longer limited to a variable, a literal or a `chr(...)` value: a whole
+  `concat(...)` or a whole `-> str` call is accepted there too (see *String
+  equality over string expressions* below). The positions that remain refused
+  are the ones that need `numstr`, a builtin the seed profile and this subset
+  do not have, or that the C lanes reject as well (a string index assignment);
   embedded-NUL literals remain refused because the existing backends disagree
-  on their output semantics.
+  on their output semantics. Fixtures `concat_call.sa` (8613-byte i386) and
+  `concat_call_chr.sa` (8464-byte i386) cover the call operands on all three
+  targets with a C-lane oracle.
 - **General string expressions** (2026-11-02): `show concat(A, B)` prints a
   concatenation without naming a variable, and a `concat` operand may itself be
   a `concat(...)` call, so `concat(concat(a, "-"), b)`,
@@ -434,6 +443,29 @@ with reordered named fields or compound field expressions run in the seed and
 native32 fixtures, but gen2 and native_aot reject some of them; the shared
 `struct_num` fixture sticks to their common subset. These differences are not
 full struct parity.
+
+**String struct fields** (2026-11-19; any string value and assignment
+2026-12-03): a struct field whose initializer is a string holds a
+`(pointer, length)` pair in two words of its own, next to numeric fields, and
+its kind has to agree across every instance of the type. The initializer takes
+any string value -- a literal, a string variable, another instance's field
+(`q.text`), a `concat(...)`, a `chr(...)` or a `-> str` call -- and
+`p.text = <string value>` stores both words of the same forms, so a field can be
+rebuilt from itself (`p.text = concat(p.text, "!")`). A number is refused for a
+string field ("a string struct field takes a string value, not a number"): the
+C lanes reject it as a type error rather than coercing it. The selector is an
+operand of `concat` like a variable, and `p.text[i]` reads a byte. Fields are
+frame-resident inside a `make` body and the name table is restored around a
+body, so a local instance may shadow a top-level one. Fixtures
+`struct_string.sa`, `struct_string_extra.sa`, `struct_string_index.sa`,
+`struct_string_frame.sa` and `struct_string_assign.sa` (8484-byte i386,
+reviewed AArch64/RV64IM goldens, C-lane oracle) cover them; the two refusals in
+`struct_string_refuse/` that became legal (`computed_string.sa`,
+`string_write.sa`) were deleted and that matrix is 7. `native_aot` refuses a
+string-field assignment ("field assignment requires a resolved numeric field"),
+so the fixture is in the write group of the gate rather than the four-backend
+parity group. Whole-struct assignment, struct parameters and returns, and list
+or nested fields remain refused.
 
 **Bounded empty-origin numeric list growth** (2026-11-19, local increment):
 `hold xs = []` (also `[ ]`) reserves 16 numeric element words and a runtime
@@ -797,19 +829,18 @@ AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
 still needs a tagged result: a value computed at run time from integers wraps
 where the C lanes print a double. A double literal with more than 15 significant
 digits or more than 22 decimal places is refused where the C lanes round;
-`concat` in expression positions other
-than `len(concat(...))`, the `string_eq` arguments and `show`, and a user call as
-an operand of a `concat` inside `len(...)`; process-control builtins beyond
+`numstr` (the two full C lanes have it, the
+seed profile and this subset do not, so `concat(numstr(n), "x")` is refused
+here); process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
 longer than 4096 bytes; growth past 16 elements
-(the 17th `push` exits 1 while the C lanes reallocate); string/nested/list struct fields (refused by name, numeric fields
-only); a struct as a call result; passing or returning a list; aliasing a fixed
+(the 17th `push` exits 1 while the C lanes reallocate); nested/list struct fields (refused by name); a struct as a call result; passing or returning a list; aliasing a fixed
 list; a mark-and-sweep collector (R04); and broader ISA support with end-to-end
 parity for each. "General dynamically allocated lists" and "general structs" are
 no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
-2026-11-23 for the two builtins with string-literal paths and one bounded 4 KiB
-read; dynamic paths, appending, directory listing and any larger read are still
-outside the subset. Do not count emulator-only FP probes as compiler support.
+2026-11-23 for the two builtins, has taken any string value as its path since
+2026-12-03, and performs one bounded 4 KiB read; appending, directory listing
+and any larger read are still outside the subset. Do not count emulator-only FP probes as compiler support.
 
 The legacy seed/gen2 reference grammar does not accept a spaced `len (` call or
 `len("literal")` directly inside an index. The six-way harness uses

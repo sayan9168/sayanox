@@ -1,0 +1,38 @@
+// R02: a string struct field takes any string value -- in its initializer and
+// in an assignment -- and a field selector is an operand of concat like a
+// variable. A number is refused for a string field. The body shadows the
+// top-level instance name, so the table has to be restored around it.
+struct Row { n, text }
+make bang(s: str) -> str {
+  give concat(s, "!")
+}
+make grow(s: str) -> str {
+  hold p = Row { 1, s }
+  hold i = 0
+  while i < 3 {
+    p.text = concat(p.text, bang(p.text))
+    i = i + 1
+  }
+  give concat(p.text, "|")
+}
+hold a = "ab"
+hold p = Row { 1, concat(a, "cd") }
+show p.text
+show len(p.text)
+p.text = "xy"
+show p.text
+show p.text[1]
+p.text = a
+show p.text
+p.text = bang(a)
+show p.text
+p.text = concat(p.text, chr(66))
+show p.text
+show string_eq(concat(p.text, "!"), "ab!B!")
+hold q = Row { n: 2, text: bang("z") }
+show q.text
+q.text = p.text
+show q.text
+show q.n
+show grow("q")
+show p.text

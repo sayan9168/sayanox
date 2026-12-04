@@ -97,7 +97,7 @@ make xc_containers(d: str, arch: str) -> num {
       show "[SKIP] kernel cannot execute i386; deterministic containers and all byte assertions still run"
     }
   }
-  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
+  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nconcat_call\nconcat_call_chr\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
   hold pos = 0
   while pos < len(names) {
     hold start = pos
@@ -153,6 +153,8 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "chr_nested") == 1 { expected = 8534 }
       when string_eq(name, "concat_expr") == 1 { expected = 8590 }
       when string_eq(name, "concat_general") == 1 { expected = 8617 }
+      when string_eq(name, "concat_call") == 1 { expected = 8613 }
+      when string_eq(name, "concat_call_chr") == 1 { expected = 8464 }
       when string_eq(name, "http_get") == 1 { expected = 16582 }
       when string_eq(name, "chr_expr") == 1 { expected = 8515 }
       when string_eq(name, "fn") == 1 { expected = 8265 }
@@ -163,7 +165,7 @@ make xc_containers(d: str, arch: str) -> num {
       hold size = gl_assert_eq_num(path_size(file), expected, "reviewed i386 image size")
       hold cdir = kp_join(d, name)
       hold oracle = xq_parity_unknown(source, cdir)
-      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
+      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "concat_call") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
         hold reviewed = gl_assert_files_eq(kp_join("selfhost/native32_tests", concat(name, ".want")), kp_join(cdir, "seed.out"), "list independent oracle")
       }
       hold nat_magic = xc_hex(kp_join(cdir, "native"), 0, "7f454c4602010100")
@@ -177,7 +179,7 @@ make xc_containers(d: str, arch: str) -> num {
   }
   // List writes are outside the native_aot profile. Still require deterministic
   // images, cross-ISA data equality, and an independent i386 output oracle.
-  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nfile_io\n"
+  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nstruct_string_assign\nfile_io\n"
   hold wi = 0
   while wi < len(writes) {
     hold begin = wi
@@ -193,7 +195,7 @@ make xc_containers(d: str, arch: str) -> num {
     when string_eq(arch, "i386") == 0 {
       build = pg_command(xc_command(source, kp_join(d, "write-i386.elf"), "i386"), "list write alternate encoder")
       hold data = xc_data(image, kp_join(d, "write-i386.elf"))
-      when string_eq(name, "list_set") == 1 || string_eq(name, "list_grow") == 1 || string_eq(name, "struct_string_index") == 1 || string_eq(name, "struct_string_extra") == 1 || string_eq(name, "file_io") == 1 {
+      when string_eq(name, "list_set") == 1 || string_eq(name, "list_grow") == 1 || string_eq(name, "struct_string_index") == 1 || string_eq(name, "struct_string_extra") == 1 || string_eq(name, "struct_string_assign") == 1 || string_eq(name, "file_io") == 1 {
         hold golden = kp_join("selfhost/native32_tests/golden", concat(name, concat(".", concat(arch, ".elf"))))
         equal = gl_assert_files_eq(image, golden, "list write machine-code golden")
       }
@@ -205,6 +207,7 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8300, "growing list i386 image size") }
       when string_eq(name, "struct_string_index") == 1 { hold size = gl_assert_eq_num(path_size(image), 8287, "struct string index i386 image size") }
       when string_eq(name, "struct_string_extra") == 1 { hold size = gl_assert_eq_num(path_size(image), 8328, "struct string selector initializer i386 image size") }
+      when string_eq(name, "struct_string_assign") == 1 { hold size = gl_assert_eq_num(path_size(image), 8484, "string field assignment i386 image size") }
       when string_eq(name, "file_io") == 1 { hold size = gl_assert_eq_num(path_size(image), 12735, "file io i386 image size") }
       when can_run == 1 {
         hold executable = xb_publish(image)
@@ -264,7 +267,7 @@ make xc_containers(d: str, arch: str) -> num {
     }
   }
   hold struct_refusals = xc_refusals("selfhost/native32_tests/struct_mutation_refuse", d, arch, 0, 6)
-  hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 9)
+  hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 7)
   hold string_init_refusals = xc_refusals("selfhost/native32_tests/struct_string_initializer_refuse", d, arch, 0, 3)
   hold literal_len_source = "selfhost/native32_tests/len_literals.sa"
   hold literal_len_file = kp_join(d, "len-literals.elf")
@@ -272,7 +275,7 @@ make xc_containers(d: str, arch: str) -> num {
   literal_len_build = pg_command(xc_command(literal_len_source, kp_join(d, "len-literals-again.elf"), arch), "literal len deterministic compile")
   hold literal_len_same = gl_assert_files_eq(literal_len_file, kp_join(d, "len-literals-again.elf"), "literal len deterministic image")
   hold literal_len_header = xc_header(literal_len_file, arch)
-  hold literal_len_refusals = xc_refusals("selfhost/native32_tests/len_refuse", d, arch, 0, 17)
+  hold literal_len_refusals = xc_refusals("selfhost/native32_tests/len_refuse", d, arch, 0, 16)
 
   when string_eq(arch, "arm64") == 1 { hold unknown = xb_fail_command(xc_command("selfhost/native32_tests/expr.sa", kp_join(d, "bad.elf"), "sparc"), kp_join(d, "unknown.err"), "native32: unknown target") }
   // fp_runtime is the run-time half of the double story. Its i386 image is the

@@ -1,0 +1,21 @@
+// R02: a user `-> num` call inside chr(...) as an operand of concat inside
+// len(...) and string_eq(...). The call is compiled into the shared chr
+// scratch word before the one-byte cell is built, so a recursive call is as
+// sound as a literal argument.
+make step(n: num) -> num {
+  give n + 1
+}
+make down(n: num) -> num {
+  when n <= 0 {
+    give 65
+  }
+  give down(n - 1)
+}
+hold s = "yz"
+show len(concat(chr(step(64)), "x"))
+show len(concat(chr(down(3)), s))
+show len(concat(s, chr(step(64) + 1)))
+show len(concat(chr(step(64)), chr(step(65))))
+show len(concat(concat(chr(step(64)), "x"), chr(down(2))))
+show string_eq(concat(chr(step(64)), "x"), "Ax")
+show concat(chr(step(64)), chr(step(65)))

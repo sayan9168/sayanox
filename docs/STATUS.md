@@ -107,6 +107,30 @@ too. The refusal matrix went 111 → 104 on every target plus 6 in the new
 re-verified under the emulator. See
 [the gate log](gate-logs/2026-12-03-r02-doubles-complete.md).
 
+**2026-12-03: user calls as `concat` operands everywhere, and string struct fields take any string value — landed.**
+A user call may now be an operand of a `concat` in every position a `concat` is
+accepted — `show`, `hold`, `=`, `give`, a `str` argument, `len(...)` and either
+`string_eq` argument — and a `-> num` call inside `chr(...)` is accepted the
+same way; a `-> str` call inside `len(concat(...))` or `string_eq(concat(...),
+…)` used to be a named refusal. The reason it was refused ("could overwrite the
+absolute scratch pairs of an enclosing concat") was already untrue: `emit_str_call`
+copies the callee's shared result pair into a fresh absolute scratch before
+anything else can run, so a call on either side, or on both, cannot overwrite
+the other operand. A string struct field now takes any string value in its
+initializer (a literal, a variable, another field, a `concat(...)`, a `chr(...)`
+or a `-> str` call) and `p.text = <string value>` stores both words of the same
+forms; a number is refused for a string field because the C lanes reject it as
+a type error. A field selector is an operand of `concat` like a variable.
+Fixtures `concat_call.sa` (8613-byte i386), `concat_call_chr.sa` (8464) and
+`struct_string_assign.sa` (8484), all with a C-lane oracle, executed on i386
+and under `sxisaexec`. `len_refuse/concat_call.sa` and two
+`struct_string_refuse/` programs (`computed_string`, `string_write`) became
+legal and were deleted, so those two matrices are 16 and 7; the main refusal
+matrix stays 105 and the diagnostic of `string_write_number` became the precise
+one. No pre-existing image moved (747-pair sweep against the previous tool: 12
+differences, all of them the three new fixtures and that one diagnostic). See
+[the gate log](gate-logs/2026-12-03-r02-concat-calls-string-fields.md).
+
 **2026-12-03: `exit(n)` and a variable path for the file builtins — landed.**
 `exit(n)` terminates the image with the status of any integer expression,
 including a call's result: what was written before it is out, nothing after it

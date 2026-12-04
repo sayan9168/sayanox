@@ -1,0 +1,25 @@
+// R02: a user `-> str` call as an operand of concat inside len(...) and
+// string_eq(...), at top level and inside a body. Every operand pair is a
+// fresh absolute scratch, so a call on either side -- or on both -- cannot
+// overwrite the other operand or an enclosing concat's result.
+make bang(s: str) -> str {
+  give concat(s, "!")
+}
+make pair(s: str) -> str {
+  give concat(bang(s), bang(s))
+}
+make total(s: str) -> num {
+  hold t = concat(s, bang("x"))
+  give len(concat(t, bang("y")))
+}
+hold a = "ab"
+show len(concat(a, bang("c")))
+show len(concat(bang("c"), a))
+show len(concat(bang("c"), bang("d")))
+show len(concat(concat(a, bang("c")), bang("d")))
+show string_eq(concat(bang(a), pair("q")), "ab!q!q!")
+show total("p")
+show total("qq")
+when len(concat(a, bang("c"))) == 4 {
+  show "four"
+}

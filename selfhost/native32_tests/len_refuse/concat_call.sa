@@ -1,4 +1,0 @@
-make f(n: num) -> num {
-  give n
-}
-show len(concat(chr(f(65)), "x"))
