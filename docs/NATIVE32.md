@@ -120,10 +120,24 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
 - `exit(n)` terminates the image with `n` as its status: any integer expression,
   including a call's result. The bytes already written are out (an image writes
   straight to fd 1, so there is nothing buffered to flush) and no statement after
-  it runs. A floating-point status is refused. i386 keeps the status in `ebx`;
-  the two 64-bit targets pass it in their first argument register. Fixtures
-  `exit_code.sa` (status 3) and `exit_code_var.sa` (status 5), whose oracle is
-  `native_aot` because the seed profile has no `exit`.
+  it runs. i386 keeps the status in `ebx`; the two 64-bit targets pass it in
+  their first argument register. Fixtures `exit_code.sa` (status 3) and
+  `exit_code_var.sa` (status 5), whose oracle is `native_aot` because the seed
+  profile has no `exit`.
+- `exit(<double>)` (2026-12-05) is accepted and truncated toward zero, which is
+  what the C lanes do (`sx_exit` is `exit((int)(long)v)`): `exit(1.5)` is status
+  1, `exit(0 - 2.9)` is 254 and `exit(3000000000 + 0.5)` is 0, the low byte of
+  the 32-bit word the kernel is given. A literal-only status is folded by the
+  compiler on every target, so the three targets agree without an x87 unit; a
+  status computed at run time from a variable, a call or a list element is
+  evaluated on the x87 stack and truncated with `fistp qword`, so only i386 can
+  answer it and AArch64/RV64IM refuse it by name. A constant comparison or
+  chain answers 0 or 1 and folds like any other constant. Before this, a
+  fractional literal was read as the high word of its IEEE pattern and the
+  status was whatever that word's low byte happened to be. Fixtures
+  `exit_double.sa` (1), `exit_double_neg.sa` (254), `exit_double_big.sa` (0) and
+  `exit_double_cmp.sa` (1) on all three targets, `exit_double_runtime.sa`
+  (status 4) on i386 and in `refuse_no_x87/` (7 -> 8).
 - `concat(STRING_ARG, STRING_ARG)` in a string declaration, an assignment or a
   `show`, where each argument is a previously declared string variable, a
   quoted string literal, a whole `chr(X)` value or another `concat(...)` call. Variables contribute their current runtime byte spans;
@@ -145,10 +159,11 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   no longer limited to a variable, a literal or a `chr(...)` value: a whole
   `concat(...)` or a whole `-> str` call is accepted there too (see *String
   equality over string expressions* below), and since 2026-12-04 a whole
-  `numstr(...)` call as well (see *`numstr`* below). The positions that remain
-  refused are the ones the C lanes reject as well (a string index assignment)
-  or that still need a number-to-text conversion this subset does not do on
-  its own (a bare number as a `concat` operand);
+  `numstr(...)` call as well (see *`numstr`* below), and since 2026-12-05 a
+  number as the *second* operand (`concat("x", n)` prints `x5`, as the C lanes'
+  `sx_cat` macro does; see *A number as the second `concat` operand* below).
+  The positions that remain refused are the ones the C lanes reject as well
+  (a string index assignment, and a number as the *first* operand);
   embedded-NUL literals remain refused because the existing backends disagree
   on their output semantics. Fixtures `concat_call.sa` (8613-byte i386) and
   `concat_call_chr.sa` (8464-byte i386) cover the call operands on all three
@@ -676,8 +691,10 @@ compiler slice, not a claim of complete language or ABI coverage.
   prints `2.14748e+09` on both), but a value computed at run time from integers
   wraps: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the
   C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints
-  `-1.53049e+09` where they print `1e+15`. An integer literal of 2^31 or more
-  in an integer context (`hold m = 3000000000`) is refused. Printing is not part
+  `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is not
+  refused: since 2026-12-04 it is a double value, so `hold m = 3000000000`
+  stores it on i386 and `show m` prints `3e+09`, while the two targets without
+  an x87 unit refuse the stored double by name. Printing is not part
   of that gap any more: since 2026-12-03 a 32-bit integer is *printed* with the
   C lanes' spelling on all three targets (see *Integer printing* below), so a
   wrapped value reads as the `%g` form of the 32-bit result, not as its raw
@@ -835,6 +852,25 @@ The refusal matrix went 111 -> 104 on every target plus 6 in
 `refuse_no_x87/`, which only AArch64 and RV64IM run; see
 [the gate log](gate-logs/2026-12-03-r02-doubles-complete.md).
 
+**A double in an integer position, pinned 2026-12-05.** The positions that turn
+a double into an integer already followed the C lanes on i386, but nothing
+asserted it: an index (a list read, a list assignment and a string byte), the
+argument of `chr`, a condition, a stored double in a condition and a numeric
+variable assigned a double. Five fixtures now pin each one with the gen2 C lane
+as its oracle, in `refuse_no_x87/` because AArch64 and RV64IM refuse them by
+name. The index and the `chr` code are truncated toward zero, and a negative
+index is normalised from the end afterwards (`xs[1.5]` reads element 1,
+`xs[0 - 1.5]` the last one, `s[1.5]` is `b`, `chr(65.5)` is `A`, `chr(0.5)` is
+the empty string); a condition is true when its value is not zero, so `0.5` and
+`0 - 0.5` are true and both `0.0` and `0 - 0.0` are false; a numeric variable
+assigned a double keeps an 8-byte slot from that point in its scope, so it
+prints `1.5` and its arithmetic runs on the x87 stack (`n + 1` is `2.5`). The
+compiler did not change in this step; the fixtures and the gate lib did.
+Fixtures `fp_double_index.sa` (8524 bytes on i386, 9 output lines),
+`fp_double_chr.sa` (8472, 6), `fp_double_cond.sa` (8468, 9),
+`fp_double_condvar.sa` (8452, 4) and `fp_double_intvar.sa` (8580, 5);
+`refuse_no_x87/` is 9 -> 14.
+
 **Long literals and an exact formatter landed 2026-12-03.** A decimal literal of
 any length is now converted to the double C's `strtod` returns: past 15
 significant digits or 22 decimal places the value is built by exact big-integer
@@ -940,6 +976,33 @@ without an x87 unit run. Fixtures `numstr.sa` (9289 bytes on all three targets,
 i386, 17 output lines); see
 [the gate log](gate-logs/2026-12-04-r02-numstr.md).
 
+**A number as the second `concat` operand landed 2026-12-05.** The C lanes'
+`sx_cat` macro converts only its second argument -- `_Generic((b), char*:
+__sx_cat_text, const char*: __sx_cat_text, default: sx_numstr)(b)` -- so
+`concat("x", n)` prints `x5` there and a number in the *first* position is a C
+compile error (*incompatible type for argument 1 of 'sx_cat'*). native32 refused
+both; it now accepts the second, in every position a `concat` is accepted: a
+`show`, a `hold`, an assignment, either `string_eq` argument, `len(...)`, a
+`-> str` `give`, a string struct field in its initializer and in an assignment,
+and nested (`concat("a", concat("b", n))`). The operand may be any integer
+expression -- a literal, a variable, a list element, a call, `len(...)`, a
+comparison. A literal-only operand is folded to the `%g` text `sx_numstr` prints
+at compile time, so no target needs a routine for it and the three agree by
+construction (`concat("x", 1.5)` -> `x1.5`, `concat("x", 7 / 2)` -> `x3.5`,
+`concat("x", 3000000000)` -> `x3e+09`, `concat("x", 0.1 + 0.2)` -> `x0.3`).
+Anything else is the `numstr` site: a run-time integer goes through the same
+text routine `numstr(n)` uses, and a double computed at run time needs the x87
+unit and the dtoa routine, so i386 answers `concat("x", n + 1.5)` -> `x4.5` and
+AArch64 and RV64IM refuse it by name (*"a double as a concat operand needs the
+x87 unit; only i386 has a floating-point unit"*). A number in the first
+position stays a refusal, with the diagnostic it had before, so the refusal
+matrix stays 121 and `concat_num_double` joins `refuse_no_x87/` (8 -> 9).
+Fixtures `concat_num.sa` (8649 bytes on all three targets, 7 output lines),
+`concat_num_field.sa` (8778 bytes, 8 output lines) and
+`concat_num_const.sa` (8545 bytes, 13 output lines), each with cross-ISA data
+equality and a gen2 C-lane oracle; see
+[the gate log](gate-logs/2026-12-05-r02-concat-number.md).
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
@@ -947,9 +1010,9 @@ still needs a tagged result: a value computed at run time from integers wraps
 (`hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes
 print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
 it is a double value, as in the C lanes. A double in a struct field is refused
-by name. A bare number is still not converted to text for a `concat` operand
-(`concat("x", n)` is refused where the C lanes print `x5`); `numstr(n)` is the
-way to spell that now. Process-control builtins beyond
+by name. A number as the *first* `concat` operand stays refused, because the C
+lanes reject it too; the second position takes one since 2026-12-05.
+Process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
 longer than 4096 bytes; growth past 16 elements
 (the 17th `push` exits 1 while the C lanes reallocate); nested/list struct fields (refused by name); a struct as a call result; passing or returning a list; aliasing a fixed

@@ -1,0 +1,17 @@
+// R02: a double as an index. The C lanes keep every number as a double, so
+// `xs[1.5]` reads element 1: the index is truncated toward zero and a negative
+// index is normalised from the end, exactly as an integer index is. The same
+// rule holds for an index assignment and for a string byte. The truncation
+// needs the x87 unit, so i386 answers this and AArch64/RV64IM refuse it.
+hold xs = [10, 20, 30]
+show xs[1.5]
+show xs[2.0]
+show xs[0.5]
+show xs[0 - 1.5]
+show xs[0 - 2.5]
+xs[1.5] = 99
+show xs[1]
+show xs[2]
+hold s = "abc"
+show s[1.5]
+show s[2.0]

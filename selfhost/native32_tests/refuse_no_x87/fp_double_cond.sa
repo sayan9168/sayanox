@@ -1,0 +1,36 @@
+// R02: a double in a condition. A condition is true when its value is not
+// zero, so 0.5 and 0 - 0.5 are true, 0.0 is false and so is 0 - 0.0 (a negative
+// zero is still zero); a comparison against a double runs on the x87 stack.
+// The test needs the x87 unit, so i386 answers this and AArch64/RV64IM refuse
+// it.
+when 0.5 {
+  show 1
+} otherwise {
+  show 2
+}
+when 2.0 {
+  show 3
+} otherwise {
+  show 4
+}
+when 0.0 {
+  show 5
+} otherwise {
+  show 6
+}
+when 0 - 0.0 {
+  show 7
+} otherwise {
+  show 8
+}
+when 0 - 0.5 {
+  show 9
+} otherwise {
+  show 10
+}
+hold k = 0
+while k < 2.5 {
+  show k
+  k = k + 1
+}
+show k

@@ -1,0 +1,21 @@
+// R02: a number as the second operand of `concat`. The C lanes' `sx_cat` macro
+// converts only its second argument (`_Generic((b), char*: __sx_cat_text,
+// const char*: __sx_cat_text, default: sx_numstr)(b)`), so a number there is
+// text spelled with `%g` and a number in the first position is a type error.
+// A run-time integer goes through the text routine the image carries, exactly
+// as `numstr(n)` does, so every target answers it. The oracle is the gen2 C
+// lane. The struct-field half is concat_num_field.sa and the literal-only half
+// is concat_num_const.sa; each site costs code, and a v1 image keeps code in
+// two pages.
+make one() -> num {
+  give 1
+}
+hold n = 5
+hold xs = [10, 20, 30]
+show concat("x", n)
+show concat("x", n + 1)
+show concat("x", one())
+show concat("x", xs[1])
+show concat("x", n == 5)
+show len(concat("x", n))
+show string_eq(concat("x", n), "x5")

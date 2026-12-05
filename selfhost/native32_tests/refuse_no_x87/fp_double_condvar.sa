@@ -1,0 +1,28 @@
+// R02: a stored double in a condition -- the same rule as a literal one, read
+// from the variable's 8-byte slot: 0.5 and 0 - 0.5 are true, 0.0 and 0 - 0.0
+// are false. Storing a double needs the x87 unit, so i386 answers this and
+// AArch64/RV64IM refuse it.
+hold q = 0.5
+when q {
+  show 1
+} otherwise {
+  show 2
+}
+hold r = 0.0
+when r {
+  show 3
+} otherwise {
+  show 4
+}
+hold t = 0 - 0.0
+when t {
+  show 5
+} otherwise {
+  show 6
+}
+hold u = 0 - 0.5
+when u {
+  show 7
+} otherwise {
+  show 8
+}

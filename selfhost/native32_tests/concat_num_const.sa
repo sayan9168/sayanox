@@ -1,0 +1,17 @@
+// R02: a literal-only second operand of `concat` is folded to the `%g` text the
+// C lanes' `sx_numstr` prints, so every target answers it without an x87 unit:
+// an integer, a decimal, a quotient, a value past 2^31 and the rounding corners
+// of the `%g` form all agree. The oracle is the gen2 C lane.
+show concat("x", 5)
+show concat("x", 0 - 1)
+show concat("x", 1.5)
+show concat("x", 7 / 2)
+show concat("x", 0.1 + 0.2)
+show concat("x", 3000000000)
+show concat("x", 2147483647)
+show concat("x", 0 - 2147483648)
+show concat("x", 999999)
+show concat("x", 1000000)
+show concat("x", 1234567)
+show len(concat("x", 1.5))
+show string_eq(concat("x", 7 / 2), "x3.5")

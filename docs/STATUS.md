@@ -8,7 +8,8 @@ indexing, nested `concat`, string-value copy, `string_eq`, `chr(<expr>)`, user
 functions (numeric and `str` parameters, `-> str` results, 8 functions /
 6 parameters / 64 live frames), numeric list literals with element reads and
 writes, empty-origin lists that grow to a 16-element cap, **`numstr`**
-(2026-12-04), **list aliasing**
+(2026-12-04), **a number as the second `concat` operand** (2026-12-05),
+**list aliasing**
 (`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
 whole-struct `show` (`92cddb4`), `read_file`/`write_file`, **constant-folded
 doubles** (2026-11-30), and a **double shown at run time** (2026-12-01): on i386
@@ -85,7 +86,7 @@ returns a double) is formatted by the i386 dtoa routine, and the line that
 routine leaves in the shared work area is copied into the site's own buffer at
 once, so a later `show <double>` cannot overwrite the string; AArch64 and
 RV64IM refuse it by name. Fixtures `numstr.sa` (9289 bytes on all three
-targets, 49 output lines) and `numstr_dbl.sa` (9679 bytes on i386, 18 output
+targets, 49 output lines) and `numstr_dbl.sa` (9679 bytes on i386, 17 output
 lines); the oracle for both is the gen2 C lane, because the seed profile has no
 `numstr`. Seven programs that use the result where a number is required, or
 hand it a string, are refused by name, so the refusal matrix is 114 → 121 and
@@ -130,6 +131,69 @@ per site: the refusal matrix is 105 → 114. A struct field is one 32-bit word
 (or a (pointer, length) pair), so a double in one stays a refusal rather than a
 truncated store, and a double is not converted to text for a `concat` operand
 -- the same number-to-text gap an integer operand has.
+
+**2026-12-05: `exit(<double>)` truncates toward zero — landed.** A double
+status is accepted and cut the way the C lanes cut it (`sx_exit` is
+`exit((int)(long)v)`): `exit(1.5)` is status 1, `exit(0 - 2.9)` is 254 and
+`exit(3000000000 + 0.5)` is 0. A literal-only status is folded by the compiler
+on every target; a status computed at run time from a variable, a call or a
+list element is evaluated on the x87 stack and truncated with `fistp qword`, so
+i386 answers it and AArch64/RV64IM refuse it by name. A constant comparison or
+chain answers 0 or 1 and folds like any other constant. Before this, a
+fractional literal in `exit` was read as the high word of its IEEE pattern and
+the status was that word's low byte: `exit(1.5)` exited 0 and `exit(2.9)` exited
+51 where the C lanes exit 1 and 2. Fixtures `exit_double.sa` (1),
+`exit_double_neg.sa` (254), `exit_double_big.sa` (0) and `exit_double_cmp.sa`
+(1) run on all three targets, and `exit_double_runtime.sa` (status 4) runs on
+i386 and is refused on the other two (`refuse_no_x87/` 7 → 8); the oracles are
+`native_aot`. See
+[the gate log](gate-logs/2026-12-05-r02-exit-double.md).
+
+**2026-12-05: a number as the second `concat` operand — landed.** The C lanes'
+`sx_cat` macro converts only its second argument (`_Generic((b), char*:
+__sx_cat_text, const char*: __sx_cat_text, default: sx_numstr)(b)`), so
+`concat("x", n)` prints `x5` there and a number in the first position is a C
+compile error; native32 refused both. It now accepts the second, in every
+position a `concat` is accepted: `show concat("x", n)`, `hold s = concat("x",
+n)`, `s = concat("y", n)`, either `string_eq` argument, `len(concat("x", n))`,
+a `-> str` `give` (`make label(v: num) -> str { give concat("v=", v) }`), a
+string struct field in its initializer and in an assignment, and nested
+(`concat("a", concat("b", n))`). The operand may be any integer expression: a
+variable, a call, a list element, `len(...)`, a comparison. A literal-only
+operand is folded to the `%g` text at compile time, so every target answers it
+without an x87 unit (`concat("x", 1.5)` → `x1.5`, `concat("x", 7 / 2)` →
+`x3.5`, `concat("x", 0.1 + 0.2)` → `x0.3`, `concat("x", 3000000000)` →
+`x3e+09`, `concat("x", 2147483647)` → `x2.14748e+09`, `concat("x", 1234567)` →
+`x1.23457e+06`); a run-time integer goes through the same text routine
+`numstr(n)` uses, and a double computed at run time needs the x87 unit, so i386
+answers `concat("x", n + 1.5)` → `x4.5` and AArch64/RV64IM refuse it by name.
+The first position stays refused, exactly as the C lanes refuse it, so
+`refuse/` stays 121 and `refuse_no_x87/` is 8 → 9. Fixtures `concat_num.sa`
+(8649 bytes), `concat_num_const.sa` (8545) and `concat_num_field.sa` (8778) on
+all three targets with cross-ISA data equality, and
+`refuse_no_x87/concat_num_double.sa` on i386; the oracle is the gen2 C lane.
+846-pair sweep against the previous tool: 12 differences, all four new fixtures
+and nothing else. See
+[the gate log](gate-logs/2026-12-05-r02-concat-number.md).
+
+**2026-12-05: a double in an integer position — pinned.** The positions that
+turn a double into an integer already followed the C lanes on i386, but no
+fixture asserted it: an index (a list read, a list assignment and a string
+byte), the argument of `chr`, a condition, a stored double in a condition, and
+a numeric variable assigned a double. Five fixtures now pin them, with the gen2
+C lane as the oracle, in `refuse_no_x87/` because AArch64 and RV64IM refuse
+each by name. The index and the `chr` code are truncated toward zero and a
+negative index is normalised from the end afterwards: `xs[1.5]` reads element
+1, `xs[0 - 1.5]` the last one, `s[1.5]` is `b`, `chr(65.5)` is `A` and
+`chr(0.5)` is empty. A condition is true when its value is not zero, so `0.5`
+and `0 - 0.5` are true and both `0.0` and `0 - 0.0` are false. A numeric
+variable assigned a double keeps an 8-byte slot from that point in its scope,
+so it prints `1.5` and its arithmetic runs on the x87 stack. The compiler did
+not change in this step. Fixtures `fp_double_index.sa` (8524 bytes on i386),
+`fp_double_chr.sa` (8472), `fp_double_cond.sa` (8468),
+`fp_double_condvar.sa` (8452) and `fp_double_intvar.sa` (8580);
+`refuse_no_x87/` is 8 → 14 with the `concat` operand of the entry above. See
+[the gate log](gate-logs/2026-12-05-r02-double-contexts.md).
 
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 
@@ -245,10 +309,12 @@ No pre-existing image moved. See
 The count of open R02 items moves from three to two: the list-element row
 closed on i386.
 
-Also still refused: string/nested/list **struct fields** (numeric only — a string
-field is refused by name), a struct as a call result, passing or returning a
-list, aliasing a fixed (literal) list, `len(<double>)` and
-`string_eq(<double>, ...)`. **R04 (precise GC) stays open.**
+Also still refused: nested/list **struct fields** (a string field is no longer
+part of this list — it takes any string value since 2026-12-03, see above — but
+nested and list fields are still refused by name), a struct as a call result,
+passing or returning a list, aliasing a fixed (literal) list, `len(<double>)`
+and `string_eq(<double>, ...)` (the C lanes reject both as well). **R04 (precise
+GC) stays open.**
 
 **2026-11-25: checked resource-budget contract (`@budget`)**
 

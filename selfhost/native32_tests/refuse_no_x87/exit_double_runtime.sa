@@ -1,0 +1,5 @@
+// R02: a run-time double as the exit status needs the x87 unit. i386 evaluates
+// it and truncates toward zero (3 + 1.5 becomes status 4); AArch64 and RV64IM
+// refuse it by name.
+hold n = 3
+exit(n + 1.5)

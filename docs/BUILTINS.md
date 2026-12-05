@@ -83,7 +83,11 @@ All of them are ordinary expressions, so they nest inside other calls
 (`concat(a, numstr(n))`) and can be stored (`hold n = numstr(v)`). Native AOT
 does not implement them. The native32 backend implements `numstr` as of
 2026-12-04 -- an integer argument on i386/AArch64/RV64IM, a double argument on
-i386 only -- and none of the others; see [`NATIVE32.md`](NATIVE32.md). See
+i386 only -- and `exit(n)`, whose status may be any integer expression or a
+double truncated toward zero as in the C lanes; since 2026-12-05 it also takes
+a number as the *second* operand of `concat`, as the C lanes do (`concat("x",
+n)` prints `x5`; the first operand must stay a string, in every lane); it
+implements none of the others; see [`NATIVE32.md`](NATIVE32.md). See
 [`GC.md`](GC.md).
 
 `read_dir`, `path_kind`, `path_size` and `path_real` are the directory
