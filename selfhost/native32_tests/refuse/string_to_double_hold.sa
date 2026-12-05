@@ -1,0 +1,5 @@
+// R02: the other direction -- a string variable re-declared as a double.
+hold s = "x"
+hold r = 1.5
+hold s = r
+show s

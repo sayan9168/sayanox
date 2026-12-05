@@ -1,0 +1,42 @@
+// R02: numstr of a double value (i386).
+//
+// A Sayanox number is a double, so `numstr(1.5)`, `numstr(7 / 2)` and
+// `numstr(q)` where q holds a double all spell a double with the same `%g`
+// text `show` prints for it. The value is formatted by the image's own dtoa
+// routine, and the line that routine leaves in the shared work area is copied
+// into the site's own buffer at once, so a later `show <double>` cannot
+// overwrite the string. AArch64 and RV64IM have no x87 unit and refuse the
+// program by name.
+//
+// The `.want` beside this file is the C lane's output, not a recording of
+// this backend.
+show numstr(1.5)
+show numstr(7 / 2)
+hold q = 2.5
+show numstr(q)
+// an integer literal of 2^31 or more is a double value too
+show numstr(3000000000)
+hold big = 3000000000
+show numstr(big)
+// folded and run-time double arithmetic
+show numstr(0.1 + 0.2)
+show numstr(0 - 1.5)
+show numstr(1.0)
+show numstr(100.0)
+show numstr(0.000001)
+show numstr(123456.789)
+// the result is a string value like any other
+hold s = numstr(2.5)
+show s
+show len(numstr(2.5))
+show concat("d=", numstr(2.5))
+show string_eq(numstr(2.5), "2.5")
+// a double result of a `-> num` make, and a double parameter of a `-> str` one
+make half(v: num) -> num {
+  give v / 2
+}
+make label(v: num) -> str {
+  give concat("v=", numstr(v))
+}
+show numstr(half(5))
+show label(1.5)

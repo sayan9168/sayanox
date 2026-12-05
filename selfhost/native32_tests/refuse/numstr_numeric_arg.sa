@@ -1,0 +1,5 @@
+// R02: numstr answers a string, so it cannot be passed to a `num` parameter.
+make f(n: num) -> num {
+  give n + 1
+}
+show f(numstr(1))

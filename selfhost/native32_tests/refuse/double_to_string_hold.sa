@@ -1,0 +1,6 @@
+// R02: re-declaring a variable that holds a double as a string. The slot is
+// 8 bytes wide for both kinds, so the type change has to be checked by kind:
+// the assignment form (`q = "x"`) was already refused, the `hold` form was not.
+hold q = 1.5
+hold q = "x"
+show q

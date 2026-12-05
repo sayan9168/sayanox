@@ -1,0 +1,4 @@
+// R02: numstr needs a number. A declared string variable is refused by name
+// instead of being read as a pointer.
+hold s = "x"
+show numstr(s)

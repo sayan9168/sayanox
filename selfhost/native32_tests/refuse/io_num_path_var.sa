@@ -1,0 +1,4 @@
+// The same for a numeric variable: the path must be a string value.
+hold n = 3
+hold w = write_file(n, "x")
+show w

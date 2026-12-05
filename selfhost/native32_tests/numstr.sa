@@ -1,0 +1,64 @@
+// R02: numstr(<number>) answers the `%g` spelling of a number as a STRING
+// value, exactly as the C lanes' numstr does -- on all three targets.
+//
+// The result is a (pointer, length) pair like any other string value, so it
+// can be held, shown, measured with len, compared with string_eq, joined by
+// concat, passed to a `str` parameter, given by a `-> str` body and stored in
+// a string struct field. Below 1000000 the spelling is the plain decimal
+// digits; from 1000000 up it is six significant digits rounded to nearest
+// with ties to even, trailing zeros dropped, and an e+XX exponent.
+//
+// The `.want` beside this file is the C lane's output, not a recording of
+// this backend. An integer argument needs no floating-point unit, so every
+// target answers this file; numstr_dbl.sa is the double half (i386 only).
+hold n = 42
+hold s = numstr(n)
+show s
+show len(numstr(123456))
+show concat("x", numstr(99))
+hold t = concat(numstr(1), numstr(2))
+show t
+show string_eq(numstr(5), "5")
+show string_eq("5", numstr(5))
+// expression arguments: a variable, a negative, a len()
+hold k = 4
+show numstr(k * 2 + 1)
+show numstr(len("abcd"))
+// The rounding corners of the six-significant-digit spelling and a negative
+// decimal, one site for all of them: a list element is an integer argument.
+hold xs = [999999, 1234565, 1234575, 1234567, 1000005, 1000004, 1999999, 2000000, 9999995, 9999994, 1234567890, 0 - 999999]
+hold j = 0
+while j < len(xs) {
+  show numstr(xs[j])
+  j = j + 1
+}
+// both ends of the 32-bit range
+show numstr(2147483647)
+show numstr(0 - 2147483647)
+show numstr(0 - 2147483647 - 1)
+// one site, many values: the pair is rebuilt on every turn of the loop
+hold i = 999990
+while i < 1000010 {
+  show numstr(i)
+  i = i + 1
+}
+// assignment to a string variable
+s = numstr(9)
+show s
+// a `-> str` body that gives one, and a `str` parameter that receives one
+make label(v: num) -> str {
+  give concat("n=", numstr(v))
+}
+make showit(v: str) -> num {
+  show v
+  give 0
+}
+hold ignored = showit(numstr(8))
+show label(5)
+// a string struct field, in its initializer and in an assignment
+struct Row { n, text }
+hold p = Row { n: 1, text: numstr(3) }
+show p.text
+p.text = numstr(4)
+show p.text
+show len(p.text)

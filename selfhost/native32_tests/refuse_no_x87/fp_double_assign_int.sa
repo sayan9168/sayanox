@@ -1,0 +1,9 @@
+// Refused on AArch64 and RV64IM only: the double result has nowhere to land on
+// a target with no x87 unit. On i386 the variable is widened to an 8-byte pair
+// from its declaration, so the program prints 1.5, as the C lanes do.
+make f(x: num) -> num {
+  give x
+}
+hold n = 1
+n = f(1.5)
+show n

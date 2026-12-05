@@ -1,0 +1,70 @@
+// R02: an integer literal of 2^31 or more.
+//
+// The C lanes keep every number as a double, so a literal the 32-bit integer
+// path cannot hold is a double value here too. Every line below is a constant,
+// so all three targets fold it and the oracle is the C lane, not a recording
+// of this backend. The pair at the 32-bit boundary prints the same text from
+// both sides of it, which is what the C lanes do.
+show 2147483647
+show 2147483648
+show 3000000000
+show 3000000000 + 1
+show 3000000000 * 2
+show 0 - 3000000000
+show 3000000000 / 3
+show 3000000000 % 7
+show 4294967295
+show 4294967296
+show 4294967297
+show 9007199254740993
+show 12345678901234567890
+// A constant comparison or chain answers 1 or 0, as in the C lanes.
+show 3000000000 == 3000000000
+show 3000000000 != 3000000000
+show 3000000000 > 2147483647
+show 3000000000 <= 2147483647
+show 3000000000 > 1 && 3000000000 < 1
+show 3000000000 > 1 || 3000000000 < 1
+show (3000000000 > 1) && (3000000000 < 1)
+show (3000000000 > 1 || 0) && 2 < 3
+show 3000000000 % 7 == 4
+// A constant condition folds on every target, comparison or bare value.
+when 3000000000 > 1 {
+  show 1
+}
+when 3000000000 < 1 {
+  show 2
+}
+when 3000000000 == 3000000000 {
+  show 3
+}
+when 3000000000 != 3000000000 {
+  show 4
+}
+when 3000000000 {
+  show 5
+}
+when 3000000000 - 3000000000 {
+  show 6
+}
+// The same with a chain, and with parentheses that enclose one side of it.
+when 3000000000 > 1 && 3000000000 < 1 {
+  show 8
+}
+when 3000000000 > 1 || 3000000000 < 1 {
+  show 9
+}
+when (3000000000 > 1 || 0) && 2 < 3 {
+  show 10
+}
+when 0 || 0 && 3000000000 {
+  show 11
+}
+// The same constant condition inside a loop, so it is reached three times.
+hold i = 0
+while i < 3 {
+  when 3000000000 > 2 {
+    show 7
+  }
+  i = i + 1
+}

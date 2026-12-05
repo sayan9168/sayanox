@@ -60,17 +60,17 @@ make xc_header(file: str, arch: str) -> num {
     hold type = xc_int(file, 16, 2, 2)
     hold machine = xc_int(file, 18, 2, 3)
     hold ph = xc_int(file, 44, 2, 2)
-    give xc_int(file, 24, 4, 134512842)
+    give xc_int(file, 24, 4, 134513075)
   }
   hold magic = xc_hex(file, 0, "7f454c4602010100")
   hold type = xc_int(file, 16, 2, 2)
   hold machine = 183
-  hold entry = 4194612
-  hold first = "e403002a"
+  hold entry = 4194992
+  hold first = "09008052"
   hold exit_bytes = "000080d2a80b80d2010000d4"
   when string_eq(arch, "riscv64") == 1 { machine = 243
-    entry = 4194600
-    first = "9b020500"
+    entry = 4195060
+    first = "93020000"
     exit_bytes = "130500009308d00573000000" }
   hold em = xc_int(file, 18, 2, machine)
   hold entsize = xc_int(file, 54, 2, 56)
@@ -97,7 +97,7 @@ make xc_containers(d: str, arch: str) -> num {
       show "[SKIP] kernel cannot execute i386; deterministic containers and all byte assertions still run"
     }
   }
-  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
+  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nconcat_call\nconcat_call_chr\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
   hold pos = 0
   while pos < len(names) {
     hold start = pos
@@ -153,6 +153,8 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "chr_nested") == 1 { expected = 8534 }
       when string_eq(name, "concat_expr") == 1 { expected = 8590 }
       when string_eq(name, "concat_general") == 1 { expected = 8617 }
+      when string_eq(name, "concat_call") == 1 { expected = 8613 }
+      when string_eq(name, "concat_call_chr") == 1 { expected = 8464 }
       when string_eq(name, "http_get") == 1 { expected = 16582 }
       when string_eq(name, "chr_expr") == 1 { expected = 8515 }
       when string_eq(name, "fn") == 1 { expected = 8265 }
@@ -163,7 +165,7 @@ make xc_containers(d: str, arch: str) -> num {
       hold size = gl_assert_eq_num(path_size(file), expected, "reviewed i386 image size")
       hold cdir = kp_join(d, name)
       hold oracle = xq_parity_unknown(source, cdir)
-      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
+      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "concat_call") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
         hold reviewed = gl_assert_files_eq(kp_join("selfhost/native32_tests", concat(name, ".want")), kp_join(cdir, "seed.out"), "list independent oracle")
       }
       hold nat_magic = xc_hex(kp_join(cdir, "native"), 0, "7f454c4602010100")
@@ -177,7 +179,7 @@ make xc_containers(d: str, arch: str) -> num {
   }
   // List writes are outside the native_aot profile. Still require deterministic
   // images, cross-ISA data equality, and an independent i386 output oracle.
-  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nfile_io\n"
+  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nstruct_string_assign\nfile_io\n"
   hold wi = 0
   while wi < len(writes) {
     hold begin = wi
@@ -193,7 +195,7 @@ make xc_containers(d: str, arch: str) -> num {
     when string_eq(arch, "i386") == 0 {
       build = pg_command(xc_command(source, kp_join(d, "write-i386.elf"), "i386"), "list write alternate encoder")
       hold data = xc_data(image, kp_join(d, "write-i386.elf"))
-      when string_eq(name, "list_set") == 1 || string_eq(name, "list_grow") == 1 || string_eq(name, "struct_string_index") == 1 || string_eq(name, "struct_string_extra") == 1 || string_eq(name, "file_io") == 1 {
+      when string_eq(name, "list_set") == 1 || string_eq(name, "list_grow") == 1 || string_eq(name, "struct_string_index") == 1 || string_eq(name, "struct_string_extra") == 1 || string_eq(name, "struct_string_assign") == 1 || string_eq(name, "file_io") == 1 {
         hold golden = kp_join("selfhost/native32_tests/golden", concat(name, concat(".", concat(arch, ".elf"))))
         equal = gl_assert_files_eq(image, golden, "list write machine-code golden")
       }
@@ -205,6 +207,7 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8300, "growing list i386 image size") }
       when string_eq(name, "struct_string_index") == 1 { hold size = gl_assert_eq_num(path_size(image), 8287, "struct string index i386 image size") }
       when string_eq(name, "struct_string_extra") == 1 { hold size = gl_assert_eq_num(path_size(image), 8328, "struct string selector initializer i386 image size") }
+      when string_eq(name, "struct_string_assign") == 1 { hold size = gl_assert_eq_num(path_size(image), 8484, "string field assignment i386 image size") }
       when string_eq(name, "file_io") == 1 { hold size = gl_assert_eq_num(path_size(image), 12735, "file io i386 image size") }
       when can_run == 1 {
         hold executable = xb_publish(image)
@@ -225,9 +228,63 @@ make xc_containers(d: str, arch: str) -> num {
   // 107: `refuse/fp_double_rebind.sa` (106) became a supported program --
   // `f = 0.125` where `f` holds a double is now legal and lives in
   // fp_reassign.sa -- so the matrix goes 106 -> 105.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 105)
+  // 111: a double now crosses a call boundary (fp_call.sa, fp_call_prop.sa), and
+  // the six ways that still cannot work are refused by name instead of being
+  // truncated to one 32-bit word: a double parameter in arithmetic
+  // (fp_double_param_arith), a double result as an integer operand
+  // (fp_double_call_arith), a string passed to a double parameter
+  // (fp_double_param_string), a `-> str` make giving a double
+  // (fp_double_ret_as_str), a double result assigned to an integer variable
+  // (fp_double_assign_int) and a double result passed to a `str` parameter
+  // (fp_double_param_as_str). 105 -> 111.
+  // 111 -> 104 on every target. `refuse/andor.sa` became a supported program
+  // on all three targets and lives in logic.sa now. Six more became legal on
+  // i386 and moved to refuse_no_x87/, which only the two targets with no x87
+  // unit run, so the matrix stays per-target: a division inside `chr`
+  // (chr_expr_div), a stored double in arithmetic (fp_double_arith), a double
+  // parameter in arithmetic (fp_double_param_arith), a double result as an
+  // integer operand (fp_double_call_arith), a double result assigned to an
+  // integer variable (fp_double_assign_int) and a list of doubles
+  // (fp_double_list). fp_expr.sa, fp_cmp.sa and fp_list.sa are the positive
+  // fixtures for the same forms.
+  // 104 -> 105: `refuse/io_dynamic_path.sa` became a supported program on all
+  // three targets (file_io_var.sa) and was deleted, and two refusals took its
+  // place -- a numeric path, as a literal and as a variable.
+  // 105 -> 114: an integer literal of 2^31 or more is a double value, and the
+  // places that cannot hold a double are now refused by name instead of
+  // storing a truncated word or publishing a double as a (pointer, length)
+  // pair. All nine were silent wrong answers on i386: a numeric struct field
+  // initialized from a decimal literal, from a double variable or by
+  // assignment, a string struct field assigned a double variable, a double
+  // variable passed to a `str` parameter, given by a `-> str` make or used as
+  // a concat operand, and a variable re-declared across the two 8-byte kinds
+  // in either direction.
+  // 114 -> 121: numstr(<number>) answers a string, and the seven ways of
+  // asking for one where a number is required are refused by name: the call
+  // inside an expression (numstr_as_number), a string literal and a string
+  // variable as its argument (numstr_of_string, numstr_of_string_var), a
+  // second argument (numstr_arity), a `num` parameter and a `-> num` give
+  // (numstr_numeric_arg, numstr_numeric_give) and a comparison operand
+  // (numstr_numeric_operand). numstr_double joined refuse_no_x87/, which only
+  // the two targets with no x87 unit run.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 121)
+  when string_eq(arch, "i386") == 0 {
+    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 7)
+  } otherwise {
+    // The other half of that contract: the same seven programs are accepted on
+    // i386, or they would belong in the directory above.
+    hold nx_names = "chr_expr_div\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_list\nfp_double_param_arith\nnumstr_double\n"
+    hold ni = 0
+    while ni < len(nx_names) {
+      hold nbegin = ni
+      while ni < len(nx_names) && sx_index(nx_names, ni) != 10 { ni = ni + 1 }
+      hold nname = gl_slice(nx_names, nbegin, ni)
+      ni = ni + 1
+      hold nbuild = pg_command(xc_command(kp_join("selfhost/native32_tests/refuse_no_x87", concat(nname, ".sa")), kp_join(d, concat(nname, ".ok.elf")), arch), "accepted on i386")
+    }
+  }
   hold struct_refusals = xc_refusals("selfhost/native32_tests/struct_mutation_refuse", d, arch, 0, 6)
-  hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 9)
+  hold string_struct_refusals = xc_refusals("selfhost/native32_tests/struct_string_refuse", d, arch, 0, 7)
   hold string_init_refusals = xc_refusals("selfhost/native32_tests/struct_string_initializer_refuse", d, arch, 0, 3)
   hold literal_len_source = "selfhost/native32_tests/len_literals.sa"
   hold literal_len_file = kp_join(d, "len-literals.elf")
@@ -235,7 +292,7 @@ make xc_containers(d: str, arch: str) -> num {
   literal_len_build = pg_command(xc_command(literal_len_source, kp_join(d, "len-literals-again.elf"), arch), "literal len deterministic compile")
   hold literal_len_same = gl_assert_files_eq(literal_len_file, kp_join(d, "len-literals-again.elf"), "literal len deterministic image")
   hold literal_len_header = xc_header(literal_len_file, arch)
-  hold literal_len_refusals = xc_refusals("selfhost/native32_tests/len_refuse", d, arch, 0, 17)
+  hold literal_len_refusals = xc_refusals("selfhost/native32_tests/len_refuse", d, arch, 0, 16)
 
   when string_eq(arch, "arm64") == 1 { hold unknown = xb_fail_command(xc_command("selfhost/native32_tests/expr.sa", kp_join(d, "bad.elf"), "sparc"), kp_join(d, "unknown.err"), "native32: unknown target") }
   // fp_runtime is the run-time half of the double story. Its i386 image is the
@@ -258,7 +315,7 @@ make xc_containers(d: str, arch: str) -> num {
   hold fs_same = gl_assert_files_eq(fs_image, kp_join(d, "fp_show-again.elf"), "repeatable folded double image")
   hold fs_header = xc_header(fs_image, arch)
   when string_eq(arch, "i386") == 1 {
-    hold fs_size = gl_assert_eq_num(path_size(fs_image), 8424, "folded double i386 image size")
+    hold fs_size = gl_assert_eq_num(path_size(fs_image), 8560, "folded double i386 image size")
   }
 
   hold fr_image = kp_join(d, "fp_runtime.elf")
@@ -284,9 +341,22 @@ make xc_containers(d: str, arch: str) -> num {
     when ra_try == 0 {
       hold ra_should_fail = gl_fail("reassigning a double must be refused on a target with no floating-point unit")
     }
+    // A double parameter or a double result needs the x87 unit and the %g
+    // routine for the same reason, so both call fixtures are refused by name
+    // here. The refusal names the function or the parameter, not just the
+    // program, because the scan that decides the kinds runs over the whole
+    // program before anything is emitted.
+    hold fc_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_call.sa", kp_join(d, "fp_call-refused.elf"), arch), " >"), concat(kp_join(d, "fp_call-refused.log"), " 2>&1")))
+    when fc_try == 0 {
+      hold fc_should_fail = gl_fail("a double parameter or result must be refused on a target with no floating-point unit")
+    }
+    hold fp_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_call_prop.sa", kp_join(d, "fp_call_prop-refused.elf"), arch), " >"), concat(kp_join(d, "fp_call_prop-refused.log"), " 2>&1")))
+    when fp_try == 0 {
+      hold fp_should_fail = gl_fail("a double flowing through a parameter must be refused on a target with no floating-point unit")
+    }
   }
   when string_eq(arch, "i386") == 1 {
-    hold fr_size = gl_assert_eq_num(path_size(fr_image), 8425, "run-time double i386 image size")
+    hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")
     // The i386 image is the one that runs on this host, so it is executed
     // directly; the two above went through the emulator.
     hold fr_pub = xb_publish(fr_image)
@@ -310,7 +380,7 @@ make xc_containers(d: str, arch: str) -> num {
     hold st_build = pg_command(xc_command("selfhost/native32_tests/fp_stored.sa", st_image, arch), "stored double encode")
     // Pinned like every other i386 image: the 8-byte slot, the kind marker and
     // the second `slot + 4` store are all emitter changes that move this number.
-    hold st_size = gl_assert_eq_num(path_size(st_image), 8456, "stored double i386 image size")
+    hold st_size = gl_assert_eq_num(path_size(st_image), 8544, "stored double i386 image size")
     hold st_pub = xb_publish(st_image)
     hold st_run = pg_capture(gl_sh_quote(st_image), kp_join(d, "fp_stored.out"))
     hold st_value = gl_assert_files_eq(kp_join(d, "fp_stored.out"), "selfhost/native32_tests/fp_stored.want", "stored double output oracle")
@@ -321,10 +391,35 @@ make xc_containers(d: str, arch: str) -> num {
     hold ra_again = pg_command(xc_command("selfhost/native32_tests/fp_reassign.sa", kp_join(d, "fp_reassign-again.elf"), arch), "deterministic reassigned double encode")
     hold ra_same = gl_assert_files_eq(ra_image, kp_join(d, "fp_reassign-again.elf"), "repeatable reassigned double image")
     hold ra_header = xc_header(ra_image, arch)
-    hold ra_size = gl_assert_eq_num(path_size(ra_image), 8464, "reassigned double i386 image size")
+    hold ra_size = gl_assert_eq_num(path_size(ra_image), 8544, "reassigned double i386 image size")
     hold ra_pub = xb_publish(ra_image)
     hold ra_run = pg_capture(gl_sh_quote(ra_image), kp_join(d, "fp_reassign.out"))
     hold ra_value = gl_assert_files_eq(kp_join(d, "fp_reassign.out"), "selfhost/native32_tests/fp_reassign.want", "reassigned double output oracle")
+    // A double CROSSING A CALL BOUNDARY: a `num` parameter is an 8-byte pair
+    // when any site passes a double, and a `-> num` result is one when any
+    // `give` produces one; every other site is converted. The kinds are decided
+    // by a whole-program scan, so the order of the sites does not matter. i386
+    // only, for the same reason as fp_stored/fp_reassign.
+    hold fc_image = kp_join(d, "fp_call.elf")
+    hold fc_build = pg_command(xc_command("selfhost/native32_tests/fp_call.sa", fc_image, arch), "double call encode")
+    hold fc_again = pg_command(xc_command("selfhost/native32_tests/fp_call.sa", kp_join(d, "fp_call-again.elf"), arch), "deterministic double call encode")
+    hold fc_same = gl_assert_files_eq(fc_image, kp_join(d, "fp_call-again.elf"), "repeatable double call image")
+    hold fc_header = xc_header(fc_image, arch)
+    hold fc_size = gl_assert_eq_num(path_size(fc_image), 8738, "double call i386 image size")
+    hold fc_pub = xb_publish(fc_image)
+    hold fc_run = pg_capture(gl_sh_quote(fc_image), kp_join(d, "fp_call.out"))
+    hold fc_value = gl_assert_files_eq(kp_join(d, "fp_call.out"), "selfhost/native32_tests/fp_call.want", "double call output oracle")
+    // The same value flowing through a parameter the program never marks: the
+    // site that passes a double-returning call makes it a double parameter.
+    hold fq_image = kp_join(d, "fp_call_prop.elf")
+    hold fq_build = pg_command(xc_command("selfhost/native32_tests/fp_call_prop.sa", fq_image, arch), "double propagation encode")
+    hold fq_again = pg_command(xc_command("selfhost/native32_tests/fp_call_prop.sa", kp_join(d, "fp_call_prop-again.elf"), arch), "deterministic double propagation encode")
+    hold fq_same = gl_assert_files_eq(fq_image, kp_join(d, "fp_call_prop-again.elf"), "repeatable double propagation image")
+    hold fq_header = xc_header(fq_image, arch)
+    hold fq_size = gl_assert_eq_num(path_size(fq_image), 8576, "double propagation i386 image size")
+    hold fq_pub = xb_publish(fq_image)
+    hold fq_run = pg_capture(gl_sh_quote(fq_image), kp_join(d, "fp_call_prop.out"))
+    hold fq_value = gl_assert_files_eq(kp_join(d, "fp_call_prop.out"), "selfhost/native32_tests/fp_call_prop.want", "double propagation output oracle")
   }
   when string_eq(arch, "i386") == 1 {
     // `2.25 + 1.25` stands in for the retired `division` fixture: both are now
@@ -350,6 +445,18 @@ make xc_containers(d: str, arch: str) -> num {
     hold fr_built = gl_compile_c(kp_join(d, "fr.c"), kp_join(d, "fr"), "-Werror=implicit-function-declaration")
     hold fr_run = pg_capture(gl_sh_quote(kp_join(d, "fr")), kp_join(d, "fr.out"))
     hold fr_value = gl_assert_files_eq(kp_join(d, "fr.out"), "selfhost/native32_tests/fp_runtime.want", "C lane agrees with fp_runtime.want")
+    // The two call fixtures are i386-only, so the C lane is what makes their
+    // `.want` an independent oracle rather than a recording of this backend:
+    // the C emitter has no 8-byte-pair model, no x87 path and no whole-program
+    // kind scan, it just runs the program.
+    hold fcall_legal = pg_emit(0, "selfhost/native32_tests/fp_call.sa", kp_join(d, "fcall.c"), 0)
+    hold fcall_built = gl_compile_c(kp_join(d, "fcall.c"), kp_join(d, "fcall"), "-Werror=implicit-function-declaration")
+    hold fcall_run = pg_capture(gl_sh_quote(kp_join(d, "fcall")), kp_join(d, "fcall.out"))
+    hold fcall_value = gl_assert_files_eq(kp_join(d, "fcall.out"), "selfhost/native32_tests/fp_call.want", "C lane agrees with fp_call.want")
+    hold fprop_legal = pg_emit(0, "selfhost/native32_tests/fp_call_prop.sa", kp_join(d, "fprop.c"), 0)
+    hold fprop_built = gl_compile_c(kp_join(d, "fprop.c"), kp_join(d, "fprop"), "-Werror=implicit-function-declaration")
+    hold fprop_run = pg_capture(gl_sh_quote(kp_join(d, "fprop")), kp_join(d, "fprop.out"))
+    hold fprop_value = gl_assert_files_eq(kp_join(d, "fprop.out"), "selfhost/native32_tests/fp_call_prop.want", "C lane agrees with fp_call_prop.want")
     names = "heap_exhaust\nstring_index_oob\nlist_index_oob_high\nlist_index_oob_low\nlist_set_oob_high\nlist_set_oob_low\nlist_grow_capacity\nlist_grow_oob\nlist_grow_oob_low\nlist_grow_set_oob\nfn_depth_cap\nstr_depth_cap\nstruct_mutation_depth_cap\nstruct_string_depth_cap\n"
     pos = 0
     while pos < len(names) {
@@ -366,6 +473,363 @@ make xc_containers(d: str, arch: str) -> num {
         hold empty = kp_eq(d, "fault.out", "")
       }
     }
+  }
+  // R02: `&&` and `||`. logic.sa is the condition form, logic_value.sa the
+  // value form (0 or 1) and mod_zero.sa the `%`-by-zero fault. All three are
+  // ordinary programs on every target. The two targets that cannot run on this
+  // host go through the Sayanox ELF64 emulator, so "the right operand of a
+  // short-circuited chain is not evaluated" is a checked statement on AArch64
+  // and RV64IM as well, not only on i386.
+  hold lg_names = "logic\nlogic_value\nmod_zero\n"
+  hold li = 0
+  while li < len(lg_names) {
+    hold lbegin = li
+    while li < len(lg_names) && sx_index(lg_names, li) != 10 { li = li + 1 }
+    hold lname = gl_slice(lg_names, lbegin, li)
+    li = li + 1
+    hold lsource = kp_join("selfhost/native32_tests", concat(lname, ".sa"))
+    hold limage = kp_join(d, concat(lname, ".elf"))
+    hold lbuild = pg_command(xc_command(lsource, limage, arch), "logic encode")
+    lbuild = pg_command(xc_command(lsource, kp_join(d, "logic-again.elf"), arch), "deterministic logic encode")
+    hold lsame = gl_assert_files_eq(limage, kp_join(d, "logic-again.elf"), "repeatable logic image")
+    hold lheader = xc_header(limage, arch)
+    hold lcmd = concat("./tools/sxisaexec ", gl_sh_quote(limage))
+    hold lcan = 1
+    when string_eq(arch, "i386") == 1 {
+      lcmd = gl_sh_quote(limage)
+      when can_run == 0 { lcan = 0 }
+      hold lexpected = 8353
+      when string_eq(lname, "logic_value") == 1 { lexpected = 8244 }
+      when string_eq(lname, "mod_zero") == 1 { lexpected = 8248 }
+      hold lsize = gl_assert_eq_num(path_size(limage), lexpected, "logic i386 image size")
+      when string_eq(lname, "logic") == 1 {
+        hold lg_legal = pg_emit(0, lsource, kp_join(d, "logic.c"), 0)
+        hold lg_built = gl_compile_c(kp_join(d, "logic.c"), kp_join(d, "logic-c"), "-Werror=implicit-function-declaration")
+        hold lg_run = pg_capture(gl_sh_quote(kp_join(d, "logic-c")), kp_join(d, "logic-c.out"))
+        hold lg_value = gl_assert_files_eq(kp_join(d, "logic-c.out"), "selfhost/native32_tests/logic.want", "C lane agrees with logic.want")
+      }
+      when string_eq(lname, "logic_value") == 1 {
+        // The seed profile has no value-position chain, so the oracle for this
+        // one is native_aot: the full language, the lane the tools in this
+        // repository are themselves compiled with.
+        hold lv_legal = pg_emit(2, lsource, kp_join(d, "logic_value-aot"), 0)
+        hold lv_pub = xb_publish(kp_join(d, "logic_value-aot"))
+        hold lv_run = pg_capture(gl_sh_quote(kp_join(d, "logic_value-aot")), kp_join(d, "logic_value-aot.out"))
+        hold lv_value = gl_assert_files_eq(kp_join(d, "logic_value-aot.out"), "selfhost/native32_tests/logic_value.want", "native_aot agrees with logic_value.want")
+      }
+    } otherwise {
+      hold lalt = pg_command(xc_command(lsource, kp_join(d, "logic-i386.elf"), "i386"), "alternate encoder")
+      hold ldata = xc_data(limage, kp_join(d, "logic-i386.elf"))
+      hold lgolden = gl_assert_files_eq(limage, kp_join("selfhost/native32_tests/golden", concat(lname, concat(".", concat(arch, ".elf")))), "logic machine-code golden")
+    }
+    when lcan == 1 {
+      when string_eq(arch, "i386") == 1 { hold lpub = xb_publish(limage) }
+      when string_eq(lname, "mod_zero") == 1 {
+        hold lrun = gl_run_merged(lcmd, kp_join(d, "mod-zero.out"))
+        hold lstatus = gl_assert_eq_num(lrun, 1, "zero divisor status")
+        hold lempty = kp_eq(d, "mod-zero.out", "")
+      } otherwise {
+        hold lcap = pg_capture(lcmd, kp_join(d, "logic.out"))
+        hold lvalue = gl_assert_files_eq(kp_join(d, "logic.out"), kp_join("selfhost/native32_tests", concat(lname, ".want")), "logic output oracle")
+      }
+    }
+  }
+  // R02: what the backend accepts on i386 and still refuses by name on the two
+  // targets with no x87 unit. fp_expr.sa is floating-point arithmetic in an
+  // expression, fp_cmp.sa is comparisons, truthiness and a double index, and
+  // fp_list.sa is a list of doubles. Each `.want` comes from the C lane, which
+  // is asserted here so the oracle is not a recording of this backend.
+  hold fx_names = "fp_expr\nfp_cmp\nfp_list\n"
+  hold fi = 0
+  while fi < len(fx_names) {
+    hold fbegin = fi
+    while fi < len(fx_names) && sx_index(fx_names, fi) != 10 { fi = fi + 1 }
+    hold fname = gl_slice(fx_names, fbegin, fi)
+    fi = fi + 1
+    hold fsource = kp_join("selfhost/native32_tests", concat(fname, ".sa"))
+    hold fimage = kp_join(d, concat(fname, ".elf"))
+    when string_eq(arch, "i386") == 0 {
+      hold ftry = run_command(concat(concat(xc_command(fsource, kp_join(d, "fp-refused.elf"), arch), " >"), concat(kp_join(d, "fp-refused.log"), " 2>&1")))
+      when ftry == 0 {
+        hold fshould_fail = gl_fail("a double expression must be refused on a target with no floating-point unit")
+      }
+    } otherwise {
+      hold fbuild = pg_command(xc_command(fsource, fimage, arch), "double expression encode")
+      fbuild = pg_command(xc_command(fsource, kp_join(d, "fp-again.elf"), arch), "deterministic double expression encode")
+      hold fsame = gl_assert_files_eq(fimage, kp_join(d, "fp-again.elf"), "repeatable double expression image")
+      hold fheader = xc_header(fimage, arch)
+      hold fexpected = 10012
+      when string_eq(fname, "fp_cmp") == 1 { fexpected = 9346 }
+      when string_eq(fname, "fp_list") == 1 { fexpected = 9396 }
+      hold fsize = gl_assert_eq_num(path_size(fimage), fexpected, "double expression i386 image size")
+      hold fx_legal = pg_emit(0, fsource, kp_join(d, "fx2.c"), 0)
+      hold fx_built = gl_compile_c(kp_join(d, "fx2.c"), kp_join(d, "fx2"), "-Werror=implicit-function-declaration")
+      hold fx_run = pg_capture(gl_sh_quote(kp_join(d, "fx2")), kp_join(d, "fx2.out"))
+      hold fx_value = gl_assert_files_eq(kp_join(d, "fx2.out"), kp_join("selfhost/native32_tests", concat(fname, ".want")), "C lane agrees with the double fixture oracle")
+      when can_run == 1 {
+        hold fpub = xb_publish(fimage)
+        hold fcap = pg_capture(gl_sh_quote(fimage), kp_join(d, "fp.out"))
+        hold fnat = gl_assert_files_eq(kp_join(d, "fp.out"), kp_join("selfhost/native32_tests", concat(fname, ".want")), "double expression output oracle")
+      }
+    }
+  }
+  // R02: process control. `exit(n)` terminates the image with the status the
+  // expression gives, so the bytes written before it are out and nothing after
+  // it runs. The oracle is native_aot -- the seed profile has no `exit` -- and
+  // the status is half the contract, not only the bytes.
+  hold ex_names = "exit_code\nexit_code_var\n"
+  hold ei = 0
+  while ei < len(ex_names) {
+    hold ebegin = ei
+    while ei < len(ex_names) && sx_index(ex_names, ei) != 10 { ei = ei + 1 }
+    hold ename = gl_slice(ex_names, ebegin, ei)
+    ei = ei + 1
+    hold esource = kp_join("selfhost/native32_tests", concat(ename, ".sa"))
+    hold eimage = kp_join(d, concat(ename, ".elf"))
+    hold ebuild = pg_command(xc_command(esource, eimage, arch), "exit encode")
+    ebuild = pg_command(xc_command(esource, kp_join(d, "exit-again.elf"), arch), "deterministic exit encode")
+    hold esame = gl_assert_files_eq(eimage, kp_join(d, "exit-again.elf"), "repeatable exit image")
+    hold eheader = xc_header(eimage, arch)
+    hold estatus = 3
+    when string_eq(ename, "exit_code_var") == 1 { estatus = 5 }
+    hold ecmd = concat("./tools/sxisaexec ", gl_sh_quote(eimage))
+    hold ecan = 1
+    when string_eq(arch, "i386") == 1 {
+      ecmd = gl_sh_quote(eimage)
+      when can_run == 0 { ecan = 0 }
+      hold eaot = pg_emit(2, esource, kp_join(d, concat(ename, "-aot")), 0)
+      hold eaot_pub = xb_publish(kp_join(d, concat(ename, "-aot")))
+      hold eaot_run = gl_run_merged(gl_sh_quote(kp_join(d, concat(ename, "-aot"))), kp_join(d, "exit-aot.out"))
+      hold eaot_status = gl_assert_eq_num(eaot_run, estatus, "native_aot agrees with the exit status")
+      hold eaot_out = gl_assert_files_eq(kp_join(d, "exit-aot.out"), kp_join("selfhost/native32_tests", concat(ename, ".want")), "native_aot agrees with the exit oracle")
+    }
+    when ecan == 1 {
+      when string_eq(arch, "i386") == 1 { hold epub = xb_publish(eimage) }
+      hold erun = gl_run_merged(ecmd, kp_join(d, "exit.out"))
+      hold est = gl_assert_eq_num(erun, estatus, "exit status")
+      hold eout = gl_assert_files_eq(kp_join(d, "exit.out"), kp_join("selfhost/native32_tests", concat(ename, ".want")), "exit output oracle")
+    }
+  }
+  // R02: a variable path for read_file / write_file. The span is copied into a
+  // 1024-byte scratch in the image and NUL-terminated there at run time, so the
+  // oracle is the C lane's own answer for the same program.
+  hold fv_source = "selfhost/native32_tests/file_io_var.sa"
+  hold fv_image = kp_join(d, "file_io_var.elf")
+  hold fv_build = pg_command(xc_command(fv_source, fv_image, arch), "variable path encode")
+  fv_build = pg_command(xc_command(fv_source, kp_join(d, "file_io_var-again.elf"), arch), "deterministic variable path encode")
+  hold fv_same = gl_assert_files_eq(fv_image, kp_join(d, "file_io_var-again.elf"), "repeatable variable path image")
+  hold fv_header = xc_header(fv_image, arch)
+  hold fv_cmd = concat("./tools/sxisaexec ", gl_sh_quote(fv_image))
+  hold fv_can = 1
+  when string_eq(arch, "i386") == 0 {
+    hold fv_alt = pg_command(xc_command(fv_source, kp_join(d, "file_io_var-i386.elf"), "i386"), "alternate encoder")
+    hold fv_data = xc_data(fv_image, kp_join(d, "file_io_var-i386.elf"))
+  } otherwise {
+    fv_cmd = gl_sh_quote(fv_image)
+    when can_run == 0 { fv_can = 0 }
+    hold fv_size = gl_assert_eq_num(path_size(fv_image), 13704, "variable path i386 image size")
+    hold fv_legal = pg_emit(0, fv_source, kp_join(d, "fv.c"), 0)
+    hold fv_built = gl_compile_c(kp_join(d, "fv.c"), kp_join(d, "fv"), "-Werror=implicit-function-declaration")
+    hold fv_crun = pg_capture(gl_sh_quote(kp_join(d, "fv")), kp_join(d, "fv.out"))
+    hold fv_cvalue = gl_assert_files_eq(kp_join(d, "fv.out"), "selfhost/native32_tests/file_io_var.want", "C lane agrees with file_io_var.want")
+  }
+  when fv_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold fv_pub = xb_publish(fv_image) }
+    hold fv_run = pg_capture(fv_cmd, kp_join(d, "file_io_var.out"))
+    hold fv_value = gl_assert_files_eq(kp_join(d, "file_io_var.out"), "selfhost/native32_tests/file_io_var.want", "variable path output oracle")
+  }
+  // A double divisor of zero: exit 1 with no output, as for an integer one.
+  hold fz_source = "selfhost/native32_tests/fp_mod_zero.sa"
+  when string_eq(arch, "i386") == 1 {
+    hold fz_image = kp_join(d, "fp_mod_zero.elf")
+    hold fz_build = pg_command(xc_command(fz_source, fz_image, arch), "double zero divisor encode")
+    hold fz_size = gl_assert_eq_num(path_size(fz_image), 8544, "double zero divisor i386 image size")
+    when can_run == 1 {
+      hold fz_pub = xb_publish(fz_image)
+      hold fz_run = gl_run_merged(gl_sh_quote(fz_image), kp_join(d, "fp-mod-zero.out"))
+      hold fz_status = gl_assert_eq_num(fz_run, 1, "double zero divisor status")
+      hold fz_empty = kp_eq(d, "fp-mod-zero.out", "")
+    }
+  } otherwise {
+    hold fz_try = run_command(concat(concat(xc_command(fz_source, kp_join(d, "fp-mod-zero-refused.elf"), arch), " >"), concat(kp_join(d, "fp-mod-zero-refused.log"), " 2>&1")))
+    when fz_try == 0 {
+      hold fz_should_fail = gl_fail("a double divisor must be refused on a target with no floating-point unit")
+    }
+  }
+  // R02: decimal literals of any length. long_literal.sa is all constants, so
+  // every target folds it and the oracle is the C lane, not a recording of this
+  // backend: 17 and 25 significant digits, a tie that rounds to even, one that
+  // rounds up, a subnormal and an overflow written out in full. The run-time
+  // half multiplies each of them by a variable, so the image's own %g routine
+  // formats the value -- i386 only, because the other two targets have no
+  // floating-point unit and refuse the store by name.
+  hold ll_source = "selfhost/native32_tests/long_literal.sa"
+  hold ll_image = kp_join(d, "long_literal.elf")
+  hold ll_build = pg_command(xc_command(ll_source, ll_image, arch), "long literal encode")
+  ll_build = pg_command(xc_command(ll_source, kp_join(d, "long_literal-again.elf"), arch), "deterministic long literal encode")
+  hold ll_same = gl_assert_files_eq(ll_image, kp_join(d, "long_literal-again.elf"), "repeatable long literal image")
+  hold ll_header = xc_header(ll_image, arch)
+  hold ll_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ll_image))
+  hold ll_can = 1
+  when string_eq(arch, "i386") == 1 {
+    ll_cmd = gl_sh_quote(ll_image)
+    when can_run == 0 { ll_can = 0 }
+    hold ll_size = gl_assert_eq_num(path_size(ll_image), 8565, "long literal i386 image size")
+    hold ll_legal = pg_emit(0, ll_source, kp_join(d, "ll.c"), 0)
+    hold ll_built = gl_compile_c(kp_join(d, "ll.c"), kp_join(d, "ll"), "-Werror=implicit-function-declaration")
+    hold ll_crun = pg_capture(gl_sh_quote(kp_join(d, "ll")), kp_join(d, "ll.out"))
+    hold ll_cvalue = gl_assert_files_eq(kp_join(d, "ll.out"), "selfhost/native32_tests/long_literal.want", "C lane agrees with long_literal.want")
+  }
+  when ll_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold ll_pub = xb_publish(ll_image) }
+    hold ll_run = pg_capture(ll_cmd, kp_join(d, "long_literal.out"))
+    hold ll_value = gl_assert_files_eq(kp_join(d, "long_literal.out"), "selfhost/native32_tests/long_literal.want", "long literal output oracle")
+  }
+  hold lr_source = "selfhost/native32_tests/long_literal_runtime.sa"
+  when string_eq(arch, "i386") == 1 {
+    hold lr_image = kp_join(d, "long_literal_runtime.elf")
+    hold lr_build = pg_command(xc_command(lr_source, lr_image, arch), "run-time long literal encode")
+    hold lr_size = gl_assert_eq_num(path_size(lr_image), 9020, "run-time long literal i386 image size")
+    hold lr_legal = pg_emit(0, lr_source, kp_join(d, "lr.c"), 0)
+    hold lr_built = gl_compile_c(kp_join(d, "lr.c"), kp_join(d, "lr"), "-Werror=implicit-function-declaration")
+    hold lr_crun = pg_capture(gl_sh_quote(kp_join(d, "lr")), kp_join(d, "lr.out"))
+    hold lr_cvalue = gl_assert_files_eq(kp_join(d, "lr.out"), "selfhost/native32_tests/long_literal_runtime.want", "C lane agrees with long_literal_runtime.want")
+    when can_run == 1 {
+      hold lr_pub = xb_publish(lr_image)
+      hold lr_run = pg_capture(gl_sh_quote(lr_image), kp_join(d, "long_literal_runtime.out"))
+      hold lr_value = gl_assert_files_eq(kp_join(d, "long_literal_runtime.out"), "selfhost/native32_tests/long_literal_runtime.want", "run-time long literal output oracle")
+    }
+  } otherwise {
+    hold lr_try = run_command(concat(concat(xc_command(lr_source, kp_join(d, "long-literal-runtime-refused.elf"), arch), " >"), concat(kp_join(d, "long-literal-runtime-refused.log"), " 2>&1")))
+    when lr_try == 0 {
+      hold lr_should_fail = gl_fail("a run-time long literal must be refused on a target with no floating-point unit")
+    }
+  }
+  // R02: an integer printed at run time is spelled the way the C lanes spell
+  // a number -- printf("%g") of its double value. int_g_print.sa walks the
+  // four powers of ten where the spelling changes and pins the rounding
+  // corners; the oracle is the C lane, and on all three targets the image's
+  // own print routine produces it. The image size is the same on the three
+  // targets because the data image is arch-neutral and the code lives in the
+  // fixed two pages.
+  hold ig_source = "selfhost/native32_tests/int_g_print.sa"
+  hold ig_image = kp_join(d, "int_g_print.elf")
+  hold ig_build = pg_command(xc_command(ig_source, ig_image, arch), "integer %g print encode")
+  ig_build = pg_command(xc_command(ig_source, kp_join(d, "int_g_print-again.elf"), arch), "deterministic integer %g print encode")
+  hold ig_same = gl_assert_files_eq(ig_image, kp_join(d, "int_g_print-again.elf"), "repeatable integer %g print image")
+  hold ig_header = xc_header(ig_image, arch)
+  hold ig_size = gl_assert_eq_num(path_size(ig_image), 8308, "integer %g print image size")
+  hold ig_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ig_image))
+  hold ig_can = 1
+  when string_eq(arch, "i386") == 1 {
+    ig_cmd = gl_sh_quote(ig_image)
+    when can_run == 0 { ig_can = 0 }
+    hold ig_legal = pg_emit(0, ig_source, kp_join(d, "ig.c"), 0)
+    hold ig_built = gl_compile_c(kp_join(d, "ig.c"), kp_join(d, "ig"), "-Werror=implicit-function-declaration")
+    hold ig_crun = pg_capture(gl_sh_quote(kp_join(d, "ig")), kp_join(d, "ig.out"))
+    hold ig_cvalue = gl_assert_files_eq(kp_join(d, "ig.out"), "selfhost/native32_tests/int_g_print.want", "C lane agrees with int_g_print.want")
+  }
+  when ig_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold ig_pub = xb_publish(ig_image) }
+    hold ig_run = pg_capture(ig_cmd, kp_join(d, "int_g_print.out"))
+    hold ig_value = gl_assert_files_eq(kp_join(d, "int_g_print.out"), "selfhost/native32_tests/int_g_print.want", "integer %g print output oracle")
+  }
+  // R02: an integer literal of 2^31 or more. The C lanes keep every number as
+  // a double, so such a literal is a double value here too. big_literal.sa is
+  // all constants -- folded `show`s and constant conditions -- so every target
+  // answers it and the oracle is the C lane. big_literal_runtime.sa holds the
+  // literal in a variable, a list element, a parameter and a condition: i386
+  // evaluates it on the x87 unit, and the two targets without one refuse it by
+  // name.
+  hold bl_source = "selfhost/native32_tests/big_literal.sa"
+  hold bl_image = kp_join(d, "big_literal.elf")
+  hold bl_build = pg_command(xc_command(bl_source, bl_image, arch), "big literal encode")
+  bl_build = pg_command(xc_command(bl_source, kp_join(d, "big_literal-again.elf"), arch), "deterministic big literal encode")
+  hold bl_same = gl_assert_files_eq(bl_image, kp_join(d, "big_literal-again.elf"), "repeatable big literal image")
+  hold bl_header = xc_header(bl_image, arch)
+  hold bl_size = gl_assert_eq_num(path_size(bl_image), 8366, "big literal image size")
+  hold bl_cmd = concat("./tools/sxisaexec ", gl_sh_quote(bl_image))
+  hold bl_can = 1
+  when string_eq(arch, "i386") == 1 {
+    bl_cmd = gl_sh_quote(bl_image)
+    when can_run == 0 { bl_can = 0 }
+    hold bl_legal = pg_emit(0, bl_source, kp_join(d, "bl.c"), 0)
+    hold bl_built = gl_compile_c(kp_join(d, "bl.c"), kp_join(d, "bl"), "-Werror=implicit-function-declaration")
+    hold bl_crun = pg_capture(gl_sh_quote(kp_join(d, "bl")), kp_join(d, "bl.out"))
+    hold bl_cvalue = gl_assert_files_eq(kp_join(d, "bl.out"), "selfhost/native32_tests/big_literal.want", "C lane agrees with big_literal.want")
+  }
+  when bl_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold bl_pub = xb_publish(bl_image) }
+    hold bl_run = pg_capture(bl_cmd, kp_join(d, "big_literal.out"))
+    hold bl_value = gl_assert_files_eq(kp_join(d, "big_literal.out"), "selfhost/native32_tests/big_literal.want", "big literal output oracle")
+  }
+  hold br_source = "selfhost/native32_tests/big_literal_runtime.sa"
+  when string_eq(arch, "i386") == 1 {
+    hold br_image = kp_join(d, "big_literal_runtime.elf")
+    hold br_build = pg_command(xc_command(br_source, br_image, arch), "run-time big literal encode")
+    hold br_size = gl_assert_eq_num(path_size(br_image), 8960, "run-time big literal i386 image size")
+    hold br_legal = pg_emit(0, br_source, kp_join(d, "br.c"), 0)
+    hold br_built = gl_compile_c(kp_join(d, "br.c"), kp_join(d, "br"), "-Werror=implicit-function-declaration")
+    hold br_crun = pg_capture(gl_sh_quote(kp_join(d, "br")), kp_join(d, "br.out"))
+    hold br_cvalue = gl_assert_files_eq(kp_join(d, "br.out"), "selfhost/native32_tests/big_literal_runtime.want", "C lane agrees with big_literal_runtime.want")
+    when can_run == 1 {
+      hold br_pub = xb_publish(br_image)
+      hold br_run = pg_capture(gl_sh_quote(br_image), kp_join(d, "big_literal_runtime.out"))
+      hold br_value = gl_assert_files_eq(kp_join(d, "big_literal_runtime.out"), "selfhost/native32_tests/big_literal_runtime.want", "run-time big literal output oracle")
+    }
+  } otherwise {
+    hold br_refused = xb_fail_command(xc_command(br_source, kp_join(d, "big-literal-runtime-refused.elf"), arch), kp_join(d, "big-literal-runtime-refused.log"), "only i386 has a floating-point unit")
+  }
+  // R02: numstr(<number>) answers the `%g` spelling of a number as a string
+  // value. numstr.sa is the integer half, so every target answers it with the
+  // text routine the image carries; the data image stays arch-neutral because
+  // that routine is code. numstr_dbl.sa is the double half, which needs the
+  // x87 unit and the dtoa routine: i386 only, and the two targets without one
+  // refuse it by name. The oracle for both is the gen2 C lane -- the seed
+  // profile has no numstr, so it cannot compile either fixture.
+  hold ns_source = "selfhost/native32_tests/numstr.sa"
+  hold ns_image = kp_join(d, "numstr.elf")
+  hold ns_build = pg_command(xc_command(ns_source, ns_image, arch), "numstr encode")
+  ns_build = pg_command(xc_command(ns_source, kp_join(d, "numstr-again.elf"), arch), "deterministic numstr encode")
+  hold ns_same = gl_assert_files_eq(ns_image, kp_join(d, "numstr-again.elf"), "repeatable numstr image")
+  hold ns_header = xc_header(ns_image, arch)
+  hold ns_size = gl_assert_eq_num(path_size(ns_image), 9289, "numstr image size")
+  hold ns_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ns_image))
+  hold ns_can = 1
+  when string_eq(arch, "i386") == 0 {
+    hold ns_alt = pg_command(xc_command(ns_source, kp_join(d, "numstr-i386.elf"), "i386"), "alternate encoder")
+    hold ns_data = xc_data(ns_image, kp_join(d, "numstr-i386.elf"))
+  } otherwise {
+    ns_cmd = gl_sh_quote(ns_image)
+    when can_run == 0 { ns_can = 0 }
+    hold ns_legal = pg_emit(1, ns_source, kp_join(d, "ns.c"), 0)
+    hold ns_built = gl_compile_c(kp_join(d, "ns.c"), kp_join(d, "ns"), "-Werror=implicit-function-declaration")
+    hold ns_crun = pg_capture(gl_sh_quote(kp_join(d, "ns")), kp_join(d, "ns.out"))
+    hold ns_cvalue = gl_assert_files_eq(kp_join(d, "ns.out"), "selfhost/native32_tests/numstr.want", "C lane agrees with numstr.want")
+  }
+  when ns_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold ns_pub = xb_publish(ns_image) }
+    hold ns_run = pg_capture(ns_cmd, kp_join(d, "numstr.out"))
+    hold ns_value = gl_assert_files_eq(kp_join(d, "numstr.out"), "selfhost/native32_tests/numstr.want", "numstr output oracle")
+  }
+  hold nd_source = "selfhost/native32_tests/numstr_dbl.sa"
+  when string_eq(arch, "i386") == 1 {
+    hold nd_image = kp_join(d, "numstr_dbl.elf")
+    hold nd_build = pg_command(xc_command(nd_source, nd_image, arch), "numstr double encode")
+    nd_build = pg_command(xc_command(nd_source, kp_join(d, "numstr_dbl-again.elf"), arch), "deterministic numstr double encode")
+    hold nd_same = gl_assert_files_eq(nd_image, kp_join(d, "numstr_dbl-again.elf"), "repeatable numstr double image")
+    hold nd_size = gl_assert_eq_num(path_size(nd_image), 9679, "numstr double i386 image size")
+    hold nd_legal = pg_emit(1, nd_source, kp_join(d, "nd.c"), 0)
+    hold nd_built = gl_compile_c(kp_join(d, "nd.c"), kp_join(d, "nd"), "-Werror=implicit-function-declaration")
+    hold nd_crun = pg_capture(gl_sh_quote(kp_join(d, "nd")), kp_join(d, "nd.out"))
+    hold nd_cvalue = gl_assert_files_eq(kp_join(d, "nd.out"), "selfhost/native32_tests/numstr_dbl.want", "C lane agrees with numstr_dbl.want")
+    when can_run == 1 {
+      hold nd_pub = xb_publish(nd_image)
+      hold nd_run = pg_capture(gl_sh_quote(nd_image), kp_join(d, "numstr_dbl.out"))
+      hold nd_value = gl_assert_files_eq(kp_join(d, "numstr_dbl.out"), "selfhost/native32_tests/numstr_dbl.want", "numstr double output oracle")
+    }
+  } otherwise {
+    hold nd_refused = xb_fail_command(xc_command(nd_source, kp_join(d, "numstr-dbl-refused.elf"), arch), kp_join(d, "numstr-dbl-refused.log"), "only i386 has a floating-point unit")
   }
   give 0
 }

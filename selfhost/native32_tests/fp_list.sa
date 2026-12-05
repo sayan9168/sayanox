@@ -1,0 +1,69 @@
+// R02: a list whose elements are doubles (i386).
+//
+// A list element is one 32-bit word in native32, so a list that holds doubles
+// gives every element an 8-byte (low, high) pair and doubles the index before
+// the checked index runs. A whole-program scan marks a list as a list of
+// doubles when a literal element, an index assignment or a push gives it one.
+//
+// The oracle is `fp_list.want`, produced by the C lane. AArch64 and RV64IM
+// have no x87 unit and refuse the program by name.
+hold xs = [1.5, 2.5, 3.5]
+show xs[0]
+show xs[1]
+show xs[2]
+show len(xs)
+show xs[0] + xs[1]
+show xs[2] * 2
+show xs[0] == 1.5
+hold n = xs[1]
+show n
+show n + 1
+// an index assignment, with a double and with an integer
+xs[1] = 9.25
+show xs[1]
+show xs[0]
+xs[0] = 7
+show xs[0]
+show xs[0] + 0.5
+// a computed index and a double index
+hold i = 2
+show xs[i]
+show xs[i - 1]
+show xs[0.5]
+// a list of doubles built by push
+hold ys = []
+push(ys, 1.5)
+push(ys, 2)
+push(ys, 2.5)
+show ys[0]
+show ys[1]
+show ys[2]
+show len(ys)
+ys[0] = ys[1] + ys[2]
+show ys[0]
+// a comparison and a condition over elements
+when xs[0] < xs[1] && xs[2] > 3.0 {
+  show "ordered"
+}
+// a call over an element
+make twice(k: num) -> num {
+  give k * 2
+}
+show twice(xs[2])
+show twice(xs[0]) + 1
+// a loop over the elements
+hold j = 0
+while j < len(xs) {
+  show xs[j]
+  j = j + 1
+}
+// chr of an element
+show chr(xs[2] + 62)
+// an alias of a growable list of doubles
+hold zs = []
+push(zs, 0.5)
+hold ws = zs
+show ws[0]
+push(ws, 1.5)
+show zs[1]
+show len(zs)

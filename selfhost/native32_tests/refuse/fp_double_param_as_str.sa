@@ -1,0 +1,12 @@
+// R02: a double result cannot be passed to a `str` parameter.
+// A `str` parameter keeps its (pointer, length) pair even when the argument
+// text contains a decimal point, so the call is refused by name.
+make f(x: num) -> num {
+  give x
+}
+make g(s: str) -> num {
+  show s
+  give 0
+}
+show f(1.5)
+show g(f(1.5))

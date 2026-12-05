@@ -1,0 +1,27 @@
+// R02: `&&` and `||` as a value (0 or 1), not only as a condition.
+//
+// The C lanes' `&&` / `||` yield 0 or 1 and short-circuit in value position
+// exactly as in a condition. The seed profile only accepts them in conditions,
+// so the oracle `logic_value.want` comes from `native_aot` (the full language,
+// which is also what this repository's own tools are compiled with).
+hold a = 5
+hold b = 0
+hold c = 2
+show a && b
+show a && c
+show b && c
+show b || a
+show a || b
+show b || b
+show 3 && 5
+show 0 || 0
+// `&&` binds tighter than `||`, and a group can be parenthesised
+show a || b && c
+show b && c || a
+show (a || b) && c
+show a && (b || c)
+// the answer can be held and reassigned
+hold r = a && c
+show r
+r = b || a
+show r

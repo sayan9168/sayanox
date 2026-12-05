@@ -1,0 +1,8 @@
+// R02: the same rule for a double divisor. `f % 0.0` truncates both operands
+// the way the C lanes' `sx_mod` does, so the divisor is zero and the program
+// exits 1 with no output. i386 only: the other two targets have no x87 unit
+// and refuse the stored double before they reach the `%`.
+hold f = 1.5
+hold z = 0.0
+show f % z
+show "unreachable"

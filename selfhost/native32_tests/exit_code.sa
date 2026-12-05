@@ -1,0 +1,9 @@
+// R02: `exit(n)` terminates the image with that status (process control).
+//
+// The C lanes flush stdout and exit with the status of the expression; an image
+// writes straight to fd 1, so the bytes already written are out. The oracle is
+// `exit_code.want` plus the status, both from native_aot: the seed profile has
+// no `exit`, and the status is part of the contract, not only the bytes.
+show 1
+exit(3)
+show 2

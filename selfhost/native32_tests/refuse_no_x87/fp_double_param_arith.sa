@@ -1,0 +1,7 @@
+// Refused on AArch64 and RV64IM only: a double parameter has no slot on a
+// target with no x87 unit. i386 evaluates `x + 1` on the x87 unit and prints
+// 2.5, which is what the C lanes print.
+make f(x: num) -> num {
+  give x + 1
+}
+show f(1.5)
