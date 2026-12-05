@@ -1,0 +1,10 @@
+// R02: a double as the argument of `chr`. The code is truncated toward zero
+// and its low byte is the cell, so `chr(65.5)` is "A", `chr(0.5)` is the empty
+// string and `len(chr(65.9))` is 1 -- the C lanes' answers. The truncation
+// needs the x87 unit, so i386 answers this and AArch64/RV64IM refuse it.
+show chr(65.5)
+show chr(65.0)
+show len(chr(65.9))
+show chr(0 - 65.5 + 130.9)
+show len(chr(0.9))
+show chr(0.5)

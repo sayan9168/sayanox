@@ -176,6 +176,25 @@ all three targets with cross-ISA data equality, and
 and nothing else. See
 [the gate log](gate-logs/2026-12-05-r02-concat-number.md).
 
+**2026-12-05: a double in an integer position — pinned.** The positions that
+turn a double into an integer already followed the C lanes on i386, but no
+fixture asserted it: an index (a list read, a list assignment and a string
+byte), the argument of `chr`, a condition, a stored double in a condition, and
+a numeric variable assigned a double. Five fixtures now pin them, with the gen2
+C lane as the oracle, in `refuse_no_x87/` because AArch64 and RV64IM refuse
+each by name. The index and the `chr` code are truncated toward zero and a
+negative index is normalised from the end afterwards: `xs[1.5]` reads element
+1, `xs[0 - 1.5]` the last one, `s[1.5]` is `b`, `chr(65.5)` is `A` and
+`chr(0.5)` is empty. A condition is true when its value is not zero, so `0.5`
+and `0 - 0.5` are true and both `0.0` and `0 - 0.0` are false. A numeric
+variable assigned a double keeps an 8-byte slot from that point in its scope,
+so it prints `1.5` and its arithmetic runs on the x87 stack. The compiler did
+not change in this step. Fixtures `fp_double_index.sa` (8524 bytes on i386),
+`fp_double_chr.sa` (8472), `fp_double_cond.sa` (8468),
+`fp_double_condvar.sa` (8452) and `fp_double_intvar.sa` (8580);
+`refuse_no_x87/` is 8 → 14 with the `concat` operand of the entry above. See
+[the gate log](gate-logs/2026-12-05-r02-double-contexts.md).
+
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 
 **2026-12-03: `http_get` as bounded runtime API — landed.** `http_get(URL)` lowers to the target's own socket ABI (i386 via `socketcall 102`, AArch64/RV64IM via direct syscalls) and publishes a `(pointer, length)` pair like `read_file`: `URL` must be a string literal `http://a.b.c.d:port/path` where `a.b.c.d` is a dotted IPv4 literal, `port` is decimal and `path` starts with `/`; the request `GET path HTTP/1.0\r\nHost: a.b.c.d\r\n\r\n` and a 16-byte `sockaddr_in` are pooled at compile time. At run time the image does `socket(AF_INET,SOCK_STREAM,0)`, `connect`, `send`, one `recv` into an 8192-byte buffer shared with the file builtins (a program that never names `http_get`/`read_file`/`write_file` emits neither the buffer nor the routine), `close`, then scans the buffer for `\r\n\r\n` and returns the body after it — headers are stripped, an empty string is returned on any syscall failure or on a missing header terminator. New fixture `http_get.sa` is a deterministic 16582-byte i386 image with reviewed AArch64/RV64IM goldens; on i386 it hits a loopback `127.0.0.1:18080/hello.txt` → `hello world` (11 bytes, `len` 11) and `127.0.0.1:18081` → empty (`len` 0), matching the file-API failure contract. Process control remains the only open runtime API gap.
@@ -284,10 +303,12 @@ No pre-existing image moved. See
 The count of open R02 items moves from three to two: the list-element row
 closed on i386.
 
-Also still refused: string/nested/list **struct fields** (numeric only — a string
-field is refused by name), a struct as a call result, passing or returning a
-list, aliasing a fixed (literal) list, `len(<double>)` and
-`string_eq(<double>, ...)`. **R04 (precise GC) stays open.**
+Also still refused: nested/list **struct fields** (a string field is no longer
+part of this list — it takes any string value since 2026-12-03, see above — but
+nested and list fields are still refused by name), a struct as a call result,
+passing or returning a list, aliasing a fixed (literal) list, `len(<double>)`
+and `string_eq(<double>, ...)` (the C lanes reject both as well). **R04 (precise
+GC) stays open.**
 
 **2026-11-25: checked resource-budget contract (`@budget`)**
 

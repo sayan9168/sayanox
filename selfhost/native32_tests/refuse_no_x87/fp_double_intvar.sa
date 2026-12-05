@@ -1,0 +1,13 @@
+// R02: a numeric variable assigned a double. The slot becomes an 8-byte double
+// from that point in the scope, so it prints 1.5 and its arithmetic runs on
+// the x87 stack (n + 1 is 2.5, n * 2 is 3); a later integer assignment keeps
+// the double slot and prints the `%g` spelling of the value. Storing a double
+// needs the x87 unit, so i386 answers this and AArch64/RV64IM refuse it.
+hold n = 0
+n = 1.5
+show n
+show n + 1
+show n * 2
+n = 2
+show n
+show n + 1

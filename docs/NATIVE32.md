@@ -852,6 +852,25 @@ The refusal matrix went 111 -> 104 on every target plus 6 in
 `refuse_no_x87/`, which only AArch64 and RV64IM run; see
 [the gate log](gate-logs/2026-12-03-r02-doubles-complete.md).
 
+**A double in an integer position, pinned 2026-12-05.** The positions that turn
+a double into an integer already followed the C lanes on i386, but nothing
+asserted it: an index (a list read, a list assignment and a string byte), the
+argument of `chr`, a condition, a stored double in a condition and a numeric
+variable assigned a double. Five fixtures now pin each one with the gen2 C lane
+as its oracle, in `refuse_no_x87/` because AArch64 and RV64IM refuse them by
+name. The index and the `chr` code are truncated toward zero, and a negative
+index is normalised from the end afterwards (`xs[1.5]` reads element 1,
+`xs[0 - 1.5]` the last one, `s[1.5]` is `b`, `chr(65.5)` is `A`, `chr(0.5)` is
+the empty string); a condition is true when its value is not zero, so `0.5` and
+`0 - 0.5` are true and both `0.0` and `0 - 0.0` are false; a numeric variable
+assigned a double keeps an 8-byte slot from that point in its scope, so it
+prints `1.5` and its arithmetic runs on the x87 stack (`n + 1` is `2.5`). The
+compiler did not change in this step; the fixtures and the gate lib did.
+Fixtures `fp_double_index.sa` (8524 bytes on i386, 9 output lines),
+`fp_double_chr.sa` (8472, 6), `fp_double_cond.sa` (8468, 9),
+`fp_double_condvar.sa` (8452, 4) and `fp_double_intvar.sa` (8580, 5);
+`refuse_no_x87/` is 9 -> 14.
+
 **Long literals and an exact formatter landed 2026-12-03.** A decimal literal of
 any length is now converted to the double C's `strtod` returns: past 15
 significant digits or 22 decimal places the value is built by exact big-integer
