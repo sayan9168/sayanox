@@ -1,0 +1,90 @@
+// sxbn.sa — Bengali helpers for Sayanox
+// Prefix: sxbn_
+// Number to Bengali words (0-99) + basic utilities. Pure Sayanox.
+
+make sxbn_digit_word(d: num) -> str {
+  when d == 0 { give "শূন্য" }
+  when d == 1 { give "এক" }
+  when d == 2 { give "দুই" }
+  when d == 3 { give "তিন" }
+  when d == 4 { give "চার" }
+  when d == 5 { give "পাঁচ" }
+  when d == 6 { give "ছয়" }
+  when d == 7 { give "সাত" }
+  when d == 8 { give "আট" }
+  when d == 9 { give "নয়" }
+  give ""
+}
+
+// 10-19 special forms
+make sxbn_teen_word(n: num) -> str {
+  when n == 10 { give "দশ" }
+  when n == 11 { give "এগারো" }
+  when n == 12 { give "বারো" }
+  when n == 13 { give "তেরো" }
+  when n == 14 { give "চৌদ্দ" }
+  when n == 15 { give "পনেরো" }
+  when n == 16 { give "ষোল" }
+  when n == 17 { give "সতের" }
+  when n == 18 { give "আটার" }
+  when n == 19 { give "উনিশ" }
+  give ""
+}
+
+// Tens (20,30,...,90)
+make sxbn_tens_word(t: num) -> str {
+  when t == 2 { give "বিশ" }
+  when t == 3 { give "তিরিশ" }
+  when t == 4 { give "চল্লিশ" }
+  when t == 5 { give "পঞ্চাশ" }
+  when t == 6 { give "ষাট" }
+  when t == 7 { give "সাতাত্তর" }
+  when t == 8 { give "আটাশি" }
+  when t == 9 { give "উননবব্বই" }
+  give ""
+}
+
+// Convert 0..99 to Bengali words
+make sxbn_num_to_words(n: num) -> str {
+  when n < 0 {
+    give ""
+  }
+  when n > 99 {
+    give ""
+  }
+  when n < 10 {
+    give sxbn_digit_word(n)
+  }
+  when n < 20 {
+    give sxbn_teen_word(n)
+  }
+  hold tens = 0
+  hold units = n
+  // simple integer division simulation for tens
+  hold t = 0
+  while t * 10 <= n {
+    hold tens = t
+    hold t = t + 1
+  }
+  hold units = n - (tens * 10)
+  when units == 0 {
+    give sxbn_tens_word(tens)
+  }
+  give concat(sxbn_tens_word(tens), concat(" ", sxbn_digit_word(units)))
+}
+
+// Simple greeting helper
+make sxbn_hello() -> str {
+  give "নমস্কার"
+}
+
+// Returns 1 if the number is in supported range (0-99)
+make sxbn_supported(n: num) -> num {
+  when n < 0 {
+    give 0
+  }
+  when n > 99 {
+    give 0
+  }
+  give 1
+}

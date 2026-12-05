@@ -227,7 +227,13 @@ make stats_covariance(a: list, b: list) -> num {
   hold sum = 0
   hold i = 0
   while i < len(a) {
-    hold sum = sum + (a[i] - mean_a) * (b[i] - mean_b)
+    // Two statements, not one grouping paren per operand: a parenthesized
+    // expression may not begin with a list/string name in the pure-min
+    // frontend (docs/REMAINING_WORK.md, seed-min restrictions), and this
+    // module is compiled by seed-min through `test-stdlib-next`.
+    hold da = a[i] - mean_a
+    hold db = b[i] - mean_b
+    hold sum = sum + da * db
     hold i = i + 1
   }
   give sum / len(a)

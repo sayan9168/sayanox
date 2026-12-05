@@ -1,0 +1,9 @@
+// Demo for stdlib/sxcli.sa
+// Run with: ./program --verbose --host 127.0.0.1
+use "stdlib/sxcli.sa"
+
+show sxcli_count()
+show sxcli_has_args()
+show sxcli_has_flag("--verbose")
+show sxcli_get_opt("--host")
+sxcli_print_usage("sxcli_demo", "[--verbose] [--host ADDR]")

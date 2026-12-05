@@ -57,9 +57,9 @@ stdout: a run that is not authorized, or that has no start URL or
 
 ## Tests
 
-`make test-sayacrawl` builds and runs it against a local HTTP server on
+`./sx target test-sayacrawl` builds and runs it against a local HTTP server on
 127.0.0.1 only, and checks exact output for the crawl, both caps and each
-refusal. It is part of `make test-network`, which is optional and never a
+refusal. It is part of `./sx target test-network`, which is optional and never a
 bootstrap prerequisite.
 
 ## Limits

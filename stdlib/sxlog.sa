@@ -1,0 +1,159 @@
+// sxlog.sa — Lightweight structured logging + simple key=value config for Sayanox
+// Pure-min + typed friendly. Prefix: sxlog_ / sxcfg_
+// Levels: 0=DEBUG 1=INFO 2=WARN 3=ERROR 4=OFF
+
+hold SXLOG_LEVEL = 1   // default INFO
+
+make sxlog_set_level(level: num) -> num {
+  when level < 0 {
+    hold SXLOG_LEVEL = 0
+    give 0
+  }
+  when level > 4 {
+    hold SXLOG_LEVEL = 4
+    give 4
+  }
+  hold SXLOG_LEVEL = level
+  give SXLOG_LEVEL
+}
+
+make sxlog_level_name(level: num) -> str {
+  when level == 0 { give "DEBUG" }
+  when level == 1 { give "INFO" }
+  when level == 2 { give "WARN" }
+  when level == 3 { give "ERROR" }
+  give "OFF"
+}
+
+make sxlog_should(level: num) -> num {
+  when SXLOG_LEVEL > level {
+    give 0
+  }
+  give 1
+}
+
+make sxlog_emit(level: num, msg: str) -> num {
+  when sxlog_should(level) == 0 {
+    give 0
+  }
+  hold name = sxlog_level_name(level)
+  show concat(concat("[", name), concat("] ", msg))
+  give 1
+}
+
+make sxlog_debug(msg: str) -> num {
+  give sxlog_emit(0, msg)
+}
+
+make sxlog_info(msg: str) -> num {
+  give sxlog_emit(1, msg)
+}
+
+make sxlog_warn(msg: str) -> num {
+  give sxlog_emit(2, msg)
+}
+
+make sxlog_error(msg: str) -> num {
+  give sxlog_emit(3, msg)
+}
+
+// Simple key=value config (one line = one pair, # comments, empty skipped)
+// Returns packed list of "key=value" strings (or empty on bad input)
+
+make sxcfg_parse(text: str) -> list {
+  hold out = []
+  hold i = 0
+  hold start = 0
+  hold len_text = len(text)
+  while i <= len_text {
+    hold ch = ""
+    when i < len_text {
+      hold ch = text[i]
+    }
+    when ch == "\n" or i == len_text {
+      hold line = ""
+      // extract line
+      hold j = start
+      while j < i {
+        hold line = concat(line, text[j])
+        hold j = j + 1
+      }
+      // trim left spaces
+      hold k = 0
+      while k < len(line) {
+        when line[k] != " " {
+          // break
+          hold k = len(line)
+        } otherwise {
+          hold k = k + 1
+        }
+      }
+      // skip empty or comment
+      when len(line) > 0 {
+        when line[0] != "#" {
+          // look for =
+          hold eq = 0 - 1
+          hold p = 0
+          while p < len(line) {
+            when line[p] == "=" {
+              hold eq = p
+              hold p = len(line)
+            } otherwise {
+              hold p = p + 1
+            }
+          }
+          when eq > 0 {
+            push(out, line)
+          }
+        }
+      }
+      hold start = i + 1
+    }
+    hold i = i + 1
+  }
+  give out
+}
+
+make sxcfg_get(pairs: list, key: str) -> str {
+  hold i = 0
+  while i < len(pairs) {
+    hold pair = pairs[i]
+    hold eq = 0 - 1
+    hold p = 0
+    while p < len(pair) {
+      when pair[p] == "=" {
+        hold eq = p
+        hold p = len(pair)
+      } otherwise {
+        hold p = p + 1
+      }
+    }
+    when eq > 0 {
+      hold k = ""
+      hold j = 0
+      while j < eq {
+        hold k = concat(k, pair[j])
+        hold j = j + 1
+      }
+      when string_eq(k, key) {
+        hold val = ""
+        hold j = eq + 1
+        while j < len(pair) {
+          hold val = concat(val, pair[j])
+          hold j = j + 1
+        }
+        give val
+      }
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+
+make sxcfg_has(pairs: list, key: str) -> num {
+  hold v = sxcfg_get(pairs, key)
+  when len(v) == 0 {
+    give 0
+  }
+  give 1
+}

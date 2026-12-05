@@ -14,7 +14,7 @@ Native AOT coverage and intentional differences are documented in
 | `arg_count()` / `arg(i)` | process argument count/value | yes | yes | yes |
 | `read_file(path)` | read a file as a string | yes | yes | yes |
 | `write_file(path, data)` | truncate/write a file; numeric status | yes | yes | yes |
-| `http_get(url)` | HTTP GET body as a string; `""` on any failure | yes | yes | no (refused with an error) |
+| `http_get(url)` | HTTP GET body as a string; `""` on any failure | yes | yes | yes |
 | `push(xs, value)` | append a number to a list | yes | yes | yes |
 
 `http_get(url)` is a network read with these fixed rules: GET only, `http://` or
@@ -23,9 +23,16 @@ length at most 3000 and only the characters `A-Za-z0-9 -._~:/?&=%+#@,;`. Any
 failure (404, timeout, refused scheme, bad character) returns `""`. Consecutive
 requests in one process are at least 1 second apart (the rate limit; it is
 built into the runtime, so no program can turn it off). It shells out to `curl`
-(the seed and gen2 runtimes); the native backend refuses it with an explicit
-error. Tested against a local server only by `make test-http-get`. The Sayanox
-crawler `sayascrape/crawl.sa` is the program that uses it (`make test-sayacrawl`).
+on the C-output lanes (seed, seed-min, gen2, `native_aot`), while the native
+backends lower it to their own socket ABI: `tools/native32` accepts a literal
+`http://a.b.c.d:port/path` URL, and `selfhost/native_aot` accepts any URL its
+runtime rules allow. `./sx target test-http-get` exercises the local GET,
+the empty returns for a refused scheme and a closed port, the quote-injection
+case and the same expected bytes on gen2, both seeds and `native_aot` through
+the repository's private transport; `./sx target test-native32` proves the
+i386 image answers byte-identically to the C lane, including the empty string
+a failed `http_get` must produce. The Sayanox crawler `sayascrape/crawl.sa`
+is the program that uses it (`./sx target test-sayacrawl`).
 
 `len` accepts strings and numeric lists. List indexing is zero-based. String
 indexing returns a numeric byte value; use `chr` when a one-byte string is

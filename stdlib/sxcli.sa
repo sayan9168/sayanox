@@ -1,0 +1,60 @@
+// sxcli.sa — Lightweight CLI argument helpers for Sayanox
+// Prefix: sxcli_
+// Uses built-in arg / arg_count. Pure-min friendly.
+
+make sxcli_count() -> num {
+  give arg_count()
+}
+
+make sxcli_get(index: num) -> str {
+  when index < 0 {
+    give ""
+  }
+  when index >= arg_count() {
+    give ""
+  }
+  give arg(index)
+}
+
+// Returns 1 if any argument exactly matches the given flag (e.g. "--verbose")
+make sxcli_has_flag(flag: str) -> num {
+  hold i = 0
+  hold n = arg_count()
+  while i < n {
+    when string_eq(arg(i), flag) {
+      give 1
+    }
+    hold i = i + 1
+  }
+  give 0
+}
+
+// Returns the value after a key (e.g. --host value). Empty if not found.
+make sxcli_get_opt(key: str) -> str {
+  hold i = 0
+  hold n = arg_count()
+  while i < n {
+    when string_eq(arg(i), key) {
+      when i + 1 < n {
+        give arg(i + 1)
+      }
+      give ""
+    }
+    hold i = i + 1
+  }
+  give ""
+}
+
+// Returns 1 if the program was called with at least one argument
+make sxcli_has_args() -> num {
+  when arg_count() > 0 {
+    give 1
+  }
+  give 0
+}
+
+// Simple help printer skeleton
+make sxcli_print_usage(prog: str, usage: str) -> num {
+  show concat("Usage: ", concat(prog, concat(" ", usage)))
+  give 1
+}

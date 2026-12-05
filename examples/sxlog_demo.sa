@@ -1,0 +1,15 @@
+// Demo for stdlib/sxlog.sa
+use "stdlib/sxlog.sa"
+
+sxlog_set_level(0)   // DEBUG
+
+sxlog_info("Sayanox logger ready")
+sxlog_debug("detailed state check")
+sxlog_warn("something looks off")
+sxlog_error("failed to open file")
+
+hold cfg_text = "host=127.0.0.1\nport=8080\n# comment\ndebug=1\n"
+hold pairs = sxcfg_parse(cfg_text)
+show sxcfg_get(pairs, "host")
+show sxcfg_get(pairs, "port")
+show sxcfg_has(pairs, "debug")
