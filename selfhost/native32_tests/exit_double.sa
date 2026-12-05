@@ -1,0 +1,8 @@
+// R02: `exit(<double>)` truncates the status toward zero, exactly as the C
+// lanes' `exit((int)(long)v)` does: 1.5 becomes status 1. A literal-only status
+// is folded by the compiler, so all three targets answer it without an x87
+// unit. The oracle is native_aot, the lane the other exit fixtures use, and
+// the status is half the contract.
+show 1
+exit(1.5)
+show "unreachable"

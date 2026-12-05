@@ -120,10 +120,24 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
 - `exit(n)` terminates the image with `n` as its status: any integer expression,
   including a call's result. The bytes already written are out (an image writes
   straight to fd 1, so there is nothing buffered to flush) and no statement after
-  it runs. A floating-point status is refused. i386 keeps the status in `ebx`;
-  the two 64-bit targets pass it in their first argument register. Fixtures
-  `exit_code.sa` (status 3) and `exit_code_var.sa` (status 5), whose oracle is
-  `native_aot` because the seed profile has no `exit`.
+  it runs. i386 keeps the status in `ebx`; the two 64-bit targets pass it in
+  their first argument register. Fixtures `exit_code.sa` (status 3) and
+  `exit_code_var.sa` (status 5), whose oracle is `native_aot` because the seed
+  profile has no `exit`.
+- `exit(<double>)` (2026-12-05) is accepted and truncated toward zero, which is
+  what the C lanes do (`sx_exit` is `exit((int)(long)v)`): `exit(1.5)` is status
+  1, `exit(0 - 2.9)` is 254 and `exit(3000000000 + 0.5)` is 0, the low byte of
+  the 32-bit word the kernel is given. A literal-only status is folded by the
+  compiler on every target, so the three targets agree without an x87 unit; a
+  status computed at run time from a variable, a call or a list element is
+  evaluated on the x87 stack and truncated with `fistp qword`, so only i386 can
+  answer it and AArch64/RV64IM refuse it by name. A constant comparison or
+  chain answers 0 or 1 and folds like any other constant. Before this, a
+  fractional literal was read as the high word of its IEEE pattern and the
+  status was whatever that word's low byte happened to be. Fixtures
+  `exit_double.sa` (1), `exit_double_neg.sa` (254), `exit_double_big.sa` (0) and
+  `exit_double_cmp.sa` (1) on all three targets, `exit_double_runtime.sa`
+  (status 4) on i386 and in `refuse_no_x87/` (7 -> 8).
 - `concat(STRING_ARG, STRING_ARG)` in a string declaration, an assignment or a
   `show`, where each argument is a previously declared string variable, a
   quoted string literal, a whole `chr(X)` value or another `concat(...)` call. Variables contribute their current runtime byte spans;
@@ -676,8 +690,10 @@ compiler slice, not a claim of complete language or ABI coverage.
   prints `2.14748e+09` on both), but a value computed at run time from integers
   wraps: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the
   C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints
-  `-1.53049e+09` where they print `1e+15`. An integer literal of 2^31 or more
-  in an integer context (`hold m = 3000000000`) is refused. Printing is not part
+  `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is not
+  refused: since 2026-12-04 it is a double value, so `hold m = 3000000000`
+  stores it on i386 and `show m` prints `3e+09`, while the two targets without
+  an x87 unit refuse the stored double by name. Printing is not part
   of that gap any more: since 2026-12-03 a 32-bit integer is *printed* with the
   C lanes' spelling on all three targets (see *Integer printing* below), so a
   wrapped value reads as the `%g` form of the 32-bit result, not as its raw

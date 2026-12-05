@@ -10549,8 +10549,65 @@ make emit_statements() -> num {
       hold fptruth = emit_fp_expression(concat(extext, " != 0.0"), 1)
       extext = ""
     }
+    // exit(<double>): the C lanes hand `exit((int)(long)v)` the value truncated
+    // toward zero, so a double status is a legal one. A literal-only status is
+    // folded here on every target, exactly as a constant `show` is; any other
+    // double is evaluated on the x87 unit, so only i386 can answer it. The
+    // status is left in the accumulator and extext is emptied, so the action
+    // below has nothing left to evaluate.
+    when act == 32 && expr_fp_walk(extext) != 0 {
+      hold exst_done = 0
+      when fp_is_foldable(extext) == 1 {
+        fp_i = 0
+        hold exst_v = fp_parse_sum(extext)
+        hold exst_ok = 1
+        when fp_i < 0 { exst_ok = 0 }
+        when exst_ok == 1 {
+          hold exst_ws = fp_skip_ws(extext)
+          when fp_i < len(extext) { exst_ok = 0 }
+        }
+        when exst_ok == 0 {
+          hold badexitfold = fail(1, concat(concat("line ", numstr(lineno)), ": exit cannot fold this constant status"))
+        }
+        hold exst_w = fp_status_word(exst_v)
+        when exst_w < 0.0 {
+          hold badexitinf = fail(1, concat(concat("line ", numstr(lineno)), ": the exit status is not a finite number below 2^63"))
+        }
+        code = emit_push_imm2(code, arch, exst_w)
+        code = emit_pop_acc(code, arch)
+        extext = ""
+        exst_done = 1
+      }
+      // A constant comparison or chain answers 0 or 1, which is an integer
+      // status whatever its operands are.
+      when exst_done == 0 {
+        hold exst_c = fp_fold_logic(extext, 1)
+        when exst_c >= 0 {
+          code = emit_push_imm2(code, arch, exst_c)
+          code = emit_pop_acc(code, arch)
+          extext = ""
+          exst_done = 1
+        }
+      }
+      when exst_done == 0 {
+        when arch != 0 {
+          hold badexitfp2 = fail(1, concat(concat("line ", numstr(lineno)), ": exit of a run-time double needs the x87 unit; only i386 has a floating-point unit"))
+        }
+        // `fistp qword` truncates toward zero into 8 bytes, which is the C
+        // lanes' `(long)`; the low word is the `(int)` the kernel is given.
+        hold exst_slot = len(data)
+        data = put_zeros(data, 8)
+        hold exst_pair = emit_fp_expression(extext, 0)
+        hold exst_trunc = fp_trunc_pair_to_int64(exst_pair, exst_slot)
+        code = emit_load_abs_word(code, arch, dva_of(exst_slot))
+        extext = ""
+      }
+    }
     when len(extext) > 0 && act != 26 && (chr_acc == 0 || expr_fp_walk(extext) == 0) {
       hold expr_done = emit_expression(extext)
+      // The action for `exit` used to evaluate its expression a second time;
+      // one evaluation is the contract, so the text is spent here.
+      when act == 32 { extext = "" }
     }
 
     // ---- chr: byte, length, pointer into the target's (pointer, length) slot ----
@@ -10706,14 +10763,13 @@ make emit_statements() -> num {
       hold wc = abs_pair_to_frame(wp, slot)
       strcall_text = ""
     }
-    // act 32: `exit(n)`. The status is the integer expression in the
-    // accumulator; a floating-point one has no 32-bit status to become, so it
-    // is refused by name rather than rounded.
+    // act 32: `exit(n)`. The status is the integer expression the block above
+    // left in the accumulator; a double one has already been truncated toward
+    // zero there, the way the C lanes truncate it.
     when act == 32 {
-      when expr_is_fp(extext) != 0 {
-        hold badexitfp = fail(1, concat(concat("line ", numstr(lineno)), ": exit needs an integer expression in native32"))
+      when len(extext) > 0 {
+        hold exv = emit_expression(extext)
       }
-      hold exv = emit_expression(extext)
       code = emit_exit_with_acc(code, arch)
     }
     when act == 1 {
@@ -15151,6 +15207,67 @@ make fp_trunc_pair_to_int64(pair: num, dst: num) -> num {
   fixsite = push(fixsite, len(code) - 4)
   fixoff = push(fixoff, cw1)
   give dst
+}
+
+// The low 32 bits of the C lanes' `(int)(long)v`, for a double the compiler can
+// fold: the value truncated toward zero to 64 bits, then cut to 32. That is
+// the word an image hands to `exit`, and the kernel keeps its low byte.
+//
+// Every step is exact. The mantissa is an integer below 2^53 and `%` on two
+// such integers is the C remainder, so the fractional part is dropped without
+// rounding and the answer is in [0, 2^32). `-1.0` answers a NaN or a magnitude
+// of 2^63 or more, where the C cast is undefined: the caller refuses it by
+// name rather than guess.
+make fp_status_word(v: num) -> num {
+  when v != v { give 0.0 - 1.0 }
+  hold neg = 0
+  hold a = v
+  when a < 0.0 {
+    neg = 1
+    a = 0.0 - a
+  }
+  when a >= 9223372036854775808.0 { give 0.0 - 1.0 }
+  when a < 1.0 { give 0.0 }
+  // Normalise into [1, 2) to read the exponent; scaling by two is exact.
+  hold f = a
+  hold e2 = 0
+  while f >= 2.0 {
+    f = f / 2.0
+    e2 = e2 + 1
+  }
+  // f * 2^52 is an integer in [2^52, 2^53).
+  hold mant = f * 4503599627370496.0
+  hold low = 0.0
+  when e2 <= 52 {
+    // The integer part is mant >> (52 - e2): drop the low (52 - e2) bits, then
+    // keep the low 32 bits of what is left.
+    hold k = 52 - e2
+    hold p = 1.0
+    hold i = 0
+    while i < k {
+      p = p * 2.0
+      i = i + 1
+    }
+    hold r = mant % p
+    low = ((mant - r) / p) % 4294967296.0
+  } otherwise {
+    // The value is already an integer, mant * 2^(e2 - 52): its low 32 bits are
+    // zero once the shift is 32 or more.
+    hold sh = e2 - 52
+    when sh < 32 {
+      hold p = 1.0
+      hold i = 0
+      while i < 32 - sh {
+        p = p * 2.0
+        i = i + 1
+      }
+      low = (mant % p) * (4294967296.0 / p)
+    }
+  }
+  when neg == 1 && low != 0.0 {
+    low = 4294967296.0 - low
+  }
+  give low
 }
 
 // Does this expression need the x87 evaluator? 0 = it is a 32-bit integer

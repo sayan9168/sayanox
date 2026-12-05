@@ -266,14 +266,15 @@ make xc_containers(d: str, arch: str) -> num {
   // second argument (numstr_arity), a `num` parameter and a `-> num` give
   // (numstr_numeric_arg, numstr_numeric_give) and a comparison operand
   // (numstr_numeric_operand). numstr_double joined refuse_no_x87/, which only
-  // the two targets with no x87 unit run.
+  // the two targets with no x87 unit run, and exit_double_runtime joined it on
+  // 2026-12-05 (7 -> 8).
   hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 121)
   when string_eq(arch, "i386") == 0 {
-    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 7)
+    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 8)
   } otherwise {
-    // The other half of that contract: the same seven programs are accepted on
+    // The other half of that contract: the same eight programs are accepted on
     // i386, or they would belong in the directory above.
-    hold nx_names = "chr_expr_div\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_list\nfp_double_param_arith\nnumstr_double\n"
+    hold nx_names = "chr_expr_div\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_list\nfp_double_param_arith\nnumstr_double\nexit_double_runtime\n"
     hold ni = 0
     while ni < len(nx_names) {
       hold nbegin = ni
@@ -577,7 +578,12 @@ make xc_containers(d: str, arch: str) -> num {
   // expression gives, so the bytes written before it are out and nothing after
   // it runs. The oracle is native_aot -- the seed profile has no `exit` -- and
   // the status is half the contract, not only the bytes.
-  hold ex_names = "exit_code\nexit_code_var\n"
+  //
+  // 2026-12-05: a double status is truncated toward zero, as the C lanes'
+  // `exit((int)(long)v)` truncates it. The four `exit_double*` fixtures are
+  // literal-only, so every target folds them: 1.5 -> 1, -2.9 -> 254,
+  // 3000000000.5 -> 0 and a constant comparison -> its 0/1.
+  hold ex_names = "exit_code\nexit_code_var\nexit_double\nexit_double_neg\nexit_double_big\nexit_double_cmp\n"
   hold ei = 0
   while ei < len(ex_names) {
     hold ebegin = ei
@@ -592,6 +598,10 @@ make xc_containers(d: str, arch: str) -> num {
     hold eheader = xc_header(eimage, arch)
     hold estatus = 3
     when string_eq(ename, "exit_code_var") == 1 { estatus = 5 }
+    when string_eq(ename, "exit_double") == 1 { estatus = 1 }
+    when string_eq(ename, "exit_double_neg") == 1 { estatus = 254 }
+    when string_eq(ename, "exit_double_big") == 1 { estatus = 0 }
+    when string_eq(ename, "exit_double_cmp") == 1 { estatus = 1 }
     hold ecmd = concat("./tools/sxisaexec ", gl_sh_quote(eimage))
     hold ecan = 1
     when string_eq(arch, "i386") == 1 {
@@ -608,6 +618,24 @@ make xc_containers(d: str, arch: str) -> num {
       hold erun = gl_run_merged(ecmd, kp_join(d, "exit.out"))
       hold est = gl_assert_eq_num(erun, estatus, "exit status")
       hold eout = gl_assert_files_eq(kp_join(d, "exit.out"), kp_join("selfhost/native32_tests", concat(ename, ".want")), "exit output oracle")
+    }
+  }
+  // The run-time half of the double status: a double computed from a variable
+  // needs the x87 unit, so i386 is the only target that can answer it (3 + 1.5
+  // truncates to status 4). AArch64 and RV64IM refuse the program by name, and
+  // that refusal is pinned by refuse_no_x87/exit_double_runtime.sa above.
+  when string_eq(arch, "i386") == 1 {
+    hold er_source = "selfhost/native32_tests/refuse_no_x87/exit_double_runtime.sa"
+    hold er_image = kp_join(d, "exit-double-runtime.elf")
+    hold er_build = pg_command(xc_command(er_source, er_image, arch), "run-time double exit encode")
+    hold er_aot = pg_emit(2, er_source, kp_join(d, "exit-double-runtime-aot"), 0)
+    hold er_aot_pub = xb_publish(kp_join(d, "exit-double-runtime-aot"))
+    hold er_aot_run = gl_run_merged(gl_sh_quote(kp_join(d, "exit-double-runtime-aot")), kp_join(d, "exit-double-runtime-aot.out"))
+    hold er_aot_status = gl_assert_eq_num(er_aot_run, 4, "native_aot agrees with the run-time double exit status")
+    when can_run == 1 {
+      hold er_pub = xb_publish(er_image)
+      hold er_run = gl_run_merged(gl_sh_quote(er_image), kp_join(d, "exit-double-runtime.out"))
+      hold er_status = gl_assert_eq_num(er_run, 4, "run-time double exit status")
     }
   }
   // R02: a variable path for read_file / write_file. The span is copied into a

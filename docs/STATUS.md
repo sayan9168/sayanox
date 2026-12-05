@@ -85,7 +85,7 @@ returns a double) is formatted by the i386 dtoa routine, and the line that
 routine leaves in the shared work area is copied into the site's own buffer at
 once, so a later `show <double>` cannot overwrite the string; AArch64 and
 RV64IM refuse it by name. Fixtures `numstr.sa` (9289 bytes on all three
-targets, 49 output lines) and `numstr_dbl.sa` (9679 bytes on i386, 18 output
+targets, 49 output lines) and `numstr_dbl.sa` (9679 bytes on i386, 17 output
 lines); the oracle for both is the gen2 C lane, because the seed profile has no
 `numstr`. Seven programs that use the result where a number is required, or
 hand it a string, are refused by name, so the refusal matrix is 114 → 121 and
@@ -130,6 +130,23 @@ per site: the refusal matrix is 105 → 114. A struct field is one 32-bit word
 (or a (pointer, length) pair), so a double in one stays a refusal rather than a
 truncated store, and a double is not converted to text for a `concat` operand
 -- the same number-to-text gap an integer operand has.
+
+**2026-12-05: `exit(<double>)` truncates toward zero — landed.** A double
+status is accepted and cut the way the C lanes cut it (`sx_exit` is
+`exit((int)(long)v)`): `exit(1.5)` is status 1, `exit(0 - 2.9)` is 254 and
+`exit(3000000000 + 0.5)` is 0. A literal-only status is folded by the compiler
+on every target; a status computed at run time from a variable, a call or a
+list element is evaluated on the x87 stack and truncated with `fistp qword`, so
+i386 answers it and AArch64/RV64IM refuse it by name. A constant comparison or
+chain answers 0 or 1 and folds like any other constant. Before this, a
+fractional literal in `exit` was read as the high word of its IEEE pattern and
+the status was that word's low byte: `exit(1.5)` exited 0 and `exit(2.9)` exited
+51 where the C lanes exit 1 and 2. Fixtures `exit_double.sa` (1),
+`exit_double_neg.sa` (254), `exit_double_big.sa` (0) and `exit_double_cmp.sa`
+(1) run on all three targets, and `exit_double_runtime.sa` (status 4) runs on
+i386 and is refused on the other two (`refuse_no_x87/` 7 → 8); the oracles are
+`native_aot`. See
+[the gate log](gate-logs/2026-12-05-r02-exit-double.md).
 
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 

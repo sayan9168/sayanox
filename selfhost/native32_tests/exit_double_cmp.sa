@@ -1,0 +1,4 @@
+// R02: a constant comparison answers 0 or 1, which is an integer status
+// whatever its operands are, so it is folded on every target.
+show 4
+exit(1.5 < 2.5)

@@ -1,0 +1,4 @@
+// R02: a negative double status keeps the low word of its two's complement
+// form: -2.9 truncates to -2, which the kernel sees as status 254.
+show 2
+exit(0 - 2.9)

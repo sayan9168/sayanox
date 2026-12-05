@@ -1,0 +1,5 @@
+// R02: a status past the 32-bit range is not refused; the C lanes cast it
+// through `(long)` and then `(int)`, so 3000000000.5 becomes the word
+// 3000000000 and the kernel keeps its low byte, 0.
+show 3
+exit(3000000000 + 0.5)
