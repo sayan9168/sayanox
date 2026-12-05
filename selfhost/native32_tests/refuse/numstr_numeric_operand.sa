@@ -1,0 +1,5 @@
+// R02: numstr answers a string, so it is not a numeric operand of a
+// comparison either.
+when numstr(1) == 1 {
+  show 1
+}

@@ -1,0 +1,3 @@
+// R02: numstr needs a number. A string literal is refused by name instead of
+// being read as a pointer.
+show numstr("x")

@@ -7,7 +7,8 @@ most of R02. It compiles: integer expressions, static string spans, `len`, byte
 indexing, nested `concat`, string-value copy, `string_eq`, `chr(<expr>)`, user
 functions (numeric and `str` parameters, `-> str` results, 8 functions /
 6 parameters / 64 live frames), numeric list literals with element reads and
-writes, empty-origin lists that grow to a 16-element cap, **list aliasing**
+writes, empty-origin lists that grow to a 16-element cap, **`numstr`**
+(2026-12-04), **list aliasing**
 (`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
 whole-struct `show` (`92cddb4`), `read_file`/`write_file`, **constant-folded
 doubles** (2026-11-30), and a **double shown at run time** (2026-12-01): on i386
@@ -65,6 +66,33 @@ targets. The same work closed nine silent wrong answers on i386: a double can
 no longer be stored in a numeric struct field, assigned to a string field,
 passed to a `str` parameter, given by a `-> str` make, used as a `concat`
 operand, or cross the two 8-byte kinds in a `hold`.
+
+**2026-12-04: `numstr` — landed.** `numstr(<number>)` answers the `%g`
+spelling of a number as a STRING value on i386/AArch64/RV64IM, exactly as the
+two full C lanes do: `show numstr(42)` → `42`, `show numstr(1000000)` →
+`1e+06`, `show concat("x", numstr(99))` → `x99`, `hold s = numstr(n)`,
+`s = numstr(n)`, `len(numstr(123456))` → `6`, `string_eq(numstr(5), "5")` →
+`1`, a `-> str` body that gives one, a `str` parameter that receives one, and
+a string struct field in its initializer or in an assignment. The result is an
+ordinary (pointer, length) pair, so it also serves as the path of `read_file` /
+`write_file` and under a string index. An integer argument is formatted by a
+text routine the image carries (311 bytes on i386, 136 words on AArch64, 608
+bytes on RV64IM): the print routine's algorithm with a different tail, placed
+with the other late routines and reached only by patched calls, so no entry
+point moves and no other image changes. A double argument (`numstr(1.5)`,
+`numstr(7 / 2)`, `numstr(q)`, `numstr(3000000000)`, `numstr(f())` where `f`
+returns a double) is formatted by the i386 dtoa routine, and the line that
+routine leaves in the shared work area is copied into the site's own buffer at
+once, so a later `show <double>` cannot overwrite the string; AArch64 and
+RV64IM refuse it by name. Fixtures `numstr.sa` (9289 bytes on all three
+targets, 49 output lines) and `numstr_dbl.sa` (9679 bytes on i386, 18 output
+lines); the oracle for both is the gen2 C lane, because the seed profile has no
+`numstr`. Seven programs that use the result where a number is required, or
+hand it a string, are refused by name, so the refusal matrix is 114 → 121 and
+`refuse_no_x87/` is 6 → 7. 819-pair sweep against the previous tool: 43
+differences -- the ten new fixtures (28 pairs) and two diagnostic texts that
+now name `numstr` (15 pairs). See
+[the gate log](gate-logs/2026-12-04-r02-numstr.md).
 
 **2026-12-04: an integer literal of 2^31 or more is a double value — landed.**
 `hold m = 3000000000` is legal on i386/AArch64/RV64IM and `show m` prints

@@ -1,0 +1,4 @@
+// Refused on AArch64 and RV64IM only: numstr of a double needs the x87 unit
+// and the dtoa routine. i386 accepts the program and prints 1.5, which is what
+// the C lanes print; numstr_dbl.sa is the positive fixture for the same call.
+show numstr(1.5)

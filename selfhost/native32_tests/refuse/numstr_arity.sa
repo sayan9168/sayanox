@@ -1,0 +1,3 @@
+// R02: numstr takes exactly one argument. A second argument is refused by
+// name instead of being dropped.
+show numstr(1, 2)

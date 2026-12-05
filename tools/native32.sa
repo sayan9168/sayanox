@@ -37,6 +37,7 @@
 //     STRING_NAME[INDEX_EXPR]              byte value; negative index from end
 //     concat(STRING_ARG, STRING_ARG)       bounded heap-backed concatenation
 //     show concat(STRING_ARG, STRING_ARG)  print a concatenation without a name
+//     numstr(<number>)                     the number's %g spelling, as a string
 //     when <expression> { ... }            zero is false, anything else true
 //     } otherwise { ... }
 //     while <expression> { ... }
@@ -109,6 +110,16 @@
 //   levels. It is accepted as the whole value of a `hold`, an assignment or a
 //   `show`, and directly inside `len(concat(...))`; other numeric-expression
 //   positions are refused.
+//
+//   numstr(<number>) answers the `%g` spelling of a number as a string value,
+//   so it is accepted wherever a whole string value is: `show numstr(n)`,
+//   `hold s = numstr(n)`, `s = numstr(n)`, `len(numstr(n))`, either `string_eq`
+//   argument, either `concat` operand, a `str` argument, a `-> str` `give`, a
+//   string struct field and the path of a file builtin. An integer argument is
+//   formatted by a text routine the image carries; a double argument needs the
+//   x87 unit, so it is i386 only and the other two targets refuse it by name.
+//   A string argument, a second argument and any numeric position are refused
+//   by name as well.
 //
 //   A call is also an operand: `f(1) + 1`, `f(x) * g(y)` and `2 - f(f(3))` are
 //   accepted, because a call leaves its result in the accumulator and the
@@ -377,6 +388,27 @@ make all_digits(s: str) -> num {
     i = i + 1
   }
   give 1
+}
+
+// Does this text hold a `numstr(` call outside a string literal? numstr answers
+// a string, so no expression that holds one is a double value.
+make fp_has_numstr(t: str) -> num {
+  hold n = len(t)
+  hold i = 0
+  hold instr = 0
+  while i < n {
+    hold c = sx_index(t, i)
+    when c == 34 {
+      instr = 1 - instr
+      i = i + 1
+    } otherwise {
+      when instr == 0 && c == 110 && i + 7 <= n && string_eq(sub(t, i, i + 7), "numstr(") == 1 {
+        when i == 0 || is_name_char(sx_index(t, i - 1)) == 0 { give 1 }
+      }
+      i = i + 1
+    }
+  }
+  give 0
 }
 
 // An integer literal the 32-bit integer path cannot hold: digits only, and a
@@ -658,9 +690,13 @@ hold show_pair_slot = 0 - 1
 hold chr_acc = 0
 hold chr_acc_slot = 0 - 1
 // The runtime %g work area: [0] its data slot (reserved on first use), [1] a
-// flag saying a program needs it. One list because this file sits on
-// native_aot's 64-global limit.
-hold dbl_st = [0 - 1, 0]
+// flag saying a program needs it, [2] the code offset of the integer `%g` text
+// routine behind numstr() (-1 until a program that names `numstr(` is seen, 0
+// while the walk emits its call sites, the final address once it is placed).
+// One list because this file sits on native_aot's 64-global limit.
+hold dbl_st = [0 - 1, 0, 0 - 1]
+// Call sites of that text routine, patched once its address is final.
+hold ns_calls = []
 hold arch = 0
 hold lineno = 0
 hold eq_used = 0
@@ -1527,7 +1563,7 @@ make string_expr_starts(toks: str, at: num, tn: num) -> num {
     give 0
   }
   hold nm = sub(head, 1, len(head))
-  when string_eq(nm, "chr") == 1 || string_eq(nm, "concat") == 1 {
+  when string_eq(nm, "chr") == 1 || string_eq(nm, "concat") == 1 || string_eq(nm, "numstr") == 1 {
     give 1
   }
   hold fi = slot_of(fn_names, nm)
@@ -1735,6 +1771,9 @@ make try_user_call(extext: str) -> num {
   hold close = paren_close(toks, 1, tn)
   when close < 0 || close != tn - 1 { give 0 }
   when fi < 0 {
+    when string_eq(nm, "numstr") == 1 {
+      hold numstrasnum = fail(1, concat(concat("line ", numstr(lineno)), ": 'numstr' returns a string, so it is not a numeric value (show it, hold it, or pass it to a `str` parameter)"))
+    }
     when fn_count > 0 || string_eq(nm, "len") == 0 {
       // A call shape that names no declared function is a diagnostic, not a
       // silently mis-parsed expression -- but only when the program declares
@@ -2785,6 +2824,858 @@ make materialize_literal_pair(text: str, pad: num) -> num {
   give pairslot
 }
 
+// ---- numstr(<number>) ------------------------------------------------------
+//
+// numstr answers the `%g` spelling of a number as a STRING value, exactly as
+// the C lanes' sx_numstr does, so the result is a (pointer, length) pair that
+// can be held, concatenated, passed to a `str` parameter, given from a
+// `-> str` body or shown.
+//
+// An integer argument is formatted by one routine per target, emitted with the
+// other late routines when the program names `numstr(` at all. It is the print
+// routine's algorithm with a different tail: the text goes into a 32-byte
+// buffer the caller owns, a newline follows the digits (so `show` can write
+// length + 1 bytes, as it does for every other string value), and the length
+// comes back in the accumulator with the text pointer in the second register.
+// A double argument needs the x87 unit and the dtoa routine, so it is i386 only
+// and the other two targets refuse it by name.
+
+// The argument text of a whole-value `numstr(...)`. Two sentinels tell the
+// caller WHY a text is not one: "!" means the text is not exactly one numstr
+// call (something follows the closing parenthesis, or the parentheses do not
+// balance), "?" means it is a call whose argument list is not one argument.
+// String literals are skipped, so a parenthesis or comma inside one is text.
+make numstr_arg(s: str) -> str {
+  hold n = len(s)
+  when n < 8 || starts(s, "numstr(") == 0 { give "!" }
+  hold depth = 0
+  hold instr = 0
+  hold i = 6
+  hold close = 0 - 1
+  while i < n && close < 0 {
+    hold c = sx_index(s, i)
+    when c == 34 {
+      instr = 1 - instr
+    } otherwise {
+      when instr == 0 && c == 40 {
+        depth = depth + 1
+      }
+      when instr == 0 && c == 41 {
+        depth = depth - 1
+        when depth == 0 {
+          close = i
+        }
+      }
+    }
+    i = i + 1
+  }
+  when close < 0 || close != n - 1 || instr == 1 { give "!" }
+  hold inner = trim(sub(s, 7, close))
+  when len(inner) == 0 { give "?" }
+  hold d2 = 0
+  hold bad = 0
+  hold j = 0
+  hold m = len(inner)
+  while j < m {
+    hold c2 = sx_index(inner, j)
+    when c2 == 34 {
+      j = j + 1
+      while j < m && sx_index(inner, j) != 34 {
+        j = j + 1
+      }
+    } otherwise {
+      when c2 == 40 {
+        d2 = d2 + 1
+      }
+      when c2 == 41 {
+        when d2 == 0 {
+          bad = 1
+        }
+        d2 = d2 - 1
+      }
+      when c2 == 44 && d2 == 0 {
+        bad = 1
+      }
+    }
+    j = j + 1
+  }
+  when bad == 1 || d2 != 0 { give "?" }
+  give inner
+}
+
+// Is `text` exactly one `numstr(<argument>)` call?
+make numstr_shape(s: str) -> num {
+  hold a = numstr_arg(s)
+  when a == "!" || a == "?" { give 0 }
+  give 1
+}
+
+// Is this numstr argument double-valued? A decimal literal, an integer literal
+// of 2^31 or more, a variable that holds a double, a call of a double-returning
+// function, or any expression over them (`/` included).
+make numstr_arg_is_dbl(arg: str) -> num {
+  hold mag = arg
+  when len(arg) > 1 && sx_index(arg, 0) == 45 { mag = sub(arg, 1, len(arg)) }
+  when is_decimal_literal(mag) == 1 || lit_is_big(mag) == 1 { give 1 }
+  when is_bare_name(arg) == 1 && slot_of(strnames, arg) == 2 { give 1 }
+  when dbl_call_index(arg) >= 0 { give 1 }
+  when expr_fp_walk(arg) != 0 { give 1 }
+  give 0
+}
+
+// The absolute pair a double-valued numstr argument evaluates to (i386).
+make numstr_dbl_pair(arg: str) -> num {
+  when dbl_call_index(arg) >= 0 {
+    hold dcall = emit_dbl_call(arg)
+    give dbl_retpair()
+  }
+  hold dslot = materialize_dbl_value(arg)
+  when dslot < 0 {
+    when expr_is_fp(arg) == 1 {
+      dslot = emit_fp_expression(arg, 0)
+    } otherwise {
+      hold iconv = emit_expression(arg)
+      dslot = emit_int_to_dbl_pair()
+    }
+  }
+  give dslot
+}
+
+// One integer numstr site: evaluate the argument, hand it to the text routine
+// with the site's own 32-byte buffer, and publish (pointer, length) in `pair`.
+make emit_numstr_int(arg: str, buf: num, pair: num) -> num {
+  when dbl_st[2] < 0 {
+    hold noroutine = fail(1, concat(concat("line ", numstr(lineno)), ": internal: the numstr text routine was not emitted"))
+  }
+  hold scratch = len(data)
+  data = put_zeros(data, 4)
+  hold idone = emit_expression(arg)
+  hold st = len(code)
+  when arch == 0 {
+    fixsite = push(fixsite, st + 1)
+  } otherwise {
+    fixsite = push(fixsite, st)
+  }
+  fixoff = push(fixoff, scratch)
+  code = emit_store_global(code, arch)
+  // the destination buffer into the routine's second register
+  when arch == 0 {
+    code = e1(code, 185)
+    code = e32(code, dva_of(buf))
+  }
+  when arch == 2 {
+    code = rv_li32(code, 11, dva_of(buf))
+  }
+  when arch == 1 {
+    code = a_abs(code, 1, dva_of(buf))
+  }
+  code = emit_load_abs_word(code, arch, dva_of(scratch))
+  // The routine is placed with the other late routines, so the call carries a
+  // zero displacement now and is patched once its address is final.
+  code = emit_call(code, arch, 0)
+  ns_calls = push(ns_calls, len(code) - 4)
+  // the length the routine answered, then the text pointer
+  hold lsite = len(code)
+  when arch == 0 {
+    fixsite = push(fixsite, lsite + 1)
+  } otherwise {
+    fixsite = push(fixsite, lsite)
+  }
+  fixoff = push(fixoff, pair + 4)
+  code = emit_store_global(code, arch)
+  when arch == 0 {
+    // push esi ; pop eax ; mov [pair], eax
+    code = e1(code, 86)
+    code = emit_pop_acc(code, 0)
+    hold psite = len(code)
+    fixsite = push(fixsite, psite + 1)
+    fixoff = push(fixoff, pair)
+    code = emit_store_global(code, 0)
+  }
+  when arch == 2 {
+    code = rv_li32(code, 5, dva_of(pair))
+    code = e_w(code, rv_s(0, 11, 5, 2))
+  }
+  when arch == 1 {
+    // mov x9, <pair> ; str w1, [x9]
+    hold asite = len(code)
+    fixsite = push(fixsite, asite)
+    fixoff = push(fixoff, pair)
+    code = a_addr(code, 9)
+    code = e_w(code, 3103785249)
+  }
+  give 0
+}
+
+// One double numstr site (i386): format the value with the same dtoa routine
+// `show <double>` uses and copy the line it leaves in the shared work area into
+// the site's own buffer, so a later `show <double>` cannot overwrite the string.
+make emit_numstr_dbl(dp: num, buf: num, pair: num) -> num {
+  hold reserved = dbl_reserve()
+  hold hi_loaded = dbl_load_word(dp + 4)
+  code = e1(code, 163)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 28)
+  hold lo_loaded = dbl_load_word(dp)
+  code = e1(code, 163)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 24)
+  // fld qword [dbl_base + 24]
+  code = e1(code, 221)
+  code = e1(code, 5)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 24)
+  // call dtoa -- recorded in dbl_calls, never call_patch
+  dbl_calls = push(dbl_calls, len(code) + 1)
+  code = e1(code, 232)
+  code = e32(code, 0)
+  // eax is the line length, newline included: copy the line into the buffer
+  // and keep the text length (one less) in the accumulator.
+  code = e1(code, 137)
+  code = e1(code, 193)
+  code = e1(code, 141)
+  code = e1(code, 64)
+  code = e1(code, 255)
+  code = e1(code, 190)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, dbl_st[0] + 40)
+  code = e1(code, 191)
+  code = e32(code, 0)
+  fixsite = push(fixsite, len(code) - 4)
+  fixoff = push(fixoff, buf)
+  code = e1(code, 243)
+  code = e1(code, 164)
+  hold lsite = len(code)
+  fixsite = push(fixsite, lsite + 1)
+  fixoff = push(fixoff, pair + 4)
+  code = emit_store_global(code, 0)
+  code = emit_push_imm2(code, 0, dva_of(buf))
+  code = emit_pop_acc(code, 0)
+  hold psite = len(code)
+  fixsite = push(fixsite, psite + 1)
+  fixoff = push(fixoff, pair)
+  code = emit_store_global(code, 0)
+  give 0
+}
+
+// A whole `numstr(<number>)` as an absolute (pointer, length) pair in the data
+// segment, with the code that fills it emitted here.
+make materialize_numstr(text: str) -> num {
+  hold arg = numstr_arg(text)
+  when arg == "!" {
+    hold numstrmisuse = fail(1, concat(concat("line ", numstr(lineno)), ": 'numstr' answers a string, so it cannot be used inside an expression (show it, hold it, or pass it to a `str` parameter)"))
+  }
+  when arg == "?" {
+    hold badnumstr = fail(1, concat(concat("line ", numstr(lineno)), ": numstr expects exactly one numeric argument"))
+  }
+  when is_text_literal(arg) == 1 || slot_of(strnames, arg) == 1 || starts(arg, "concat(") == 1 || starts(arg, "chr(") == 1 || str_call_index(arg) >= 0 || numstr_shape(arg) == 1 {
+    hold numstrstr = fail(1, concat(concat("line ", numstr(lineno)), ": numstr needs a number, not a string"))
+  }
+  hold pair = abs_pair_scratch()
+  hold buf = len(data)
+  data = put_zeros(data, 32)
+  when numstr_arg_is_dbl(arg) == 1 {
+    when arch != 0 {
+      hold numstrnofp = fail(1, concat(concat("line ", numstr(lineno)), ": numstr of a double needs the x87 unit; only i386 has a floating-point unit"))
+    }
+    hold dp = numstr_dbl_pair(arg)
+    hold ddone = emit_numstr_dbl(dp, buf, pair)
+    give pair
+  }
+  hold idone = emit_numstr_int(arg, buf, pair)
+  give pair
+}
+
+// The integer `%g` TEXT routine: the print routine's algorithm with a
+// different tail. eax/w0/a0 is the 32-bit integer and ecx/x1/a1 the 32-byte
+// buffer it writes into; it answers the text length in the accumulator and the
+// text pointer in esi/x1/a1. A newline follows the digits. The decimal path
+// writes downwards from byte 30 (the newline sits in byte 31) and answers the
+// pointer of its first digit; the scientific path writes upwards from byte 0.
+make emit_numstr_routine(xs: list, ah: num) -> list {
+  when ah == 0 {
+    xs = e1(xs, 85)
+    xs = e1(xs, 81)
+    xs = e1(xs, 49)
+    xs = e1(xs, 219)
+    xs = e1(xs, 133)
+    xs = e1(xs, 192)
+    xs = e1(xs, 121)
+    xs = e1(xs, 7)
+    xs = e1(xs, 247)
+    xs = e1(xs, 216)
+    xs = e1(xs, 187)
+    xs = e1(xs, 1)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 61)
+    xs = e1(xs, 64)
+    xs = e1(xs, 66)
+    xs = e1(xs, 15)
+    xs = e1(xs, 0)
+    xs = e1(xs, 15)
+    xs = e1(xs, 130)
+    xs = e1(xs, 231)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 61)
+    xs = e1(xs, 0)
+    xs = e1(xs, 202)
+    xs = e1(xs, 154)
+    xs = e1(xs, 59)
+    xs = e1(xs, 115)
+    xs = e1(xs, 26)
+    xs = e1(xs, 61)
+    xs = e1(xs, 0)
+    xs = e1(xs, 225)
+    xs = e1(xs, 245)
+    xs = e1(xs, 5)
+    xs = e1(xs, 115)
+    xs = e1(xs, 31)
+    xs = e1(xs, 61)
+    xs = e1(xs, 128)
+    xs = e1(xs, 150)
+    xs = e1(xs, 152)
+    xs = e1(xs, 0)
+    xs = e1(xs, 115)
+    xs = e1(xs, 36)
+    xs = e1(xs, 185)
+    xs = e1(xs, 10)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 189)
+    xs = e1(xs, 6)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 235)
+    xs = e1(xs, 34)
+    xs = e1(xs, 185)
+    xs = e1(xs, 16)
+    xs = e1(xs, 39)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 189)
+    xs = e1(xs, 9)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 235)
+    xs = e1(xs, 22)
+    xs = e1(xs, 185)
+    xs = e1(xs, 232)
+    xs = e1(xs, 3)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 189)
+    xs = e1(xs, 8)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 235)
+    xs = e1(xs, 10)
+    xs = e1(xs, 185)
+    xs = e1(xs, 100)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 189)
+    xs = e1(xs, 7)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 139)
+    xs = e1(xs, 60)
+    xs = e1(xs, 36)
+    xs = e1(xs, 133)
+    xs = e1(xs, 219)
+    xs = e1(xs, 116)
+    xs = e1(xs, 4)
+    xs = e1(xs, 198)
+    xs = e1(xs, 7)
+    xs = e1(xs, 45)
+    xs = e1(xs, 71)
+    xs = e1(xs, 49)
+    xs = e1(xs, 210)
+    xs = e1(xs, 247)
+    xs = e1(xs, 241)
+    xs = e1(xs, 141)
+    xs = e1(xs, 52)
+    xs = e1(xs, 18)
+    xs = e1(xs, 57)
+    xs = e1(xs, 206)
+    xs = e1(xs, 119)
+    xs = e1(xs, 9)
+    xs = e1(xs, 114)
+    xs = e1(xs, 8)
+    xs = e1(xs, 169)
+    xs = e1(xs, 1)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 116)
+    xs = e1(xs, 1)
+    xs = e1(xs, 64)
+    xs = e1(xs, 61)
+    xs = e1(xs, 64)
+    xs = e1(xs, 66)
+    xs = e1(xs, 15)
+    xs = e1(xs, 0)
+    xs = e1(xs, 114)
+    xs = e1(xs, 6)
+    xs = e1(xs, 184)
+    xs = e1(xs, 160)
+    xs = e1(xs, 134)
+    xs = e1(xs, 1)
+    xs = e1(xs, 0)
+    xs = e1(xs, 69)
+    xs = e1(xs, 185)
+    xs = e1(xs, 160)
+    xs = e1(xs, 134)
+    xs = e1(xs, 1)
+    xs = e1(xs, 0)
+    xs = e1(xs, 49)
+    xs = e1(xs, 210)
+    xs = e1(xs, 247)
+    xs = e1(xs, 241)
+    xs = e1(xs, 131)
+    xs = e1(xs, 192)
+    xs = e1(xs, 48)
+    xs = e1(xs, 136)
+    xs = e1(xs, 7)
+    xs = e1(xs, 71)
+    xs = e1(xs, 137)
+    xs = e1(xs, 208)
+    xs = e1(xs, 133)
+    xs = e1(xs, 192)
+    xs = e1(xs, 116)
+    xs = e1(xs, 60)
+    xs = e1(xs, 198)
+    xs = e1(xs, 7)
+    xs = e1(xs, 46)
+    xs = e1(xs, 71)
+    xs = e1(xs, 137)
+    xs = e1(xs, 254)
+    xs = e1(xs, 185)
+    xs = e1(xs, 16)
+    xs = e1(xs, 39)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 187)
+    xs = e1(xs, 5)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 49)
+    xs = e1(xs, 210)
+    xs = e1(xs, 247)
+    xs = e1(xs, 241)
+    xs = e1(xs, 131)
+    xs = e1(xs, 192)
+    xs = e1(xs, 48)
+    xs = e1(xs, 136)
+    xs = e1(xs, 7)
+    xs = e1(xs, 71)
+    xs = e1(xs, 137)
+    xs = e1(xs, 208)
+    xs = e1(xs, 80)
+    xs = e1(xs, 137)
+    xs = e1(xs, 200)
+    xs = e1(xs, 49)
+    xs = e1(xs, 210)
+    xs = e1(xs, 185)
+    xs = e1(xs, 10)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 247)
+    xs = e1(xs, 241)
+    xs = e1(xs, 137)
+    xs = e1(xs, 193)
+    xs = e1(xs, 88)
+    xs = e1(xs, 75)
+    xs = e1(xs, 117)
+    xs = e1(xs, 226)
+    xs = e1(xs, 57)
+    xs = e1(xs, 247)
+    xs = e1(xs, 118)
+    xs = e1(xs, 10)
+    xs = e1(xs, 138)
+    xs = e1(xs, 71)
+    xs = e1(xs, 255)
+    xs = e1(xs, 60)
+    xs = e1(xs, 48)
+    xs = e1(xs, 117)
+    xs = e1(xs, 3)
+    xs = e1(xs, 79)
+    xs = e1(xs, 235)
+    xs = e1(xs, 242)
+    xs = e1(xs, 198)
+    xs = e1(xs, 7)
+    xs = e1(xs, 101)
+    xs = e1(xs, 198)
+    xs = e1(xs, 71)
+    xs = e1(xs, 1)
+    xs = e1(xs, 43)
+    xs = e1(xs, 198)
+    xs = e1(xs, 71)
+    xs = e1(xs, 2)
+    xs = e1(xs, 48)
+    xs = e1(xs, 137)
+    xs = e1(xs, 232)
+    xs = e1(xs, 131)
+    xs = e1(xs, 192)
+    xs = e1(xs, 48)
+    xs = e1(xs, 136)
+    xs = e1(xs, 71)
+    xs = e1(xs, 3)
+    xs = e1(xs, 131)
+    xs = e1(xs, 199)
+    xs = e1(xs, 4)
+    xs = e1(xs, 137)
+    xs = e1(xs, 250)
+    xs = e1(xs, 43)
+    xs = e1(xs, 20)
+    xs = e1(xs, 36)
+    xs = e1(xs, 198)
+    xs = e1(xs, 7)
+    xs = e1(xs, 10)
+    xs = e1(xs, 137)
+    xs = e1(xs, 254)
+    xs = e1(xs, 41)
+    xs = e1(xs, 214)
+    xs = e1(xs, 137)
+    xs = e1(xs, 208)
+    xs = e1(xs, 235)
+    xs = e1(xs, 49)
+    xs = e1(xs, 139)
+    xs = e1(xs, 60)
+    xs = e1(xs, 36)
+    xs = e1(xs, 131)
+    xs = e1(xs, 199)
+    xs = e1(xs, 31)
+    xs = e1(xs, 198)
+    xs = e1(xs, 7)
+    xs = e1(xs, 10)
+    xs = e1(xs, 79)
+    xs = e1(xs, 49)
+    xs = e1(xs, 210)
+    xs = e1(xs, 185)
+    xs = e1(xs, 10)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 0)
+    xs = e1(xs, 247)
+    xs = e1(xs, 241)
+    xs = e1(xs, 131)
+    xs = e1(xs, 194)
+    xs = e1(xs, 48)
+    xs = e1(xs, 136)
+    xs = e1(xs, 23)
+    xs = e1(xs, 133)
+    xs = e1(xs, 192)
+    xs = e1(xs, 117)
+    xs = e1(xs, 237)
+    xs = e1(xs, 133)
+    xs = e1(xs, 219)
+    xs = e1(xs, 116)
+    xs = e1(xs, 4)
+    xs = e1(xs, 79)
+    xs = e1(xs, 198)
+    xs = e1(xs, 7)
+    xs = e1(xs, 45)
+    xs = e1(xs, 139)
+    xs = e1(xs, 20)
+    xs = e1(xs, 36)
+    xs = e1(xs, 131)
+    xs = e1(xs, 194)
+    xs = e1(xs, 32)
+    xs = e1(xs, 41)
+    xs = e1(xs, 250)
+    xs = e1(xs, 74)
+    xs = e1(xs, 137)
+    xs = e1(xs, 254)
+    xs = e1(xs, 137)
+    xs = e1(xs, 208)
+    xs = e1(xs, 131)
+    xs = e1(xs, 196)
+    xs = e1(xs, 4)
+    xs = e1(xs, 93)
+    xs = e1(xs, 195)
+    give xs
+  }
+  when ah == 2 {
+    xs = e_w(xs, rv_i(0, 0, 0, 5, 19))   // li t0, 0
+    xs = e_w(xs, rv_b_word(12, 0, 10, 5))   // bgez a0, nonneg
+    xs = e_w(xs, rv_r(32, 10, 0, 0, 10, 59))   // negw a0, a0
+    xs = e_w(xs, rv_i(1, 0, 0, 5, 19))   // li t0, 1
+    // nonneg:
+    xs = e_w(xs, rv_b_word(12, 0, 10, 5))   // bgez a0, ok
+    xs = rv_li32(xs, 10, 2147483647)   // li a0, 2147483647
+    // ok:
+    xs = e_w(xs, rv_i(0, 11, 0, 14, 19))   // mv a4, a1
+    xs = rv_li32(xs, 28, 1000000)   // li t3, 1000000
+    xs = e_w(xs, rv_b_word(412, 28, 10, 4))   // blt a0, t3, dec
+    xs = rv_li32(xs, 12, 10)   // li a2, 10
+    xs = rv_li32(xs, 13, 6)   // li a3, 6
+    xs = rv_li32(xs, 28, 10000000)   // li t3, 10000000
+    xs = e_w(xs, rv_b_word(8, 28, 10, 5))   // bge a0, t3, e7
+    xs = e_w(xs, rv_j_word(84, 0))   // j sci
+    // e7:
+    xs = rv_li32(xs, 12, 100)   // li a2, 100
+    xs = rv_li32(xs, 13, 7)   // li a3, 7
+    xs = rv_li32(xs, 28, 100000000)   // li t3, 100000000
+    xs = e_w(xs, rv_b_word(8, 28, 10, 5))   // bge a0, t3, e8
+    xs = e_w(xs, rv_j_word(52, 0))   // j sci
+    // e8:
+    xs = rv_li32(xs, 12, 1000)   // li a2, 1000
+    xs = rv_li32(xs, 13, 8)   // li a3, 8
+    xs = rv_li32(xs, 28, 1000000000)   // li t3, 1000000000
+    xs = e_w(xs, rv_b_word(8, 28, 10, 5))   // bge a0, t3, e9
+    xs = e_w(xs, rv_j_word(20, 0))   // j sci
+    // e9:
+    xs = rv_li32(xs, 12, 10000)   // li a2, 10000
+    xs = rv_li32(xs, 13, 9)   // li a3, 9
+    // sci:
+    xs = e_w(xs, rv_r(1, 12, 10, 5, 6, 59))   // divuw t1, a0, a2
+    xs = e_w(xs, rv_r(1, 12, 10, 7, 7, 59))   // remuw t2, a0, a2
+    xs = e_w(xs, rv_r(0, 7, 7, 0, 7, 51))   // add t2, t2, t2
+    xs = e_w(xs, rv_b_word(16, 7, 12, 4))   // bgt t2, a2, up
+    xs = e_w(xs, rv_b_word(16, 12, 7, 4))   // blt t2, a2, noround
+    xs = e_w(xs, rv_i(1, 6, 7, 28, 19))   // andi t3, t1, 1
+    xs = e_w(xs, rv_b_word(8, 0, 28, 0))   // beqz t3, noround
+    // up:
+    xs = e_w(xs, rv_i(1, 6, 0, 6, 19))   // addi t1, t1, 1
+    // noround:
+    xs = rv_li32(xs, 28, 1000000)   // li t3, 1000000
+    xs = e_w(xs, rv_b_word(16, 28, 6, 4))   // blt t1, t3, emit
+    xs = rv_li32(xs, 6, 100000)   // li t1, 100000
+    xs = e_w(xs, rv_i(1, 13, 0, 13, 19))   // addi a3, a3, 1
+    // emit:
+    xs = e_w(xs, rv_i(0, 14, 0, 15, 19))   // mv a5, a4
+    xs = e_w(xs, rv_b_word(20, 0, 5, 0))   // beqz t0, nosign
+    xs = rv_li32(xs, 28, 45)   // li t3, 45
+    xs = e_w(xs, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    xs = e_w(xs, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    // nosign:
+    xs = rv_li32(xs, 28, 100000)   // li t3, 100000
+    xs = e_w(xs, rv_r(1, 28, 6, 7, 7, 59))   // remuw t2, t1, t3
+    xs = e_w(xs, rv_r(1, 28, 6, 5, 6, 59))   // divuw t1, t1, t3
+    xs = e_w(xs, rv_i(48, 6, 0, 6, 19))   // addi t1, t1, 48
+    xs = e_w(xs, rv_s(0, 6, 15, 0))   // sb t1, 0(a5)
+    xs = e_w(xs, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    xs = e_w(xs, rv_b_word(112, 0, 7, 0))   // beqz t2, exp
+    xs = rv_li32(xs, 28, 46)   // li t3, 46
+    xs = e_w(xs, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    xs = e_w(xs, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    xs = e_w(xs, rv_i(0, 15, 0, 29, 19))   // mv t4, a5
+    xs = rv_li32(xs, 28, 10000)   // li t3, 10000
+    xs = rv_li32(xs, 30, 5)   // li t5, 5
+    // frac:
+    xs = e_w(xs, rv_r(1, 28, 7, 5, 6, 59))   // divuw t1, t2, t3
+    xs = e_w(xs, rv_r(1, 28, 7, 7, 7, 59))   // remuw t2, t2, t3
+    xs = e_w(xs, rv_i(48, 6, 0, 6, 19))   // addi t1, t1, 48
+    xs = e_w(xs, rv_s(0, 6, 15, 0))   // sb t1, 0(a5)
+    xs = e_w(xs, rv_i(1, 15, 0, 15, 19))   // addi a5, a5, 1
+    xs = rv_li32(xs, 6, 10)   // li t1, 10
+    xs = e_w(xs, rv_r(1, 6, 28, 5, 28, 59))   // divuw t3, t3, t1
+    xs = e_w(xs, rv_i(-1, 30, 0, 30, 19))   // addi t5, t5, -1
+    xs = e_w(xs, rv_b_word(-36, 0, 30, 1))   // bnez t5, frac
+    // trim:
+    xs = e_w(xs, rv_b_word(32, 15, 29, 7))   // bgeu t4, a5, exp
+    xs = e_w(xs, rv_i(-1, 15, 0, 6, 19))   // addi t1, a5, -1
+    xs = e_w(xs, rv_i(0, 6, 4, 6, 3))   // lbu t1, 0(t1)
+    xs = rv_li32(xs, 28, 48)   // li t3, 48
+    xs = e_w(xs, rv_b_word(12, 28, 6, 1))   // bne t1, t3, exp
+    xs = e_w(xs, rv_i(-1, 15, 0, 15, 19))   // addi a5, a5, -1
+    xs = e_w(xs, rv_j_word(-28, 0))   // j trim
+    // exp:
+    xs = rv_li32(xs, 6, 101)   // li t1, 101
+    xs = e_w(xs, rv_s(0, 6, 15, 0))   // sb t1, 0(a5)
+    xs = rv_li32(xs, 6, 43)   // li t1, 43
+    xs = e_w(xs, rv_s(1, 6, 15, 0))   // sb t1, 1(a5)
+    xs = rv_li32(xs, 6, 48)   // li t1, 48
+    xs = e_w(xs, rv_s(2, 6, 15, 0))   // sb t1, 2(a5)
+    xs = e_w(xs, rv_i(48, 13, 0, 6, 19))   // addi t1, a3, 48
+    xs = e_w(xs, rv_s(3, 6, 15, 0))   // sb t1, 3(a5)
+    xs = rv_li32(xs, 6, 10)   // li t1, 10
+    xs = e_w(xs, rv_s(4, 6, 15, 0))   // sb t1, 4(a5)
+    xs = e_w(xs, rv_i(5, 15, 0, 15, 19))   // addi a5, a5, 5
+    xs = e_w(xs, rv_r(32, 14, 15, 0, 10, 51))   // sub a0, a5, a4
+    xs = e_w(xs, rv_i(-1, 10, 0, 10, 19))   // addi a0, a0, -1
+    xs = e_w(xs, rv_i(0, 14, 0, 11, 19))   // mv a1, a4
+    xs = e_w(xs, rv_i(0, 1, 0, 0, 103))   // ret
+    // dec:
+    xs = e_w(xs, rv_i(31, 14, 0, 15, 19))   // addi a5, a4, 31
+    xs = rv_li32(xs, 28, 10)   // li t3, 10
+    xs = e_w(xs, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    // dloop:
+    xs = e_w(xs, rv_i(-1, 15, 0, 15, 19))   // addi a5, a5, -1
+    xs = rv_li32(xs, 28, 10)   // li t3, 10
+    xs = e_w(xs, rv_r(1, 28, 10, 5, 6, 59))   // divuw t1, a0, t3
+    xs = e_w(xs, rv_r(1, 28, 10, 7, 7, 59))   // remuw t2, a0, t3
+    xs = e_w(xs, rv_i(0, 6, 0, 10, 19))   // mv a0, t1
+    xs = e_w(xs, rv_i(48, 7, 0, 7, 19))   // addi t2, t2, 48
+    xs = e_w(xs, rv_s(0, 7, 15, 0))   // sb t2, 0(a5)
+    xs = e_w(xs, rv_b_word(-32, 0, 10, 1))   // bnez a0, dloop
+    xs = e_w(xs, rv_b_word(20, 0, 5, 0))   // beqz t0, dw
+    xs = e_w(xs, rv_i(-1, 15, 0, 15, 19))   // addi a5, a5, -1
+    xs = rv_li32(xs, 28, 45)   // li t3, 45
+    xs = e_w(xs, rv_s(0, 28, 15, 0))   // sb t3, 0(a5)
+    // dw:
+    xs = e_w(xs, rv_i(32, 14, 0, 10, 19))   // addi a0, a4, 32
+    xs = e_w(xs, rv_r(32, 15, 10, 0, 10, 51))   // sub a0, a0, a5
+    xs = e_w(xs, rv_i(-1, 10, 0, 10, 19))   // addi a0, a0, -1
+    xs = e_w(xs, rv_i(0, 15, 0, 11, 19))   // mv a1, a5
+    xs = e_w(xs, rv_i(0, 1, 0, 0, 103))   // ret
+    give xs
+  }
+    xs = e_w(xs, 1384120329)   // mov w9, #0
+    xs = e_w(xs, 1895825439)   // cmp w0, #0
+    xs = e_w(xs, 1409286250)   // b.ge nonneg
+    xs = e_w(xs, 1258292192)   // neg w0, w0
+    xs = e_w(xs, 1384120361)   // mov w9, #1
+    // nonneg:
+    xs = e_w(xs, 2852193263)   // mov x15, x1
+    xs = e_w(xs, 1384663057)   // mov w17, #1000000
+    xs = e_w(xs, 1923088881)   // mov w17, #1000000
+    xs = e_w(xs, 1796276255)   // cmp w0, w17
+    xs = e_w(xs, 1409289123)   // b.lo dec
+    xs = e_w(xs, 1384120650)   // mov w10, #10
+    xs = e_w(xs, 1384120523)   // mov w11, #6
+    xs = e_w(xs, 1385353233)   // mov w17, #10000000
+    xs = e_w(xs, 1923093265)   // mov w17, #10000000
+    xs = e_w(xs, 1796276255)   // cmp w0, w17
+    xs = e_w(xs, 1409286627)   // b.lo sci
+    xs = e_w(xs, 1384123530)   // mov w10, #100
+    xs = e_w(xs, 1384120555)   // mov w11, #7
+    xs = e_w(xs, 1385963537)   // mov w17, #100000000
+    xs = e_w(xs, 1923137201)   // mov w17, #100000000
+    xs = e_w(xs, 1796276255)   // cmp w0, w17
+    xs = e_w(xs, 1409286435)   // b.lo sci
+    xs = e_w(xs, 1384152330)   // mov w10, #1000
+    xs = e_w(xs, 1384120587)   // mov w11, #8
+    xs = e_w(xs, 1385775121)   // mov w17, #1000000000
+    xs = e_w(xs, 1923576657)   // mov w17, #1000000000
+    xs = e_w(xs, 1796276255)   // cmp w0, w17
+    xs = e_w(xs, 1409286243)   // b.lo sci
+    xs = e_w(xs, 1384440330)   // mov w10, #10000
+    xs = e_w(xs, 1384120619)   // mov w11, #9
+    // sci:
+    xs = e_w(xs, 449447948)   // udiv w12, w0, w10
+    xs = e_w(xs, 453673357)   // msub w13, w12, w10, w0
+    xs = e_w(xs, 185401774)   // add w14, w13, w13
+    xs = e_w(xs, 1795817951)   // cmp w14, w10
+    xs = e_w(xs, 1409286348)   // b.gt up
+    xs = e_w(xs, 1409286347)   // b.lt noround
+    xs = e_w(xs, 1384120369)   // mov w17, #1
+    xs = e_w(xs, 168886669)   // and w13, w12, w17
+    xs = e_w(xs, 1895825855)   // cmp w13, #0
+    xs = e_w(xs, 1409286208)   // b.eq noround
+    // up:
+    xs = e_w(xs, 285214092)   // add w12, w12, #1
+    // noround:
+    xs = e_w(xs, 1384663057)   // mov w17, #1000000
+    xs = e_w(xs, 1923088881)   // mov w17, #1000000
+    xs = e_w(xs, 1796276639)   // cmp w12, w17
+    xs = e_w(xs, 1409286275)   // b.lo emit
+    xs = e_w(xs, 1385223180)   // mov w12, #100000
+    xs = e_w(xs, 1923088428)   // mov w12, #100000
+    xs = e_w(xs, 285214059)   // add w11, w11, #1
+    // emit:
+    xs = e_w(xs, 2853110768)   // mov x16, x15
+    xs = e_w(xs, 1895825727)   // cmp w9, #0
+    xs = e_w(xs, 1409286272)   // b.eq nosign
+    xs = e_w(xs, 1384121777)   // mov w17, #45
+    xs = e_w(xs, 956301841)   // strb w17, [x16]
+    xs = e_w(xs, 2432697872)   // add x16, x16, #1
+    // nosign:
+    xs = e_w(xs, 1385223185)   // mov w17, #100000
+    xs = e_w(xs, 1923088433)   // mov w17, #100000
+    xs = e_w(xs, 449907085)   // udiv w13, w12, w17
+    xs = e_w(xs, 454144430)   // msub w14, w13, w17, w12
+    xs = e_w(xs, 285262253)   // add w13, w13, #48
+    xs = e_w(xs, 956301837)   // strb w13, [x16]
+    xs = e_w(xs, 2432697872)   // add x16, x16, #1
+    xs = e_w(xs, 1895825887)   // cmp w14, #0
+    xs = e_w(xs, 1409286912)   // b.eq exp
+    xs = e_w(xs, 1384121809)   // mov w17, #46
+    xs = e_w(xs, 956301841)   // strb w17, [x16]
+    xs = e_w(xs, 2432697872)   // add x16, x16, #1
+    xs = e_w(xs, 2853176294)   // mov x6, x16
+    xs = e_w(xs, 1384440337)   // mov w17, #10000
+    xs = e_w(xs, 1384120487)   // mov w7, #5
+    // frac:
+    xs = e_w(xs, 449907149)   // udiv w13, w14, w17
+    xs = e_w(xs, 454146478)   // msub w14, w13, w17, w14
+    xs = e_w(xs, 285262253)   // add w13, w13, #48
+    xs = e_w(xs, 956301837)   // strb w13, [x16]
+    xs = e_w(xs, 2432697872)   // add x16, x16, #1
+    xs = e_w(xs, 1384120653)   // mov w13, #10
+    xs = e_w(xs, 449645105)   // udiv w17, w17, w13
+    xs = e_w(xs, 1895826663)   // subs w7, w7, #1
+    xs = e_w(xs, 1426063105)   // b.ne frac
+    // trim:
+    xs = e_w(xs, 3943039519)   // cmp x16, x6
+    xs = e_w(xs, 1409286377)   // b.ls exp
+    xs = e_w(xs, 3506439693)   // sub x13, x16, #1
+    xs = e_w(xs, 960496045)   // ldrb w13, [x13]
+    xs = e_w(xs, 1895875007)   // cmp w13, #48
+    xs = e_w(xs, 1409286241)   // b.ne exp
+    xs = e_w(xs, 3506439696)   // sub x16, x16, #1
+    xs = e_w(xs, 402653177)   // b trim
+    // exp:
+    xs = e_w(xs, 1384123565)   // mov w13, #101
+    xs = e_w(xs, 956301837)   // strb w13, [x16]
+    xs = e_w(xs, 1384121709)   // mov w13, #43
+    xs = e_w(xs, 956302861)   // strb w13, [x16, #1]
+    xs = e_w(xs, 1384121869)   // mov w13, #48
+    xs = e_w(xs, 956303885)   // strb w13, [x16, #2]
+    xs = e_w(xs, 285262187)   // add w11, w11, #48
+    xs = e_w(xs, 956304907)   // strb w11, [x16, #3]
+    xs = e_w(xs, 1384120653)   // mov w13, #10
+    xs = e_w(xs, 956305933)   // strb w13, [x16, #4]
+    xs = e_w(xs, 2432700944)   // add x16, x16, #4
+    xs = e_w(xs, 3406758400)   // sub x0, x16, x15
+    xs = e_w(xs, 1384120653)   // mov w13, #10
+    xs = e_w(xs, 956301837)   // strb w13, [x16]
+    xs = e_w(xs, 3405775361)   // sub x1, x16, x0
+    xs = e_w(xs, 3596551104)   // ret
+    // dec:
+    xs = e_w(xs, 2432728560)   // add x16, x15, #31
+    xs = e_w(xs, 1384120653)   // mov w13, #10
+    xs = e_w(xs, 956301837)   // strb w13, [x16]
+    // dloop:
+    xs = e_w(xs, 3506439696)   // sub x16, x16, #1
+    xs = e_w(xs, 1384120657)   // mov w17, #10
+    xs = e_w(xs, 449906701)   // udiv w13, w0, w17
+    xs = e_w(xs, 454132142)   // msub w14, w13, w17, w0
+    xs = e_w(xs, 705496032)   // mov w0, w13
+    xs = e_w(xs, 285262286)   // add w14, w14, #48
+    xs = e_w(xs, 956301838)   // strb w14, [x16]
+    xs = e_w(xs, 1895825439)   // cmp w0, #0
+    xs = e_w(xs, 1426063105)   // b.ne dloop
+    xs = e_w(xs, 1895825727)   // cmp w9, #0
+    xs = e_w(xs, 1409286272)   // b.eq dw
+    xs = e_w(xs, 3506439696)   // sub x16, x16, #1
+    xs = e_w(xs, 1384121773)   // mov w13, #45
+    xs = e_w(xs, 956301837)   // strb w13, [x16]
+    // dw:
+    xs = e_w(xs, 2432729568)   // add x0, x15, #32
+    xs = e_w(xs, 3406823424)   // sub x0, x0, x16
+    xs = e_w(xs, 3506439168)   // sub x0, x0, #1
+    xs = e_w(xs, 2853176289)   // mov x1, x16
+    xs = e_w(xs, 3596551104)   // ret
+  give xs
+}
+
 // A string operand that may be shown or returned, so its storage carries the
 // trailing newline. Every other form already has one: a concat result reserves
 // it on the heap, a chr cell is [byte][newline][0][0], and a named value was
@@ -2880,7 +3771,10 @@ make materialize_concat_operand(text: str) -> num {
   when str_call_index(text) >= 0 {
     give emit_str_call(text)
   }
-  hold badoperand = fail(1, concat(concat("line ", numstr(lineno)), ": concat inputs must be declared string variables, string literals, chr(...) values, nested concat calls or calls of a `-> str` function"))
+  when starts(text, "numstr(") == 1 {
+    give materialize_numstr(text)
+  }
+  hold badoperand = fail(1, concat(concat("line ", numstr(lineno)), ": concat inputs must be declared string variables, string literals, chr(...) values, numstr(...) values, nested concat calls or calls of a `-> str` function"))
   give 0 - 1
 }
 
@@ -3317,7 +4211,7 @@ make tokenize(ex: str) -> str {
         nmtext = concat(nmtext, chr(sx_index(ex, i)))
         i = i + 1
       }
-      when i < n && sx_index(ex, i) == 40 && string_eq(nmtext, "len") == 0 && string_eq(nmtext, "string_eq") == 0 && string_eq(nmtext, "chr") == 0 && string_eq(nmtext, "concat") == 0 && slot_of(fn_names, nmtext) < 0 {
+      when i < n && sx_index(ex, i) == 40 && string_eq(nmtext, "len") == 0 && string_eq(nmtext, "string_eq") == 0 && string_eq(nmtext, "chr") == 0 && string_eq(nmtext, "concat") == 0 && string_eq(nmtext, "numstr") == 0 && slot_of(fn_names, nmtext) < 0 {
         bad = concat(concat("a call to '", nmtext), "' (this backend has no functions)")
         when fn_count > 0 {
           bad = concat(concat("a call to '", nmtext), "': no make with that name is declared")
@@ -7587,6 +8481,12 @@ make emit_expression(extext: str) -> num {
                 code = emit_load_abs(code, arch, eq_base + eq_spair + 4)
                 eq_done = 1
               }
+              when eq_done == 0 && numstr_shape(eq_ctext) == 1 {
+                hold eq_npair = materialize_numstr(eq_ctext)
+                code = emit_load_abs(code, arch, eq_base + eq_npair)
+                code = emit_load_abs(code, arch, eq_base + eq_npair + 4)
+                eq_done = 1
+              }
             }
             when eq_done == 1 {
               // both halves are on the value stack already
@@ -7730,6 +8630,11 @@ make emit_expression(extext: str) -> num {
           hold twoval = fail(1, concat(concat("line ", numstr(lineno)), ": two values in a row in an expression"))
         }
         hold vname = sub(t, 1, len(t))
+        when string_eq(vname, "numstr") == 1 && k + 1 < tn {
+          when string_eq(tok_at(toks, k + 1), "(") == 1 {
+            hold numstrasnum2 = fail(1, concat(concat("line ", numstr(lineno)), ": 'numstr' returns a string, so it is not a numeric operand (use len(...) around it)"))
+          }
+        }
         // len(<list>) is the compile-time element count.
         hold list_handled = 0
         when string_eq(vname, "len") == 1 && k + 3 < tn {
@@ -7896,9 +8801,32 @@ make emit_expression(extext: str) -> num {
             }
           }
         }
-        when is_len_call == 0 && is_chr_len == 0 && is_concat_len == 0 && is_call_len == 0 && string_eq(vname, "len") == 1 && k + 1 < tn {
+        // len(numstr(<number>)): materialize the pair, then push its length.
+        hold is_numstr_len = 0
+        when is_len_call == 0 && is_chr_len == 0 && is_concat_len == 0 && is_call_len == 0 && string_eq(vname, "len") == 1 && k + 3 < tn {
+          when string_eq(tok_at(toks, k + 1), "(") == 1 && tok_name_is(tok_at(toks, k + 2), "numstr") == 1 && string_eq(tok_at(toks, k + 3), "(") == 1 {
+            hold ns_close = paren_close(toks, k + 3, tn)
+            when ns_close > 0 && ns_close + 1 < tn {
+              when string_eq(tok_at(toks, ns_close + 1), ")") == 1 {
+                hold nstext = arg_token_text(toks, extext, k + 2, ns_close + 1)
+                when numstr_shape(nstext) == 1 {
+                  hold nspair = materialize_numstr(nstext)
+                  hold nsbase = 4202496
+                  when arch == 0 {
+                    nsbase = 134520832
+                  }
+                  code = emit_load_abs(code, arch, nsbase + nspair + 4)
+                  want = 0
+                  k = ns_close + 1
+                  is_numstr_len = 1
+                }
+              }
+            }
+          }
+        }
+        when is_len_call == 0 && is_chr_len == 0 && is_concat_len == 0 && is_call_len == 0 && is_numstr_len == 0 && string_eq(vname, "len") == 1 && k + 1 < tn {
           when string_eq(tok_at(toks, k + 1), "(") == 1 {
-            hold bad_len_shape = fail(1, concat(concat("line ", numstr(lineno)), ": len() expects a string variable, string literal, chr(...), concat(...) or a `-> str` call"))
+            hold bad_len_shape = fail(1, concat(concat("line ", numstr(lineno)), ": len() expects a string variable, string literal, chr(...), concat(...), numstr(...) or a `-> str` call"))
           }
         }
         when is_len_call == 1 && list_handled == 0 {
@@ -7925,7 +8853,7 @@ make emit_expression(extext: str) -> num {
           want = 0
           k = k + 3
         }
-        when is_len_call == 0 && is_chr_len == 0 && is_concat_len == 0 && is_call_len == 0 && list_handled == 0 {
+        when is_len_call == 0 && is_chr_len == 0 && is_concat_len == 0 && is_call_len == 0 && is_numstr_len == 0 && list_handled == 0 {
           hold vslot = slot_of(names, vname)
           when vslot < 0 {
             hold unknown = fail(1, concat(concat(concat("line ", numstr(lineno)), ": unknown name '"), concat(vname, "'")))
@@ -8397,7 +9325,7 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
     // Any other string value is a string field too: concat(...), chr(...) and a
     // `-> str` call are resolved by materialize_str_value exactly like a
     // variable or a literal, and a `-> num` call stays numeric.
-    when starts(expr, "concat(") == 1 || starts(expr, "chr(") == 1 || str_call_index(expr) >= 0 { is_string = 1 }
+    when starts(expr, "concat(") == 1 || starts(expr, "chr(") == 1 || starts(expr, "numstr(") == 1 || str_call_index(expr) >= 0 { is_string = 1 }
     hold recorded = struct_field_set_kind(ti, field_index, 1 + is_string)
     when is_string == 1 {
       target = temp_pair_slot()
@@ -8644,6 +9572,14 @@ make emit_statements() -> num {
           strcall_text = extext
           extext = ""
         }
+        // `hold s = numstr(<number>)`: s is a string variable whose pair is
+        // published by the numstr emitter.
+        hold isnumstr_hold = 0
+        when istext == 0 && iscallstr_hold == 0 && starts(extext, "numstr(") == 1 {
+          isnumstr_hold = 1
+          strcall_text = extext
+          extext = ""
+        }
         // `hold x = f(...)` where f returns a double: the target is an 8-byte
         // double slot and the call's published pair is copied into it.
         hold isdblcall_hold = 0
@@ -8746,7 +9682,7 @@ make emit_statements() -> num {
             // Its stored slot value is the frame mark plus a negative byte
             // displacement; a string value keeps a (pointer, length) pair.
             hold fwords = 1
-            when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isdbl_hold == 1 || isdblcall_hold == 1 || isfp_hold == 1 || iswiden_hold == 1 {
+            when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isnumstr_hold == 1 || isdbl_hold == 1 || isdblcall_hold == 1 || isfp_hold == 1 || iswiden_hold == 1 {
               fwords = 2
               hold fkind = "1"
               when isdbl_hold == 1 || isdblcall_hold == 1 || isfp_hold == 1 || iswiden_hold == 1 { fkind = "2" }
@@ -8770,7 +9706,7 @@ make emit_statements() -> num {
               strnames = concat(strnames, concat(concat(concat("|", nm), "="), "2"))
               strnames = concat(strnames, "|")
             } otherwise {
-              when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 {
+              when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isnumstr_hold == 1 {
                 data = put_zeros(data, 8)
                 strnames = concat(strnames, concat(concat(concat("|", nm), "="), skind))
                 strnames = concat(strnames, "|")
@@ -8782,7 +9718,7 @@ make emit_statements() -> num {
           names = concat(names, concat(concat(concat("|", nm), "="), numstr(slot)))
           names = concat(names, "|")
         } otherwise {
-          when (slot_of(strnames, nm) >= 0 && istext == 0 && isconcat_hold == 0 && isalias_hold == 0 && ischr_hold == 0 && iscallstr_hold == 0 && isdbl_hold == 0 && isdblcall_hold == 0 && isfp_hold == 0 && iswiden_hold == 0) || (slot_of(strnames, nm) < 0 && (istext == 1 || isdbl_hold == 1 || isdblcall_hold == 1 || isfp_hold == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1)) {
+          when (slot_of(strnames, nm) >= 0 && istext == 0 && isconcat_hold == 0 && isalias_hold == 0 && ischr_hold == 0 && iscallstr_hold == 0 && isnumstr_hold == 0 && isdbl_hold == 0 && isdblcall_hold == 0 && isfp_hold == 0 && iswiden_hold == 0) || (slot_of(strnames, nm) < 0 && (istext == 1 || isdbl_hold == 1 || isdblcall_hold == 1 || isfp_hold == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isnumstr_hold == 1)) {
             hold badtype = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
           }
           // A string variable is a (pointer, length) pair and a double is a
@@ -8804,7 +9740,7 @@ make emit_statements() -> num {
           // has the same width for both kinds, so the pair has to be checked
           // by kind: a double holds (low, high) and a string (pointer,
           // length), and neither can become the other.
-          when slot_of(strnames, nm) == 2 && (istext == 1 || isconcat_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || (isalias_hold == 1 && slot_of(strnames, callleft) == 1)) {
+          when slot_of(strnames, nm) == 2 && (istext == 1 || isconcat_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isnumstr_hold == 1 || (isalias_hold == 1 && slot_of(strnames, callleft) == 1)) {
             hold dbltostr2 = fail(1, concat(concat("line ", numstr(lineno)), ": a double variable cannot become a string"))
           }
           when slot_of(strnames, nm) == 1 && (isdblcall_hold == 1 || isfp_hold == 1 || (isalias_hold == 1 && slot_of(strnames, callleft) == 2)) {
@@ -9031,7 +9967,10 @@ make emit_statements() -> num {
         when act == 0 && iscallstr_hold == 1 {
           act = 17
         }
-        when act == 0 && istext == 0 && ischr_hold == 0 && iscallstr_hold == 0 {
+        when act == 0 && isnumstr_hold == 1 {
+          act = 34
+        }
+        when act == 0 && istext == 0 && ischr_hold == 0 && iscallstr_hold == 0 && isnumstr_hold == 0 {
           when isconcat_hold == 1 {
             act = 10
           } otherwise {
@@ -9090,6 +10029,10 @@ make emit_statements() -> num {
           when act == 0 && str_call_index(shown) >= 0 {
             strcall_text = shown
             act = 16
+          }
+          when act == 0 && starts(shown, "numstr(") == 1 {
+            strcall_text = shown
+            act = 35
           }
           // `show f(...)` where f returns a double: the published pair is
           // formatted by the same `%g` routine a stored double uses.
@@ -9324,7 +10267,7 @@ make emit_statements() -> num {
             when slot_of(strnames, extext) == 2 {
               hold bad_dbl_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a double"))
             }
-            when is_text_literal(extext) == 0 && slot_of(strnames, extext) != 1 && starts(extext, "concat(") == 0 && starts(extext, "chr(") == 0 && str_call_index(extext) < 0 {
+            when is_text_literal(extext) == 0 && slot_of(strnames, extext) != 1 && starts(extext, "concat(") == 0 && starts(extext, "chr(") == 0 && starts(extext, "numstr(") == 0 && str_call_index(extext) < 0 {
               hold bad_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a number"))
             }
             // The expression block before the action emits whatever is left in
@@ -9375,6 +10318,13 @@ make emit_statements() -> num {
           hold assign_callstr = 0
           when assign_text == 0 && str_call_index(extext) >= 0 {
             assign_callstr = 1
+            strcall_text = extext
+            extext = ""
+          }
+          // `s = numstr(<number>)`: the same published pair the `hold` form uses.
+          hold assign_numstr = 0
+          when assign_text == 0 && assign_callstr == 0 && starts(extext, "numstr(") == 1 {
+            assign_numstr = 1
             strcall_text = extext
             extext = ""
           }
@@ -9455,7 +10405,7 @@ make emit_statements() -> num {
             assign_alias = 0
             strcall_text = callleft
           }
-          when assign_dbl == 1 || assign_text == 1 || assign_concat == 1 || assign_alias == 1 || assign_chr == 1 || assign_callstr == 1 || assign_dblcall == 1 || assign_fp == 1 || assign_widen == 1 {
+          when assign_dbl == 1 || assign_text == 1 || assign_concat == 1 || assign_alias == 1 || assign_chr == 1 || assign_callstr == 1 || assign_numstr == 1 || assign_dblcall == 1 || assign_fp == 1 || assign_widen == 1 {
             when slot_of(strnames, word) < 0 {
               hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
             }
@@ -9468,7 +10418,7 @@ make emit_statements() -> num {
             when assign_text == 1 && slot_of(strnames, word) != 1 {
               hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
             }
-            when (assign_concat == 1 || assign_chr == 1 || assign_callstr == 1) && slot_of(strnames, word) != 1 {
+            when (assign_concat == 1 || assign_chr == 1 || assign_callstr == 1 || assign_numstr == 1) && slot_of(strnames, word) != 1 {
               hold badassign_type = fail(1, concat(concat("line ", numstr(lineno)), ": a variable cannot change between numeric and string values"))
             }
             when assign_alias == 1 && slot_of(strnames, word) != slot_of(strnames, callleft) {
@@ -9491,6 +10441,9 @@ make emit_statements() -> num {
           when act == 0 && assign_callstr == 1 {
             act = 17
           }
+          when act == 0 && assign_numstr == 1 {
+            act = 34
+          }
           when act == 0 && assign_dbl == 1 {
             act = 26
           }
@@ -9503,7 +10456,7 @@ make emit_statements() -> num {
           when act == 0 && assign_widen == 1 {
             act = 31
           }
-          when act == 0 && assign_text == 0 && assign_chr == 0 && assign_callstr == 0 && assign_dbl == 0 && assign_dblcall == 0 && assign_fp == 0 && assign_widen == 0 {
+          when act == 0 && assign_text == 0 && assign_chr == 0 && assign_callstr == 0 && assign_numstr == 0 && assign_dbl == 0 && assign_dblcall == 0 && assign_fp == 0 && assign_widen == 0 {
             when assign_concat == 1 {
               act = 10
             } otherwise {
@@ -9694,6 +10647,18 @@ make emit_statements() -> num {
     when act == 17 {
       hold bcp = emit_str_call(strcall_text)
       hold bccopy = abs_pair_to_frame(bcp, slot)
+    }
+    // act 34: bind or assign the result of numstr(...).
+    when act == 34 {
+      hold nsp = materialize_numstr(strcall_text)
+      hold nscopy = abs_pair_to_frame(nsp, slot)
+    }
+    // act 35: show the string numstr(...) answered.
+    when act == 35 {
+      hold ssp = materialize_numstr(strcall_text)
+      hold ss_slot = temp_pair_slot()
+      hold ss_copy = abs_pair_to_frame(ssp, ss_slot)
+      hold ss_show = emit_show_string_slot(ss_slot)
     }
     // act 18: a `-> str` body publishes its pair and returns.
     when act == 18 {
@@ -13504,6 +14469,9 @@ make dbl_call_index(text: str) -> num {
 make dbl_expr_is_double(text: str, dv: str) -> num {
   hold t = trim(text)
   when len(t) == 0 { give 0 }
+  // numstr answers a string, so no expression that holds a numstr call is a
+  // double value -- not `hold s = numstr(1.5)`, not `f(numstr(q))`.
+  when fp_has_numstr(t) == 1 { give 0 }
   hold mag = t
   when len(t) > 1 && sx_index(t, 0) == 45 { mag = sub(t, 1, len(t)) }
   hold isdbl = 0
@@ -14906,6 +15874,8 @@ make run() -> num {
   listnames = ""
   listnames = listnames + "" 
   eq_calls = []
+  // numstr: one shared text routine plus its call sites, for the same reason.
+  ns_calls = []
   // chr: one 4-byte cell per source occurrence holds the byte, and `show
   // chr(...)` reuses one hidden (pointer, length) slot. Both live in the data
   // segment, so the data image stays arch-neutral.
@@ -15537,6 +16507,13 @@ make run() -> num {
     code = e_w(code, rv_i(0, 1, 0, 0, 103))   // ret
   }
 
+  // A program that names `numstr(` at all needs the text routine, so the flag
+  // is raised here and the routine itself is placed with the other late
+  // routines, once every call site is known. No other image moves.
+  when io_has(concat(src, fn_bodytbl), "numstr(") == 1 {
+    dbl_st[2] = 0
+  }
+
   hold entry_off = len(code)
   // Initialise the concat bump pointer at entry, with the target's own data base.
   when arch == 0 {
@@ -15760,6 +16737,16 @@ make run() -> num {
     code = patch_jmp(code, arch, dtoa_skip, dtoa_done)
   }
 
+  // The integer `%g` TEXT routine behind numstr(), placed the same way: behind
+  // a jump, before the exit sequence, and reached only by its patched calls.
+  when dbl_st[2] >= 0 {
+    code = emit_jmp(code, arch)
+    hold ns_skip = len(code) - 4
+    dbl_st[2] = len(code)
+    code = emit_numstr_routine(code, arch)
+    code = patch_jmp(code, arch, ns_skip, len(code))
+  }
+
   // exit(0)
   hold exit0_at = len(code)
   code = emit_exit0(code, arch)
@@ -15797,6 +16784,14 @@ make run() -> num {
       dc = dc + 1
     }
     code = fix_dtoa(code, dtoa_at, dbl_st[0], arch)
+  }
+
+  when dbl_st[2] >= 0 {
+    hold nc = 0
+    while nc < len(ns_calls) {
+      code = patch_call(code, arch, ns_calls[nc], dbl_st[2])
+      nc = nc + 1
+    }
   }
 
   hold cn = len(code)

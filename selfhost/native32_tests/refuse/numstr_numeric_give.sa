@@ -1,0 +1,5 @@
+// R02: numstr answers a string, so a `-> num` make cannot give one.
+make f() -> num {
+  give numstr(1)
+}
+show f()

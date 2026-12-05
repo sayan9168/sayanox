@@ -144,9 +144,11 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   selector (`p.text`) is an operand like a variable. `string_eq` arguments are
   no longer limited to a variable, a literal or a `chr(...)` value: a whole
   `concat(...)` or a whole `-> str` call is accepted there too (see *String
-  equality over string expressions* below). The positions that remain refused
-  are the ones that need `numstr`, a builtin the seed profile and this subset
-  do not have, or that the C lanes reject as well (a string index assignment);
+  equality over string expressions* below), and since 2026-12-04 a whole
+  `numstr(...)` call as well (see *`numstr`* below). The positions that remain
+  refused are the ones the C lanes reject as well (a string index assignment)
+  or that still need a number-to-text conversion this subset does not do on
+  its own (a bare number as a `concat` operand);
   embedded-NUL literals remain refused because the existing backends disagree
   on their output semantics. Fixtures `concat_call.sa` (8613-byte i386) and
   `concat_call_chr.sa` (8464-byte i386) cover the call operands on all three
@@ -906,6 +908,38 @@ negative control, so the refusal matrix is 105 -> 114. A struct field is one
 32-bit word (or a (pointer, length) pair), so a double in one stays a refusal
 rather than a truncated store.
 
+**`numstr` landed 2026-12-04.** `numstr(<number>)` answers the `%g` spelling of
+a number as a string value on i386/AArch64/RV64IM, exactly as the two full C
+lanes do; the seed profile still has no `numstr`, so the oracle for the fixtures
+is the gen2 lane. The result is an ordinary (pointer, length) pair, so every
+whole-value string position accepts one: `show numstr(n)`, `hold s = numstr(n)`,
+`s = numstr(n)`, `len(numstr(n))`, either `string_eq` argument, either `concat`
+operand (nested ones included), a `str` argument, a `-> str` `give`, a string
+struct field in its initializer or in an assignment, and the path of
+`read_file` / `write_file`. The argument may be any integer expression -- a
+literal, a variable, a list element, a call, `len(...)`, a parenthesised
+expression. An integer is formatted by a text routine the image carries (311
+bytes on i386, 136 words on AArch64, 608 bytes on RV64IM): the print routine's
+algorithm with a different tail, which writes the digits and a newline into a
+32-byte buffer the call site owns and answers the length in the accumulator with
+the text pointer in the second register. It is placed with the other late
+routines -- behind a jump, before the exit sequence, reached only by calls that
+are patched once its address is final -- so no entry point moves, and it is
+emitted only when the program names `numstr(` at all, so no other image changes.
+A double argument (`numstr(1.5)`, `numstr(7 / 2)`, `numstr(q)`,
+`numstr(3000000000)`, `numstr(f())` where `f` returns a double) goes through the
+i386 dtoa routine, and the line it leaves in the shared work area is copied into
+the site's own buffer at once, so a later `show <double>` cannot overwrite the
+string; AArch64 and RV64IM refuse it by name. Seven programs are refused by
+name on every target -- the call inside an expression, a string literal and a
+string variable as its argument, a second argument, a `num` parameter, a
+`-> num` `give` and a comparison operand -- so the refusal matrix is 114 -> 121,
+and `numstr_double` joins `refuse_no_x87/` (6 -> 7), which only the two targets
+without an x87 unit run. Fixtures `numstr.sa` (9289 bytes on all three targets,
+49 output lines, cross-ISA data equality) and `numstr_dbl.sa` (9679 bytes on
+i386, 17 output lines); see
+[the gate log](gate-logs/2026-12-04-r02-numstr.md).
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
@@ -913,10 +947,9 @@ still needs a tagged result: a value computed at run time from integers wraps
 (`hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes
 print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
 it is a double value, as in the C lanes. A double in a struct field is refused
-by name, and a double is not converted to text for a `concat` operand, the same
-number-to-text gap an integer operand has. `numstr` (the two full C lanes have it, the
-seed profile and this subset do not, so `concat(numstr(n), "x")` is refused
-here); process-control builtins beyond
+by name. A bare number is still not converted to text for a `concat` operand
+(`concat("x", n)` is refused where the C lanes print `x5`); `numstr(n)` is the
+way to spell that now. Process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
 longer than 4096 bytes; growth past 16 elements
 (the 17th `push` exits 1 while the C lanes reallocate); nested/list struct fields (refused by name); a struct as a call result; passing or returning a list; aliasing a fixed
