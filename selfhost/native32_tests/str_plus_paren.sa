@@ -1,0 +1,14 @@
+// R02: a parenthesised string expression is an operand of `+`, on either
+// side: a chain in parentheses, and a plain string value in parentheses. The
+// gen2 C lane rejects a string inside parentheses, so the oracle for this
+// fixture is `native_aot`, which accepts it.
+hold a = "ab"
+hold b = "cd"
+show a + (b + "!")
+show (a + "!") + b
+show a + (b + a)
+show (a) + b
+show (a + b) + (b + a)
+show len((a + "!") + (b + "!"))
+hold r = (a + "!") + (b + "!")
+show r

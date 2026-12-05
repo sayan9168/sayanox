@@ -1,0 +1,17 @@
+// R02: every string-valued form is an operand of `+`, on either side: a
+// `chr(...)`, a `numstr(...)`, a `concat(...)` and a call of a `-> str` make.
+// A chain mixes them. The oracle is the gen2 C lane.
+make tag() -> str {
+  give "F"
+}
+hold a = "ab"
+show a + chr(65)
+show chr(65) + a
+show a + numstr(1)
+show numstr(1) + a
+show a + concat("x", "y")
+show concat("x", "y") + a
+show a + tag()
+show tag() + a
+show tag() + a + tag()
+show chr(97) + numstr(2) + concat("z", "!")

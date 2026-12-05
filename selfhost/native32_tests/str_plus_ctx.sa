@@ -1,0 +1,20 @@
+// R02: a string `+` chain in every position a `concat` is accepted -- either
+// `string_eq` argument, `len(...)`, an operand of `concat` itself, a `str`
+// argument, a `-> str` `give`, a string struct field in its initializer and in
+// an assignment. The operand of `concat` used to be a pinned refusal
+// (refuse/concat_expression.sa). The oracle is the gen2 C lane.
+make join(x: str, y: str) -> str {
+  give x + y
+}
+struct Row { n, text }
+hold a = "ab"
+hold b = "cd"
+show string_eq(a + "!", "ab!")
+show string_eq(a + b, b + a)
+show len(a + b)
+show concat(a, b + "!")
+show join(a, b)
+hold p = Row { 1, a + "!" }
+show p.text
+p.text = p.text + b
+show p.text

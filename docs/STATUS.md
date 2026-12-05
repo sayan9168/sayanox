@@ -7,7 +7,8 @@ most of R02. It compiles: integer expressions, static string spans, `len`, byte
 indexing, nested `concat`, string-value copy, `string_eq`, `chr(<expr>)`, user
 functions (numeric and `str` parameters, `-> str` results, 8 functions /
 6 parameters / 64 live frames), numeric list literals with element reads and
-writes, empty-origin lists that grow to a 16-element cap, **`numstr`**
+writes, empty-origin lists that start with a 16-element block and grow past it
+(2026-12-05), **`numstr`**
 (2026-12-04), **a number as the second `concat` operand** (2026-12-05),
 **list aliasing**
 (`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
@@ -35,20 +36,18 @@ always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
 long fraction, negative, copy, arithmetic interaction, negative copy) matches
 the C lane byte for byte.
 
-Two R02 items are **still open** after the 2026-12-04 work below, and they are not equal in size:
+One R02 item is **still open** after the 2026-12-05 work below:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
 | Integer width | arithmetic on integers is 32-bit: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is no longer part of this gap: since 2026-12-04 it is a double value (`hold m = 3000000000` then `show m` → `3e+09`, as in the C lanes). An expression of literals alone folds in double precision and agrees (`show 2147483647 + 1` → `2.14748e+09`, `show 3000000000 + 1` → `3e+09`), and an expression with one double operand is evaluated on the x87 unit. The *spelling* of a 32-bit integer is no longer part of this gap: since 2026-12-03 all three targets print one with the C lanes' `%g` form | needs a tagged result, not a wider add |
-| Growth past 16 elements | the 17th `push` exits 1 (`list_grow_capacity.sa`) while the C lanes reallocate and keep going — measured: 18 pushes print `18 17` on the C lane | allocation work |
-
-A third item, a double as a **list element**, closed on i386 on 2026-12-03
-(below), and a fourth, a decimal literal of any length, with it: a literal past
+A second item, a double as a **list element**, closed on i386 on 2026-12-03
+(below), and a third, a decimal literal of any length, with it: a literal past
 15 significant digits or 22 decimal places is now converted to the correctly
 rounded double the C lanes' `strtod` returns instead of being refused. On
 AArch64 and RV64IM a run-time double is still refused by name.
 
-A fifth item, the **spelling of an integer printed at run time**, closed on
+A fourth item, the **spelling of an integer printed at run time**, closed on
 2026-12-03: all three targets now print a 32-bit integer the way the C lanes
 print a number, `%g` of its double value -- the plain digits below 1000000
 (`999999`) and six significant digits with an `e+XX` exponent from 1000000 up
@@ -58,7 +57,7 @@ print a number, `%g` of its double value -- the plain digits below 1000000
 lane). The arithmetic is still 32-bit, so the first row of the table above
 stands.
 
-A sixth item, an **integer literal of 2^31 or more**, closed on 2026-12-04:
+A fifth item, an **integer literal of 2^31 or more**, closed on 2026-12-04:
 such a literal is a double value everywhere, because the C lanes keep every
 number as a double. `hold m = 3000000000` then `show m` prints `3e+09` on
 i386, and every constant over such literals -- an arithmetic expression, a
@@ -195,6 +194,62 @@ not change in this step. Fixtures `fp_double_index.sa` (8524 bytes on i386),
 `refuse_no_x87/` is 8 → 14 with the `concat` operand of the entry above. See
 [the gate log](gate-logs/2026-12-05-r02-double-contexts.md).
 
+**2026-12-05: `+` joins two strings — landed.** `a + b` now joins two strings
+on i386/AArch64/RV64IM, as it does in the C lanes, in every position a `concat`
+is accepted: `show a + "!"` → `ab!`, `hold s = "x" + "y"`, `s = s + t`, a
+`-> str` `give`, a `str` argument, a `str` parameter of `read_file` /
+`write_file`, either `string_eq` argument, `len(a + b)`, a `concat` operand
+(`concat(a, b + "!")` → `abcd!`) and a string struct field in its initializer
+and in an assignment. An operand is a string literal, a string variable, a
+string struct field, a whole `chr(...)`, `concat(...)` or `numstr(...)` call, a
+call of a declared `-> str` make, or a parenthesised string expression; a chain
+is left-associative (`a + b + a` → `abcdab`). The chain is rewritten into the
+`concat` calls it means before the position is lowered, so no runtime path is
+new. A string and a number stay a refusal on every target (`s + 5`, `5 + s`,
+`s + n`, `s + "x" + n`, `s + (1 + 2)`, `s + 1.5`), and so does an indexed string
+(`s + s[0]`, which gen2 accepts and `native_aot` refuses) and any other operator
+between two strings (`s - t`). A chain used as a number is refused by name
+too: an index (`xs[s + t]`), an indexed result (`(s + t)[0]`) or an operand of
+`==` (`s + t == "abcd"`). The refusal matrix is 121 → 127 --
+`refuse/strvalue.sa` and `refuse/concat_expression.sa` became supported programs
+and eight `str_plus_*` refusals took their place -- and the `len` matrix is
+16 → 15. Seven fixtures run on all three targets with cross-ISA data equality:
+`str_plus.sa` (8350 bytes), `str_plus_operands.sa` (8567), `str_plus_ctx.sa`
+(8416), `str_plus_field.sa` (8305), `str_plus_hold.sa` (8254),
+`str_plus_len.sa` (8254) and `str_plus_paren.sa` (8400); the oracle is the gen2
+C lane, except `str_plus_paren.want`, which comes from `native_aot` because
+gen2's parser refuses a string inside parentheses. 897-pair sweep against the
+previous tool: 21 differences, the seven new fixtures on three targets and
+nothing else. `==` between two strings is still refused by name (gen2 and
+`native_aot` answer 0 or 1); `string_eq(a, b)` is the supported form. See
+[the gate log](gate-logs/2026-12-05-r02-string-plus.md).
+
+**2026-12-05: an empty-origin list grows past sixteen elements — landed.** The
+17th `push` into `hold xs = []` used to exit 1; it is now an ordinary push. An
+empty-origin list carries a descriptor — capacity, pointer, length — beside its
+sixteen elements, and a push that finds the list full calls one shared routine
+per image which moves the list to a block of twice the size on the concat heap,
+copies the old block and updates the descriptor. Every read and write goes
+through the pointer word, so elements written before the move are still there,
+an alias (`hold alias = xs`) sees the move because it shares the descriptor,
+and a list of doubles grows the same way on i386. The heap is a bump allocator
+with no free, so the old block is abandoned: one list of 32-bit elements holds
+4096 of them, and the push that would need a larger block exits 1 with no
+output, like the concat heap and the index bounds; a block that ends exactly on
+the heap's last byte fits, as a `concat` whose cursor lands there does. A
+growable list in a frame
+costs 19 words instead of 17 (the capacity and pointer words), which
+`docs/BUDGET.md`, the independent budget model and `list_grow_fixed.sa` now
+state. Fixtures `list_grow.sa` (8308 bytes on all three targets, past sixteen
+through both names), `list_grow_exact.sa` (22724 bytes on all three, the exact
+fit), `fp_list_grow.sa` (9064 bytes on i386; the empty-origin
+forms moved out of `fp_list.sa`, now 8992) and `list_grow_heap.sa` (the 4097th
+push exits 1 with no output on all three targets);
+`list_grow_capacity.sa` is gone. 966-pair sweep against the previous tool: 25
+differences, every one a fixture with an empty-origin list that is pushed, and
+no refusal changed. See
+[the gate log](gate-logs/2026-12-05-r02-list-growth.md).
+
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 
 **2026-12-03: `http_get` as bounded runtime API — landed.** `http_get(URL)` lowers to the target's own socket ABI (i386 via `socketcall 102`, AArch64/RV64IM via direct syscalls) and publishes a `(pointer, length)` pair like `read_file`: `URL` must be a string literal `http://a.b.c.d:port/path` where `a.b.c.d` is a dotted IPv4 literal, `port` is decimal and `path` starts with `/`; the request `GET path HTTP/1.0\r\nHost: a.b.c.d\r\n\r\n` and a 16-byte `sockaddr_in` are pooled at compile time. At run time the image does `socket(AF_INET,SOCK_STREAM,0)`, `connect`, `send`, one `recv` into an 8192-byte buffer shared with the file builtins (a program that never names `http_get`/`read_file`/`write_file` emits neither the buffer nor the routine), `close`, then scans the buffer for `\r\n\r\n` and returns the body after it — headers are stripped, an empty string is returned on any syscall failure or on a missing header terminator. New fixture `http_get.sa` is a deterministic 16582-byte i386 image with reviewed AArch64/RV64IM goldens; on i386 it hits a loopback `127.0.0.1:18080/hello.txt` → `hello world` (11 bytes, `len` 11) and `127.0.0.1:18081` → empty (`len` 0), matching the file-API failure contract. **Failure spacing on i386 (2026-12-04):** `show s` writes
@@ -290,7 +345,9 @@ differences, all of them the three new fixtures and that one diagnostic). See
 **2026-12-03: `exit(n)` and a variable path for the file builtins — landed.**
 `exit(n)` terminates the image with the status of any integer expression,
 including a call's result: what was written before it is out, nothing after it
-runs, and a floating-point status is refused by name. It is the process-control
+runs, and a floating-point status was refused by name until 2026-12-05, when it
+became a truncated one (see the `exit(<double>)` entry above). It is the
+process-control
 builtin every lane has; `arg_count`/`arg`, `getenv`, `run_command` and `spawn`
 are not part of the subset. `read_file` / `write_file` now take any string value
 as their path, not only a literal: a literal keeps its pooled NUL, and any other
@@ -326,8 +383,10 @@ never guesses: any cost it cannot establish is a line-numbered refusal.
 
 Measured accounting, bisected before the checker was written: a `str` costs 2
 words, a `num` 0, a list literal one word per element, and an **empty-origin
-growing list 16 for `lists` but 17 for `locals`** (the latent capacity plus its
-name slot). That last distinction was wrong in the first draft of
+growing list 16 for `lists` but 19 for `locals`** (the latent capacity, its
+name slot and the two descriptor words the growth path needs; 17 until
+2026-12-05, when an empty-origin list gained its capacity and pointer words).
+That last distinction was wrong in the first draft of
 `docs/BUDGET.md` and in the independent model -- the compiler was refused by its
 own spec, the spec was corrected, and both now agree on every fixture.
 

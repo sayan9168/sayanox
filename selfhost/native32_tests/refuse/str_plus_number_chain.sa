@@ -1,0 +1,4 @@
+// A chain with a number anywhere in it is a refusal, not a partial join.
+hold s = "ab"
+hold n = 5
+show s + "x" + n

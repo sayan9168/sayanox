@@ -1,0 +1,4 @@
+// `+` joins two strings or adds two numbers: a string and a number is a
+// refusal on every target, as it is in the C lanes.
+hold s = "ab"
+show s + 5

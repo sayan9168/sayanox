@@ -1,0 +1,4 @@
+// Only `+` works on strings: `s - t` is a refusal.
+hold s = "ab"
+hold t = "cd"
+show s - t

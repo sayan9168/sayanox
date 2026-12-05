@@ -1,0 +1,3 @@
+// A floating-point value is a number: `s + 1.5` is a refusal.
+hold s = "ab"
+show s + 1.5

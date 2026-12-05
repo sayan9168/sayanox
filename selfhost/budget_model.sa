@@ -214,7 +214,8 @@ make pm_elements(body: str) -> num {
 }
 
 // Per BUDGET.md §3: one `hold` of a num expression costs 1 word, of a str
-// expression 2, a list literal N (its element count), an empty-origin list 16.
+// expression 2, a list literal N (its element count), an empty-origin list 16
+// elements in 19 words.
 // A `str` parameter costs 2, a `num` parameter 0.
 //
 // Returns a flat [locals, lists] pair for the body text.
@@ -255,10 +256,11 @@ make pm_body_cost(body: str) -> list {
           }
           when count == 0 {
             // Empty-origin growing list: §4 says the lists cost is the latent
-            // capacity (16) and the locals cost is 17 -- those 16 words plus the
-            // name slot the emitter charges.
+            // capacity (16) and the locals cost is 19 -- those 16 words, the
+            // name slot the emitter charges and the two descriptor words
+            // (capacity, pointer) the growth path needs.
             count = pm_cap_lists()
-            locals = locals + 1
+            locals = locals + 3
           }
           locals = locals + count
           when count > lists {
