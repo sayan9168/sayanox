@@ -1,0 +1,21 @@
+// R02: the value forms of a number as the second operand of `concat` -- a
+// `hold`, an assignment, a nested call, a `-> str` function, a string struct
+// field in its initializer and in an assignment, and both sides of
+// `string_eq`. Every target answers it through the same text routine as
+// concat_num.sa. The oracle is the gen2 C lane.
+make label(v: num) -> str {
+  give concat("v=", v)
+}
+struct Row { n, text }
+hold n = 5
+hold s = concat("x", n)
+show s
+s = concat("y", n)
+show s
+show concat("a", concat("b", n))
+show label(n)
+hold p = Row { 1, concat("t", n) }
+show p.text
+p.text = concat("u", n)
+show p.text
+show string_eq(concat("x", n), concat("y", n))

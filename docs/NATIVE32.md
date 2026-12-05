@@ -159,10 +159,11 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   no longer limited to a variable, a literal or a `chr(...)` value: a whole
   `concat(...)` or a whole `-> str` call is accepted there too (see *String
   equality over string expressions* below), and since 2026-12-04 a whole
-  `numstr(...)` call as well (see *`numstr`* below). The positions that remain
-  refused are the ones the C lanes reject as well (a string index assignment)
-  or that still need a number-to-text conversion this subset does not do on
-  its own (a bare number as a `concat` operand);
+  `numstr(...)` call as well (see *`numstr`* below), and since 2026-12-05 a
+  number as the *second* operand (`concat("x", n)` prints `x5`, as the C lanes'
+  `sx_cat` macro does; see *A number as the second `concat` operand* below).
+  The positions that remain refused are the ones the C lanes reject as well
+  (a string index assignment, and a number as the *first* operand);
   embedded-NUL literals remain refused because the existing backends disagree
   on their output semantics. Fixtures `concat_call.sa` (8613-byte i386) and
   `concat_call_chr.sa` (8464-byte i386) cover the call operands on all three
@@ -956,6 +957,33 @@ without an x87 unit run. Fixtures `numstr.sa` (9289 bytes on all three targets,
 i386, 17 output lines); see
 [the gate log](gate-logs/2026-12-04-r02-numstr.md).
 
+**A number as the second `concat` operand landed 2026-12-05.** The C lanes'
+`sx_cat` macro converts only its second argument -- `_Generic((b), char*:
+__sx_cat_text, const char*: __sx_cat_text, default: sx_numstr)(b)` -- so
+`concat("x", n)` prints `x5` there and a number in the *first* position is a C
+compile error (*incompatible type for argument 1 of 'sx_cat'*). native32 refused
+both; it now accepts the second, in every position a `concat` is accepted: a
+`show`, a `hold`, an assignment, either `string_eq` argument, `len(...)`, a
+`-> str` `give`, a string struct field in its initializer and in an assignment,
+and nested (`concat("a", concat("b", n))`). The operand may be any integer
+expression -- a literal, a variable, a list element, a call, `len(...)`, a
+comparison. A literal-only operand is folded to the `%g` text `sx_numstr` prints
+at compile time, so no target needs a routine for it and the three agree by
+construction (`concat("x", 1.5)` -> `x1.5`, `concat("x", 7 / 2)` -> `x3.5`,
+`concat("x", 3000000000)` -> `x3e+09`, `concat("x", 0.1 + 0.2)` -> `x0.3`).
+Anything else is the `numstr` site: a run-time integer goes through the same
+text routine `numstr(n)` uses, and a double computed at run time needs the x87
+unit and the dtoa routine, so i386 answers `concat("x", n + 1.5)` -> `x4.5` and
+AArch64 and RV64IM refuse it by name (*"a double as a concat operand needs the
+x87 unit; only i386 has a floating-point unit"*). A number in the first
+position stays a refusal, with the diagnostic it had before, so the refusal
+matrix stays 121 and `concat_num_double` joins `refuse_no_x87/` (8 -> 9).
+Fixtures `concat_num.sa` (8649 bytes on all three targets, 7 output lines),
+`concat_num_field.sa` (8778 bytes, 8 output lines) and
+`concat_num_const.sa` (8545 bytes, 13 output lines), each with cross-ISA data
+equality and a gen2 C-lane oracle; see
+[the gate log](gate-logs/2026-12-05-r02-concat-number.md).
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
@@ -963,9 +991,9 @@ still needs a tagged result: a value computed at run time from integers wraps
 (`hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes
 print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
 it is a double value, as in the C lanes. A double in a struct field is refused
-by name. A bare number is still not converted to text for a `concat` operand
-(`concat("x", n)` is refused where the C lanes print `x5`); `numstr(n)` is the
-way to spell that now. Process-control builtins beyond
+by name. A number as the *first* `concat` operand stays refused, because the C
+lanes reject it too; the second position takes one since 2026-12-05.
+Process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
 longer than 4096 bytes; growth past 16 elements
 (the 17th `push` exits 1 while the C lanes reallocate); nested/list struct fields (refused by name); a struct as a call result; passing or returning a list; aliasing a fixed

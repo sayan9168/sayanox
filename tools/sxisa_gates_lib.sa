@@ -85,6 +85,40 @@ make xc_header(file: str, arch: str) -> num {
   when end < 188 || end > size { give gl_fail("invalid text segment size") }
   give xc_hex(file, end - 12, exit_bytes)
 }
+// A fixture every target answers with the same bytes: a deterministic image, a
+// pinned i386 size, a data block that is arch-neutral (the number-to-text
+// routine is code, not data), the gen2 C lane as the oracle, and the image's
+// own output checked on every target -- under sxisaexec where the host cannot
+// run the image itself. runnable is 0 only when the kernel cannot execute i386.
+make xc_text_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable: num) -> num {
+  hold source = kp_join("selfhost/native32_tests", concat(name, ".sa"))
+  hold want = kp_join("selfhost/native32_tests", concat(name, ".want"))
+  hold image = kp_join(d, concat(tag, ".elf"))
+  hold build = pg_command(xc_command(source, image, arch), concat(tag, " encode"))
+  build = pg_command(xc_command(source, kp_join(d, concat(tag, "-again.elf")), arch), concat(tag, " deterministic encode"))
+  hold same = gl_assert_files_eq(image, kp_join(d, concat(tag, "-again.elf")), concat(tag, " repeatable image"))
+  hold header = xc_header(image, arch)
+  hold cmd = concat("./tools/sxisaexec ", gl_sh_quote(image))
+  hold can = 1
+  when string_eq(arch, "i386") == 0 {
+    hold alt = pg_command(xc_command(source, kp_join(d, concat(tag, "-i386.elf")), "i386"), concat(tag, " alternate encoder"))
+    hold data = xc_data(image, kp_join(d, concat(tag, "-i386.elf")))
+  } otherwise {
+    cmd = gl_sh_quote(image)
+    when runnable == 0 { can = 0 }
+    hold pinned = gl_assert_eq_num(path_size(image), size, concat(tag, " i386 image size"))
+    hold legal = pg_emit(1, source, kp_join(d, concat(tag, ".c")), 0)
+    hold built = gl_compile_c(kp_join(d, concat(tag, ".c")), kp_join(d, tag), "-Werror=implicit-function-declaration")
+    hold crun = pg_capture(gl_sh_quote(kp_join(d, tag)), kp_join(d, concat(tag, "-c.out")))
+    hold cvalue = gl_assert_files_eq(kp_join(d, concat(tag, "-c.out")), want, concat(tag, " C lane agrees with the oracle"))
+  }
+  when can == 1 {
+    when string_eq(arch, "i386") == 1 { hold pub = xb_publish(image) }
+    hold run = pg_capture(cmd, kp_join(d, concat(tag, ".out")))
+    hold value = gl_assert_files_eq(kp_join(d, concat(tag, ".out")), want, concat(tag, " output oracle"))
+  }
+  give 0
+}
 make xc_containers(d: str, arch: str) -> num {
   hold can_run = 1
   when string_eq(arch, "i386") == 1 {
@@ -266,15 +300,15 @@ make xc_containers(d: str, arch: str) -> num {
   // second argument (numstr_arity), a `num` parameter and a `-> num` give
   // (numstr_numeric_arg, numstr_numeric_give) and a comparison operand
   // (numstr_numeric_operand). numstr_double joined refuse_no_x87/, which only
-  // the two targets with no x87 unit run, and exit_double_runtime joined it on
-  // 2026-12-05 (7 -> 8).
+  // the two targets with no x87 unit run, exit_double_runtime joined it on
+  // 2026-12-05 (7 -> 8) and concat_num_double on the same day (8 -> 9).
   hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 121)
   when string_eq(arch, "i386") == 0 {
-    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 8)
+    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 9)
   } otherwise {
-    // The other half of that contract: the same eight programs are accepted on
+    // The other half of that contract: the same nine programs are accepted on
     // i386, or they would belong in the directory above.
-    hold nx_names = "chr_expr_div\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_list\nfp_double_param_arith\nnumstr_double\nexit_double_runtime\n"
+    hold nx_names = "chr_expr_div\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_list\nfp_double_param_arith\nnumstr_double\nexit_double_runtime\nconcat_num_double\n"
     hold ni = 0
     while ni < len(nx_names) {
       hold nbegin = ni
@@ -858,6 +892,37 @@ make xc_containers(d: str, arch: str) -> num {
     }
   } otherwise {
     hold nd_refused = xb_fail_command(xc_command(nd_source, kp_join(d, "numstr-dbl-refused.elf"), arch), kp_join(d, "numstr-dbl-refused.log"), "only i386 has a floating-point unit")
+  }
+  // R02: a number as the second operand of `concat`. The C lanes' `sx_cat`
+  // macro converts only its second argument, so a number there is the `%g`
+  // text `sx_numstr` prints and a number in the first position stays a type
+  // error (pinned by refuse/concat_nested_var_num.sa and its four siblings).
+  // concat_num.sa is the run-time integer half, concat_num_field.sa the value
+  // forms (hold, assignment, nesting, a `-> str` function, a string struct
+  // field) and concat_num_const.sa the literal-only half, which is folded at
+  // compile time and so needs no routine on any target.
+  hold cn1 = xc_text_oracle("concat_num", "concat-num", 8649, d, arch, can_run)
+  hold cn2 = xc_text_oracle("concat_num_const", "concat-num-const", 8545, d, arch, can_run)
+  hold cn3 = xc_text_oracle("concat_num_field", "concat-num-field", 8778, d, arch, can_run)
+  // The run-time half of the double operand: a double computed from a variable
+  // needs the x87 unit and the dtoa routine, so i386 is the only target that
+  // can answer it (3 + 1.5 prints x4.5). AArch64 and RV64IM refuse the program
+  // by name, and that refusal is pinned by the refuse_no_x87 directory above.
+  when string_eq(arch, "i386") == 1 {
+    hold cd_source = "selfhost/native32_tests/refuse_no_x87/concat_num_double.sa"
+    hold cd_want = "selfhost/native32_tests/refuse_no_x87/concat_num_double.want"
+    hold cd_image = kp_join(d, "concat-num-double.elf")
+    hold cd_build = pg_command(xc_command(cd_source, cd_image, arch), "run-time double concat operand encode")
+    hold cd_header = xc_header(cd_image, arch)
+    hold cd_legal = pg_emit(1, cd_source, kp_join(d, "cd.c"), 0)
+    hold cd_built = gl_compile_c(kp_join(d, "cd.c"), kp_join(d, "cd"), "-Werror=implicit-function-declaration")
+    hold cd_crun = pg_capture(gl_sh_quote(kp_join(d, "cd")), kp_join(d, "cd-c.out"))
+    hold cd_cvalue = gl_assert_files_eq(kp_join(d, "cd-c.out"), cd_want, "C lane agrees with the run-time double concat operand")
+    when can_run == 1 {
+      hold cd_pub = xb_publish(cd_image)
+      hold cd_run = pg_capture(gl_sh_quote(cd_image), kp_join(d, "concat-num-double.out"))
+      hold cd_value = gl_assert_files_eq(kp_join(d, "concat-num-double.out"), cd_want, "run-time double concat operand oracle")
+    }
   }
   give 0
 }

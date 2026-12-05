@@ -8,7 +8,8 @@ indexing, nested `concat`, string-value copy, `string_eq`, `chr(<expr>)`, user
 functions (numeric and `str` parameters, `-> str` results, 8 functions /
 6 parameters / 64 live frames), numeric list literals with element reads and
 writes, empty-origin lists that grow to a 16-element cap, **`numstr`**
-(2026-12-04), **list aliasing**
+(2026-12-04), **a number as the second `concat` operand** (2026-12-05),
+**list aliasing**
 (`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
 whole-struct `show` (`92cddb4`), `read_file`/`write_file`, **constant-folded
 doubles** (2026-11-30), and a **double shown at run time** (2026-12-01): on i386
@@ -147,6 +148,33 @@ the status was that word's low byte: `exit(1.5)` exited 0 and `exit(2.9)` exited
 i386 and is refused on the other two (`refuse_no_x87/` 7 → 8); the oracles are
 `native_aot`. See
 [the gate log](gate-logs/2026-12-05-r02-exit-double.md).
+
+**2026-12-05: a number as the second `concat` operand — landed.** The C lanes'
+`sx_cat` macro converts only its second argument (`_Generic((b), char*:
+__sx_cat_text, const char*: __sx_cat_text, default: sx_numstr)(b)`), so
+`concat("x", n)` prints `x5` there and a number in the first position is a C
+compile error; native32 refused both. It now accepts the second, in every
+position a `concat` is accepted: `show concat("x", n)`, `hold s = concat("x",
+n)`, `s = concat("y", n)`, either `string_eq` argument, `len(concat("x", n))`,
+a `-> str` `give` (`make label(v: num) -> str { give concat("v=", v) }`), a
+string struct field in its initializer and in an assignment, and nested
+(`concat("a", concat("b", n))`). The operand may be any integer expression: a
+variable, a call, a list element, `len(...)`, a comparison. A literal-only
+operand is folded to the `%g` text at compile time, so every target answers it
+without an x87 unit (`concat("x", 1.5)` → `x1.5`, `concat("x", 7 / 2)` →
+`x3.5`, `concat("x", 0.1 + 0.2)` → `x0.3`, `concat("x", 3000000000)` →
+`x3e+09`, `concat("x", 2147483647)` → `x2.14748e+09`, `concat("x", 1234567)` →
+`x1.23457e+06`); a run-time integer goes through the same text routine
+`numstr(n)` uses, and a double computed at run time needs the x87 unit, so i386
+answers `concat("x", n + 1.5)` → `x4.5` and AArch64/RV64IM refuse it by name.
+The first position stays refused, exactly as the C lanes refuse it, so
+`refuse/` stays 121 and `refuse_no_x87/` is 8 → 9. Fixtures `concat_num.sa`
+(8649 bytes), `concat_num_const.sa` (8545) and `concat_num_field.sa` (8778) on
+all three targets with cross-ISA data equality, and
+`refuse_no_x87/concat_num_double.sa` on i386; the oracle is the gen2 C lane.
+846-pair sweep against the previous tool: 12 differences, all four new fixtures
+and nothing else. See
+[the gate log](gate-logs/2026-12-05-r02-concat-number.md).
 
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 

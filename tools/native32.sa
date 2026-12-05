@@ -3676,6 +3676,28 @@ make emit_numstr_routine(xs: list, ah: num) -> list {
   give xs
 }
 
+// A number as the second operand of `concat`. The C lanes' `sx_cat` macro
+// converts only its second argument (`_Generic((b), char*: __sx_cat_text,
+// const char*: __sx_cat_text, default: sx_numstr)(b)`), so a number there is
+// text spelled with `%g` and a number in the first position is a type error.
+make materialize_concat_number(text: str) -> num {
+  // A literal-only operand is folded to the `%g` text `sx_numstr` prints, so
+  // no target needs a routine for it and the three agree by construction.
+  when fp_is_foldable(text) == 1 {
+    hold numtxt = fp_eval_text(text)
+    when len(numtxt) > 0 {
+      give materialize_literal_pair(concat("\"", concat(numtxt, "\"")), 0)
+    }
+  }
+  // Anything else is the numstr site: the integer text routine on every
+  // target, the i386 dtoa path for a double (refused by name on the other two).
+  when numstr_arg_is_dbl(text) == 1 && arch != 0 {
+    hold dblconcatop = fail(1, concat(concat("line ", numstr(lineno)), ": a double as a concat operand needs the x87 unit; only i386 has a floating-point unit"))
+  }
+  when dbl_st[2] < 0 { dbl_st[2] = 0 }
+  give materialize_numstr(concat("numstr(", concat(text, ")")))
+}
+
 // A string operand that may be shown or returned, so its storage carries the
 // trailing newline. Every other form already has one: a concat result reserves
 // it on the heap, a chr cell is [byte][newline][0][0], and a named value was
@@ -3684,15 +3706,19 @@ make materialize_str_value(text: str) -> num {
   when is_text_literal(text) == 1 {
     give materialize_literal_pair(text, 1)
   }
-  give materialize_concat_operand(text)
+  give materialize_concat_operand(text, 0)
 }
 
-make materialize_concat_operand(text: str) -> num {
+// allow_num is 1 only for the second operand of a `concat`, the one position
+// where the C lanes turn a number into text.
+make materialize_concat_operand(text: str, allow_num: num) -> num {
   // strnames holds two kinds: 1 is a string, whose (pointer, length) pair is
   // the value, and 2 is a double, whose 8 bytes are (low, high). Reading a
   // double as a pair would publish a pointer into the frame and a length made
-  // of the high word, so it is refused here, whatever the caller believed.
+  // of the high word, so it is refused here, whatever the caller believed --
+  // unless this is the one operand position where a number becomes text.
   when slot_of(strnames, text) == 2 {
+    when allow_num == 1 { give materialize_concat_number(text) }
     hold dbloperand = fail(1, concat(concat("line ", numstr(lineno)), ": a double is not a string value"))
   }
   when slot_of(strnames, text) == 1 {
@@ -3701,6 +3727,7 @@ make materialize_concat_operand(text: str) -> num {
     give slot_of(names, text)
   }
   when slot_of(names, text) >= 0 {
+    when allow_num == 1 { give materialize_concat_number(text) }
     hold nonstring = fail(1, concat(concat("line ", numstr(lineno)), ": concat variable arguments must be strings"))
   }
   when is_text_literal(text) == 1 {
@@ -3774,6 +3801,12 @@ make materialize_concat_operand(text: str) -> num {
   when starts(text, "numstr(") == 1 {
     give materialize_numstr(text)
   }
+  // What is left in the second position is an expression: a number becomes its
+  // `%g` text, and anything that is not one is refused by the expression
+  // emitter with its own diagnostic.
+  when allow_num == 1 {
+    give materialize_concat_number(text)
+  }
   hold badoperand = fail(1, concat(concat("line ", numstr(lineno)), ": concat inputs must be declared string variables, string literals, chr(...) values, numstr(...) values, nested concat calls or calls of a `-> str` function"))
   give 0 - 1
 }
@@ -3823,8 +3856,8 @@ make abs_pair_to_frame(a: num, s: num) -> num {
 // frame-resident, so frame operands and frame destinations are bounced through
 // absolute scratch pairs and the copy sequence itself stays unchanged.
 make emit_concat_pair(left: str, right: str, dest: num) -> num {
-  hold leftslot = materialize_concat_operand(left)
-  hold rightslot = materialize_concat_operand(right)
+  hold leftslot = materialize_concat_operand(left, 0)
+  hold rightslot = materialize_concat_operand(right, 1)
   hold destslot = dest
   hold copied = 0
   when fn_active >= 0 {
@@ -4008,8 +4041,22 @@ make literal_byte_length(lit: str) -> num {
   give count
 }
 
+// A right operand that is a number rather than a string: any text that
+// tokenizes as an expression and holds no string literal. The operand resolver
+// spells it with `%g`, the way the C lanes' `sx_cat` macro does for its second
+// argument; an unknown name or a malformed expression is refused there, by the
+// expression emitter, with its own diagnostic.
+make arg_is_number_expr(x: str) -> num {
+  when len(x) == 0 { give 0 }
+  when find_byte(x, 34) >= 0 { give 0 }
+  hold toks = tokenize(x)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  give 1
+}
+
 // A deliberately bounded dynamic-string operation: concat(NAME_OR_LITERAL,
-// NAME_OR_LITERAL). Arguments are not arbitrary string expressions.
+// NAME_OR_LITERAL). Arguments are not arbitrary string expressions -- except
+// that the second one may be a number, which the C lanes convert to text.
 make split_concat(s: str) -> str {
   hold n = len(s)
   when starts(s, "concat(") == 0 || n < 9 || sx_index(s, n - 1) != 41 {
@@ -4067,7 +4114,7 @@ make split_concat(s: str) -> str {
   }
   hold left = trim(sub(body, 0, comma))
   hold right = trim(sub(body, comma + 1, bn))
-  when len(left) == 0 || len(right) == 0 || (arg_is_static_string(left) == 0) || (arg_is_static_string(right) == 0) {
+  when len(left) == 0 || len(right) == 0 || (arg_is_static_string(left) == 0) || (arg_is_static_string(right) == 0 && arg_is_number_expr(right) == 0) {
     give "!concat arguments must be string variables, string literals or chr(...) values"
   }
   give concat(concat(left, chr(1)), right)
@@ -7717,7 +7764,11 @@ make concat_token_text(toks: str, source: str, from: num, upto: num) -> str {
       ordinal = ordinal + 1
       out = concat(out, concat(concat("\"", body), "\""))
     } otherwise {
-      when kind == 110 || kind == 118 || kind == 111 {
+      when kind == 110 || kind == 118 || kind == 111 || kind == 100 {
+        // A number (`n`), a name (`v`), an operator (`o`) and a decimal
+        // literal (`d`) all render as their text, so the second operand of a
+        // `concat` inside `len(...)` reaches the operand resolver exactly as
+        // it does in the other statement forms.
         out = concat(out, sub(token, 1, len(token)))
       } otherwise {
         when string_eq(token, "(") == 1 || string_eq(token, ")") == 1 || string_eq(token, "[") == 1 || string_eq(token, "]") == 1 {

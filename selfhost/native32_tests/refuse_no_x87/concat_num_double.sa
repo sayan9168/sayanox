@@ -1,0 +1,5 @@
+// R02: a double computed at run time as the second operand of `concat` needs
+// the x87 unit and the dtoa routine. i386 answers it (`x4.5`); AArch64 and
+// RV64IM refuse the program by name.
+hold n = 3
+show concat("x", n + 1.5)
