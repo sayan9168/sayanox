@@ -13063,6 +13063,18 @@ make emit_http_inline(xs: list, ah: num) -> list {
   xs = e1(xs, 235)
   xs = e1(xs, 0)
   hold i_pend = len(xs)
+  // The failed-syscall target. The answer is the empty text, and `show s`
+  // writes len+1 bytes: the span followed by the '\n' that lives at
+  // buffer+len. The success path writes that byte at i_bend, but all four
+  // failure jumps land here, so without this store the byte stays the NUL of
+  // the zero-filled io block and i386 printed "\0" where the C lanes print
+  // "\n". read_file's failure path already does the same (see
+  // emit_io_read_routine), so both builtins answer a real empty text.
+  // The buffer base, never esi: the failure jumps reach here from the socket,
+  // connect, send and recv tests, and only the last two have loaded esi with
+  // the body pointer. The pooled recv buffer is where both `show` reads its
+  // byte and the empty span points, so the address is io_abs(32) on every path.
+  // mov eax,<buffer> ; mov [retpair],eax ; xor eax,eax ; mov [retpair+4],eax
   xs = e1(xs, 184)
   xs = e32(xs, io_abs(32))
   xs = e1(xs, 163)
@@ -13071,6 +13083,14 @@ make emit_http_inline(xs: list, ah: num) -> list {
   xs = e1(xs, 192)
   xs = e1(xs, 163)
   xs = e32(xs, dva_of(fn_retpair) + 4)
+  // mov eax,[retpair] ; mov BYTE PTR [eax],10 -- read back the pointer this
+  // path just stored, so the newline lands on the byte `show` reads whatever
+  // register the failed syscall left behind.
+  xs = e1(xs, 161)
+  xs = e32(xs, dva_of(fn_retpair))
+  xs = e1(xs, 198)
+  xs = e1(xs, 0)
+  xs = e1(xs, 10)
   hold i_pend_jmp = len(xs)
   xs = e1(xs, 235)
   xs = e1(xs, 0)
@@ -13105,6 +13125,13 @@ make emit_http_inline(xs: list, ah: num) -> list {
   xs = e1(xs, 200)
   xs = e1(xs, 163)
   xs = e32(xs, dva_of(fn_retpair) + 4)
+  // The four failure jumps share the target at i_pend: the newline store plus
+  // this pair store. Patch it before the rel8 jumps below, because a patch
+  // whose target moves must be applied to the bytes, not after them.
+  xs = set_w(xs, i_fail1 + 2, i_pend - (i_fail1 + 6))
+  xs = set_w(xs, i_fail2 + 2, i_pend - (i_fail2 + 6))
+  xs = set_w(xs, i_fail3 + 2, i_pend - (i_fail3 + 6))
+  xs = set_w(xs, i_fail4 + 2, i_pend - (i_fail4 + 6))
   hold i_end = len(xs)
   xs = patch_rel8(xs, i_pge, i_pend - (i_pge + 2))
   xs = patch_rel8(xs, i_l0, i_next - (i_l0 + 2))
@@ -13122,7 +13149,6 @@ make emit_http_inline(xs: list, ah: num) -> list {
   xs = set_w(xs, i_fail3 + 2, i_pend - (i_fail3 + 6))
   xs = set_w(xs, i_fail4 + 2, i_pend - (i_fail4 + 6))
   give xs
-
 }
 
 // One file/http builtin call site. File paths are pooled with NUL; http URLs are

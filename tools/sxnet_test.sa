@@ -260,18 +260,31 @@ make run_http_get(gen2: str, seed_min: str, seed_bin: str, nat_bin: str) -> num 
     hold fsd4 = fail_with_cleanup("sxc_seed output mismatch on http_get", pid_f, "")
   }
 
-  // 4. native_aot must explicitly refuse http_get
+  // 4. native_aot accepts http_get and must print the same bytes. Its C runtime
+  // reaches the network through popen(curl ...) exactly like gen2, so it runs
+  // under the same private-transport PATH (net_run) as the three lanes above;
+  // without it the scheme/port/injection cases still answer 0 but the local GET
+  // could not. A refusal here is a stale expectation: the backend lowered
+  // http_get on 2026-12-03 (docs/REMAINING_WORK.md R02), so this lane proves
+  // acceptance with the same oracle rather than asserting a refusal.
   hold nat_err = concat(work, "/nat.err")
   hold nat_out = concat(work, "/t_nat")
-  when net_run(concat(sh_q(nat_bin), concat(" ", concat(sh_q(t_sa), concat(" ", concat(sh_q(nat_out), concat(" >", concat(sh_q(nat_err), " 2>&1")))))))) == 0 {
-    hold fn1 = fail_with_cleanup("native_aot unexpectedly accepted http_get", pid_f, "")
+  hold nat_o = concat(work, "/nat.out")
+  when net_run(concat(sh_q(nat_bin), concat(" ", concat(sh_q(t_sa), concat(" ", concat(sh_q(nat_out), concat(" >", concat(sh_q(nat_err), " 2>&1")))))))) != 0 {
+    hold fn1 = fail_with_cleanup(concat("native_aot failed on http_get: ", read_file(nat_err)), pid_f, "")
   }
-  when contains(read_file(nat_err), "http_get is not supported by the native backend") != 1 {
-    hold fn2 = fail_with_cleanup("native_aot refusal message mismatch", pid_f, "")
+  when net_run(concat(sh_q(nat_out), concat(" > ", sh_q(nat_o)))) != 0 {
+    hold fn2 = fail_with_cleanup("native_aot http_get binary failed", pid_f, "")
+  }
+  when string_eq(read_file(nat_o), want) != 1 {
+    hold fn3 = fail_with_cleanup(concat("native_aot output mismatch: ", read_file(nat_o)), pid_f, "")
+  }
+  when path_kind(pwn_path) != 0 {
+    hold fn4 = fail_with_cleanup("shell injection executed during native_aot http_get", pid_f, "")
   }
 
   hold stop_ok = stop_local_http(pid_f)
-  show "[OK] http_get: local GET, scheme/error empty return, injection-safe, gen2 + both seeds, native refuses"
+  show "[OK] http_get: local GET, scheme/error empty return, injection-safe, gen2 + both seeds + native_aot"
   give 0
 }
 
