@@ -224,7 +224,7 @@ make xc_containers(d: str, arch: str) -> num {
       // fp_show: 20 `show` lines, all folded to string literals, plus the data
       // they carry. Pinned like every other fixture so a silent change in the
       // fold shows up as a byte difference, not just as different output.
-      when string_eq(name, "list_grow") == 1 { expected = 8300 }
+      when string_eq(name, "list_grow") == 1 { expected = 8308 }
       when string_eq(name, "text") == 1 { expected = 8285 }
       when string_eq(name, "strcopy") == 1 { expected = 8309 }
       when string_eq(name, "streq") == 1 { expected = 8370 }
@@ -270,7 +270,7 @@ make xc_containers(d: str, arch: str) -> num {
   }
   // List writes are outside the native_aot profile. Still require deterministic
   // images, cross-ISA data equality, and an independent i386 output oracle.
-  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nstruct_string_assign\nfile_io\n"
+  hold writes = "list_set\nlist_set_extra\nlist_set_negative\nlist_set_nested\nlist_set_reset\nlist_grow\nlist_grow_extra\nlist_grow_exact\nstruct_string_frame\nstruct_string_extra\nstruct_string_index\nstruct_string_assign\nfile_io\n"
   hold wi = 0
   while wi < len(writes) {
     hold begin = wi
@@ -286,16 +286,25 @@ make xc_containers(d: str, arch: str) -> num {
     when string_eq(arch, "i386") == 0 {
       build = pg_command(xc_command(source, kp_join(d, "write-i386.elf"), "i386"), "list write alternate encoder")
       hold data = xc_data(image, kp_join(d, "write-i386.elf"))
-      when string_eq(name, "list_set") == 1 || string_eq(name, "list_grow") == 1 || string_eq(name, "struct_string_index") == 1 || string_eq(name, "struct_string_extra") == 1 || string_eq(name, "struct_string_assign") == 1 || string_eq(name, "file_io") == 1 {
+      when string_eq(name, "list_set") == 1 || string_eq(name, "list_grow") == 1 || string_eq(name, "list_grow_exact") == 1 || string_eq(name, "struct_string_index") == 1 || string_eq(name, "struct_string_extra") == 1 || string_eq(name, "struct_string_assign") == 1 || string_eq(name, "file_io") == 1 {
         hold golden = kp_join("selfhost/native32_tests/golden", concat(name, concat(".", concat(arch, ".elf"))))
         equal = gl_assert_files_eq(image, golden, "list write machine-code golden")
       }
     } otherwise {
       when string_eq(name, "list_set") == 1 { hold size = gl_assert_eq_num(path_size(image), 8268, "list write i386 image size") }
-      // 8296 -> 8300: the fixture now fills the shared allocation to the
-      // 16-element cap through both names, which costs one more print site and
+      // 8296 -> 8300: the fixture filled the shared allocation to the
+      // 16-element cap through both names, which cost one more print site and
       // the loop that drives it. Aliasing itself emits no code.
-      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8300, "growing list i386 image size") }
+      // 8300 -> 8308: an empty-origin list now carries a descriptor (capacity,
+      // pointer, length) beside its sixteen elements, so the fixture also
+      // pushes past the first block and reads what was written before the
+      // move. Two more data words; the growth code is inside the two pages.
+      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8308, "growing list i386 image size") }
+      // 14399 + 14399 + 2 bytes of concat pad, then a 4096-element block that
+      // ends on the heap's last byte: the exact fit, pinned on all three ISAs.
+      // The first build of this slice refused it on RV64IM alone (`bgeu`
+      // against the heap end, where i386 and AArch64 compare with `ja`/`b.hi`).
+      when string_eq(name, "list_grow_exact") == 1 { hold size = gl_assert_eq_num(path_size(image), 22724, "exact-fit growth i386 image size") }
       when string_eq(name, "struct_string_index") == 1 { hold size = gl_assert_eq_num(path_size(image), 8287, "struct string index i386 image size") }
       when string_eq(name, "struct_string_extra") == 1 { hold size = gl_assert_eq_num(path_size(image), 8328, "struct string selector initializer i386 image size") }
       when string_eq(name, "struct_string_assign") == 1 { hold size = gl_assert_eq_num(path_size(image), 8484, "string field assignment i386 image size") }
@@ -565,7 +574,7 @@ make xc_containers(d: str, arch: str) -> num {
     hold fprop_built = gl_compile_c(kp_join(d, "fprop.c"), kp_join(d, "fprop"), "-Werror=implicit-function-declaration")
     hold fprop_run = pg_capture(gl_sh_quote(kp_join(d, "fprop")), kp_join(d, "fprop.out"))
     hold fprop_value = gl_assert_files_eq(kp_join(d, "fprop.out"), "selfhost/native32_tests/fp_call_prop.want", "C lane agrees with fp_call_prop.want")
-    names = "heap_exhaust\nstring_index_oob\nlist_index_oob_high\nlist_index_oob_low\nlist_set_oob_high\nlist_set_oob_low\nlist_grow_capacity\nlist_grow_oob\nlist_grow_oob_low\nlist_grow_set_oob\nfn_depth_cap\nstr_depth_cap\nstruct_mutation_depth_cap\nstruct_string_depth_cap\n"
+    names = "heap_exhaust\nstring_index_oob\nlist_index_oob_high\nlist_index_oob_low\nlist_set_oob_high\nlist_set_oob_low\nlist_grow_heap\nlist_grow_oob\nlist_grow_oob_low\nlist_grow_set_oob\nfn_depth_cap\nstr_depth_cap\nstruct_mutation_depth_cap\nstruct_string_depth_cap\n"
     pos = 0
     while pos < len(names) {
       hold start = pos
@@ -647,7 +656,7 @@ make xc_containers(d: str, arch: str) -> num {
   // expression, fp_cmp.sa is comparisons, truthiness and a double index, and
   // fp_list.sa is a list of doubles. Each `.want` comes from the C lane, which
   // is asserted here so the oracle is not a recording of this backend.
-  hold fx_names = "fp_expr\nfp_cmp\nfp_list\n"
+  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\n"
   hold fi = 0
   while fi < len(fx_names) {
     hold fbegin = fi
@@ -668,7 +677,11 @@ make xc_containers(d: str, arch: str) -> num {
       hold fheader = xc_header(fimage, arch)
       hold fexpected = 10012
       when string_eq(fname, "fp_cmp") == 1 { fexpected = 9346 }
-      when string_eq(fname, "fp_list") == 1 { fexpected = 9396 }
+      // 9396 -> 8992: the empty-origin lists (the one built by push and its
+      // alias) moved to fp_list_grow.sa, which also grows past the first
+      // block; this fixture is the fixed list literal alone.
+      when string_eq(fname, "fp_list") == 1 { fexpected = 8992 }
+      when string_eq(fname, "fp_list_grow") == 1 { fexpected = 9064 }
       hold fsize = gl_assert_eq_num(path_size(fimage), fexpected, "double expression i386 image size")
       hold fx_legal = pg_emit(0, fsource, kp_join(d, "fx2.c"), 0)
       hold fx_built = gl_compile_c(kp_join(d, "fx2.c"), kp_join(d, "fx2"), "-Werror=implicit-function-declaration")

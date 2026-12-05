@@ -1,8 +1,10 @@
-// Empty-origin lists grow in place up to this backend's 16-element cap (the
-// 17th push is pinned by list_grow_capacity.sa); both spellings of push work.
-// `hold alias = xs` binds a second name to the same element slots AND the same
-// length word: the C lanes alias rather than deep-copy, so a push through
-// either name is visible through the other and the two names always agree.
+// Empty-origin lists start with a sixteen-element block and grow past it: a
+// list that fills its block moves to a block of twice the size on the concat
+// heap, and every element written before the move is still there. Both
+// spellings of push work. `hold alias = xs` binds a second name to the same
+// descriptor -- the same capacity, pointer and length words. The C lanes alias
+// here rather than deep-copying, so a push through either name is visible
+// through the other and the two names always agree, across the move as well.
 hold xs = []
 show len(xs)
 xs = push(xs, 3)
@@ -16,7 +18,7 @@ show len(xs)
 show len(alias)
 show xs[2]
 show alias[0]
-// Fill the shared allocation exactly to its 16-element cap through BOTH names.
+// Fill the shared block exactly to its 16-element capacity through BOTH names.
 // This witnesses that the alias shares one capacity and one length word:
 // 3 live elements, then 13 more pushes alternating between the two names.
 hold k = 0
@@ -30,3 +32,20 @@ show len(xs)
 show len(alias)
 show xs[15]
 show alias[14]
+// Past sixteen: the 17th push moves the list to a 32-element block. What was
+// written before the move answers through both names afterwards.
+push(xs, 1000)
+show len(xs)
+show len(alias)
+show xs[15]
+show alias[15]
+show xs[16]
+show alias[14]
+show xs[0]
+push(alias, 1001)
+push(xs, 1002)
+show len(alias)
+show xs[17]
+show alias[17]
+show alias[18]
+show xs[18]

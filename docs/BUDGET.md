@@ -7,8 +7,9 @@ compiler disagree, this document is the authority and the compiler is wrong.
 ## What this is, and what it is not
 
 `tools/native32.sa` already enforces bounds mechanically and silently: 60 words of
-locals per frame, 6 parameters, 8 declarations, 64 live frames, 16-element
-empty-origin list growth, and a clean `exit 1` with no output on overflow. Those
+locals per frame, 6 parameters, 8 declarations, 64 live frames, a 16-element
+first block for an empty-origin list (which then grows into the 60 KiB concat
+heap), and a clean `exit 1` with no output on overflow. Those
 bounds are real but they are invisible in the source, and a program that trips one
 finds out only by failing to compile or by overflowing at run time.
 
@@ -68,7 +69,7 @@ budget above any of them is a refusal.
 | --- | --- | --- |
 | words of locals in one frame | **60** | `fn_frame_words[].` bounds check |
 | live frames | **64** | `fn_depth_cap` in `emit_fn_prologue` |
-| elements in one list | **16** | empty-origin growth capacity |
+| elements in one list | **16** | the block an empty-origin list starts with; it grows into the heap at run time |
 | `make` declarations | **8** | `fn_count >= 8` refusal |
 | parameters per `make` | **6** | `arity >= 6` refusal |
 
@@ -94,7 +95,7 @@ diagnostic fires):
 | a `str` parameter | **2** (the prologue copies it into a local pair) |
 | a `num` parameter | **0** (read in place from the caller area, no local) |
 | `hold xs = [e1, ..., eN]` | **N** |
-| `hold xs = []` (empty-origin, grows by `push`) | **17** = 1 name slot + the 16-word latent capacity |
+| `hold xs = []` (empty-origin, grows by `push`) | **19** = 1 name slot + the 16-word latent capacity + 2 descriptor words (capacity, pointer) |
 | `hold s = <struct literal>` | **sum of the struct's field widths** (1 per `num`, 2 per `str` field) |
 | a hidden `(pointer, length)` slot for a `show`n string result | **2** per occurrence |
 | a loop counter, a `while` bound, a `when` temporary | **0** (these are not `hold` declarations) |
@@ -118,14 +119,24 @@ Note the two different numbers, which are easy to conflate and are measured
 separately by the gate:
 
 - a growing list's **`lists`** cost is **16** (its latent capacity);
-- a growing list's **`locals`** cost is **17** — the same 16 words plus the one
-  word the emitter charges for the list's own name slot.
+- a growing list's **`locals`** cost is **19** — the same 16 words, plus the one
+  word the emitter charges for the list's own name slot, plus the two words of
+  its descriptor (capacity and pointer) that let the list move to a larger
+  block.
 
 A literal list, by contrast, costs its element count in both units: each element
 is one word and one place. The subset has no way to establish a tighter bound on how many
 elements a growing list receives (a `push` inside a loop runs an unknown number of
 times), so 16 is the number to declare. This is the one place where the checker
 uses an upper bound rather than an exact count, and it is stated as such.
+
+The 16 is the block the emitter reserves in the frame (or, at top level, in the
+data image). Since 2026-12-05 a list that fills that block moves to a block of
+twice the size on the concat heap at run time, so a list can hold more than 16
+elements; what bounds it then is the 60 KiB heap — 4096 32-bit elements in one
+list, fewer when the heap is shared with `concat` — and not this annotation. The
+`lists` budget is a static fact about the declaration, and 16 stays the number
+to declare.
 
 If a function declares several lists, the proven cost is the **maximum** of their
 counts, matching the `lists` wording ("max elements any list ... may hold").
@@ -243,7 +254,8 @@ inventing a rule.
   bound.
 - Dynamic allocation beyond the fixed caps is outside the contract entirely: the
   `lists: 16` rule bounds the *declared* list, and a program that grows a list at
-  run time is bounded by the emitter's capacity, not by its declaration.
+  run time is bounded by the 60 KiB concat heap (and by the `exit 1` that a block
+  which does not fit writes), not by its declaration.
 - The C-output lane's allocator overhead is not counted; `locals` is frame words,
   which is a different quantity from RSS.
 - The editor half is **rule-level, not cost-level**: hover restates what was

@@ -72,8 +72,9 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   and doubles the index before the checked-index code runs: literal elements,
   computed elements, `push` into a growable list, an indexed store, an alias of
   a growable list and a double index (truncated toward zero, then
-  bounds-checked) all work. AArch64 and RV64IM refuse it by name. Fixture
-  `fp_list.sa`.
+  bounds-checked) all work, and a growable one grows past its first block like
+  any other. AArch64 and RV64IM refuse it by name. Fixtures `fp_list.sa` and
+  `fp_list_grow.sa`.
 - `hold` declarations and same-type assignment for numeric and static-string
   variables. Numeric globals occupy one 32-bit slot.
 - Static string values backed by bytes in the image data segment. A string
@@ -522,6 +523,28 @@ has an independent oracle and runs across the reference and native ISA lanes;
 a separate fixture tests frame recursion, declaration reset, maximum capacity,
 negative indexing and side effects. The full x86-64 compilers currently fault
 on negative list indices; those tests use the C reference lanes instead.
+
+**Empty-origin list growth past the first block** (2026-12-05, local
+increment): an empty-origin list now carries a descriptor -- capacity, pointer,
+length, in that address order -- beside its sixteen elements, and a `push` that
+finds the list full calls one shared routine per image which moves the list to a
+block of twice the size on the concat heap, copies the old block and updates the
+descriptor. Every read and write already went through the element area, and now
+goes through the pointer word, so nothing else changed: the 17th push is an
+ordinary push, elements written before the move are still there, an alias sees
+the move because it shares the descriptor, and a list of doubles grows the same
+way (its element size is passed to the routine). The old block is abandoned --
+the heap is a bump allocator with no free -- so one list of 32-bit elements holds
+4096 of them before the heap is exhausted, and the push that needs a larger block
+exits 1 with no output, like the concat heap and the index bounds. A block that
+ends exactly on the heap's last byte fits, as a `concat` whose cursor lands
+there does. A growable
+list in a frame costs 19 words (16 elements, the name slot and the two new
+descriptor words). Fixtures `list_grow.sa` (past sixteen through both names),
+`list_grow_exact.sa` (the exact fit, on all three targets),
+`fp_list_grow.sa` (doubles, i386) and `list_grow_heap.sa` (the 4097th push);
+`list_grow_capacity.sa`, which pinned the 17th push as a fault, is gone. See
+[the gate log](gate-logs/2026-12-05-r02-list-growth.md).
 
 **Fixed-list element assignment** (2026-11-19, local increment):
 `xs[INDEX] = VALUE` checks the integer index, then stores the numeric value
@@ -1070,8 +1093,9 @@ between two strings is still refused by name, although gen2 and `native_aot`
 answer 0 or 1 for it; `string_eq(a, b)` is the supported form.
 Process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
-longer than 4096 bytes; growth past 16 elements
-(the 17th `push` exits 1 while the C lanes reallocate); nested/list struct fields (refused by name); a struct as a call result; passing or returning a list; aliasing a fixed
+longer than 4096 bytes; a list larger than the concat heap allows
+(4096 32-bit elements in one list; the push that needs a larger block exits 1,
+where the C lanes reallocate); nested/list struct fields (refused by name); a struct as a call result; passing or returning a list; aliasing a fixed
 list; a mark-and-sweep collector (R04); and broader ISA support with end-to-end
 parity for each. "General dynamically allocated lists" and "general structs" are
 no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
