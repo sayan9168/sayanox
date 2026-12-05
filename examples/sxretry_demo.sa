@@ -1,0 +1,11 @@
+// Demo for stdlib/sxretry.sa
+use "stdlib/sxretry.sa"
+
+show sxretry_clamp_attempts(3)
+show sxretry_clamp_attempts(100)
+show sxretry_backoff_ms(100, 0, 5000)
+show sxretry_backoff_ms(100, 1, 5000)
+show sxretry_backoff_ms(100, 3, 5000)
+show sxretry_backoff_ms(100, 10, 2000)
+show sxretry_ok(1)
+show sxretry_ok(0)

@@ -1,0 +1,12 @@
+// Demo for stdlib/sxbn.sa
+use "stdlib/sxbn.sa"
+
+show sxbn_hello()
+show sxbn_num_to_words(0)
+show sxbn_num_to_words(5)
+show sxbn_num_to_words(11)
+show sxbn_num_to_words(25)
+show sxbn_num_to_words(42)
+show sxbn_num_to_words(99)
+show sxbn_supported(42)
+show sxbn_supported(100)

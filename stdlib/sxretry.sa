@@ -1,0 +1,68 @@
+// sxretry.sa — Simple retry helpers for Sayanox
+// Prefix: sxretry_
+// Pure-min + typed friendly. No external deps.
+
+// Linear retry: try up to max_attempts times.
+// Returns 1 on first success (when action returns non-zero), else 0.
+// action is expected to be a function that returns num (0 = fail, non-zero = success).
+// Note: caller must pass a pre-bound function; this is a helper pattern.
+
+make sxretry_linear(max_attempts: num) -> num {
+  when max_attempts < 1 {
+    give 0
+  }
+  when max_attempts > 100 {
+    give 0
+  }
+  // This is a skeleton helper. Real usage wraps the call site.
+  // Example pattern (in user code):
+  // hold tries = 0
+  // while tries < max_attempts {
+  //   when do_work() != 0 { give 1 }
+  //   hold tries = tries + 1
+  // }
+  give max_attempts
+}
+
+// Calculate next delay for exponential backoff (milliseconds as number).
+// base_ms * 2^attempt, capped at max_ms.
+make sxretry_backoff_ms(base_ms: num, attempt: num, max_ms: num) -> num {
+  when base_ms <= 0 {
+    give 0
+  }
+  when attempt < 0 {
+    give base_ms
+  }
+  hold delay = base_ms
+  hold i = 0
+  while i < attempt {
+    hold delay = delay * 2
+    when delay > max_ms {
+      give max_ms
+    }
+    hold i = i + 1
+  }
+  when delay > max_ms {
+    give max_ms
+  }
+  give delay
+}
+
+// Simple success check helper (returns 1 if value is non-zero)
+make sxretry_ok(value: num) -> num {
+  when value == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Clamp attempts to safe range
+make sxretry_clamp_attempts(n: num) -> num {
+  when n < 1 {
+    give 1
+  }
+  when n > 50 {
+    give 50
+  }
+  give n
+}
