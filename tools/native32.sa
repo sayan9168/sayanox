@@ -3676,6 +3676,245 @@ make emit_numstr_routine(xs: list, ah: num) -> list {
   give xs
 }
 
+// ---- string `+`: the C lanes' "+ joins two strings or adds two numbers" ----
+//
+// A token range is a string operand when it is a string literal, a string
+// variable or string struct field, a whole `chr(...)`, `concat(...)` or
+// `numstr(...)` call, a call of a declared `-> str` make, or a parenthesised
+// chain of those. A number never is, so `s + 5` and `5 + s` stay refusals
+// exactly as the C lanes refuse them. The answer is the index just past the
+// operand, or -1.
+make str_plus_operand_end(toks: str, i: num, tn: num) -> num {
+  when i >= tn { give 0 - 1 }
+  hold t = tok_at(toks, i)
+  hold kind = sx_index(t, 0)
+  when kind == 108 {
+    // A literal that is indexed next is a byte value, not a string.
+    when i + 1 < tn && string_eq(tok_at(toks, i + 1), "[") == 1 { give 0 - 1 }
+    give i + 1
+  }
+  when kind == 118 {
+    hold nm = sub(t, 1, len(t))
+    when i + 1 < tn && string_eq(tok_at(toks, i + 1), "(") == 1 {
+      hold close = paren_close(toks, i + 1, tn)
+      when close < 0 { give 0 - 1 }
+      when close + 1 < tn && string_eq(tok_at(toks, close + 1), "[") == 1 { give 0 - 1 }
+      when string_eq(nm, "chr") == 1 || string_eq(nm, "concat") == 1 || string_eq(nm, "numstr") == 1 { give close + 1 }
+      hold fi = slot_of(fn_names, nm)
+      when fi < 0 || fn_retstr[fi] != 1 { give 0 - 1 }
+      give close + 1
+    }
+    when i + 1 < tn && string_eq(tok_at(toks, i + 1), "[") == 1 { give 0 - 1 }
+    when slot_of(strnames, nm) == 1 { give i + 1 }
+    give 0 - 1
+  }
+  when string_eq(t, "(") == 1 {
+    hold close = paren_close(toks, i, tn)
+    when close < 0 { give 0 - 1 }
+    when close + 1 < tn && string_eq(tok_at(toks, close + 1), "[") == 1 { give 0 - 1 }
+    when str_plus_chain_end(toks, i + 1, close) == close { give close + 1 }
+    when str_plus_operand_end(toks, i + 1, close) == close { give close + 1 }
+    give 0 - 1
+  }
+  give 0 - 1
+}
+
+// The index just past a string `+` chain that starts at token i, or -1 when
+// the tokens there are not one. A chain with a number anywhere in it answers
+// -1, so a mixed expression is left to the numeric emitter, which refuses it
+// as the C lanes do.
+make str_plus_chain_end(toks: str, i: num, tn: num) -> num {
+  hold end = str_plus_operand_end(toks, i, tn)
+  when end < 0 { give 0 - 1 }
+  hold plus = 0
+  while end < tn && string_eq(tok_at(toks, end), "o+") == 1 {
+    hold nxt = str_plus_operand_end(toks, end + 1, tn)
+    when nxt < 0 { give 0 - 1 }
+    end = nxt
+    plus = plus + 1
+  }
+  when plus == 0 { give 0 - 1 }
+  give end
+}
+
+// The end of a string value that fills the whole token range i..tn: a chain
+// that ends at tn, or a parenthesised group that fills the range and whose
+// inside is such a value. -1 otherwise.
+make str_plus_full_end(toks: str, i: num, tn: num) -> num {
+  when str_plus_chain_end(toks, i, tn) == tn { give tn }
+  when i < tn && string_eq(tok_at(toks, i), "(") == 1 {
+    hold close = paren_close(toks, i, tn)
+    when close == tn - 1 && str_plus_full_end(toks, i + 1, close) == close { give tn }
+  }
+  give 0 - 1
+}
+
+// The index of the `)` or `]` that closes the group opened at token `at`, or
+// -1 when the range does not close it.
+make str_plus_group_close(toks: str, at: num, upto: num) -> num {
+  hold depth = 0
+  hold i = at
+  while i < upto {
+    hold t = tok_at(toks, i)
+    when string_eq(t, "(") == 1 || string_eq(t, "[") == 1 { depth = depth + 1 }
+    when string_eq(t, ")") == 1 || string_eq(t, "]") == 1 {
+      depth = depth - 1
+      when depth == 0 { give i }
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+// One chain, tokens i..end, as the `concat(...)` call it means: left-associative
+// as the C lanes parse it, so `s + t + u` is `concat(concat(s, t), u)`. A
+// parenthesised operand is the chain or the value inside it.
+make str_plus_fold(toks: str, text: str, i: num, end: num) -> str {
+  hold acc = ""
+  hold first = 1
+  hold at = i
+  while at < end {
+    hold opend = str_plus_operand_end(toks, at, end)
+    when opend <= at { give acc }
+    hold optext = arg_token_text(toks, text, at, opend)
+    when sx_index(optext, 0) == 40 {
+      hold inner = arg_token_text(toks, text, at + 1, opend - 1)
+      optext = str_plus_rewrite_value(inner)
+    }
+    when first == 1 {
+      acc = optext
+      first = 0
+    } otherwise {
+      acc = concat("concat(", concat(acc, concat(", ", concat(optext, ")"))))
+    }
+    at = opend + 1
+  }
+  give acc
+}
+
+// The arguments of a call, tokens from..upto, with each one rewritten as a
+// string value. The answer is the tokens' own text when no argument holds a
+// chain, so a caller can tell "nothing changed" by comparing the texts.
+make str_plus_rewrite_args(toks: str, text: str, from: num, upto: num) -> str {
+  hold base = arg_token_text(toks, text, from, upto)
+  hold out = ""
+  hold first = 1
+  hold a = from
+  hold i = from
+  hold depth = 0
+  while i <= upto {
+    hold cut = 0
+    when i == upto {
+      cut = 1
+    } otherwise {
+      hold t = tok_at(toks, i)
+      when string_eq(t, "(") == 1 || string_eq(t, "[") == 1 { depth = depth + 1 }
+      when string_eq(t, ")") == 1 || string_eq(t, "]") == 1 { depth = depth - 1 }
+      when depth == 0 && string_eq(t, "o,") == 1 { cut = 1 }
+    }
+    when cut == 1 {
+      hold argtext = arg_token_text(toks, text, a, i)
+      hold arg = str_plus_rewrite_value(argtext)
+      when first == 1 {
+        out = arg
+        first = 0
+      } otherwise {
+        out = concat(out, concat(",", arg))
+      }
+      a = i + 1
+    }
+    i = i + 1
+  }
+  when string_eq(out, base) == 1 { give base }
+  give out
+}
+
+// The token range from..upto with every string chain inside a `len(...)`,
+// `string_eq(...)` or `concat(...)` argument rewritten. A chain anywhere else
+// in the range -- an index, an indexed result, an operand of `==` or of
+// arithmetic -- is left alone, so the numeric emitter refuses it with the
+// diagnostic it has always had. The answer is the tokens' own text when the
+// range holds no such chain.
+make str_plus_rewrite_calls(toks: str, text: str, from: num, upto: num) -> str {
+  hold base = arg_token_text(toks, text, from, upto)
+  hold out = ""
+  hold i = from
+  while i < upto {
+    hold t = tok_at(toks, i)
+    when string_eq(t, "(") == 1 || string_eq(t, "[") == 1 {
+      hold close = str_plus_group_close(toks, i, upto)
+      when close < 0 {
+        out = concat(out, arg_token_text(toks, text, i, upto))
+        i = upto
+      } otherwise {
+        hold inner = str_plus_rewrite_calls(toks, text, i + 1, close)
+        out = concat(out, concat(t, concat(inner, tok_at(toks, close))))
+        i = close + 1
+      }
+    } otherwise {
+      hold nm = ""
+      when sx_index(t, 0) == 118 { nm = sub(t, 1, len(t)) }
+      hold named = 0
+      when string_eq(nm, "len") == 1 || string_eq(nm, "string_eq") == 1 || string_eq(nm, "concat") == 1 { named = 1 }
+      when named == 1 && i + 1 < upto && string_eq(tok_at(toks, i + 1), "(") == 1 {
+        hold close = paren_close(toks, i + 1, upto)
+        when close < 0 {
+          out = concat(out, arg_token_text(toks, text, i, upto))
+          i = upto
+        } otherwise {
+          hold args = str_plus_rewrite_args(toks, text, i + 2, close)
+          out = concat(out, concat(nm, concat("(", concat(args, ")"))))
+          i = close + 1
+        }
+      } otherwise {
+        out = concat(out, arg_token_text(toks, text, i, i + 1))
+        i = i + 1
+      }
+    }
+  }
+  when string_eq(out, base) == 1 { give base }
+  give out
+}
+
+// A text in a string-value position: the whole text is rewritten when it is a
+// string chain -- parentheses around the whole value are dropped, since a chain
+// is one value -- and a chain inside a `len(...)`, `string_eq(...)` or
+// `concat(...)` argument anywhere in the text is rewritten too. The text comes
+// back unchanged when it holds no chain or cannot be tokenized, so every
+// existing path sees what it saw.
+make str_plus_rewrite_value(text: str) -> str {
+  hold toks = tokenize(text)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give text }
+  hold tn = tok_count(toks)
+  when str_plus_full_end(toks, 0, tn) == tn {
+    // Parentheses that wrap the whole value are dropped; a parenthesised
+    // operand of the chain -- `(s + "!") + t` -- is folded with the chain.
+    when string_eq(tok_at(toks, 0), "(") == 1 && paren_close(toks, 0, tn) == tn - 1 {
+      hold inner = arg_token_text(toks, text, 1, tn - 1)
+      give str_plus_rewrite_value(inner)
+    }
+    give str_plus_fold(toks, text, 0, tn)
+  }
+  hold calls = str_plus_rewrite_calls(toks, text, 0, tn)
+  hold whole = arg_token_text(toks, text, 0, tn)
+  when string_eq(calls, whole) == 1 { give text }
+  give calls
+}
+
+// A text in a numeric position: only a chain inside a `len(...)`,
+// `string_eq(...)` or `concat(...)` argument is rewritten. A chain used as a
+// number -- an index, an indexed result, an operand of `==` -- stays as it is
+// and the numeric emitter refuses it by name.
+make str_plus_rewrite_numeric(text: str) -> str {
+  hold toks = tokenize(text)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give text }
+  hold tn = tok_count(toks)
+  hold calls = str_plus_rewrite_calls(toks, text, 0, tn)
+  hold whole = arg_token_text(toks, text, 0, tn)
+  when string_eq(calls, whole) == 1 { give text }
+  give calls
+}
+
 // A number as the second operand of `concat`. The C lanes' `sx_cat` macro
 // converts only its second argument (`_Generic((b), char*: __sx_cat_text,
 // const char*: __sx_cat_text, default: sx_numstr)(b)`), so a number there is
@@ -3712,6 +3951,10 @@ make materialize_str_value(text: str) -> num {
 // allow_num is 1 only for the second operand of a `concat`, the one position
 // where the C lanes turn a number into text.
 make materialize_concat_operand(text: str, allow_num: num) -> num {
+  // A string `+` chain is the concat call it means: `g(s + t)`, the path of a
+  // file builtin, an operand of a concat reached without the statement rewrite.
+  hold pluscc = str_plus_rewrite_value(text)
+  when string_eq(pluscc, text) == 0 { give materialize_concat_operand(pluscc, allow_num) }
   // strnames holds two kinds: 1 is a string, whose (pointer, length) pair is
   // the value, and 2 is a double, whose 8 bytes are (low, high). Reading a
   // double as a pair would publish a pointer into the frame and a length made
@@ -8398,6 +8641,11 @@ make emit_expression(extext: str) -> num {
   // contexts that can hold a double (show, a double variable, a double result,
   // a double parameter).
   //
+  // A string `+` chain inside a `len(...)`, `string_eq(...)` or `concat(...)`
+  // argument is the concat call it means, so `len(s + t)` and
+  // `string_eq(s + t, t + s)` reach the forms below. A chain used as a number
+  // anywhere else is left alone and refused by name.
+  extext = str_plus_rewrite_numeric(extext)
   // `&&` / `||` are short-circuit operators, so an expression that has one at
   // its top level is compiled as a chain of jumps instead of stack operators.
   hold chain_toks = tokenize(extext)
@@ -9363,6 +9611,7 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
       when field_index >= 0 { field_index = field_index % 32 }
       expr = trim(sub(rest, 1, len(rest)))
     }
+    expr = str_plus_rewrite_value(expr)
     when field_index < 0 || field_index >= count { hold e = fail(1, "unknown or extra struct field") }
     when seen[field_index] == 1 { hold e = fail(1, "duplicate struct field value") }
     when len(expr) == 0 { hold e = fail(1, "empty struct field value") }
@@ -9581,6 +9830,8 @@ make emit_statements() -> num {
           hold badhold = fail(1, concat(concat("line ", numstr(lineno)), ": a `hold` needs a name and a single `=`"))
         }
         extext = trim(sub(after, 1, len(after)))
+        // `hold s = a + "!"` is the concat call it means.
+        extext = str_plus_rewrite_value(extext)
         // `hold x = 1.5` stores a real 8-byte double. The slot layout is the
         // same (low word, high word) pair a string uses for (pointer, length),
         // so the 8-byte memory model already exists here: only the kind marker
@@ -10039,6 +10290,8 @@ make emit_statements() -> num {
         when len(shown) == 0 {
           hold badshow = fail(1, concat(concat("line ", numstr(lineno)), ": `show` with nothing to show"))
         }
+        // `show a + "!"` is the concat call it means.
+        shown = str_plus_rewrite_value(shown)
         when sx_index(shown, 0) == 34 {
           when is_text_literal(shown) == 0 {
             hold badstr = fail(1, concat(concat("line ", numstr(lineno)), ": `show` accepts one string literal, not a string expression"))
@@ -10312,6 +10565,8 @@ make emit_statements() -> num {
           when slot < 0 { hold bad_field = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
           extext = trim(sub(rest, 1, len(rest)))
           when slot_of(strnames, field_name) >= 0 {
+            // `p.text = a + b` is the concat call it means.
+            extext = str_plus_rewrite_value(extext)
             // A string field holds a (pointer, length) pair, so the value is
             // materialized and both words are stored. A number is refused: the
             // C lanes reject it as a type error rather than coercing it.
@@ -10330,7 +10585,9 @@ make emit_statements() -> num {
           } otherwise {
             // The same rule as the initializer: a numeric field is one 32-bit
             // word, so a double on the right is refused by name rather than
-            // stored as a truncated word.
+            // stored as a truncated word. A string chain is not a number, so
+            // only a chain inside a len/string_eq/concat argument is rewritten.
+            extext = str_plus_rewrite_numeric(extext)
             when expr_fp_walk(extext) != 0 {
               hold dblfieldassign = fail(1, concat(concat(concat("line ", numstr(lineno)), ": struct field '"), concat(field_name, "' cannot hold a double: a field is one 32-bit word")))
             }
@@ -10356,6 +10613,8 @@ make emit_statements() -> num {
             hold badname = fail(1, concat(concat(concat("line ", numstr(lineno)), ": assignment to an unknown name '"), concat(word, "' (declare it with `hold` first)")))
           }
           extext = trim(sub(tail, 1, len(tail)))
+          // `s = s + "!"` is the concat call it means.
+          extext = str_plus_rewrite_value(extext)
           hold assign_text = 0
           hold assign_concat = 0
           hold assign_alias = 0
@@ -10529,6 +10788,8 @@ make emit_statements() -> num {
           hold badgive2 = fail(1, concat(concat("line ", numstr(lineno)), ": `give` with no value"))
         }
         when fn_retstr[fn_active] == 1 {
+          // `give a + b` is the concat call it means.
+          gv = str_plus_rewrite_value(gv)
           when all_digits(gv) == 1 {
             hold numasret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> str`, so give needs a string, not a number"))
           }

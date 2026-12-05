@@ -142,6 +142,40 @@ make xc_i386_oracle(source: str, want: str, tag: str, clane: num, d: str, arch: 
   }
   give 0
 }
+// A fixture whose oracle is `native_aot` rather than the gen2 C lane: the
+// parenthesised string expressions this program holds are refused by gen2's
+// parser, so only the self-hosted AOT lane can answer it. Everything else is
+// the contract of xc_text_oracle -- a deterministic image, a pinned i386 size,
+// cross-ISA data equality, and the image's own output on every target.
+make xc_aot_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable: num) -> num {
+  hold source = kp_join("selfhost/native32_tests", concat(name, ".sa"))
+  hold want = kp_join("selfhost/native32_tests", concat(name, ".want"))
+  hold image = kp_join(d, concat(tag, ".elf"))
+  hold build = pg_command(xc_command(source, image, arch), concat(tag, " encode"))
+  build = pg_command(xc_command(source, kp_join(d, concat(tag, "-again.elf")), arch), concat(tag, " deterministic encode"))
+  hold same = gl_assert_files_eq(image, kp_join(d, concat(tag, "-again.elf")), concat(tag, " repeatable image"))
+  hold header = xc_header(image, arch)
+  hold cmd = concat("./tools/sxisaexec ", gl_sh_quote(image))
+  hold can = 1
+  when string_eq(arch, "i386") == 0 {
+    hold alt = pg_command(xc_command(source, kp_join(d, concat(tag, "-i386.elf")), "i386"), concat(tag, " alternate encoder"))
+    hold data = xc_data(image, kp_join(d, concat(tag, "-i386.elf")))
+  } otherwise {
+    cmd = gl_sh_quote(image)
+    when runnable == 0 { can = 0 }
+    hold pinned = gl_assert_eq_num(path_size(image), size, concat(tag, " i386 image size"))
+    hold legal = pg_emit(2, source, kp_join(d, concat(tag, ".aot")), 0)
+    hold apub = xb_publish(kp_join(d, concat(tag, ".aot")))
+    hold arun = pg_capture(gl_sh_quote(kp_join(d, concat(tag, ".aot"))), kp_join(d, concat(tag, "-aot.out")))
+    hold avalue = gl_assert_files_eq(kp_join(d, concat(tag, "-aot.out")), want, concat(tag, " native_aot agrees with the oracle"))
+  }
+  when can == 1 {
+    when string_eq(arch, "i386") == 1 { hold pub = xb_publish(image) }
+    hold run = pg_capture(cmd, kp_join(d, concat(tag, ".out")))
+    hold value = gl_assert_files_eq(kp_join(d, concat(tag, ".out")), want, concat(tag, " output oracle"))
+  }
+  give 0
+}
 make xc_containers(d: str, arch: str) -> num {
   hold can_run = 1
   when string_eq(arch, "i386") == 1 {
@@ -328,7 +362,16 @@ make xc_containers(d: str, arch: str) -> num {
   // five integer positions a double can reach with it (9 -> 14): an index,
   // `chr`, a condition, a stored double in a condition and a numeric variable
   // assigned a double.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 121)
+  // 121 -> 127: `+` joins two strings (2026-12-05). Two pinned refusals became
+  // supported programs and were deleted -- `refuse/strvalue.sa` (a string
+  // value expression that is not a single literal or variable, now
+  // str_plus_hold.sa) and `refuse/concat_expression.sa` (a string `+` chain as
+  // a concat operand, now str_plus_ctx.sa) -- and the eight ways of asking for
+  // a join that is not string + string took their place: a number literal, a
+  // numeric variable, a number on the left, a number at the end of a chain, a
+  // parenthesised number, an indexed string, a `-` between two strings and a
+  // floating-point operand.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 127)
   when string_eq(arch, "i386") == 0 {
     hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 14)
   } otherwise {
@@ -353,7 +396,9 @@ make xc_containers(d: str, arch: str) -> num {
   literal_len_build = pg_command(xc_command(literal_len_source, kp_join(d, "len-literals-again.elf"), arch), "literal len deterministic compile")
   hold literal_len_same = gl_assert_files_eq(literal_len_file, kp_join(d, "len-literals-again.elf"), "literal len deterministic image")
   hold literal_len_header = xc_header(literal_len_file, arch)
-  hold literal_len_refusals = xc_refusals("selfhost/native32_tests/len_refuse", d, arch, 0, 16)
+  // 17 -> 16 when a `-> str` call became an operand of concat; 16 -> 15 on
+  // 2026-12-05, when `len("a" + "b")` became legal (str_plus_len.sa).
+  hold literal_len_refusals = xc_refusals("selfhost/native32_tests/len_refuse", d, arch, 0, 15)
 
   when string_eq(arch, "arm64") == 1 { hold unknown = xb_fail_command(xc_command("selfhost/native32_tests/expr.sa", kp_join(d, "bad.elf"), "sparc"), kp_join(d, "unknown.err"), "native32: unknown target") }
   // fp_runtime is the run-time half of the double story. Its i386 image is the
@@ -486,7 +531,9 @@ make xc_containers(d: str, arch: str) -> num {
     // `2.25 + 1.25` stands in for the retired `division` fixture: both are now
     // ordinary programs on every lane, so they moved to fp_show.sa (.want comes
     // from the C lane) instead of being read out of the refusal directory.
-    names = "strvalue\nnulstring\nconcat_expression\n"
+    // `strvalue` and `concat_expression` were read out of the refusal directory
+    // here until 2026-12-05, when `+` joined two strings on every target.
+    names = "nulstring\n"
     pos = 0
     while pos < len(names) {
       hold start = pos
@@ -930,6 +977,27 @@ make xc_containers(d: str, arch: str) -> num {
   hold cn1 = xc_text_oracle("concat_num", "concat-num", 8649, d, arch, can_run)
   hold cn2 = xc_text_oracle("concat_num_const", "concat-num-const", 8545, d, arch, can_run)
   hold cn3 = xc_text_oracle("concat_num_field", "concat-num-field", 8778, d, arch, can_run)
+  // R02: `+` joins two strings, as it does in the C lanes. A chain is
+  // left-associative and is compiled as the `concat(...)` calls it means, so
+  // every position a concat is accepted takes one. A string and a number stays
+  // a refusal on all three targets (the eight `str_plus_*` fixtures in
+  // refuse/ above). str_plus.sa is the variable/literal/chains half,
+  // str_plus_operands.sa the chr/numstr/concat/call operands, str_plus_ctx.sa
+  // the positions (string_eq, len, a concat operand, a `str` argument, a
+  // `-> str` give, a string struct field) and str_plus_field.sa a struct field
+  // as an operand; the gen2 C lane is the oracle for all four.
+  // str_plus_paren.sa holds the parenthesised forms, which gen2's parser
+  // refuses and `native_aot` accepts, so `native_aot` is its oracle.
+  hold sp1 = xc_text_oracle("str_plus", "str-plus", 8350, d, arch, can_run)
+  hold sp2 = xc_text_oracle("str_plus_operands", "str-plus-operands", 8567, d, arch, can_run)
+  hold sp3 = xc_text_oracle("str_plus_ctx", "str-plus-ctx", 8416, d, arch, can_run)
+  hold sp4 = xc_text_oracle("str_plus_field", "str-plus-field", 8305, d, arch, can_run)
+  hold sp5 = xc_aot_oracle("str_plus_paren", "str-plus-paren", 8400, d, arch, can_run)
+  // The former pinned refusal `refuse/strvalue.sa`: literal + literal as the
+  // whole value of a `hold`, and the former `len_refuse/expression.sa`:
+  // `len` of a chain of two literals.
+  hold sp6 = xc_text_oracle("str_plus_hold", "str-plus-hold", 8254, d, arch, can_run)
+  hold sp7 = xc_text_oracle("str_plus_len", "str-plus-len", 8254, d, arch, can_run)
   // The run-time half of the double operand: a double computed from a variable
   // needs the x87 unit and the dtoa routine, so i386 is the only target that
   // can answer it (3 + 1.5 prints x4.5). AArch64 and RV64IM refuse the program

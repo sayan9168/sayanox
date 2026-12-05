@@ -1,0 +1,12 @@
+// R02: a string struct field is an operand of `+` like a string variable, on
+// either side and with itself. The oracle is the gen2 C lane.
+struct Row { n, text }
+hold a = "ab"
+hold p = Row { 1, "tx" }
+show a + p.text
+show p.text + a
+show p.text + p.text
+show p.text + "!"
+p.text = p.text + a
+show p.text
+show string_eq(a + p.text, "abtxab")

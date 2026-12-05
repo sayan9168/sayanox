@@ -168,6 +168,28 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   on their output semantics. Fixtures `concat_call.sa` (8613-byte i386) and
   `concat_call_chr.sa` (8464-byte i386) cover the call operands on all three
   targets with a C-lane oracle.
+- **String `+`** (2026-12-05): `a + b` joins two strings, as it does in the C
+  lanes, in every position a `concat` is accepted -- `show`, `hold`, `=`, a
+  `-> str` `give`, a `str` argument, a `str` parameter of `read_file` /
+  `write_file`, either `string_eq` argument, `len(...)`, a `concat` operand and
+  a string struct field in its initializer and in an assignment. Each operand is
+  a string literal, a string variable, a string struct field, a whole
+  `chr(...)`, `concat(...)` or `numstr(...)` call, a call of a declared
+  `-> str` make, or a parenthesised string expression (`a + (b + "!")`,
+  `(a) + b`, and a parenthesised chain as the whole value, `(a + b)`); a chain
+  is left-associative, so `a + b + a` is `concat(concat(a, b), a)`. The chain is
+  rewritten into those `concat` calls before the position is lowered, so no
+  runtime path is new and the concat heap limits apply. A string and a number
+  stay a refusal on every target (`s + 5`, `5 + s`, `s + n`, `s + "x" + n`,
+  `s + (1 + 2)`, `s + 1.5`), and so does an indexed string (`s + s[0]`, a byte
+  value), any other operator between two strings (`s - t`), and a chain used as
+  a number -- an index (`xs[s + t]`), an indexed result (`(s + t)[0]`, as
+  `concat(a, b)[i]` has always been a refusal) or an operand of `==`
+  (`s + t == "abcd"`). Fixtures `str_plus.sa`, `str_plus_operands.sa`,
+  `str_plus_ctx.sa`, `str_plus_field.sa`, `str_plus_hold.sa` and
+  `str_plus_len.sa` (gen2 C-lane oracles) and `str_plus_paren.sa` (a
+  `native_aot` oracle, because gen2's parser refuses a string in parentheses)
+  run on all three targets with cross-ISA data equality; see *String `+`* below.
 - **General string expressions** (2026-11-02): `show concat(A, B)` prints a
   concatenation without naming a variable, and a `concat` operand may itself be
   a `concat(...)` call, so `concat(concat(a, "-"), b)`,
@@ -1003,6 +1025,38 @@ Fixtures `concat_num.sa` (8649 bytes on all three targets, 7 output lines),
 equality and a gen2 C-lane oracle; see
 [the gate log](gate-logs/2026-12-05-r02-concat-number.md).
 
+**String `+` landed 2026-12-05.** `+` joins two strings in the C lanes, and
+native32 refused every such expression until this step: `s + "!"` was *string
+variable 's' used as a number*, `hold s = "x" + "y"` was *only a string literal
+may initialize a native32 string value*, `len("a" + "b")` was *len() expects a
+string variable, string literal, chr(...), concat(...), numstr(...) or a `-> str`
+call*, and `concat(left, right + "!")` was *concat arguments must be string
+variables, string literals or chr(...) values*. A chain is now rewritten into
+the `concat` calls it means -- left-associative, as the C lanes parse it -- and
+lowered by the existing paths, so it is accepted in every position a `concat`
+is accepted: `show`, `hold`, `=`, a `-> str` `give`, a `str` argument, a `str`
+parameter of the two file builtins, either `string_eq` argument, `len(...)`, a
+`concat` operand and a string struct field in its initializer and in an
+assignment. An operand is a string literal, a string variable, a string struct
+field, a whole `chr(...)`, `concat(...)` or `numstr(...)` call, a call of a
+declared `-> str` make, or a parenthesised string expression; `native_aot` is
+the oracle for the parenthesised forms, because gen2's parser refuses a string
+inside parentheses (*unexpected '"' in a parenthesized expression*). A string
+and a number stay a refusal on every target, as the C lanes refuse them: `s +
+5`, `5 + s`, `s + n`, `n + s`, `s + "x" + n`, `s + (1 + 2)`, `s + 1.5`; so does
+an indexed string (`s + s[0]`, which gen2 accepts as `ab97` and `native_aot`
+refuses) and any other operator between two strings (`s - t`). The refusal
+matrix is 121 -> 127 -- `refuse/strvalue.sa` and `refuse/concat_expression.sa`
+became supported programs (`str_plus_hold.sa`, `str_plus_ctx.sa`) and the eight
+`str_plus_*` refusals took their place -- and the `len` matrix is 16 -> 15,
+`len_refuse/expression.sa` becoming `str_plus_len.sa`. Seven fixtures run on
+all three targets with cross-ISA data equality: `str_plus.sa` (8350 bytes),
+`str_plus_operands.sa` (8567), `str_plus_ctx.sa` (8416), `str_plus_field.sa`
+(8305), `str_plus_hold.sa` (8254), `str_plus_len.sa` (8254) and
+`str_plus_paren.sa` (8400). 897-pair sweep against the previous tool: 21
+differences, the seven new fixtures on three targets and nothing else. See
+[the gate log](gate-logs/2026-12-05-r02-string-plus.md).
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
@@ -1011,7 +1065,9 @@ still needs a tagged result: a value computed at run time from integers wraps
 print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
 it is a double value, as in the C lanes. A double in a struct field is refused
 by name. A number as the *first* `concat` operand stays refused, because the C
-lanes reject it too; the second position takes one since 2026-12-05.
+lanes reject it too; the second position takes one since 2026-12-05. `==`
+between two strings is still refused by name, although gen2 and `native_aot`
+answer 0 or 1 for it; `string_eq(a, b)` is the supported form.
 Process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
 longer than 4096 bytes; growth past 16 elements

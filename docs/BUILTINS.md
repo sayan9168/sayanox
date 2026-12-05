@@ -219,7 +219,10 @@ while make give struct use` or a bare `push(xs, v)`; every other bare call —
 `unknown statement` in seed-min, gen2 and (since 2026-10-08) native, which
 used to run any bare builtin call. `string + number` is rejected by all three
 for the same reason; build a message with `concat(s, n)` if a program has to
-run everywhere.
+run everywhere. `string + string` is the one string operator: gen2 and native
+AOT join two strings with `+`, native AOT also inside parentheses and gen2 only
+outside them, and native32 joined them on 2026-12-05 with the same forms as
+native AOT.
 
 ## Tiny portable library: `stdlib/tiny.sa`
 

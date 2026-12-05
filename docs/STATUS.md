@@ -195,6 +195,36 @@ not change in this step. Fixtures `fp_double_index.sa` (8524 bytes on i386),
 `refuse_no_x87/` is 8 → 14 with the `concat` operand of the entry above. See
 [the gate log](gate-logs/2026-12-05-r02-double-contexts.md).
 
+**2026-12-05: `+` joins two strings — landed.** `a + b` now joins two strings
+on i386/AArch64/RV64IM, as it does in the C lanes, in every position a `concat`
+is accepted: `show a + "!"` → `ab!`, `hold s = "x" + "y"`, `s = s + t`, a
+`-> str` `give`, a `str` argument, a `str` parameter of `read_file` /
+`write_file`, either `string_eq` argument, `len(a + b)`, a `concat` operand
+(`concat(a, b + "!")` → `abcd!`) and a string struct field in its initializer
+and in an assignment. An operand is a string literal, a string variable, a
+string struct field, a whole `chr(...)`, `concat(...)` or `numstr(...)` call, a
+call of a declared `-> str` make, or a parenthesised string expression; a chain
+is left-associative (`a + b + a` → `abcdab`). The chain is rewritten into the
+`concat` calls it means before the position is lowered, so no runtime path is
+new. A string and a number stay a refusal on every target (`s + 5`, `5 + s`,
+`s + n`, `s + "x" + n`, `s + (1 + 2)`, `s + 1.5`), and so does an indexed string
+(`s + s[0]`, which gen2 accepts and `native_aot` refuses) and any other operator
+between two strings (`s - t`). A chain used as a number is refused by name
+too: an index (`xs[s + t]`), an indexed result (`(s + t)[0]`) or an operand of
+`==` (`s + t == "abcd"`). The refusal matrix is 121 → 127 --
+`refuse/strvalue.sa` and `refuse/concat_expression.sa` became supported programs
+and eight `str_plus_*` refusals took their place -- and the `len` matrix is
+16 → 15. Seven fixtures run on all three targets with cross-ISA data equality:
+`str_plus.sa` (8350 bytes), `str_plus_operands.sa` (8567), `str_plus_ctx.sa`
+(8416), `str_plus_field.sa` (8305), `str_plus_hold.sa` (8254),
+`str_plus_len.sa` (8254) and `str_plus_paren.sa` (8400); the oracle is the gen2
+C lane, except `str_plus_paren.want`, which comes from `native_aot` because
+gen2's parser refuses a string inside parentheses. 897-pair sweep against the
+previous tool: 21 differences, the seven new fixtures on three targets and
+nothing else. `==` between two strings is still refused by name (gen2 and
+`native_aot` answer 0 or 1); `string_eq(a, b)` is the supported form. See
+[the gate log](gate-logs/2026-12-05-r02-string-plus.md).
+
 **2026-12-03: `concat` as general string operand — landed.** `concat(a,b)` now lowers as a general `str` value, not only as `show`/`len`/`string_eq` operand: it is accepted as a `hold`/`=` value, as a `-> str` argument and `give` value, as the text operand of `write_file`, and nested inside `len(...)` and `string_eq(..., ...)` compositions, on i386/AArch64/RV64IM. New fixture `concat_general.sa` (10 lines, `leftright!` etc.) is a six-way parity row with deterministic 8617-byte i386 image and reviewed AArch64/RV64IM goldens; `file_io.sa` already covers `write_file(..., concat(s,"!"))`. `read_file`/`write_file` variable paths remain refused (literal-only) — that is the next file-API slice, not this one.
 
 **2026-12-03: `http_get` as bounded runtime API — landed.** `http_get(URL)` lowers to the target's own socket ABI (i386 via `socketcall 102`, AArch64/RV64IM via direct syscalls) and publishes a `(pointer, length)` pair like `read_file`: `URL` must be a string literal `http://a.b.c.d:port/path` where `a.b.c.d` is a dotted IPv4 literal, `port` is decimal and `path` starts with `/`; the request `GET path HTTP/1.0\r\nHost: a.b.c.d\r\n\r\n` and a 16-byte `sockaddr_in` are pooled at compile time. At run time the image does `socket(AF_INET,SOCK_STREAM,0)`, `connect`, `send`, one `recv` into an 8192-byte buffer shared with the file builtins (a program that never names `http_get`/`read_file`/`write_file` emits neither the buffer nor the routine), `close`, then scans the buffer for `\r\n\r\n` and returns the body after it — headers are stripped, an empty string is returned on any syscall failure or on a missing header terminator. New fixture `http_get.sa` is a deterministic 16582-byte i386 image with reviewed AArch64/RV64IM goldens; on i386 it hits a loopback `127.0.0.1:18080/hello.txt` → `hello world` (11 bytes, `len` 11) and `127.0.0.1:18081` → empty (`len` 0), matching the file-API failure contract. **Failure spacing on i386 (2026-12-04):** `show s` writes
@@ -290,7 +320,9 @@ differences, all of them the three new fixtures and that one diagnostic). See
 **2026-12-03: `exit(n)` and a variable path for the file builtins — landed.**
 `exit(n)` terminates the image with the status of any integer expression,
 including a call's result: what was written before it is out, nothing after it
-runs, and a floating-point status is refused by name. It is the process-control
+runs, and a floating-point status was refused by name until 2026-12-05, when it
+became a truncated one (see the `exit(<double>)` entry above). It is the
+process-control
 builtin every lane has; `arg_count`/`arg`, `getenv`, `run_command` and `spawn`
 are not part of the subset. `read_file` / `write_file` now take any string value
 as their path, not only a literal: a literal keeps its pooled NUL, and any other
