@@ -1,0 +1,16 @@
+// R02: the growth bound of an empty-origin list.
+//
+// A list that fills its block moves to a block of twice the size on the 60 KiB
+// concat heap, and the heap is never freed, so one list of 32-bit elements
+// holds 4096 of them: 128 + 256 + ... + 16384 bytes are already spent when the
+// block reaches 4096 elements, and the next block would need 32768 more. The
+// push that needs it exits 1 with no output, like the concat heap and the
+// index bounds. This fixture is that 4097th push; `list_grow.sa` is the
+// positive side.
+hold xs = []
+hold i = 0
+while i < 4097 {
+  push(xs, i)
+  i = i + 1
+}
+show "unreachable"

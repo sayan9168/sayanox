@@ -1,0 +1,4 @@
+// The same refusal with a numeric variable on the right.
+hold s = "ab"
+hold n = 5
+show s + n

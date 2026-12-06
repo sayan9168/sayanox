@@ -1,0 +1,6 @@
+// R02: a string `+` chain as the whole value of a `hold`. This program was
+// `refuse/strvalue.sa` -- the pinned refusal for a string value expression that
+// is not a single literal or variable -- until `+` joined two strings on
+// 2026-12-05. The oracle is the gen2 C lane.
+hold s = "x" + "y"
+show s

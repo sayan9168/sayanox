@@ -1,0 +1,50 @@
+// R02: an empty-origin list of doubles that grows past its first block (i386).
+//
+// A list of doubles gives every element an 8-byte (low, high) pair. The first
+// sixteen elements live beside the list's descriptor; the 17th push moves the
+// list to a block of twice the size on the concat heap, and every element
+// written before the move is still there. An alias shares the descriptor, so it
+// sees the move as well.
+//
+// The oracle is `fp_list_grow.want`, produced by the C lane. AArch64 and
+// RV64IM have no x87 unit and refuse the program by name.
+hold ys = []
+push(ys, 1.5)
+push(ys, 2)
+push(ys, 2.5)
+show ys[0]
+show ys[2]
+show len(ys)
+ys[0] = ys[1] + ys[2]
+show ys[0]
+hold i = 3
+while i < 20 {
+  push(ys, i + 0.5)
+  i = i + 1
+}
+show len(ys)
+show ys[0]
+show ys[15]
+show ys[16]
+show ys[19]
+show ys[0] + ys[19]
+// an alias across the move
+hold zs = []
+push(zs, 0.5)
+hold ws = zs
+push(ws, 1.5)
+show zs[1]
+hold j = 2
+while j < 18 {
+  push(ws, j * 0.25)
+  j = j + 1
+}
+show len(zs)
+show len(ws)
+show zs[0]
+show zs[15]
+show ws[16]
+show zs[17]
+zs[16] = zs[0] + zs[17]
+show zs[16]
+show ws[15]

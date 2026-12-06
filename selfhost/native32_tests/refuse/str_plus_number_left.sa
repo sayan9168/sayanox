@@ -1,0 +1,3 @@
+// The same refusal with the number on the left.
+hold s = "ab"
+show 5 + s

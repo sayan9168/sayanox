@@ -1,0 +1,21 @@
+// R02: `+` joins two strings, as it does in the C lanes: a string variable or
+// a string literal on either side, a chain of them (left-associative, so
+// `a + b + a` is `concat(concat(a, b), a)`), an empty operand, a `hold` and an
+// assignment. A number on either side stays a refusal. The oracle is the gen2
+// C lane.
+hold a = "ab"
+hold b = "cd"
+show a + "!"
+show a + b
+show "a" + "b"
+show a + b + a
+show a + b + a + b
+show a + ""
+show "" + a
+hold r = a + "!"
+show r
+r = r + b
+show r
+r = r + r
+show r
+show len(a + b)

@@ -3676,6 +3676,245 @@ make emit_numstr_routine(xs: list, ah: num) -> list {
   give xs
 }
 
+// ---- string `+`: the C lanes' "+ joins two strings or adds two numbers" ----
+//
+// A token range is a string operand when it is a string literal, a string
+// variable or string struct field, a whole `chr(...)`, `concat(...)` or
+// `numstr(...)` call, a call of a declared `-> str` make, or a parenthesised
+// chain of those. A number never is, so `s + 5` and `5 + s` stay refusals
+// exactly as the C lanes refuse them. The answer is the index just past the
+// operand, or -1.
+make str_plus_operand_end(toks: str, i: num, tn: num) -> num {
+  when i >= tn { give 0 - 1 }
+  hold t = tok_at(toks, i)
+  hold kind = sx_index(t, 0)
+  when kind == 108 {
+    // A literal that is indexed next is a byte value, not a string.
+    when i + 1 < tn && string_eq(tok_at(toks, i + 1), "[") == 1 { give 0 - 1 }
+    give i + 1
+  }
+  when kind == 118 {
+    hold nm = sub(t, 1, len(t))
+    when i + 1 < tn && string_eq(tok_at(toks, i + 1), "(") == 1 {
+      hold close = paren_close(toks, i + 1, tn)
+      when close < 0 { give 0 - 1 }
+      when close + 1 < tn && string_eq(tok_at(toks, close + 1), "[") == 1 { give 0 - 1 }
+      when string_eq(nm, "chr") == 1 || string_eq(nm, "concat") == 1 || string_eq(nm, "numstr") == 1 { give close + 1 }
+      hold fi = slot_of(fn_names, nm)
+      when fi < 0 || fn_retstr[fi] != 1 { give 0 - 1 }
+      give close + 1
+    }
+    when i + 1 < tn && string_eq(tok_at(toks, i + 1), "[") == 1 { give 0 - 1 }
+    when slot_of(strnames, nm) == 1 { give i + 1 }
+    give 0 - 1
+  }
+  when string_eq(t, "(") == 1 {
+    hold close = paren_close(toks, i, tn)
+    when close < 0 { give 0 - 1 }
+    when close + 1 < tn && string_eq(tok_at(toks, close + 1), "[") == 1 { give 0 - 1 }
+    when str_plus_chain_end(toks, i + 1, close) == close { give close + 1 }
+    when str_plus_operand_end(toks, i + 1, close) == close { give close + 1 }
+    give 0 - 1
+  }
+  give 0 - 1
+}
+
+// The index just past a string `+` chain that starts at token i, or -1 when
+// the tokens there are not one. A chain with a number anywhere in it answers
+// -1, so a mixed expression is left to the numeric emitter, which refuses it
+// as the C lanes do.
+make str_plus_chain_end(toks: str, i: num, tn: num) -> num {
+  hold end = str_plus_operand_end(toks, i, tn)
+  when end < 0 { give 0 - 1 }
+  hold plus = 0
+  while end < tn && string_eq(tok_at(toks, end), "o+") == 1 {
+    hold nxt = str_plus_operand_end(toks, end + 1, tn)
+    when nxt < 0 { give 0 - 1 }
+    end = nxt
+    plus = plus + 1
+  }
+  when plus == 0 { give 0 - 1 }
+  give end
+}
+
+// The end of a string value that fills the whole token range i..tn: a chain
+// that ends at tn, or a parenthesised group that fills the range and whose
+// inside is such a value. -1 otherwise.
+make str_plus_full_end(toks: str, i: num, tn: num) -> num {
+  when str_plus_chain_end(toks, i, tn) == tn { give tn }
+  when i < tn && string_eq(tok_at(toks, i), "(") == 1 {
+    hold close = paren_close(toks, i, tn)
+    when close == tn - 1 && str_plus_full_end(toks, i + 1, close) == close { give tn }
+  }
+  give 0 - 1
+}
+
+// The index of the `)` or `]` that closes the group opened at token `at`, or
+// -1 when the range does not close it.
+make str_plus_group_close(toks: str, at: num, upto: num) -> num {
+  hold depth = 0
+  hold i = at
+  while i < upto {
+    hold t = tok_at(toks, i)
+    when string_eq(t, "(") == 1 || string_eq(t, "[") == 1 { depth = depth + 1 }
+    when string_eq(t, ")") == 1 || string_eq(t, "]") == 1 {
+      depth = depth - 1
+      when depth == 0 { give i }
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+// One chain, tokens i..end, as the `concat(...)` call it means: left-associative
+// as the C lanes parse it, so `s + t + u` is `concat(concat(s, t), u)`. A
+// parenthesised operand is the chain or the value inside it.
+make str_plus_fold(toks: str, text: str, i: num, end: num) -> str {
+  hold acc = ""
+  hold first = 1
+  hold at = i
+  while at < end {
+    hold opend = str_plus_operand_end(toks, at, end)
+    when opend <= at { give acc }
+    hold optext = arg_token_text(toks, text, at, opend)
+    when sx_index(optext, 0) == 40 {
+      hold inner = arg_token_text(toks, text, at + 1, opend - 1)
+      optext = str_plus_rewrite_value(inner)
+    }
+    when first == 1 {
+      acc = optext
+      first = 0
+    } otherwise {
+      acc = concat("concat(", concat(acc, concat(", ", concat(optext, ")"))))
+    }
+    at = opend + 1
+  }
+  give acc
+}
+
+// The arguments of a call, tokens from..upto, with each one rewritten as a
+// string value. The answer is the tokens' own text when no argument holds a
+// chain, so a caller can tell "nothing changed" by comparing the texts.
+make str_plus_rewrite_args(toks: str, text: str, from: num, upto: num) -> str {
+  hold base = arg_token_text(toks, text, from, upto)
+  hold out = ""
+  hold first = 1
+  hold a = from
+  hold i = from
+  hold depth = 0
+  while i <= upto {
+    hold cut = 0
+    when i == upto {
+      cut = 1
+    } otherwise {
+      hold t = tok_at(toks, i)
+      when string_eq(t, "(") == 1 || string_eq(t, "[") == 1 { depth = depth + 1 }
+      when string_eq(t, ")") == 1 || string_eq(t, "]") == 1 { depth = depth - 1 }
+      when depth == 0 && string_eq(t, "o,") == 1 { cut = 1 }
+    }
+    when cut == 1 {
+      hold argtext = arg_token_text(toks, text, a, i)
+      hold arg = str_plus_rewrite_value(argtext)
+      when first == 1 {
+        out = arg
+        first = 0
+      } otherwise {
+        out = concat(out, concat(",", arg))
+      }
+      a = i + 1
+    }
+    i = i + 1
+  }
+  when string_eq(out, base) == 1 { give base }
+  give out
+}
+
+// The token range from..upto with every string chain inside a `len(...)`,
+// `string_eq(...)` or `concat(...)` argument rewritten. A chain anywhere else
+// in the range -- an index, an indexed result, an operand of `==` or of
+// arithmetic -- is left alone, so the numeric emitter refuses it with the
+// diagnostic it has always had. The answer is the tokens' own text when the
+// range holds no such chain.
+make str_plus_rewrite_calls(toks: str, text: str, from: num, upto: num) -> str {
+  hold base = arg_token_text(toks, text, from, upto)
+  hold out = ""
+  hold i = from
+  while i < upto {
+    hold t = tok_at(toks, i)
+    when string_eq(t, "(") == 1 || string_eq(t, "[") == 1 {
+      hold close = str_plus_group_close(toks, i, upto)
+      when close < 0 {
+        out = concat(out, arg_token_text(toks, text, i, upto))
+        i = upto
+      } otherwise {
+        hold inner = str_plus_rewrite_calls(toks, text, i + 1, close)
+        out = concat(out, concat(t, concat(inner, tok_at(toks, close))))
+        i = close + 1
+      }
+    } otherwise {
+      hold nm = ""
+      when sx_index(t, 0) == 118 { nm = sub(t, 1, len(t)) }
+      hold named = 0
+      when string_eq(nm, "len") == 1 || string_eq(nm, "string_eq") == 1 || string_eq(nm, "concat") == 1 { named = 1 }
+      when named == 1 && i + 1 < upto && string_eq(tok_at(toks, i + 1), "(") == 1 {
+        hold close = paren_close(toks, i + 1, upto)
+        when close < 0 {
+          out = concat(out, arg_token_text(toks, text, i, upto))
+          i = upto
+        } otherwise {
+          hold args = str_plus_rewrite_args(toks, text, i + 2, close)
+          out = concat(out, concat(nm, concat("(", concat(args, ")"))))
+          i = close + 1
+        }
+      } otherwise {
+        out = concat(out, arg_token_text(toks, text, i, i + 1))
+        i = i + 1
+      }
+    }
+  }
+  when string_eq(out, base) == 1 { give base }
+  give out
+}
+
+// A text in a string-value position: the whole text is rewritten when it is a
+// string chain -- parentheses around the whole value are dropped, since a chain
+// is one value -- and a chain inside a `len(...)`, `string_eq(...)` or
+// `concat(...)` argument anywhere in the text is rewritten too. The text comes
+// back unchanged when it holds no chain or cannot be tokenized, so every
+// existing path sees what it saw.
+make str_plus_rewrite_value(text: str) -> str {
+  hold toks = tokenize(text)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give text }
+  hold tn = tok_count(toks)
+  when str_plus_full_end(toks, 0, tn) == tn {
+    // Parentheses that wrap the whole value are dropped; a parenthesised
+    // operand of the chain -- `(s + "!") + t` -- is folded with the chain.
+    when string_eq(tok_at(toks, 0), "(") == 1 && paren_close(toks, 0, tn) == tn - 1 {
+      hold inner = arg_token_text(toks, text, 1, tn - 1)
+      give str_plus_rewrite_value(inner)
+    }
+    give str_plus_fold(toks, text, 0, tn)
+  }
+  hold calls = str_plus_rewrite_calls(toks, text, 0, tn)
+  hold whole = arg_token_text(toks, text, 0, tn)
+  when string_eq(calls, whole) == 1 { give text }
+  give calls
+}
+
+// A text in a numeric position: only a chain inside a `len(...)`,
+// `string_eq(...)` or `concat(...)` argument is rewritten. A chain used as a
+// number -- an index, an indexed result, an operand of `==` -- stays as it is
+// and the numeric emitter refuses it by name.
+make str_plus_rewrite_numeric(text: str) -> str {
+  hold toks = tokenize(text)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give text }
+  hold tn = tok_count(toks)
+  hold calls = str_plus_rewrite_calls(toks, text, 0, tn)
+  hold whole = arg_token_text(toks, text, 0, tn)
+  when string_eq(calls, whole) == 1 { give text }
+  give calls
+}
+
 // A number as the second operand of `concat`. The C lanes' `sx_cat` macro
 // converts only its second argument (`_Generic((b), char*: __sx_cat_text,
 // const char*: __sx_cat_text, default: sx_numstr)(b)`), so a number there is
@@ -3712,6 +3951,10 @@ make materialize_str_value(text: str) -> num {
 // allow_num is 1 only for the second operand of a `concat`, the one position
 // where the C lanes turn a number into text.
 make materialize_concat_operand(text: str, allow_num: num) -> num {
+  // A string `+` chain is the concat call it means: `g(s + t)`, the path of a
+  // file builtin, an operand of a concat reached without the statement rewrite.
+  hold pluscc = str_plus_rewrite_value(text)
+  when string_eq(pluscc, text) == 0 { give materialize_concat_operand(pluscc, allow_num) }
   // strnames holds two kinds: 1 is a string, whose (pointer, length) pair is
   // the value, and 2 is a double, whose 8 bytes are (low, high). Reading a
   // double as a pair would publish a pointer into the frame and a length made
@@ -7946,6 +8189,74 @@ make emit_list_base(slot: num) -> num {
   give 0
 }
 
+// Any 32-bit immediate in the accumulator with nothing left on the value
+// stack. `emit_acc_imm` below takes a list and answers a small value only; the
+// `push imm ; pop acc` pair every other site uses costs two words on AArch64
+// and RV64IM and one byte on i386, and the descriptor code runs once per
+// growable list and once per push.
+make emit_acc_word(v: num) -> num {
+  when arch == 0 {
+    code = e1(code, 184)
+    code = e32(code, v)
+    give 0
+  }
+  when arch == 2 {
+    code = rv_li32(code, 10, v)
+    give 0
+  }
+  hold u = v
+  when u < 0 {
+    u = u + 4294967296
+  }
+  code = a_movz(code, 0, 0, bit_and(u, 65535))
+  code = a_movk16(code, 0, 0, bit_and(shr(u, 16), 65535))
+  give 0
+}
+
+// The address of a variable's slot, left in the accumulator (no push): the
+// absolute data address at top level, the frame base plus the slot's negative
+// displacement inside a make body. The frame base is re-read from its data
+// word, so a recursive invocation computes its own slot.
+make emit_slot_addr(slot: num) -> num {
+  when fn_active < 0 {
+    hold imm_done = emit_acc_word(dva_of(slot))
+    give 0
+  }
+  hold disp = slot - fn_frame_mark
+  when arch == 0 {
+    code = e1(code, 161)
+    code = e32(code, dva_of(fp_slot))
+    code = e1(code, 5)
+    code = e32(code, disp)
+    give 0
+  }
+  when arch == 2 {
+    code = rv_li32(code, 5, dva_of(fp_slot))
+    code = e_w(code, rv_i(0, 5, 2, 6, 3))
+    code = e_w(code, rv_i(disp, 6, 0, 10, 19))
+    give 0
+  }
+  code = a_abs(code, 9, dva_of(fp_slot))
+  code = e_w(code, 3107979562)
+  code = a_fp_disp(code, 10, disp)
+  code = e_w(code, 2852717536)
+  give 0
+}
+
+// Push the address of a list's first word. A fixed list is its own element
+// area, so that is the slot's address. An empty-origin list carries a
+// descriptor -- capacity, pointer, length, in that address order -- wherever
+// its first sixteen elements were, and the pointer word is the element area,
+// which may have moved to the heap since the declaration.
+make emit_list_base_named(nm: str) -> num {
+  hold pslot = slot_of(listnames, concat("@", nm))
+  when pslot >= 0 {
+    code = emit_load_var(code, arch, pslot)
+    give 0
+  }
+  give emit_list_base(slot_of(names, nm))
+}
+
 // Closing bracket of an assignment target, with nested indices and strings.
 make list_target_close(text: str) -> num {
   hold i = 0
@@ -7999,7 +8310,7 @@ make emit_dbl_list_read(nm: str, idxtext: str) -> num {
   }
   hold elem_n = slot_of(listnames, nm)
   hold dynamic_len = slot_of(listnames, concat("#", nm))
-  hold addr_done = emit_list_base(eslot)
+  hold addr_done = emit_list_base_named(nm)
   when dynamic_len >= 0 { code = emit_load_var(code, arch, dynamic_len) } otherwise { code = emit_push_imm2(code, arch, elem_n) }
   hold index_done = emit_index_expression(idxtext)
   code = emit_push_acc(code, arch)
@@ -8054,6 +8365,244 @@ make emit_store_indexed_pair(pair: num) -> num {
 // Append to an empty-origin bounded list. Length and element storage are
 // frame-local when needed. A full list exits 1 rather than silently truncating.
 // Returning or aliasing the list is intentionally unsupported.
+// ---- list growth past the first sixteen elements ----------------------------
+//
+// An empty-origin list starts in place: sixteen elements beside its length
+// word, in the data segment at top level and in the frame inside a make body.
+// A list that outgrows that block moves to the concat heap, which is a bump
+// allocator with no free, so growth doubles the capacity and abandons the old
+// block; the descriptor's pointer word is the only thing the rest of the
+// compiler reads, and every access goes through it.
+//
+// One routine per image, placed with the other late routines and reached by
+// `call`. It takes the address of the list's capacity word in the accumulator
+// and the element size in a scratch register (ecx / w15 / a2), and finds the
+// pointer word 4 bytes above the capacity and the length word 8 bytes above
+// it; when the length is below the capacity it returns at once, which is every
+// push that does not fill the list. A block that would cross the end of the
+// 60 KiB heap exits 1 with no output, like the concat heap and the index
+// bounds. The entry is the first instruction, so the test runs on every call.
+// [0] 1 once a program has a growth call, [1] the routine's entry, then one
+// call site per push.
+hold lg_st = [0, 0, 0, 0]
+
+make emit_list_grow_call(cap_slot: num, esize: num) -> num {
+  when heap_on == 0 {
+    heap_on = 1
+  }
+  lg_st[0] = 1
+  hold addr_done = emit_slot_addr(cap_slot)
+  when arch == 0 {
+    // push esize ; pop ecx
+    code = e1(code, 106)
+    code = e1(code, esize)
+    code = e1(code, 89)
+  }
+  when arch == 1 {
+    code = a_movz(code, 0, 15, esize)
+  }
+  when arch == 2 {
+    code = e_w(code, rv_i(esize, 0, 0, 12, 19))
+  }
+  hold site = emit_call_here(arch)
+  lg_st = push(lg_st, site)
+  give 0
+}
+
+make emit_list_grow_routine(xs: list, ah: num) -> list {
+  when ah == 0 {
+    // ebp = the capacity word's address; ebx = capacity; edx = length
+    xs = e1(xs, 137)
+    xs = e1(xs, 197)
+    xs = e1(xs, 139)
+    xs = e1(xs, 93)
+    xs = e1(xs, 0)
+    xs = e1(xs, 139)
+    xs = e1(xs, 85)
+    xs = e1(xs, 8)
+    // cmp edx,ebx ; jne done
+    xs = e1(xs, 57)
+    xs = e1(xs, 218)
+    xs = e1(xs, 15)
+    xs = e1(xs, 133)
+    hold i386_jne = len(xs)
+    xs = e32(xs, 0)
+    // mov esi,[ebp+4] -- the old element area
+    xs = e1(xs, 139)
+    xs = e1(xs, 117)
+    xs = e1(xs, 4)
+    // ecx is the element size, set by the call site
+    // mov edi,[cursor] -- the new element area
+    xs = e1(xs, 139)
+    xs = e1(xs, 61)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    // mov edx,ebx ; shl edx,1 ; mov eax,edx -- the new capacity, kept in eax
+    xs = e1(xs, 137)
+    xs = e1(xs, 218)
+    xs = e1(xs, 209)
+    xs = e1(xs, 226)
+    xs = e1(xs, 137)
+    xs = e1(xs, 208)
+    // imul edx,ecx ; add edx,edi -- the end of the new block
+    xs = e1(xs, 15)
+    xs = e1(xs, 175)
+    xs = e1(xs, 209)
+    xs = e1(xs, 1)
+    xs = e1(xs, 250)
+    // cmp edx,heap_end ; ja fault
+    xs = e1(xs, 129)
+    xs = e1(xs, 250)
+    xs = e32(xs, 134520832 + 126976)
+    xs = e1(xs, 15)
+    xs = e1(xs, 135)
+    hold i386_ja = len(xs)
+    xs = e32(xs, 0)
+    // mov [cursor],edx
+    xs = e1(xs, 137)
+    xs = e1(xs, 21)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    // mov [ebp+4],edi ; mov [ebp],eax -- pointer and capacity, stored before
+    // the copy because `rep movsb` leaves edi at the end of the new block
+    xs = e1(xs, 137)
+    xs = e1(xs, 125)
+    xs = e1(xs, 4)
+    xs = e1(xs, 137)
+    xs = e1(xs, 69)
+    xs = e1(xs, 0)
+    // imul ebx,ecx ; mov ecx,ebx ; rep movsb -- the old block, byte for byte
+    xs = e1(xs, 15)
+    xs = e1(xs, 175)
+    xs = e1(xs, 217)
+    xs = e1(xs, 137)
+    xs = e1(xs, 217)
+    xs = e1(xs, 243)
+    xs = e1(xs, 164)
+    hold i386_done = len(xs)
+    xs = e1(xs, 195)
+    hold i386_fault = len(xs)
+    xs = e1(xs, 184)
+    xs = e32(xs, 1)
+    xs = e1(xs, 187)
+    xs = e32(xs, 1)
+    xs = e1(xs, 205)
+    xs = e1(xs, 128)
+    xs = patch32(xs, i386_jne, i386_done - (i386_jne + 4))
+    xs = patch32(xs, i386_ja, i386_fault - (i386_ja + 4))
+    give xs
+  }
+  when ah == 2 {
+    // t3 = the capacity word's address; t2 = capacity; t4 = length
+    xs = e_w(xs, rv_i(0, 10, 0, 28, 19))
+    xs = e_w(xs, rv_i(0, 28, 2, 7, 3))
+    xs = e_w(xs, rv_i(8, 28, 2, 29, 3))
+    hold rv_bne = len(xs)
+    xs = e_w(xs, rv_b_word(0, 7, 29, 1))
+    // lw t1,4(t3) -- the old element area
+    xs = e_w(xs, rv_i(4, 28, 2, 6, 3))
+    // a2 is the element size, set by the call site
+    // lw a0,[cursor] -- the new element area; t5 walks it as the destination
+    xs = rv_li32(xs, 5, dva_of(heap_cursor_slot))
+    xs = e_w(xs, rv_i(0, 5, 2, 10, 3))
+    xs = e_w(xs, rv_i(0, 10, 0, 30, 19))
+    // add t4,t2,t2 ; mul t6,t4,a2 ; add t6,t6,a0 -- the new capacity, and the
+    // end of the new block. t4 outlives the copy so it can be stored below.
+    xs = e_w(xs, rv_r(0, 7, 7, 0, 29, 51))
+    xs = e_w(xs, rv_r(1, 12, 29, 0, 31, 51))
+    xs = e_w(xs, rv_r(0, 10, 31, 0, 31, 51))
+    // bltu heap_end,t6,fault -- a block that ends exactly at the heap end
+    // still fits, as it does on i386 (`ja`) and AArch64 (`b.hi`) and as a
+    // concat whose cursor lands on the last byte does.
+    xs = rv_li32(xs, 11, 4202496 + 126976)
+    hold rv_bltu = len(xs)
+    xs = e_w(xs, rv_b_word(0, 31, 11, 6))
+    // sw t6,[cursor]
+    xs = rv_li32(xs, 5, dva_of(heap_cursor_slot))
+    xs = e_w(xs, rv_s(0, 31, 5, 2))
+    // mul t2,t2,a2 -- the old block's size in bytes
+    xs = e_w(xs, rv_r(1, 12, 7, 0, 7, 51))
+    hold rv_loop = len(xs)
+    hold rv_beq = len(xs)
+    xs = e_w(xs, rv_b_word(0, 0, 7, 0))
+    xs = e_w(xs, rv_i(0, 6, 4, 12, 3))
+    xs = e_w(xs, rv_s(0, 12, 30, 0))
+    xs = e_w(xs, rv_i(1, 6, 0, 6, 19))
+    xs = e_w(xs, rv_i(1, 30, 0, 30, 19))
+    xs = e_w(xs, rv_i(0 - 1, 7, 0, 7, 19))
+    hold rv_jal = len(xs)
+    xs = e_w(xs, rv_j_word(0, 0))
+    hold rv_copy = len(xs)
+    // sw a0,4(t3) ; sw t4,0(t3) -- pointer and capacity
+    xs = e_w(xs, rv_s(4, 10, 28, 2))
+    xs = e_w(xs, rv_s(0, 29, 28, 2))
+    hold rv_done = len(xs)
+    xs = e_w(xs, 32871)
+    hold rv_fault = len(xs)
+    xs = e_w(xs, rv_i(1, 0, 0, 10, 19))
+    xs = e_w(xs, rv_i(93, 0, 0, 17, 19))
+    xs = e_w(xs, 115)
+    xs = set_w(xs, rv_bne, rv_b_word(rv_done - rv_bne, 7, 29, 1))
+    xs = set_w(xs, rv_bltu, rv_b_word(rv_fault - rv_bltu, 31, 11, 6))
+    xs = set_w(xs, rv_beq, rv_b_word(rv_copy - rv_beq, 0, 7, 0))
+    xs = set_w(xs, rv_jal, rv_j_word(rv_loop - rv_jal, 0))
+    give xs
+  }
+  // AArch64: x9 = the capacity word's address; w11 = capacity; w10 = length
+  xs = e_w(xs, 2852127721)
+  xs = e_w(xs, 3107979563)
+  xs = e_w(xs, 3107981610)
+  xs = e_w(xs, 1795883359)
+  hold a64_bne = len(xs)
+  xs = e_w(xs, 1409286145)
+  // ldr w12,[x9,#4] -- the old element area
+  xs = e_w(xs, 3107980588)
+  // w15 is the element size, set by the call site
+  // ldr w13,[cursor] -- the new element area; w10 keeps it for the store
+  xs = a_abs(xs, 13, dva_of(heap_cursor_slot))
+  xs = e_w(xs, 3107979693)
+  xs = e_w(xs, 705496042)
+  // add w14,w11,w11 ; mul w16,w14,w15 ; add w16,w13,w16 -- the new block's end
+  xs = e_w(xs, 185270638)
+  xs = e_w(xs, 454000080)
+  xs = e_w(xs, 185598384)
+  // cmp w16,heap_end ; b.hi fault
+  xs = a_abs(xs, 17, 4202496 + 126976)
+  xs = e_w(xs, 1796276767)
+  hold a64_bhi = len(xs)
+  xs = e_w(xs, 1409286152)
+  // str w16,[cursor]
+  xs = a_abs(xs, 9, dva_of(heap_cursor_slot))
+  xs = e_w(xs, 3103785264)
+  // mul w17,w11,w15 -- the old block's size in bytes
+  xs = e_w(xs, 453999985)
+  hold a64_loop = len(xs)
+  xs = e_w(xs, 1895825983)
+  hold a64_beq = len(xs)
+  xs = e_w(xs, 1409286144)
+  xs = e_w(xs, 960496016)
+  xs = e_w(xs, 956301744)
+  xs = e_w(xs, 2432697740)
+  xs = e_w(xs, 2432697773)
+  xs = e_w(xs, 1358956081)
+  hold a64_b = len(xs)
+  xs = e_w(xs, 335544320)
+  hold a64_copy = len(xs)
+  // mov x9,x0 ; str w10,[x9,#4] ; str w14,[x9] -- pointer and capacity
+  xs = e_w(xs, 2852127721)
+  xs = e_w(xs, 3103786282)
+  xs = e_w(xs, 3103785262)
+  hold a64_done = len(xs)
+  xs = e_w(xs, 3596551104)
+  hold a64_fault = len(xs)
+  xs = a_movz(xs, 1, 0, 1)
+  xs = a_movz(xs, 1, 8, 93)
+  xs = e_w(xs, 3556769793)
+  xs = a_imm19(xs, a64_bne, a64_done - a64_bne)
+  xs = a_imm19(xs, a64_bhi, a64_fault - a64_bhi)
+  xs = a_imm19(xs, a64_beq, a64_copy - a64_beq)
+  xs = a_imm26(xs, a64_b, a64_loop - a64_b)
+  give xs
+}
+
 make emit_list_append(call: str, assigned: str) -> num {
   when starts(call, "push(") == 0 || len(call) < 7 || sx_index(call, len(call) - 1) != 41 {
     hold e = fail(1, concat(concat("line ", numstr(lineno)), ": malformed push"))
@@ -8071,10 +8620,20 @@ make emit_list_append(call: str, assigned: str) -> num {
   }
   hold length_slot = slot_of(listnames, concat("#", name))
   when length_slot < 0 { hold e = fail(1, "push requires a list declared as [] in native32") }
-  hold base = slot_of(names, name)
   hold cap = slot_of(listnames, name)
-  hold base_done = emit_list_base(base)
-  code = emit_push_imm2(code, arch, cap)
+  hold cap_slot = slot_of(listnames, concat("!", name))
+  when cap_slot >= 0 {
+    // The list is full when its length reaches its capacity word; the shared
+    // routine moves it to a block of twice the size, so the bounds check
+    // below never trips on a push.
+    hold grow_esize = 4
+    when dbl_list_marked(name) == 1 {
+      grow_esize = 8
+    }
+    hold grown = emit_list_grow_call(cap_slot, grow_esize)
+  }
+  hold base_done = emit_list_base_named(name)
+  when cap_slot >= 0 { code = emit_load_var(code, arch, cap_slot) } otherwise { code = emit_push_imm2(code, arch, cap) }
   code = emit_load_var(code, arch, length_slot)
   hold kind = 3
   when fn_active >= 0 { kind = 4 }
@@ -8398,6 +8957,11 @@ make emit_expression(extext: str) -> num {
   // contexts that can hold a double (show, a double variable, a double result,
   // a double parameter).
   //
+  // A string `+` chain inside a `len(...)`, `string_eq(...)` or `concat(...)`
+  // argument is the concat call it means, so `len(s + t)` and
+  // `string_eq(s + t, t + s)` reach the forms below. A chain used as a number
+  // anywhere else is left alone and refused by name.
+  extext = str_plus_rewrite_numeric(extext)
   // `&&` / `||` are short-circuit operators, so an expression that has one at
   // its top level is compiled as a chain of jumps instead of stack operators.
   hold chain_toks = tokenize(extext)
@@ -8728,7 +9292,7 @@ make emit_expression(extext: str) -> num {
             when fn_active >= 0 { eslot = eslot - 4 * elem_idx } otherwise { eslot = eslot + 4 * elem_idx }
             code = emit_load_var(code, arch, eslot)
           } otherwise {
-            hold addr_done = emit_list_base(eslot)
+            hold addr_done = emit_list_base_named(vname)
             when dynamic_len >= 0 { code = emit_load_var(code, arch, dynamic_len) } otherwise { code = emit_push_imm2(code, arch, elem_n) }
             hold index_text = arg_token_text(toks, extext, k + 2, close)
             hold index_done = emit_index_expression(index_text)
@@ -9363,6 +9927,7 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
       when field_index >= 0 { field_index = field_index % 32 }
       expr = trim(sub(rest, 1, len(rest)))
     }
+    expr = str_plus_rewrite_value(expr)
     when field_index < 0 || field_index >= count { hold e = fail(1, "unknown or extra struct field") }
     when seen[field_index] == 1 { hold e = fail(1, "duplicate struct field value") }
     when len(expr) == 0 { hold e = fail(1, "empty struct field value") }
@@ -9443,24 +10008,48 @@ make emit_list_grow_init(nm: str, slot: num) -> num {
     }
     esize = 8
   }
+  // The descriptor: capacity, pointer, length, in that address order, so the
+  // growth routine needs only the capacity word's address. At top level it
+  // follows the elements in the data segment; in a frame it precedes them,
+  // below the lowest element.
   hold length_slot = 0
+  hold ptr_slot = 0
+  hold cap_slot = 0
   when fn_active >= 0 {
-    fn_frame_words[fn_active] = fn_frame_words[fn_active] + (capacity * esize / 4)
+    fn_frame_words[fn_active] = fn_frame_words[fn_active] + (capacity * esize / 4) + 2
     when fn_frame_words[fn_active] > 60 { hold e = fail(1, "a make body keeps at most 60 words of locals in a frame") }
     length_slot = slot - esize * capacity
+    ptr_slot = length_slot - 4
+    cap_slot = length_slot - 8
   } otherwise {
-    data = put_zeros(data, esize * (capacity - 1))
+    // The generic name path reserved the first element's first word, so the
+    // element area needs esize * capacity - 4 more bytes: sixteen 8-byte
+    // elements are 128 bytes, and a list of doubles used to be four short,
+    // which put the last element over the descriptor.
+    data = put_zeros(data, esize * capacity - 4)
+    cap_slot = len(data)
+    data = put_zeros(data, 4)
+    ptr_slot = len(data)
+    data = put_zeros(data, 4)
     length_slot = len(data)
     data = put_zeros(data, 4)
   }
   listnames = concat(listnames, concat(concat(concat("|", nm), "="), concat(numstr(capacity), "|")))
   listnames = concat(listnames, concat(concat(concat("|#", nm), "="), concat(numstr(length_slot), "|")))
+  listnames = concat(listnames, concat(concat(concat("|@", nm), "="), concat(numstr(ptr_slot), "|")))
+  listnames = concat(listnames, concat(concat(concat("|!", nm), "="), concat(numstr(cap_slot), "|")))
   when fn_active >= 0 {
     fn_listcap = push(fn_listcap, capacity)
     fn_listcap_fn = push(fn_listcap_fn, fn_active)
   }
-  code = emit_push_imm2(code, arch, 0)
-  code = emit_pop_acc(code, arch)
+  // pointer = the address of the first element's word
+  hold addr_done = emit_slot_addr(slot)
+  code = emit_store_var(code, arch, ptr_slot)
+  // capacity = the block the list starts with
+  hold cap_done = emit_acc_word(capacity)
+  code = emit_store_var(code, arch, cap_slot)
+  // length = 0
+  hold len_done = emit_acc_word(0)
   code = emit_store_var(code, arch, length_slot)
   give 0
 }
@@ -9473,7 +10062,7 @@ make emit_list_set(word: str, tail: str) -> num {
   hold index_text = trim(sub(tail, 1, close))
   hold value_text = trim(sub(rest, 1, len(rest)))
   when len(index_text) == 0 || len(value_text) == 0 { hold e = fail(1, concat(concat("line ", numstr(lineno)), ": a list assignment needs an index and value")) }
-  hold base_done = emit_list_base(slot_of(names, word))
+  hold base_done = emit_list_base_named(word)
   hold dynamic_len = slot_of(listnames, concat("#", word))
   when dynamic_len >= 0 { code = emit_load_var(code, arch, dynamic_len) } otherwise { code = emit_push_imm2(code, arch, slot_of(listnames, word)) }
   hold index_done = emit_index_expression(index_text)
@@ -9581,6 +10170,8 @@ make emit_statements() -> num {
           hold badhold = fail(1, concat(concat("line ", numstr(lineno)), ": a `hold` needs a name and a single `=`"))
         }
         extext = trim(sub(after, 1, len(after)))
+        // `hold s = a + "!"` is the concat call it means.
+        extext = str_plus_rewrite_value(extext)
         // `hold x = 1.5` stores a real 8-byte double. The slot layout is the
         // same (low word, high word) pair a string uses for (pointer, length),
         // so the 8-byte memory model already exists here: only the kind marker
@@ -9687,9 +10278,11 @@ make emit_statements() -> num {
           }
         }
         // A whole list is still not a value, but `hold alias = xs` where `xs`
-        // is already a growable list binds the new name to the SAME element
-        // slots and the SAME length word. The C lanes alias here rather than
-        // deep-copying, so the two backends agree; nothing is emitted.
+        // is already a growable list binds the new name to the SAME
+        // descriptor: the same capacity, pointer and length words. The C
+        // lanes alias here rather than deep-copying, so the two backends
+        // agree; nothing is emitted, and a push through either name is seen
+        // through the other even when the list moves to a larger block.
         //
         // This runs before the slot allocation below, because that path would
         // otherwise give `alias` a fresh slot and register it first.
@@ -9707,6 +10300,10 @@ make emit_statements() -> num {
           }
           listnames = concat(listnames, concat(concat("|", nm), concat("=", concat(numstr(alias_cap), "|"))))
           listnames = concat(listnames, concat(concat("|#", nm), concat("=", concat(numstr(alias_dlen), "|"))))
+          hold alias_ptr = slot_of(listnames, concat("@", extext))
+          hold alias_capw = slot_of(listnames, concat("!", extext))
+          listnames = concat(listnames, concat(concat("|@", nm), concat("=", concat(numstr(alias_ptr), "|"))))
+          listnames = concat(listnames, concat(concat("|!", nm), concat("=", concat(numstr(alias_capw), "|"))))
           names = concat(names, concat(concat("|", nm), concat("=", concat(numstr(alias_slot), "|"))))
           extext = ""
           act = 19
@@ -10039,6 +10636,8 @@ make emit_statements() -> num {
         when len(shown) == 0 {
           hold badshow = fail(1, concat(concat("line ", numstr(lineno)), ": `show` with nothing to show"))
         }
+        // `show a + "!"` is the concat call it means.
+        shown = str_plus_rewrite_value(shown)
         when sx_index(shown, 0) == 34 {
           when is_text_literal(shown) == 0 {
             hold badstr = fail(1, concat(concat("line ", numstr(lineno)), ": `show` accepts one string literal, not a string expression"))
@@ -10312,6 +10911,8 @@ make emit_statements() -> num {
           when slot < 0 { hold bad_field = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
           extext = trim(sub(rest, 1, len(rest)))
           when slot_of(strnames, field_name) >= 0 {
+            // `p.text = a + b` is the concat call it means.
+            extext = str_plus_rewrite_value(extext)
             // A string field holds a (pointer, length) pair, so the value is
             // materialized and both words are stored. A number is refused: the
             // C lanes reject it as a type error rather than coercing it.
@@ -10330,7 +10931,9 @@ make emit_statements() -> num {
           } otherwise {
             // The same rule as the initializer: a numeric field is one 32-bit
             // word, so a double on the right is refused by name rather than
-            // stored as a truncated word.
+            // stored as a truncated word. A string chain is not a number, so
+            // only a chain inside a len/string_eq/concat argument is rewritten.
+            extext = str_plus_rewrite_numeric(extext)
             when expr_fp_walk(extext) != 0 {
               hold dblfieldassign = fail(1, concat(concat(concat("line ", numstr(lineno)), ": struct field '"), concat(field_name, "' cannot hold a double: a field is one 32-bit word")))
             }
@@ -10356,6 +10959,8 @@ make emit_statements() -> num {
             hold badname = fail(1, concat(concat(concat("line ", numstr(lineno)), ": assignment to an unknown name '"), concat(word, "' (declare it with `hold` first)")))
           }
           extext = trim(sub(tail, 1, len(tail)))
+          // `s = s + "!"` is the concat call it means.
+          extext = str_plus_rewrite_value(extext)
           hold assign_text = 0
           hold assign_concat = 0
           hold assign_alias = 0
@@ -10529,6 +11134,8 @@ make emit_statements() -> num {
           hold badgive2 = fail(1, concat(concat("line ", numstr(lineno)), ": `give` with no value"))
         }
         when fn_retstr[fn_active] == 1 {
+          // `give a + b` is the concat call it means.
+          gv = str_plus_rewrite_value(gv)
           when all_digits(gv) == 1 {
             hold numasret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> str`, so give needs a string, not a number"))
           }
@@ -16905,6 +17512,16 @@ make run() -> num {
     io_st[6] = 1
   }
 
+  // The list-growth routine, placed like the file routines: after every body,
+  // behind a jump that skips it, and reached only by its patched calls.
+  when lg_st[0] == 1 {
+    code = emit_jmp(code, arch)
+    hold lg_skip = len(code) - 4
+    lg_st[1] = len(code)
+    code = emit_list_grow_routine(code, arch)
+    code = patch_jmp(code, arch, lg_skip, len(code))
+  }
+
   // A `string_eq` reached only from a `make` body still needs the shared
   // routine, and its call sites are only final now, so it is placed here
   // behind its own jump over the exit sequence. The skips and the sites are
@@ -16962,6 +17579,13 @@ make run() -> num {
     }
     code = patch_call(code, arch, io_st[ioc], iotgt)
     ioc = ioc + 2
+  }
+  when lg_st[0] == 1 {
+    hold lgc = 4
+    while lgc < len(lg_st) {
+      code = patch_call(code, arch, lg_st[lgc], lg_st[1])
+      lgc = lgc + 1
+    }
   }
   when eq_used == 1 {
     hold qc = 0

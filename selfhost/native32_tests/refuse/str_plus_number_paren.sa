@@ -1,0 +1,3 @@
+// A parenthesised number is still a number.
+hold s = "ab"
+show s + (1 + 2)

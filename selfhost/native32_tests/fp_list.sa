@@ -6,7 +6,9 @@
 // doubles when a literal element, an index assignment or a push gives it one.
 //
 // The oracle is `fp_list.want`, produced by the C lane. AArch64 and RV64IM
-// have no x87 unit and refuse the program by name.
+// have no x87 unit and refuse the program by name. The empty-origin forms --
+// a list of doubles built by `push`, and an alias of one -- live in
+// fp_list_grow.sa, which also grows past the first block.
 hold xs = [1.5, 2.5, 3.5]
 show xs[0]
 show xs[1]
@@ -30,17 +32,6 @@ hold i = 2
 show xs[i]
 show xs[i - 1]
 show xs[0.5]
-// a list of doubles built by push
-hold ys = []
-push(ys, 1.5)
-push(ys, 2)
-push(ys, 2.5)
-show ys[0]
-show ys[1]
-show ys[2]
-show len(ys)
-ys[0] = ys[1] + ys[2]
-show ys[0]
 // a comparison and a condition over elements
 when xs[0] < xs[1] && xs[2] > 3.0 {
   show "ordered"
@@ -59,11 +50,3 @@ while j < len(xs) {
 }
 // chr of an element
 show chr(xs[2] + 62)
-// an alias of a growable list of doubles
-hold zs = []
-push(zs, 0.5)
-hold ws = zs
-show ws[0]
-push(ws, 1.5)
-show zs[1]
-show len(zs)

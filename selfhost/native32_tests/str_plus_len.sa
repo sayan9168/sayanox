@@ -1,0 +1,5 @@
+// R02: `len(...)` of a string `+` chain. This program was
+// `len_refuse/expression.sa` -- the pinned refusal for an expression inside
+// `len` -- until `+` joined two strings on 2026-12-05. The oracle is the gen2
+// C lane.
+show len("a" + "b")
