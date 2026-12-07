@@ -1,0 +1,5 @@
+// A floating-point expression containing string equality is not lowered yet;
+// rejecting it is safer than interpreting a string pair as a floating value.
+hold a = "x"
+hold b = "x"
+show (a == b) + 1.5

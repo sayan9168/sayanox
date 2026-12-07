@@ -1,0 +1,5 @@
+// A fixed-list alias may not reuse an existing numeric binding either.
+hold xs = [1, 2]
+hold n = 5
+hold n = xs
+show n[0]

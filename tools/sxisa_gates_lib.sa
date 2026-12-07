@@ -380,13 +380,14 @@ make xc_containers(d: str, arch: str) -> num {
   // numeric variable, a number on the left, a number at the end of a chain, a
   // parenthesised number, an indexed string, a `-` between two strings and a
   // floating-point operand.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 127)
+  // Alias/type/arity guards and frame-budget overflows stay refused.
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 141)
   when string_eq(arch, "i386") == 0 {
-    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 14)
+    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 21)
   } otherwise {
-    // The other half of that contract: the same fourteen programs are accepted
+    // The other half of that contract: the same twenty-one programs are accepted
     // on i386, or they would belong in the directory above.
-    hold nx_names = "chr_expr_div\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_list\nfp_double_param_arith\nnumstr_double\nexit_double_runtime\nconcat_num_double\nfp_double_index\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\n"
+    hold nx_names = "chr_expr_div\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_list\nfp_double_param_arith\nnumstr_double\nexit_double_runtime\nconcat_num_double\nfp_double_index\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\nfp_fixed_frame_cap\nlist_fixed_alias_double\nfp_alias_kind_propagation\nfp_alias_long_chain\nfp_grow_local\nfp_grow_frame_cap\nfp_literal_grow\n"
     hold ni = 0
     while ni < len(nx_names) {
       hold nbegin = ni
@@ -1001,6 +1002,18 @@ make xc_containers(d: str, arch: str) -> num {
   // as an operand; the gen2 C lane is the oracle for all four.
   // str_plus_paren.sa holds the parenthesised forms, which gen2's parser
   // refuses and `native_aot` accepts, so `native_aot` is its oracle.
+  // Whole string comparisons and a zero-argument string_eq call; AOT is
+  // the oracle because this fixture includes parenthesised strings.
+  // Fixed aliases share slots, including in recursive frames.
+  hold fixed_alias = xc_text_oracle("list_fixed_alias", "list-fixed-alias", 8272, d, arch, can_run)
+  hold local_grow = xc_text_oracle("list_grow_local", "list-grow-local", 8250, d, arch, can_run)
+  hold literal_grow = xc_text_oracle("list_literal_grow", "list-literal-grow", 8328, d, arch, can_run)
+  hold literal_grow_long = xc_text_oracle("list_literal_grow_long", "list-literal-grow-long", 8320, d, arch, can_run)
+  hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8334, d, arch, can_run)
+  hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8325, d, arch, can_run)
+  hold sc = xc_aot_oracle("string_compare", "string-compare", 8425, d, arch, can_run)
+  hold scn = xc_aot_oracle("string_compare_nested", "string-compare-nested", 8373, d, arch, can_run)
+  hold scb = xc_aot_oracle("string_compare_nested_body", "string-compare-nested-body", 8284, d, arch, can_run)
   hold sp1 = xc_text_oracle("str_plus", "str-plus", 8350, d, arch, can_run)
   hold sp2 = xc_text_oracle("str_plus_operands", "str-plus-operands", 8567, d, arch, can_run)
   hold sp3 = xc_text_oracle("str_plus_ctx", "str-plus-ctx", 8416, d, arch, can_run)
@@ -1025,6 +1038,13 @@ make xc_containers(d: str, arch: str) -> num {
   // five, and the two targets without an x87 unit refuse each by name.
   when string_eq(arch, "i386") == 1 {
     hold nx_dir = "selfhost/native32_tests/refuse_no_x87"
+    hold fixed_double_alias = xc_i386_oracle(kp_join(nx_dir, "list_fixed_alias_double.sa"), kp_join(nx_dir, "list_fixed_alias_double.want"), "fixed-double-alias", 1, d, arch, can_run)
+    hold fixed_double_cap = xc_i386_oracle(kp_join(nx_dir, "fp_fixed_frame_cap.sa"), kp_join(nx_dir, "fp_fixed_frame_cap.want"), "fixed-double-frame-cap", 1, d, arch, can_run)
+    hold alias_kind = xc_i386_oracle(kp_join(nx_dir, "fp_alias_kind_propagation.sa"), kp_join(nx_dir, "fp_alias_kind_propagation.want"), "fp-alias-kind", 1, d, arch, can_run)
+    hold alias_long = xc_i386_oracle(kp_join(nx_dir, "fp_alias_long_chain.sa"), kp_join(nx_dir, "fp_alias_long_chain.want"), "fp-alias-long", 1, d, arch, can_run)
+    hold fp_local_grow = xc_i386_oracle(kp_join(nx_dir, "fp_grow_local.sa"), kp_join(nx_dir, "fp_grow_local.want"), "fp-grow-local", 1, d, arch, can_run)
+    hold fp_grow_cap = xc_i386_oracle(kp_join(nx_dir, "fp_grow_frame_cap.sa"), kp_join(nx_dir, "fp_grow_frame_cap.want"), "fp-grow-frame-cap", 1, d, arch, can_run)
+    hold fp_literal_grow = xc_i386_oracle(kp_join(nx_dir, "fp_literal_grow.sa"), kp_join(nx_dir, "fp_literal_grow.want"), "fp-literal-grow", 1, d, arch, can_run)
     hold cd1 = xc_i386_oracle(kp_join(nx_dir, "concat_num_double.sa"), kp_join(nx_dir, "concat_num_double.want"), "concat-num-double", 1, d, arch, can_run)
     hold dx1 = xc_i386_oracle(kp_join(nx_dir, "fp_double_index.sa"), kp_join(nx_dir, "fp_double_index.want"), "fp-double-index", 1, d, arch, can_run)
     hold dx2 = xc_i386_oracle(kp_join(nx_dir, "fp_double_chr.sa"), kp_join(nx_dir, "fp_double_chr.want"), "fp-double-chr", 1, d, arch, can_run)

@@ -1,0 +1,275 @@
+// Sayanox Data Toolkit: named-column operations over validated CSV tables.
+// Import, in order: csv.sa, csv_table.sa, decimal.sa, csv_query.sa,
+// json_write.sa and utf8.sa. All implementation is Sayanox.
+// A table is csv_table.sa's packed string, with a nonempty, unique header and
+// rectangular rows. Tables are immutable. "!" means an invalid table result;
+// "" means a failed scalar/JSON result. Limits: 1024 rows including the header,
+// 1024 columns and 262144 packed/output bytes. Exact decimals follow decimal.sa.
+
+// Validate even externally constructed packed input, not just parsed CSV.
+make sdt_valid(table: str) -> num {
+  when ct_valid(table) == 0 {
+    give 0
+  }
+  hold rows = csv_count(table)
+  when rows == 0 {
+    give 0
+  }
+  hold header = csv_at(table, 0)
+  hold cols = csv_count(header)
+  hold i = 0
+  while i < cols {
+    hold name = csv_at(header, i)
+    when len(name) == 0 {
+      give 0
+    }
+    hold j = 0
+    while j < i {
+      when string_eq(name, csv_at(header, j)) == 1 {
+        give 0
+      }
+      hold j = j + 1
+    }
+    hold i = i + 1
+  }
+  hold r = 1
+  while r < rows {
+    when csv_count(csv_at(table, r)) != cols {
+      give 0
+    }
+    hold r = r + 1
+  }
+  give 1
+}
+
+make sdt_load(doc: str) -> str {
+  hold table = ct_parse(doc)
+  when sdt_valid(table) == 0 {
+    give "!"
+  }
+  give table
+}
+
+// Parse a CSV dialect accepted by csv_delim_ok, such as TAB or semicolon.
+make sdt_load_d(doc: str, delimiter: num) -> str {
+  hold table = ct_parse_d(doc, delimiter)
+  when sdt_valid(table) == 0 {
+    give "!"
+  }
+  give table
+}
+
+// Re-serialize a valid table with the selected delimiter. Failure is "!";
+// a valid header makes an empty successful document impossible.
+make sdt_csv(table: str, delimiter: num) -> str {
+  when sdt_valid(table) == 0 {
+    give "!"
+  }
+  give ct_write_d(table, delimiter)
+}
+
+// -1 on invalid input or absent column; exact, case-sensitive byte names.
+make sdt_column(table: str, name: str) -> num {
+  when sdt_valid(table) == 0 {
+    give 0 - 1
+  }
+  give cq_find(csv_at(table, 0), name)
+}
+
+// Number of data rows, excluding the header; -1 for an invalid table.
+make sdt_count(table: str) -> num {
+  when sdt_valid(table) == 0 {
+    give 0 - 1
+  }
+  give csv_count(table) - 1
+}
+
+make sdt_filter(table: str, name: str, value: str) -> str {
+  hold col = sdt_column(table, name)
+  when col < 0 {
+    give "!"
+  }
+  give ct_filter_eq(table, col, value, 1)
+}
+
+// Keep the first row for each exact key; preserve header and input order.
+make sdt_distinct(table: str, name: str) -> str {
+  hold col = sdt_column(table, name)
+  when col < 0 {
+    give "!"
+  }
+  give cq_distinct(table, col, 1)
+}
+
+// `names` is a csv.sa packed sequence, e.g. csv_parse_row("amount,team").
+// Missing, empty, duplicate or malformed selections are refused.
+make sdt_select(table: str, names: str) -> str {
+  when sdt_valid(table) == 0 {
+    give "!"
+  }
+  when ct_row_valid(names) == 0 {
+    give "!"
+  }
+  hold indices = []
+  hold count = csv_count(names)
+  hold i = 0
+  while i < count {
+    hold name = csv_at(names, i)
+    hold col = cq_find(csv_at(table, 0), name)
+    when col < 0 {
+      give "!"
+    }
+    hold j = 0
+    while j < i {
+      when string_eq(name, csv_at(names, j)) == 1 {
+        give "!"
+      }
+      hold j = j + 1
+    }
+    hold indices = push(indices, col)
+    hold i = i + 1
+  }
+  give ct_select(table, indices)
+}
+
+// Sort by bytes, not by numeric value or locale; descending must be 0 or 1.
+make sdt_sort(table: str, name: str, descending: num) -> str {
+  hold col = sdt_column(table, name)
+  when col < 0 {
+    give "!"
+  }
+  give cq_sort(table, col, descending, 1)
+}
+
+// First-seen group order and exact decimal sums. Same column twice would
+// create an ambiguous output header, so it is refused.
+make sdt_group_sum(table: str, key: str, value: str) -> str {
+  hold k = sdt_column(table, key)
+  hold v = sdt_column(table, value)
+  when k < 0 {
+    give "!"
+  }
+  when v < 0 {
+    give "!"
+  }
+  when k == v {
+    give "!"
+  }
+  give cq_group_sum(table, k, v, 1)
+}
+
+// JSON summary: decimals are JSON numbers generated from exact decimal text;
+// mean uses decimal.sa's nearest, ties-away rounding. Empty datasets, invalid
+// decimals, precision outside decimal.sa's bounds and overflow fail with "".
+// UTF-8 is checked before including the column name in JSON.
+make sdt_summary(table: str, name: str, places: num) -> str {
+  hold col = sdt_column(table, name)
+  when col < 0 {
+    give ""
+  }
+  when u8_valid(name) == 0 {
+    give ""
+  }
+  hold rows = csv_count(table)
+  when rows <= 1 {
+    give ""
+  }
+  hold sum = "0"
+  hold low = ""
+  hold high = ""
+  hold i = 1
+  while i < rows {
+    hold row = csv_at(table, i)
+    hold value = dec_normalize(csv_at(row, col))
+    when len(value) == 0 {
+      give ""
+    }
+    hold sum = dec_add(sum, value)
+    when len(sum) == 0 {
+      give ""
+    }
+    when i == 1 {
+      hold low = value
+      hold high = value
+    } otherwise {
+      when dec_compare(value, low) < 0 {
+        hold low = value
+      }
+      when dec_compare(value, high) > 0 {
+        hold high = value
+      }
+    }
+    hold i = i + 1
+  }
+  hold count = csv_istr(rows - 1)
+  hold mean = dec_div(sum, count, places)
+  when len(mean) == 0 {
+    give ""
+  }
+  hold result = jw_obj_empty()
+  hold result = jw_obj_add(result, "column", jw_str(name))
+  hold result = jw_obj_add(result, "count", count)
+  hold result = jw_obj_add(result, "sum", sum)
+  hold result = jw_obj_add(result, "min", low)
+  hold result = jw_obj_add(result, "max", high)
+  hold result = jw_obj_add(result, "mean", mean)
+  when len(result) > 262144 {
+    give ""
+  }
+  give result
+}
+
+// JSON array of objects, all cells represented as strings (no inferred types).
+// Invalid UTF-8 or more than 262144 output bytes returns ""; [] is valid for
+// a header-only table. This avoids silently emitting invalid UTF-8 JSON.
+make sdt_json(table: str) -> str {
+  when sdt_valid(table) == 0 {
+    give ""
+  }
+  hold header = csv_at(table, 0)
+  hold cols = csv_count(header)
+  hold i = 0
+  while i < cols {
+    when u8_valid(csv_at(header, i)) == 0 {
+      give ""
+    }
+    hold i = i + 1
+  }
+  hold out = "["
+  hold rows = csv_count(table)
+  hold r = 1
+  while r < rows {
+    hold row = csv_at(table, r)
+    when r > 1 {
+      hold out = concat(out, ",")
+    }
+    hold out = concat(out, "{")
+    hold c = 0
+    while c < cols {
+      hold value = csv_at(row, c)
+      when u8_valid(value) == 0 {
+        give ""
+      }
+      when c > 0 {
+        hold out = concat(out, ",")
+      }
+      hold out = concat(out, jw_str(csv_at(header, c)))
+      hold out = concat(out, ":")
+      hold out = concat(out, jw_str(value))
+      when len(out) > 262143 {
+        give ""
+      }
+      hold c = c + 1
+    }
+    hold out = concat(out, "}")
+    when len(out) > 262143 {
+      give ""
+    }
+    hold r = r + 1
+  }
+  hold out = concat(out, "]")
+  when len(out) > 262144 {
+    give ""
+  }
+  give out
+}

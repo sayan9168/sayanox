@@ -1,0 +1,39 @@
+// Whole string == and != expressions compare bytes, not storage addresses.
+make same(a: str, b: str) -> num {
+  give a == b
+}
+make word() -> str {
+  give "cat"
+}
+hold a = "cat"
+hold b = "cat"
+hold c = "dog"
+show a == b
+show a != b
+show a == c
+show a != c
+show "" == ""
+show "a" != "b"
+show a + "!" == "cat!"
+show word() == a
+show chr(65) != "B"
+hold n = a == b
+show n
+n = a != c
+show n
+when a == b {
+  show 17
+}
+show same(a, b)
+show same(a, c)
+show len(a) == 3
+show a[0] == 99
+show string_eq(word(), word())
+when a == b && a != c {
+  show 19
+}
+b = concat("c", "at")
+show a == b
+show (a + "!") == (b + "!")
+show (a) != (c)
+show word() != word()

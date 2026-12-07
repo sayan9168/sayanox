@@ -1,0 +1,42 @@
+// Parenthesised string comparisons are numeric expression values.
+make combine(n: num, m: num) -> num {
+  give n * 10 + m
+}
+make equal_value(a: str, b: str) -> num {
+  give 3 * (a == b) + 2
+}
+make side() -> num {
+  show 99
+  give 1
+}
+struct Pair { n, text }
+hold a = "cat"
+hold b = concat("c", "at")
+hold c = "dog"
+hold v = (a == b) + 2
+show v
+v = 7 - (a != c) * 3
+show v
+show (a == b) + (a != c) * 2
+show 3 * ((a == b) + 2)
+show (a + "!" == "cat!") + 4
+show ("x" == "x") + 2
+show combine((a == b), (a == c))
+show equal_value(a, b)
+hold xs = [10, 20, 30]
+show xs[(a == b)]
+hold p = Pair { 0, "cat" }
+p.n = (p.text == a) + 8
+show p.n
+when (a == b) + 1 == 2 {
+  show 11
+}
+when ((a == c) && side()) || ((a != c) && 1) {
+  show 12
+}
+show 0 && (a == b) || 1
+show (a == b) == 1
+show (a != c) != 0
+show a[(a == b)]
+show combine(a == b, a != c)
+show "nested-equality-ok"

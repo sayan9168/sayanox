@@ -1,0 +1,7 @@
+hold items = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+items = push(items, 18)
+show len(items)
+show items[0]
+show items[16]
+show items[18]
+show "literal-grow-ok"

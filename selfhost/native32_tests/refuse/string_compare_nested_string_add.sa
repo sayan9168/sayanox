@@ -1,0 +1,3 @@
+// A numeric comparison result cannot be added to a string.
+hold s = "x"
+show (s == "x") + s

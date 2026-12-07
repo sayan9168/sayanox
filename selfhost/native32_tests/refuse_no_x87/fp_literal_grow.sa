@@ -1,0 +1,24 @@
+make local(n: num) -> num {
+  hold marker = 7
+  hold xs = [1, 2.5]
+  hold a = xs
+  push(a, 3.5)
+  hold i = 3
+  while i < 18 {
+    push(xs, i + 0.5)
+    i = i + 1
+  }
+  show a[0]
+  show xs[1]
+  show a[2]
+  show xs[17]
+  show marker
+  give n
+}
+show local(12)
+hold values = [1, 2, 3]
+hold alias = values
+push(alias, 4.5)
+show values[0]
+show values[3]
+show "double-literal-grow-ok"

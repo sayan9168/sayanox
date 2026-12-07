@@ -1,0 +1,53 @@
+// Local double lists must not overwrite an earlier local, and aliases in
+// recursive frames must address the active frame rather than a caller frame.
+make local(n: num) -> num {
+  hold marker = n + 10
+  hold xs = [1.5, 2.25]
+  hold alias = xs
+  alias[1] = 4.5
+  when n > 0 {
+    hold deeper = local(n - 1)
+    show alias[0]
+    give marker + deeper
+  }
+  show xs[1]
+  give marker
+}
+make bare() -> num {
+  hold marker = 7
+  hold xs = [1.5, 2.25]
+  show xs[1]
+  show marker
+  give marker
+}
+make grow_local(n: num) -> num {
+  hold marker = n + 20
+  hold xs = []
+  push(xs, 1.5)
+  push(xs, 2.25)
+  hold alias = xs
+  alias[1] = 4.5
+  when n > 0 {
+    hold deeper = grow_local(n - 1)
+    show alias[0]
+    give marker + deeper
+  }
+  show xs[1]
+  give marker
+}
+// i386-only: a fixed double list and its aliases must retain eight-byte kind.
+hold xs = [1.5, 2.25, 3.0]
+hold alias = xs
+hold alias2 = alias
+show len(alias)
+show alias[0]
+alias[1] = 4.5
+show xs[1]
+xs[0] = 7
+show alias2[0]
+show alias2[2]
+show alias[1] + xs[0]
+show local(2)
+show bare()
+show grow_local(2)
+show "fixed-double-alias-ok"

@@ -515,10 +515,11 @@ length word. `push(xs, VALUE)` and `xs = push(xs, VALUE)` append one numeric
 expression; `len(xs)`, checked reads, and indexed writes use the live length.
 The seventeenth append and an index outside the live length exit 1. The list
 is reset at each declaration execution and local storage belongs to the call
-frame (17 words of the 60-word frame budget). Value expressions run once;
-negative indices count from the end. General dynamic allocation, growth beyond
-16 elements, aliases, list parameters/returns, whole-list copying or rebinding,
-and pushing into nonempty literal lists are not supported. The common fixture
+frame (at that stage 17 words of the 60-word frame budget). Value expressions
+run once; negative indices count from the end. At that stage general dynamic
+allocation, growth beyond 16 elements, aliases, list parameters/returns,
+whole-list copying or rebinding, and pushing into nonempty literal lists were
+not supported; later increments below add bounded growth and aliases. The common fixture
 has an independent oracle and runs across the reference and native ISA lanes;
 a separate fixture tests frame recursion, declaration reset, maximum capacity,
 negative indexing and side effects. The full x86-64 compilers currently fault
@@ -589,11 +590,17 @@ numeric forms such as `len("a,b")`; the seed grammar rejects that particular
 form. An index may be an integer expression, including nested indexing and
 calls; negative values count from the end. A positive literal past the end is a
 compile-time refusal; runtime out-of-range values exit 1. Empty-origin lists
-have the separate bounded growth support documented above; general rebinding and
-aliases are not supported. A list literal also works inside a
-`make` body: the elements live below the frame base, grow downward from the
-reserved word and are stored at run time, so a body list costs one frame word
-per element against the same 60-word budget. Top-level literal elements are
+have the separate bounded growth support documented above. A fresh binding
+`hold alias = xs` shares a fixed list's element storage and static length, or
+an empty-origin list's descriptor and storage. Alias chains and recursive
+frame-local lists are supported; rebinding an existing name remains refused.
+A literal that is pushed directly or through an alias is descriptor-backed,
+so it can grow; see the 2026-12-06 increment below. Double-list aliases are supported on i386
+with bidirectional element-kind inference across alias chains; conflicting
+scalar/list kinds are refused rather than reinterpreted. A list literal
+also works inside a `make` body: elements live below the frame base, grow
+downward and are stored at run time. Each integer element costs one frame word,
+and each i386 double element two, against the same 60-word budget. Top-level literal elements are
 placed in the data image; computed elements and body-local elements emit runtime
 initialization. General dynamic lists and whole-list rebinding remain unsupported by native32.
 Structs are limited to the numeric subset above; general file APIs and garbage
@@ -1080,6 +1087,32 @@ all three targets with cross-ISA data equality: `str_plus.sa` (8350 bytes),
 differences, the seven new fixtures on three targets and nothing else. See
 [the gate log](gate-logs/2026-12-05-r02-string-plus.md).
 
+**Whole string equality (2026-12-06).** A complete string `==` or `!=`
+expression is rewritten to the existing bytewise `string_eq` operation on
+all three targets. The operands may be literals, variables, string fields,
+string-returning calls, `chr`, `concat`, `numstr`, parenthesised string values
+or string `+` chains. Whole comparisons work in the numeric expression paths,
+including `show`, `hold`, assignment, a `give`, and condition terms. This is
+not general comparison-expression support: an unparenthesised comparison
+embedded in a larger expression and floating-point expressions containing a
+string comparison can still be refused. Mixed string/number comparisons remain refusals. Direct
+`string_eq` now accepts a zero-argument string-returning function call as an
+operand. `string_compare.sa` checks the slice against `native_aot` and runs on
+all three ISAs; three additional mixed-type refusal fixtures protect the
+boundary. See [the gate log](gate-logs/2026-12-06-r02-string-equality.md).
+
+**Parenthesised string equality as an integer operand (2026-12-06).**
+`(a == b) + 1`, `3 * (a != b)`, numeric arguments, indices and integer
+struct-field assignments can use a parenthesised whole string comparison on
+all three targets. The emitter compiles the comparison with the existing
+`string_eq` routine and pushes its 0/1 result as one operand; grouping and
+short-circuiting continue to use the existing paths. Mixed string/number
+comparisons and adding a comparison result to a string remain refusals.
+`string_compare_nested` and `string_compare_nested_body` use a `native_aot`
+oracle and have been run on i386 and under the AArch64/RV64IM emulator.
+This does not add floating-point lowering for `(a == b) + 1.5` or make every
+unparenthesised combination legal. See [the gate log](gate-logs/2026-12-06-r02-nested-string-equality.md).
+
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
@@ -1088,15 +1121,16 @@ still needs a tagged result: a value computed at run time from integers wraps
 print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
 it is a double value, as in the C lanes. A double in a struct field is refused
 by name. A number as the *first* `concat` operand stays refused, because the C
-lanes reject it too; the second position takes one since 2026-12-05. `==`
-between two strings is still refused by name, although gen2 and `native_aot`
-answer 0 or 1 for it; `string_eq(a, b)` is the supported form.
+lanes reject it too; the second position takes one since 2026-12-05. String
+`==` and `!=` are supported as whole expressions or in parenthesised integer
+expression operands, but do not yet cover every expression context.
 Process-control builtins beyond
 `exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
 longer than 4096 bytes; a list larger than the concat heap allows
 (4096 32-bit elements in one list; the push that needs a larger block exits 1,
-where the C lanes reallocate); nested/list struct fields (refused by name); a struct as a call result; passing or returning a list; aliasing a fixed
-list; a mark-and-sweep collector (R04); and broader ISA support with end-to-end
+where the C lanes reallocate); whole-list rebinding; nested/list struct fields (refused by
+name); a struct as a call result; passing or returning a list; a mark-and-sweep
+collector (R04); and broader ISA support with end-to-end
 parity for each. "General dynamically allocated lists" and "general structs" are
 no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
 2026-11-23 for the two builtins, has taken any string value as its path since
@@ -1110,3 +1144,36 @@ that shared grammar, then separately executes the original native-only forms
 on ARM64/RV64 and on i386 when the kernel supports IA32. Both compare with the
 same independent `len_literals.want`; these native cases are not discarded or
 claimed as new legacy frontend support.
+
+**Fixed-list aliases and double-list frames (2026-12-06).** Fresh aliases of
+fixed literal lists now share their source storage and length, including alias
+chains and recursive locals, on all three ISAs. Reusing an existing name or
+binding an alias whose inferred double kind disagrees with its source is
+refused. On i386, both fixed and empty-origin frame-local double lists now
+reserve the first element's two words correctly: previously its high word could
+overwrite the preceding local or parameter. At that increment fixed-list
+`push` was refused; the later growth increment implements it. See [the gate log](gate-logs/2026-12-06-r02-fixed-list-alias.md).
+
+**Double-list alias kind propagation (2026-12-06).** On i386, a double written
+through a fixed or empty-origin alias promotes the shared list and all aliases,
+including sibling and long chains, to eight-byte elements. Scope-local kinds
+remain separate. The inference now runs to a fixed point rather than stopping
+after 64 rounds, and invalid extra call arguments do not keep it running.
+AArch64 and RV64IM continue to refuse runtime double lists. List
+arguments/results and whole-list rebinding remain unsupported. See
+[the gate log](gate-logs/2026-12-06-r02-alias-kind-propagation.md).
+
+**Literal list growth and local-list relocation (2026-12-06).** A nonempty
+literal later pushed directly or through an alias now starts with a shared
+growable descriptor; its elements are initialized in source order. Initial
+capacity is 16; a full list moves to the bounded concat heap, including literals
+longer than 16. The same applies to i386 double lists. Self-referencing list
+initializers are refused. A frame-local growable list now uses ascending storage
+both in its initial block and after relocation; formerly a seventeenth push
+copied a descending block as if it were ascending and silently lost values.
+The double descriptor is also kept clear of following local variables. Recursive
+frames, aliases, two relocations and the 60-word frame boundary are tested.
+The existing heap, frame and image-size limits still apply, and initializer
+code size grows with the number of elements. C output may evaluate literal
+element calls in a different order; the order fixture uses native AOT. See
+[the gate log](gate-logs/2026-12-06-r02-list-growth-local.md).

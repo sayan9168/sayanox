@@ -1,0 +1,36 @@
+// Double local lists must preserve both words and element order through moves.
+make collect(n: num) -> num {
+  hold marker = n + 9
+  hold xs = []
+  hold alias = xs
+  hold i = 0
+  while i < 16 {
+    push(alias, i + 0.5)
+    i = i + 1
+  }
+  show xs[0]
+  show alias[15]
+  push(xs, 16.5)
+  show alias[0]
+  show xs[1]
+  show alias[15]
+  alias[1] = 17.25
+  while i < 35 {
+    push(xs, i + 1.5)
+    i = i + 1
+  }
+  show len(alias)
+  show xs[1]
+  show alias[16]
+  show xs[32]
+  show alias[35]
+  when n > 0 {
+    hold nested = collect(n - 1)
+    show xs[0]
+    show alias[1]
+    give marker + nested
+  }
+  give marker
+}
+show collect(1)
+show "local-double-grow-ok"

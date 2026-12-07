@@ -1,0 +1,7 @@
+// Exactly sixty frame words for thirty fixed doubles.
+make max_list() -> num {
+  hold xs = [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5]
+  show xs[29]
+  give 0
+}
+show max_list()

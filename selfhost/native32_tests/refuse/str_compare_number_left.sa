@@ -1,0 +1,2 @@
+// The reverse order is also a type error, not a pointer comparison.
+show 1 != "x"

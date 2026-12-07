@@ -1,0 +1,68 @@
+// A double introduced via a later alias promotes the entire shared list,
+// including earlier aliases and siblings, while keeping each scope separate.
+make local(n: num) -> num {
+  hold sentinel = n + 30
+  hold xs = [1, 2, n]
+  hold left = xs
+  hold right = xs
+  hold deep = left
+  deep[0] = 1.5
+  show right[0]
+  show xs[1]
+  when n > 0 {
+    hold v = local(n - 1)
+    show left[0]
+    give sentinel + v
+  }
+  give sentinel
+}
+make grow_local(n: num) -> num {
+  hold sentinel = n + 10
+  hold xs = []
+  hold alias = xs
+  hold deep = alias
+  push(deep, 1.5)
+  push(xs, 2)
+  show alias[0]
+  when n > 0 {
+    hold v = grow_local(n - 1)
+    show xs[1]
+    give sentinel + v
+  }
+  give sentinel
+}
+// A same-named integer-only list in another scope must remain an integer list.
+make integer_local(n: num) -> num {
+  hold xs = [n, 2]
+  hold alias = xs
+  alias[1] = n + 5
+  give xs[1]
+}
+hold fixed = [1, 2, 3]
+hold sibling = fixed
+hold alias = fixed
+hold chain = alias
+chain[1] = 4.5
+show fixed[1]
+show sibling[0]
+show alias[2]
+hold growing = []
+push(growing, 3)
+hold sibling_g = growing
+hold alias_g = growing
+hold chain_g = alias_g
+push(chain_g, 1.5)
+hold i = 2
+while i < 18 {
+  push(sibling_g, i)
+  i = i + 1
+}
+show len(growing)
+show growing[1]
+show alias_g[17]
+growing[0] = 2.25
+show chain_g[0]
+show local(2)
+show grow_local(1)
+show integer_local(7)
+show "alias-kind-ok"

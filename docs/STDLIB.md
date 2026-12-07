@@ -15,3 +15,9 @@ New modules to register (also documented in `docs/STDLIB_NEW_MODULES.md`):
 See `docs/STDLIB_NEW_MODULES.md` for details.
 
 The original full STDLIB.md (1929+ lines) should be restored from the previous good commit.
+
+## Sayanox Data Toolkit
+
+[`stdlib/data_toolkit.sa`](DATA_TOOLKIT.md) composes the existing CSV, exact
+Decimal, JSON writer and UTF-8 modules for named-column analysis. See the
+[API and limits](DATA_TOOLKIT.md) and `examples/data_toolkit.sa`.

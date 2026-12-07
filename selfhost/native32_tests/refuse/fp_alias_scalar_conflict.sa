@@ -1,0 +1,4 @@
+hold x = 1.5
+hold alias = x
+alias[0] = 2.5
+show x
