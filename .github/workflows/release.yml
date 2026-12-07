@@ -30,7 +30,9 @@ jobs:
   release:
     name: "gated release: four hard gates, then publish"
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # The complete acceptance chain exceeded 90 minutes in release run
+    # 47767589661. Allow runner variance without relaxing any hard gate.
+    timeout-minutes: 240
     steps:
       - name: Clean checkout
         uses: actions/checkout@v7
