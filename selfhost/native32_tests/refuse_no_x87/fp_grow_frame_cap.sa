@@ -1,0 +1,38 @@
+// 35 words for a double growable descriptor and area, plus 25 locals.
+make at_limit() -> num {
+  hold xs = []
+  hold m0 = 0
+  hold m1 = 1
+  hold m2 = 2
+  hold m3 = 3
+  hold m4 = 4
+  hold m5 = 5
+  hold m6 = 6
+  hold m7 = 7
+  hold m8 = 8
+  hold m9 = 9
+  hold m10 = 10
+  hold m11 = 11
+  hold m12 = 12
+  hold m13 = 13
+  hold m14 = 14
+  hold m15 = 15
+  hold m16 = 16
+  hold m17 = 17
+  hold m18 = 18
+  hold m19 = 19
+  hold m20 = 20
+  hold m21 = 21
+  hold m22 = 22
+  hold m23 = 23
+  hold i = 0
+  while i < 18 {
+    push(xs, i + 0.5)
+    i = i + 1
+  }
+  show xs[0]
+  show xs[17]
+  show m23
+  give 0
+}
+show at_limit()

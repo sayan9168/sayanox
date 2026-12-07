@@ -1,0 +1,15 @@
+// CSV analysis with exact decimal results, implemented in Sayanox.
+use "stdlib/csv.sa"
+use "stdlib/csv_table.sa"
+use "stdlib/decimal.sa"
+use "stdlib/csv_query.sa"
+use "stdlib/json_write.sa"
+use "stdlib/utf8.sa"
+use "stdlib/data_toolkit.sa"
+
+hold sales = sdt_load("team,amount\nred,0.1\nblue,2\nred,0.2\n")
+hold grouped = sdt_group_sum(sales, "team", "amount")
+show sdt_count(sales)
+show sdt_summary(sales, "amount", 2)
+show ct_write(grouped)
+show sdt_json(sdt_filter(sales, "team", "red"))

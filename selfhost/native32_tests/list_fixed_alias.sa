@@ -1,0 +1,29 @@
+// Fixed list aliases share element storage and length. Push/rebinding are
+// intentionally outside this bounded native32 slice.
+make walk(n: num) -> num {
+  hold xs = [n, n + 10]
+  hold alias = xs
+  hold alias2 = alias
+  alias[1] = n + 20
+  when n > 0 {
+    hold deeper = walk(n - 1)
+    give xs[1] + alias2[0] + deeper
+  }
+  give xs[1] + alias2[0]
+}
+hold xs = [3, 5, 7]
+hold alias = xs
+hold alias2 = alias
+show len(alias)
+show alias[0]
+alias[0] = 11
+show xs[0]
+xs[1] = 13
+show alias[1]
+alias2[2] = 17
+show xs[2]
+hold i = 1
+show alias2[i]
+show walk(2)
+show xs[0]
+show "fixed-list-alias-ok"

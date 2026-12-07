@@ -1,0 +1,97 @@
+// Hand-calculated acceptance and refusal oracle for the Sayanox Data Toolkit.
+use "stdlib/csv.sa"
+use "stdlib/csv_table.sa"
+use "stdlib/decimal.sa"
+use "stdlib/csv_query.sa"
+use "stdlib/json_write.sa"
+use "stdlib/utf8.sa"
+use "stdlib/data_toolkit.sa"
+
+hold sales = sdt_load("team,amount,note\nred,0.10,first\nblue,-2.5,second\nred,0.20,third\n")
+show sdt_valid(sales)
+show sdt_count(sales)
+show sdt_column(sales, "amount")
+show sdt_column(sales, "Amount")
+show sdt_summary(sales, "amount", 2)
+hold red = sdt_filter(sales, "team", "red")
+show sdt_count(red)
+show sdt_summary(red, "amount", 3)
+hold groups = sdt_group_sum(sales, "team", "amount")
+show ct_cell(groups, 1, 0)
+show ct_cell(groups, 1, 1)
+show ct_cell(groups, 2, 0)
+show ct_cell(groups, 2, 1)
+hold selected = sdt_select(sales, csv_parse_row("amount,team"))
+show ct_cell(selected, 0, 0)
+show ct_cell(selected, 1, 1)
+show sdt_json(selected)
+hold sorted = sdt_sort(sales, "team", 0)
+show ct_cell(sorted, 1, 0)
+show ct_cell(sorted, 2, 2)
+show ct_cell(sorted, 3, 2)
+show sdt_json(sdt_sort(sdt_filter(sales, "team", "missing"), "team", 1))
+show sdt_count(sales)
+show sdt_valid(sdt_load(""))
+show sdt_valid(sdt_load("a,a\n1,2\n"))
+show sdt_valid(sdt_load(",b\n1,2\n"))
+show sdt_valid(sdt_load("a,b\n1\n"))
+show sdt_valid("1:a")
+show sdt_count("!")
+show sdt_filter(sales, "missing", "x")
+show sdt_select(sales, csv_parse_row("team,team"))
+show sdt_select(sales, csv_parse_row("unknown"))
+show sdt_select(sales, "not a packed row")
+show sdt_sort(sales, "team", 2)
+show sdt_group_sum(sales, "team", "team")
+show len(sdt_summary(sales, "missing", 2))
+show len(sdt_summary(sales, "amount", 0 - 1))
+show len(sdt_summary(sales, "amount", 1.5))
+show len(sdt_summary(sdt_load("amount\n"), "amount", 2))
+show len(sdt_summary(sdt_load("amount\nabc\n"), "amount", 2))
+show sdt_group_sum(sdt_load("key,amount\na,abc\n"), "key", "amount")
+hold escaped = sdt_load("name,value\n\"a\"\"b\",\"x\ny\"\n")
+show sdt_json(escaped)
+show sdt_json(sdt_load("name\n"))
+show len(sdt_json(sdt_load(concat("name\n", chr(255)))))
+show len(sdt_summary(sdt_load(concat(chr(255), "\n1\n")), chr(255), 2))
+show sdt_summary(sdt_load("v\n-1\n0\n"), "v", 0)
+show "data-toolkit-ok"
+// Exact arithmetic must not round through IEEE doubles.
+hold precise = sdt_load("k,v\na,9007199254740993.01\na,0.09\n")
+show sdt_summary(precise, "v", 2)
+show ct_cell(sdt_group_sum(precise, "k", "v"), 1, 1)
+// Reject decimal exponent notation and duplicate or missing headers.
+show len(sdt_summary(sdt_load("v\n1e3\n"), "v", 2))
+show sdt_valid(sdt_load("v,\"v\"\n1,2\n"))
+show sdt_valid(sdt_load("v\n\"unclosed"))
+// Strings are escaped as JSON, including UTF-8 and newlines in a CSV value.
+hold bangla = sdt_load("name,city\nসায়ন,কলকাতা\n")
+show sdt_json(bangla)
+show sdt_json(sdt_select(bangla, csv_parse_row("city")))
+show sdt_json(sdt_load("a\n\"x\t\"\n"))
+show sdt_sort(sales, "team", 0 - 1)
+show "data-toolkit-boundaries-ok"
+// 256-digit decimal inputs are accepted; a 257th digit and overflowing sums
+// must fail instead of truncating. Build them without host-language helpers.
+hold huge = "9"
+hold n = 0
+while n < 8 {
+  hold huge = concat(huge, huge)
+  hold n = n + 1
+}
+hold too_big = concat(huge, "9")
+hold overflow = sdt_load(concat(concat("v\n", huge), "\n1\n"))
+show len(sdt_summary(sdt_load(concat(concat("v\n", too_big), "\n")), "v", 0))
+show len(sdt_summary(overflow, "v", 0))
+show sdt_group_sum(sdt_load(concat(concat("k,v\nx,", huge), "\nx,1\n")), "k", "v")
+show "data-toolkit-overflow-ok"
+// Alternate dialects and stable first-key distinct.
+hold tabs = sdt_load_d("key\tvalue\nx\t1\nx\t2\ny\t3\n", 9)
+show sdt_count(tabs)
+show ct_cell(sdt_distinct(tabs, "key"), 1, 1)
+show ct_cell(sdt_distinct(tabs, "key"), 2, 1)
+show sdt_count(sdt_distinct(tabs, "key"))
+show sdt_valid(sdt_load_d("a,b", 10))
+show sdt_csv("!", 44)
+show sdt_json(sdt_load_d(sdt_csv(tabs, 59), 59))
+show "data-toolkit-dialect-ok"

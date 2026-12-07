@@ -1,0 +1,4 @@
+// An existing string pair must not become a list name.
+hold xs = []
+hold s = "hi"
+hold s = xs

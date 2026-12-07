@@ -1,0 +1,6 @@
+// Sixty-two frame words exceed the sixty-word limit.
+make too_big() -> num {
+  hold xs = [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5]
+  give 0
+}
+show too_big()

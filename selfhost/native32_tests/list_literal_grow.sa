@@ -1,0 +1,35 @@
+make f(n: num) -> num {
+  hold marker = n + 10
+  hold xs = [1, 2, n]
+  hold a = xs
+  hold b = a
+  push(b, 4)
+  b[1] = 5
+  hold i = 4
+  while i < 35 {
+    push(xs, i)
+    i = i + 1
+  }
+  show len(a)
+  show xs[0]
+  show a[1]
+  show b[2]
+  show b[16]
+  show xs[34]
+  when n > 0 {
+    hold result = f(n - 1)
+    show a[0]
+    give result + marker
+  }
+  give marker
+}
+hold xs = [1, 2, 3]
+hold a = xs
+hold b = a
+push(b, 4)
+b[0] = 8
+show len(xs)
+show a[0]
+show b[3]
+show f(1)
+show "literal-grow-ok"

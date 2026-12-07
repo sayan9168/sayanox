@@ -1,0 +1,56 @@
+// Frame-local growable lists have ascending storage before and after each
+// heap relocation, while aliases and recursive frames keep their own data.
+make collect(n: num) -> num {
+  hold marker = n + 100
+  hold xs = []
+  hold alias = xs
+  hold i = 0
+  while i < 16 {
+    push(alias, i + 10)
+    i = i + 1
+  }
+  show xs[0]
+  show alias[15]
+  push(xs, 26)
+  show alias[0]
+  show xs[1]
+  show alias[15]
+  alias[1] = n + 50
+  while i < 40 {
+    push(xs, i + 11)
+    i = i + 1
+  }
+  show len(alias)
+  show xs[1]
+  show alias[16]
+  show xs[32]
+  show alias[40]
+  when n > 0 {
+    hold nested = collect(n - 1)
+    show xs[0]
+    show alias[1]
+    give marker + nested
+  }
+  give marker
+}
+make twin() -> num {
+  hold first = []
+  hold second = []
+  hold marker = 123
+  push(first, 42)
+  push(second, 71)
+  hold i = 1
+  while i < 18 {
+    push(first, i)
+    push(second, i + 100)
+    i = i + 1
+  }
+  show first[0]
+  show second[0]
+  show first[17]
+  show second[17]
+  give marker
+}
+show collect(1)
+show twin()
+show "local-grow-ok"

@@ -1,0 +1,6 @@
+// Reusing a scalar name as a list alias used to read from the wrong slot.
+hold xs = []
+push(xs, 10)
+hold n = 5
+hold n = xs
+show n[0]

@@ -1,0 +1,3 @@
+hold xs = [xs[0]]
+push(xs, 2)
+show xs[0]

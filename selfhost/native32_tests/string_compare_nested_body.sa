@@ -1,0 +1,7 @@
+// Equality is used only in a function body, so the shared comparison routine
+// must still be emitted and its call sites patched after the main program.
+make score(a: str, b: str) -> num {
+  give 1 + (a == b) * 2
+}
+show score("cat", "cat")
+show score("cat", "dog")

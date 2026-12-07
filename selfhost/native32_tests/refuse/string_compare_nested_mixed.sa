@@ -1,0 +1,3 @@
+// A mixed-type comparison inside parentheses is still a type error.
+hold s = "x"
+show (s == 1) + 2

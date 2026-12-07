@@ -1,0 +1,5 @@
+// A struct name must not be repurposed as a list alias.
+struct Point { x }
+hold p = Point { 1 }
+hold xs = [2]
+hold p = xs
