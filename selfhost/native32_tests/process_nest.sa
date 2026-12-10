@@ -1,0 +1,12 @@
+// R02: a statement that reads arg() nested inside another call used to crash
+// on rv64 (lbu t6,0(t3) with t3=0) because the second arg() computed its base
+// from a live sp holding the first call's pending value-stack pushes. All
+// three must read 1 on every lane.
+
+hold p = arg(0)
+hold a = arg_count() > 0
+hold b = string_eq(arg(0), arg(0))
+hold c = len(arg(0)) > 0
+show a
+show b
+show c

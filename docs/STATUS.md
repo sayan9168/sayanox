@@ -67,6 +67,43 @@ no longer be stored in a numeric struct field, assigned to a string field,
 passed to a `str` parameter, given by a `-> str` make, used as a `concat`
 operand, or cross the two 8-byte kinds in a `hold`.
 
+**2026-12-08: `run_command` and `spawn` — landed.** The two remaining
+process-surface builtins now lower on i386/AArch64/RV64IM with the C lanes'
+semantics: `run_command(cmd)` hands the command line to `/bin/sh -c` and
+publishes the exit status as a number (`show run_command("exit 3")` prints
+`3`; `-1` when the shell cannot start), with stdout/stderr inherited;
+`spawn(path)` starts a program with no arguments over two pipes, returns a
+handle in 1-8, and `child_send`/`child_recv`/`child_line`/`child_close`
+answer `0`/`""`/`""`/`-1` for a dead or never-spawned handle instead of
+crashing. The ELF64 lanes execute the children under `sxisaexec`'s single
+shared ring and single child slot; a second live spawn fails the same way the
+8-slot table refuses a ninth. Fixtures `file_io.sa` (write_file/read_file
+over a variable path, on all three targets) and the four-lane `spm`/`sp3`
+spawn probes answer the same bytes on the x86-64 lane, i386, AArch64 and
+RV64IM. See [the gate log](gate-logs/2026-12-08-r02-run-command-spawn.md).
+
+**2026-12-08: `arg_count`/`arg` and `getenv` — landed.** The three
+process-surface builtins now lower on i386/AArch64/RV64IM: `arg_count()`
+answers the entry `argc`, `arg(i)` answers `argv[i]` as a string value (a
+negative index or one past the end publishes the shared empty cell, the `""`
+the C lanes answer for an absent argument), and `getenv(name)` takes any
+string value and publishes the bytes after `=` or the empty cell when the name
+is absent. The entry stack pointer is captured into a hidden data word before
+anything is pushed and every target reads the array back from that word --
+never from the live stack pointer. That closed a real RV64IM fault: the second
+`arg(...)` inside `string_eq(arg(0), arg(0))` computed its base from a `sp`
+still holding the first argument's pending value-stack pushes, walked into
+those words and dereferenced address 0 (`unmapped memory access at vaddr 0`);
+the same measurement loop counted from the index instead of zero, so a
+non-zero index would have published index + length. On the ELF64 lanes
+`sxisaexec` builds the kernel-style `[argc][argv...][NULL][envp...][NULL]`
+stack for the guest before entry; i386 reads the real kernel stack. An image
+that names none of the three allocates no capture word, no empty cell and no
+heap, so every other image stays byte-identical. Fixtures `process_arg.sa`
+and `process_nest.sa` answer the same bytes on the x86-64 lane, i386,
+AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-process-control.md).
+
 **2026-12-04: `numstr` — landed.** `numstr(<number>)` answers the `%g`
 spelling of a number as a STRING value on i386/AArch64/RV64IM, exactly as the
 two full C lanes do: `show numstr(42)` → `42`, `show numstr(1000000)` →
