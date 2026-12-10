@@ -95,13 +95,18 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   at; any other value is copied at run time into a 1024-byte scratch in the
   image and NUL-terminated there, and a path of 1024 bytes or more is treated as
   one the kernel cannot open (empty string / 0). `write_file`'s text must be a
-  string, not a number. `read_file` performs
-  one bounded read of 4096 bytes and returns the span up to the first NUL, so a
-  file whose bytes contain a NUL reads back truncated and a file longer than 4096
-  bytes reads back its first 4096; a path that cannot be opened gives the empty
-  string, and `write_file` answers 0 for a failure rather than faulting. Each image
+  string, not a number. `read_file` reads the descriptor to EOF in 4096-byte
+  chunks and returns the span up to the first NUL, so a file whose bytes contain a
+  NUL reads back truncated and a file of any length below the heap's 60 KiB reads
+  back whole (until 2026-12-08 it performed one bounded 4096-byte read, so a
+  longer file lost its tail). The chunks land in the concat bump heap, so the
+  result is an ordinary heap span that survives the call -- and so do the bytes of
+  a second read -- and a file larger than the heap exits 1 with no output exactly
+  like an oversized `concat`. A path that cannot be opened gives the empty string,
+  and `write_file` answers 0 for a failure rather than faulting. Each image
   carries at most one routine per builtin and one lazily reserved 4129-byte data
-  block holding the arguments, the descriptor, the counts and the buffer (plus
+  block holding the arguments, the descriptor, the counts and the payload header
+  the read fills in (plus
   the 1024-byte path scratch, taken only by a program that names a non-literal
   path), so a program that never names a builtin emits neither. See
   [the gate log](gate-logs/2026-11-23-arm64-isa-coverage.md).
@@ -1149,8 +1154,7 @@ by name. A number as the *first* `concat` operand stays refused, because the C
 lanes reject it too; the second position takes one since 2026-12-05. String
 `==` and `!=` are supported as whole expressions or in parenthesised integer
 expression operands, but do not yet cover every expression context.
-a `read_file`
-longer than 4096 bytes; a list larger than the concat heap allows
+a list larger than the concat heap allows
 (4096 32-bit elements in one list; the push that needs a larger block exits 1,
 where the C lanes reallocate); whole-list rebinding; nested/list struct fields (refused by
 name); a struct as a call result; passing or returning a list; a mark-and-sweep
@@ -1158,8 +1162,9 @@ collector (R04); and broader ISA support with end-to-end
 parity for each. "General dynamically allocated lists" and "general structs" are
 no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
 2026-11-23 for the two builtins, has taken any string value as its path since
-2026-12-03, and performs one bounded 4 KiB read; appending, directory listing
-and any larger read are still outside the subset. Do not count emulator-only FP probes as compiler support.
+2026-12-03 and reads a file of any length below the heap's 60 KiB since
+2026-12-08; appending, directory listing and a file larger than the heap are
+still outside the subset. Do not count emulator-only FP probes as compiler support.
 
 The legacy seed/gen2 reference grammar does not accept a spaced `len (` call or
 `len("literal")` directly inside an index. The six-way harness uses

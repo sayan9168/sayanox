@@ -13351,7 +13351,7 @@ make emit_io_path_copy(xs: list, ah: num, scratch: num) -> list {
     xs = e_w(xs, rv_i(0, 5, 2, 6, 3))
     xs = rv_li32(xs, 5, io_abs(4))
     xs = e_w(xs, rv_i(0, 5, 2, 7, 3))
-    xs = e_w(xs, rv_i(1023, 0, 0, 28, 19))
+    xs = rv_li32(xs, 28, 1023)
     hold pblt = len(xs)
     xs = e_w(xs, rv_b_word(0, 7, 28, 4))
     xs = rv_li32(xs, 11, scratch)
@@ -16719,15 +16719,33 @@ make emit_io_write_routine(xs: list, ah: num) -> list {
   give emit_ret(xs, ah)
 }
 
-// read_file: open, one bounded read into the block's buffer, close, then walk the
-// bytes the read reported and stop at the first NUL, because a string value is a
-// C string on the published backends -- sx_read returns the whole file and every
-// consumer then reads it as text, so the span ends at the first NUL there too.
-// The walk also leaves a newline after the span, which is what a `show` of the
-// result writes as its extra byte. A negative count (a failed open) stops the
-// walk at once, so an unreadable path gives the empty string, exactly as the
-// published backends do.
+// read_file: open, read the descriptor to EOF in 4096-byte chunks straight into
+// the concat bump heap, close, then walk the bytes that arrived and stop at the
+// first NUL, because a string value is a C string on the published backends --
+// sx_read returns the whole file and every consumer then reads it as text, so the
+// span ends at the first NUL there too. The walk also leaves a newline after the
+// span, which is what a `show` of the result writes as its extra byte. A failed
+// open stops the loop at once, so an unreadable path gives the empty string,
+// exactly as the published backends do.
+//
+// Until 2026-12-08 this was one bounded read into the block's 4096-byte buffer,
+// so a longer file read back its first 4096 bytes. The destination is now the
+// bump heap concat already uses: each chunk lands at cursor + count, so the
+// chunks are contiguous without a copy, the result is an ordinary heap span that
+// survives the call -- and so do the bytes of a second read -- and a file larger
+// than the 60 KiB the heap maps is refused the way an oversized concat is, with
+// exit 1 and no output. Nothing is written past the span except the newline the
+// walk leaves at [length]; the bump cursor moves two bytes beyond that, so the
+// next heap write cannot land on it.
+//
+// Registers across the emitted code, per target: i386 esi = destination,
+// edi = bytes so far, eax the chunk just read; AArch64 x13 = destination,
+// x12 = bytes so far, w0 the chunk; RV64IM t3 (x28) = destination, t4 (x29) =
+// bytes so far, a0 the chunk.
 make emit_io_read_routine(xs: list, ah: num) -> list {
+  // A program that reads a file uses the bump heap whether or not it also
+  // concatenates, so the image reserves the 60 KiB the read can grow into.
+  when heap_on == 0 { heap_on = 1 }
   xs = io_ld(xs, ah, io_abs(0))
   xs = io_arg_acc(xs, ah, 1)
   xs = io_arg_imm(xs, ah, 2, 0)
@@ -16735,26 +16753,177 @@ make emit_io_read_routine(xs: list, ah: num) -> list {
   xs = io_arg_imm(xs, ah, 0, 0 - 100)
   xs = io_syscall(xs, ah, 56)
   xs = io_st_acc(xs, ah, io_abs(16))
-  xs = io_arg_imm(xs, ah, 1, io_abs(32))
-  xs = io_arg_imm(xs, ah, 2, 4096)
-  xs = io_ld(xs, ah, io_abs(16))
-  xs = io_arg_acc(xs, ah, 0)
-  xs = io_syscall(xs, ah, 63)
-  xs = io_st_acc(xs, ah, io_abs(20))
+  hold rl = 0
+  when ah == 0 {
+    // mov esi,[cursor] ; xor edi,edi
+    xs = e1(xs, 139)
+    xs = e1(xs, 53)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    xs = e1(xs, 49)
+    xs = e1(xs, 255)
+    rl = len(xs)
+    // read(fd, esi+edi, 4096): mov eax,[fd] ; mov ebx,eax ;
+    // lea ecx,[esi+edi] ; mov edx,4096 ; mov eax,3 ; int 0x80
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e1(xs, 137)
+    xs = e1(xs, 195)
+    xs = e1(xs, 141)
+    xs = e1(xs, 12)
+    xs = e1(xs, 62)
+    xs = e1(xs, 186)
+    xs = e32(xs, 4096)
+    xs = io_syscall(xs, ah, 63)
+    // mov [got],eax ; cmp eax,4096 ; jl done
+    xs = io_st_acc(xs, ah, io_abs(20))
+    xs = e1(xs, 61)
+    xs = e32(xs, 4096)
+    hold rljl = len(xs)
+    xs = e1(xs, 124)
+    xs = e1(xs, 0)
+    // add edi,4096 ; lea edx,[esi+edi] ; mov [cursor],edx
+    xs = e1(xs, 129)
+    xs = e1(xs, 199)
+    xs = e32(xs, 4096)
+    xs = e1(xs, 141)
+    xs = e1(xs, 84)
+    xs = e1(xs, 62)
+    xs = e1(xs, 2)
+    xs = e1(xs, 137)
+    xs = e1(xs, 21)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    // cmp edx,heap_end-2 ; jbe loop ; exit 1
+    xs = e1(xs, 129)
+    xs = e1(xs, 250)
+    xs = e32(xs, dva_of(126976) - 2)
+    hold rjjbe = len(xs)
+    xs = e1(xs, 118)
+    xs = e1(xs, 0)
+    xs = io_imm(xs, ah, 1)
+    xs = emit_exit_with_acc(xs, ah)
+    hold rlloop = len(xs)
+    xs = e1(xs, 235)
+    xs = e1(xs, 0)
+    hold rldone = len(xs)
+    xs = patch_rel8(xs, rjjbe, rlloop - (rjjbe + 2))
+    xs = patch_rel8(xs, rljl, rldone - (rljl + 2))
+    xs = patch_rel8(xs, rlloop, rl - (rlloop + 2))
+    // done: add edi,eax ; mov [buf],esi ; mov [buf+4],edi
+    xs = e1(xs, 1)
+    xs = e1(xs, 199)
+    xs = e1(xs, 137)
+    xs = e1(xs, 53)
+    xs = e32(xs, io_abs(32))
+    xs = e1(xs, 137)
+    xs = e1(xs, 61)
+    xs = e32(xs, io_abs(36))
+  } otherwise {
+    when ah == 2 {
+      // lw t3,[cursor] ; li t4,0
+      xs = rv_li32(xs, 5, dva_of(heap_cursor_slot))
+      xs = e_w(xs, rv_i(0, 5, 2, 28, 3))
+      xs = e_w(xs, rv_i(0, 0, 0, 29, 19))
+      rl = len(xs)
+      // read(fd, t3+t4, 4096): lw a0,[fd] ; add a1,t3,t4 ; li a2,4096 ; ecall
+      xs = io_ld(xs, ah, io_abs(16))
+      xs = e_w(xs, rv_r(0, 29, 28, 0, 11, 51))
+      xs = rv_li32(xs, 12, 4096)
+      xs = io_syscall(xs, ah, 63)
+      // sw a0,[got] ; li t5,4096 ; blt a0,t5,done
+      xs = io_st_acc(xs, ah, io_abs(20))
+      xs = rv_li32(xs, 30, 4096)
+      hold rblt = len(xs)
+      xs = e_w(xs, rv_b_word(0, 30, 10, 4))
+      // add t4,t4,t5 ; add t5,t3,t4 ; sw t5,[cursor]
+      xs = e_w(xs, rv_r(0, 30, 29, 0, 29, 51))
+      xs = e_w(xs, rv_r(0, 29, 28, 0, 30, 51))
+      xs = rv_li32(xs, 6, dva_of(heap_cursor_slot))
+      xs = e_w(xs, rv_s(0, 30, 6, 2))
+      // li t6,heap_end-2 ; bgeu t6,t5,loop ; exit 1
+      xs = rv_li32(xs, 31, dva_of(126976) - 2)
+      hold rjgeu = len(xs)
+      xs = e_w(xs, rv_b_word(0, 30, 31, 7))
+      xs = io_imm(xs, ah, 1)
+      xs = emit_exit_with_acc(xs, ah)
+      hold rlloop2 = len(xs)
+      xs = e_w(xs, rv_j_word(0, 0))
+      hold rldone2 = len(xs)
+      xs = set_w(xs, rjgeu, rv_b_word(rlloop2 - rjgeu, 30, 31, 7))
+      xs = set_w(xs, rblt, rv_b_word(rldone2 - rblt, 30, 10, 4))
+      xs = set_w(xs, rlloop2, rv_j_word(rl - rlloop2, 0))
+      // done: add t4,t4,a0 ; sw t3,[buf] ; sw t4,[buf+4]
+      xs = e_w(xs, rv_r(0, 10, 29, 0, 29, 51))
+      xs = rv_li32(xs, 5, io_abs(32))
+      xs = e_w(xs, rv_s(0, 28, 5, 2))
+      xs = rv_li32(xs, 5, io_abs(36))
+      xs = e_w(xs, rv_s(0, 29, 5, 2))
+    } otherwise {
+      // ldr w13,[cursor] ; mov w12,#0
+      xs = a_abs(xs, 13, dva_of(heap_cursor_slot))
+      xs = a_ldr_w(xs, 13, 13, 0)
+      xs = a_movz(xs, 0, 12, 0)
+      rl = len(xs)
+      // read(fd, x13+x12, 4096): ldr w0,[fd] ; add x1,x13,x12 ; mov w2,#4096
+      xs = io_ld(xs, ah, io_abs(16))
+      xs = a_add_reg_x(xs, 1, 13, 12)
+      xs = a_movz(xs, 0, 2, 4096)
+      xs = io_syscall(xs, ah, 63)
+      // str w0,[got] ; mov w14,#4096 ; cmp w0,w14 ; b.ne done
+      xs = io_st_acc(xs, ah, io_abs(20))
+      xs = a_movz(xs, 0, 14, 4096)
+      xs = a_cmp_w(xs, 0, 14)
+      hold rne3 = len(xs)
+      xs = a_bcond(xs, 1)
+      // add w12,w12,w14 ; add x9,x13,x12 ; str w9,[cursor]
+      xs = a_add_reg_w(xs, 12, 12, 14)
+      xs = a_add_reg_x(xs, 9, 13, 12)
+      xs = a_abs(xs, 10, dva_of(heap_cursor_slot))
+      xs = a_str_w(xs, 9, 10, 0)
+      // mov x10,#heap_end-2 ; cmp w10,w9 ; b.hs loop ; exit 1
+      xs = a_abs(xs, 10, dva_of(126976) - 2)
+      xs = a_cmp_w(xs, 10, 9)
+      hold rhsb = len(xs)
+      xs = a_bcond(xs, 2)
+      xs = io_imm(xs, ah, 1)
+      xs = emit_exit_with_acc(xs, ah)
+      hold rlloop3 = len(xs)
+      xs = e_w(xs, 335544320)
+      hold rldone3 = len(xs)
+      xs = a_imm19(xs, rhsb, rlloop3 - rhsb)
+      xs = a_imm19(xs, rne3, rldone3 - rne3)
+      xs = a_imm26(xs, rlloop3, rl - rlloop3)
+      // done: add w12,w12,w0 ; str w13,[buf] ; str w12,[buf+4]
+      xs = a_add_reg_w(xs, 12, 12, 0)
+      xs = a_abs(xs, 9, io_abs(32))
+      xs = a_str_w(xs, 13, 9, 0)
+      xs = a_abs(xs, 9, io_abs(36))
+      xs = a_str_w(xs, 12, 9, 0)
+    }
+  }
+  // close(fd), whatever the read reported.
   xs = io_ld(xs, ah, io_abs(16))
   xs = io_arg_acc(xs, ah, 0)
   xs = io_syscall(xs, ah, 57)
+  xs = io_st_acc(xs, ah, io_abs(28))
+  // The bump cursor moves past the span and the two bytes the walk may touch.
   when ah == 0 {
-    // lea esi,[buf] ; xor ecx,ecx ; mov edx,[got]
+    // lea edx,[esi+edi+2] ; mov [cursor],edx
     xs = e1(xs, 141)
+    xs = e1(xs, 84)
+    xs = e1(xs, 62)
+    xs = e1(xs, 2)
+    xs = e1(xs, 137)
+    xs = e1(xs, 21)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    // lea esi,[buf] ; xor ecx,ecx ; mov edx,[span]
+    xs = e1(xs, 139)
     xs = e1(xs, 53)
     xs = e32(xs, io_abs(32))
     xs = e1(xs, 49)
     xs = e1(xs, 201)
     xs = e1(xs, 139)
     xs = e1(xs, 21)
-    xs = e32(xs, io_abs(20))
-    hold rl = len(xs)
+    xs = e32(xs, io_abs(36))
+    hold rl4 = len(xs)
     // cmp ecx,edx ; jge end ; movzx eax,byte[esi] ; test eax,eax ; jz end
     xs = e1(xs, 59)
     xs = e1(xs, 202)
@@ -16776,30 +16945,37 @@ make emit_io_read_routine(xs: list, ah: num) -> list {
     xs = e1(xs, 235)
     xs = e1(xs, 0)
     hold rend = len(xs)
-    // mov byte[esi],10 ; mov eax,[buf] ; mov [retpair],eax ; mov eax,ecx
+    // mov byte[esi],10 ; mov eax,[buf] ; mov [retpair],eax ; mov eax,ecx ;
+    // mov [retpair+4],eax
     xs = e1(xs, 198)
     xs = e1(xs, 6)
     xs = e1(xs, 10)
-    xs = e1(xs, 184)
+    xs = e1(xs, 161)
     xs = e32(xs, io_abs(32))
     xs = e1(xs, 163)
     xs = e32(xs, dva_of(fn_retpair))
-    xs = e1(xs, 139)
-    xs = e1(xs, 193)
+    xs = e1(xs, 137)
+    xs = e1(xs, 200)
     xs = e1(xs, 163)
     xs = e32(xs, dva_of(fn_retpair) + 4)
     xs = patch_rel8(xs, rge, rend - (rge + 2))
     xs = patch_rel8(xs, rje, rend - (rje + 2))
-    xs = patch_rel8(xs, rjmp, rl - (rjmp + 2))
+    xs = patch_rel8(xs, rjmp, rl4 - (rjmp + 2))
   } otherwise {
     when ah == 2 {
-      // addi x7,x0,lo ; ... the loop runs x7 over the buffer, x15 counts, x9
-      // holds the byte count and x28 the byte under test.
-      xs = rv_li32(xs, 7, io_abs(32))
-      xs = rv_li32(xs, 15, 0)
-      xs = io_ld(xs, ah, io_abs(20))
+      // lw x7,[buf] ; li x15,0 ; lw a0,[span] ; mv x9,a0
+      xs = rv_li32(xs, 5, io_abs(32))
+      xs = e_w(xs, rv_i(0, 5, 2, 7, 3))
+      xs = e_w(xs, rv_i(0, 0, 0, 15, 19))
+      xs = io_ld(xs, ah, io_abs(36))
       xs = e_w(xs, rv_i(0, 10, 0, 9, 19))
-      hold rl2 = len(xs)
+      // The cursor moves past the span and the two bytes the walk may touch.
+      xs = rv_li32(xs, 30, 2)
+      xs = e_w(xs, rv_r(0, 30, 7, 0, 5, 51))
+      xs = e_w(xs, rv_r(0, 9, 5, 0, 5, 51))
+      xs = rv_li32(xs, 6, dva_of(heap_cursor_slot))
+      xs = e_w(xs, rv_s(0, 5, 6, 2))
+      hold rl5 = len(xs)
       // bge x15,x9,end ; lb x28,0(x7) ; beq x28,x0,end
       hold rbge = len(xs)
       xs = e_w(xs, rv_b_word(0, 9, 15, 5))
@@ -16812,48 +16988,58 @@ make emit_io_read_routine(xs: list, ah: num) -> list {
       hold rjmp2 = len(xs)
       xs = e_w(xs, rv_j_word(0, 0))
       hold rend2 = len(xs)
-      // addi x28,x0,10 ; sb x28,0(x7) ; publish (buffer, count)
+      // addi x28,x0,10 ; sb x28,0(x7) ; publish (span, count)
       xs = e_w(xs, rv_i(10, 0, 0, 28, 19))
       xs = e_w(xs, rv_s(0, 28, 7, 0))
-      xs = rv_li32(xs, 10, io_abs(32))
+      xs = rv_li32(xs, 5, io_abs(32))
+      xs = e_w(xs, rv_i(0, 5, 2, 10, 3))
       xs = io_st_acc(xs, ah, dva_of(fn_retpair))
       xs = e_w(xs, rv_i(0, 15, 0, 10, 19))
       xs = io_st_acc(xs, ah, dva_of(fn_retpair) + 4)
       xs = set_w(xs, rbge, rv_b_word(rend2 - rbge, 9, 15, 5))
       xs = set_w(xs, rbeq, rv_b_word(rend2 - rbeq, 0, 28, 0))
-      xs = set_w(xs, rjmp2, rv_j_word(rl2 - rjmp2, 0))
+      xs = set_w(xs, rjmp2, rv_j_word(rl5 - rjmp2, 0))
     } otherwise {
-      // AArch64: x13 walks the buffer, x11 counts, x15 is the byte count and
-      // x12 the byte under test.
-      xs = a_abs(xs, 13, io_abs(32))
+      // ldr w13,[buf] ; mov w11,#0 ; ldr w0,[span] ; mov w15,w0
+      xs = a_abs(xs, 9, io_abs(32))
+      xs = a_ldr_w(xs, 13, 9, 0)
       xs = a_movz(xs, 0, 11, 0)
-      xs = io_ld(xs, ah, io_abs(20))
-      xs = e_w(xs, 2852127727)
-      hold rl3 = len(xs)
+      xs = io_ld(xs, ah, io_abs(36))
+      xs = a_mov_w(xs, 15, 0)
+      // The cursor moves past the span and the two bytes the walk may touch.
+      xs = a_movz(xs, 0, 14, 2)
+      xs = a_add_reg_x(xs, 9, 13, 11)
+      xs = a_add_reg_x(xs, 9, 9, 15)
+      xs = a_add_x(xs, 9, 9, 2)
+      xs = a_abs(xs, 10, dva_of(heap_cursor_slot))
+      xs = a_str_w(xs, 9, 10, 0)
+      hold rl6 = len(xs)
       // cmp w11,w15 ; b.ge end ; ldrb w12,[x13] ; cmp w12,#0 ; b.eq end
-      xs = e_w(xs, 1796145535)
+      xs = a_cmp_w(xs, 11, 15)
       hold rbge3 = len(xs)
-      xs = e_w(xs, 1409286154)
-      xs = e_w(xs, 960496044)
-      xs = e_w(xs, 1895825823)
+      xs = a_bcond(xs, 10)
+      xs = a_ldrb(xs, 12, 13, 0)
+      xs = e_w(xs, 1895825439)
       hold rbeq3 = len(xs)
       xs = e_w(xs, 1409286144)
       // add x13,x13,#1 ; add w11,w11,#1 ; b loop
-      xs = e_w(xs, 2432697773)
-      xs = e_w(xs, 285214059)
+      xs = a_add_x(xs, 13, 13, 1)
+      xs = a_add_w(xs, 11, 11, 1)
       hold rjmp3 = len(xs)
       xs = e_w(xs, 335544320)
       hold rend3 = len(xs)
-      // mov w14,#10 ; strb w14,[x13] ; publish (buffer, count)
-      xs = e_w(xs, 1384120654)
-      xs = e_w(xs, 956301742)
-      xs = io_imm(xs, ah, io_abs(32))
+      // mov w14,#10 ; strb w14,[x13] ; publish (span, count)
+      xs = a_movz(xs, 0, 14, 10)
+      xs = a_strb(xs, 14, 13, 0)
+      // publish the span's pointer, read back out of the block: since 2026-12-08
+      // it points into the bump heap, not at the block's own buffer.
+      xs = io_ld(xs, ah, io_abs(32))
       xs = io_st_acc(xs, ah, dva_of(fn_retpair))
-      xs = e_w(xs, 705364960)
+      xs = a_mov_w(xs, 0, 11)
       xs = io_st_acc(xs, ah, dva_of(fn_retpair) + 4)
       xs = a_imm19(xs, rbge3, rend3 - rbge3)
       xs = a_imm19(xs, rbeq3, rend3 - rbeq3)
-      xs = a_imm26(xs, rjmp3, rl3 - rjmp3)
+      xs = a_imm26(xs, rjmp3, rl6 - rjmp3)
     }
   }
   give emit_ret(xs, ah)

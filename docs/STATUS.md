@@ -82,6 +82,17 @@ over a variable path, on all three targets) and the four-lane `spm`/`sp3`
 spawn probes answer the same bytes on the x86-64 lane, i386, AArch64 and
 RV64IM. See [the gate log](gate-logs/2026-12-08-r02-run-command-spawn.md).
 
+**2026-12-08: `read_file` of any length below the heap — landed.** The builtin
+used to perform one bounded 4096-byte read, so a longer file lost its tail. It
+now reads the descriptor to EOF in 4096-byte chunks into the concat bump heap,
+so the result is an ordinary heap span that outlives the call (and a second
+read's bytes survive too), the walk that stops at the first NUL leaves the
+newline it always did, and a file larger than the 60 KiB heap exits 1 with no
+output exactly like an oversized `concat`. Fixture `read_big.sa` over a
+5001-byte data file answers the same seven values on the x86-64 lane, i386,
+AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-read-file-length.md).
+
 **2026-12-08: `arg_count`/`arg` and `getenv` — landed.** The three
 process-surface builtins now lower on i386/AArch64/RV64IM: `arg_count()`
 answers the entry `argc`, `arg(i)` answers `argv[i]` as a string value (a

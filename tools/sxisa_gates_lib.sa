@@ -787,6 +787,34 @@ make xc_containers(d: str, arch: str) -> num {
     hold fv_run = pg_capture(fv_cmd, kp_join(d, "file_io_var.out"))
     hold fv_value = gl_assert_files_eq(kp_join(d, "file_io_var.out"), "selfhost/native32_tests/file_io_var.want", "variable path output oracle")
   }
+  // R02: a file longer than one 4096-byte read. The reader takes the whole file
+  // in 4096-byte chunks into the concat bump heap, so the length and the bytes at
+  // the chunk boundary have to be the file's own. The oracle is the C lane's
+  // answer for the same program, on every architecture.
+  hold rb_source = "selfhost/native32_tests/read_big.sa"
+  hold rb_image = kp_join(d, "read_big.elf")
+  hold rb_build = pg_command(xc_command(rb_source, rb_image, arch), "long read encode")
+  rb_build = pg_command(xc_command(rb_source, kp_join(d, "read_big-again.elf"), arch), "deterministic long read encode")
+  hold rb_same = gl_assert_files_eq(rb_image, kp_join(d, "read_big-again.elf"), "repeatable long read image")
+  hold rb_header = xc_header(rb_image, arch)
+  hold rb_cmd = concat("./tools/sxisaexec --arch ", concat(arch, concat(" ", gl_sh_quote(rb_image))))
+  hold rb_can = 1
+  when string_eq(arch, "i386") == 0 {
+    hold rb_alt = pg_command(xc_command(rb_source, kp_join(d, "read_big-i386.elf"), "i386"), "long read alternate encoder")
+    hold rb_data = xc_data(rb_image, kp_join(d, "read_big-i386.elf"))
+  } otherwise {
+    rb_cmd = gl_sh_quote(rb_image)
+    when can_run == 0 { rb_can = 0 }
+    hold rb_legal = pg_emit(0, rb_source, kp_join(d, "rb.c"), 0)
+    hold rb_built = gl_compile_c(kp_join(d, "rb.c"), kp_join(d, "rb"), "-Werror=implicit-function-declaration")
+    hold rb_crun = pg_capture(gl_sh_quote(kp_join(d, "rb")), kp_join(d, "rb.out"))
+    hold rb_cvalue = gl_assert_files_eq(kp_join(d, "rb.out"), "selfhost/native32_tests/read_big.want", "C lane agrees with read_big.want")
+  }
+  when rb_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold rb_pub = xb_publish(rb_image) }
+    hold rb_run = pg_capture(rb_cmd, kp_join(d, "read_big.out"))
+    hold rb_value = gl_assert_files_eq(kp_join(d, "read_big.out"), "selfhost/native32_tests/read_big.want", "long read output oracle")
+  }
   // A double divisor of zero: exit 1 with no output, as for an integer one.
   hold fz_source = "selfhost/native32_tests/fp_mod_zero.sa"
   when string_eq(arch, "i386") == 1 {
