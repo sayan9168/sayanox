@@ -39,6 +39,271 @@ make istr(v: num) -> str {
   give out
 }
 
+// Fault diagnostics: the executor loops store the current pc here after each
+// fetch so mem_check can name the faulting instruction.
+hold isa_pc = 0
+
+// ---- spawn/process state (flat globals; Sayanox has no list-of-lists) ----
+// One shared pipe ring: spawn creates exactly one pipe pair per live child.
+hold sim_arch = 0
+hold sim_ring = []
+hold sim_ring_pos = 0
+hold sim_ring_end = 0
+hold sim_nextpid = 1
+// The single child slot: pid, entry pc, saved regs, sp, fd-kind snapshot,
+// exit status (-1 = still running).
+hold sim_fork_pid = -1
+hold sim_fork_pc = 0
+hold sim_fork_rlo = []
+hold sim_fork_rhi = []
+hold sim_fork_sp = 0
+hold sim_fork_fdk = []
+hold sim_fork_fdr = []
+hold sim_fork_fdm = []
+hold sim_fork_status = -1
+
+make sim_copy(src: list) -> list {
+  hold dst = []
+  hold i = 0
+  hold n = len(src)
+  while i < n {
+    dst = push(dst, src[i])
+    i = i + 1
+  }
+  give dst
+}
+
+// Lowest free fd >= 3 in the per-context kind table.
+make sim_fd_alloc(kind: num, ring: num, rm: num, fdk: list, fdr: list, fdm: list) -> num {
+  // fd 3 is the single file slot (vm_fd_open answers 3); ring descriptors
+  // start at 4 so a pipe can never collide with an open file.
+  hold ai = 4
+  while ai < 256 {
+    when fdk[ai] == 2 {
+      fdk[ai] = kind
+      fdr[ai] = ring
+      fdm[ai] = rm
+      give ai
+    }
+    ai = ai + 1
+  }
+  give 0 - 1
+}
+
+// pipe(22): reset the shared ring, allocate a read and a write fd, and
+// store the pair at the guest pointer.
+make sim_do_pipe(ptr: num, img_mem: list, stk_mem: list, page_perm: list, fdk: list, fdr: list, fdm: list) -> num {
+  sim_ring = []
+  sim_ring_pos = 0
+  sim_ring_end = 0
+  hold pra = sim_fd_alloc(1, 0, 0, fdk, fdr, fdm)
+  hold prb = sim_fd_alloc(1, 0, 1, fdk, fdr, fdm)
+  when pra < 0 || prb < 0 {
+    give 0 - 24
+  }
+  hold zp1 = vmem_st32(img_mem, stk_mem, page_perm, ptr, pra)
+  hold zp2 = vmem_st32(img_mem, stk_mem, page_perm, ptr + 4, prb)
+  give 0
+}
+
+// dup3(24): copy the source fd's table entry onto the destination.
+make sim_do_dup3(oldfd: num, newfd: num, fdk: list, fdr: list, fdm: list) -> num {
+  when oldfd < 0 || oldfd >= 256 || newfd < 0 || newfd >= 256 {
+    give 0 - 9
+  }
+  when oldfd == newfd {
+    give newfd
+  }
+  when fdk[oldfd] == 2 {
+    give 0 - 9
+  }
+  fdk[newfd] = fdk[oldfd]
+  fdr[newfd] = fdr[oldfd]
+  fdm[newfd] = fdm[oldfd]
+  give newfd
+}
+
+// clone(220): snapshot the parent's regs and fd table into the single child
+// slot and hand back the child pid. The child resumes at pc_next with its
+// own a0 forced to 0 (the fork return value).
+make sim_do_clone(pc_next: num, sp_cur: num, a0idx: num, rlo: list, rhi: list, fdk: list, fdr: list, fdm: list) -> num {
+  when sim_fork_pid >= 0 && sim_fork_status < 0 {
+    hold fbad = fail_isa(1, "sxisaexec: a second spawn while a child is still live is not supported")
+  }
+  hold cpid = sim_nextpid
+  sim_nextpid = sim_nextpid + 1
+  sim_fork_pid = cpid
+  sim_fork_pc = pc_next
+  sim_fork_rlo = sim_copy(rlo)
+  sim_fork_rhi = sim_copy(rhi)
+  sim_fork_rlo[a0idx] = 0
+  sim_fork_sp = sp_cur
+  sim_fork_fdk = sim_copy(fdk)
+  sim_fork_fdr = sim_copy(fdr)
+  sim_fork_fdm = sim_copy(fdm)
+  sim_fork_status = -1
+  give cpid
+}
+
+// Run the parked child to completion (its execve ends the context) and
+// return its exit code.
+make sim_child_exec(img_mem: list, stk_mem: list, page_perm: list, max_steps: num, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list) -> num {
+  hold c_out = []
+  hold c_meta = [0, 0, 0]
+  when sim_arch == 183 {
+    hold zc1 = exec_arm64(img_mem, stk_mem, page_perm, sim_fork_pc, max_steps, c_out, c_meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, sim_fork_rlo, sim_fork_rhi, sim_fork_sp, sim_fork_fdk, sim_fork_fdr, sim_fork_fdm)
+  } otherwise {
+    hold zc2 = exec_rv64(img_mem, stk_mem, page_perm, sim_fork_pc, max_steps, c_out, c_meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, sim_fork_rlo, sim_fork_rhi, sim_fork_sp, sim_fork_fdk, sim_fork_fdr, sim_fork_fdm)
+  }
+  give c_meta[1]
+}
+
+// wait4(260): reap the single child, running it first if it has not
+// finished; return the raw wait status (code << 8) or -1 if unknown.
+make sim_do_wait4(pid: num, img_mem: list, stk_mem: list, page_perm: list, max_steps: num, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list) -> num {
+  when sim_fork_pid != pid {
+    give 0 - 1
+  }
+  when sim_fork_status < 0 {
+    sim_fork_status = sim_child_exec(img_mem, stk_mem, page_perm, max_steps, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+  }
+  give sim_fork_status * 256
+}
+
+// execve(221): the child replaces itself with a host command run through
+// the Sayanox runtime -- stdin dumped from the pipe ring, stdout captured
+// back into it. Returns the exit code; the caller ends the context.
+make sim_do_execve(path: str, img_mem: list, stk_mem: list, page_perm: list, fdk: list, fdr: list, fdm: list, out_bytes: list) -> num {
+  hold in_path = "/tmp/sxisaexec_child_in"
+  hold out_path = "/tmp/sxisaexec_child_out"
+  hold inb = []
+  when len(path) > 0 && fdk[0] == 1 && fdm[0] == 0 {
+    hold ri = sim_ring_pos
+    while ri < sim_ring_end {
+      inb = push(inb, sim_ring[ri])
+      ri = ri + 1
+    }
+    sim_ring_pos = sim_ring_end
+  }
+  hold zw_in = write_bytes(in_path, inb)
+  hold cmd = concat(concat(concat("'", path), "' < "), concat(in_path, concat(" > ", concat(out_path, " 2>&1"))))
+  hold est = run_command(cmd)
+  when est < 0 {
+    est = 127
+  }
+  hold ob = []
+  hold nr = read_bytes(out_path, ob)
+  when nr > 0 {
+    when fdk[1] == 1 && fdm[1] == 1 {
+      hold oi = 0
+      while oi < nr {
+        sim_ring = push(sim_ring, ob[oi])
+        oi = oi + 1
+      }
+      sim_ring_end = sim_ring_end + nr
+    } otherwise {
+      when fdk[1] == 0 {
+        hold oj = 0
+        while oj < nr {
+          out_bytes = push(out_bytes, ob[oj])
+          oj = oj + 1
+        }
+      }
+    }
+  }
+  give est
+}
+
+// close(57): drop the fd-table entry; file fds close the shared slot.
+make sim_do_close(fd: num, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_len: list, fd_data: list, fdk: list, fdr: list, fdm: list) -> num {
+  when fd < 0 || fd >= 256 {
+    give 0 - 9
+  }
+  when fdk[fd] == 0 {
+    fdk[fd] = 2
+    give 0
+  }
+  when fdk[fd] == 1 {
+    fdk[fd] = 2
+    give 0
+  }
+  when fdk[fd] == 2 {
+    // The single file slot lives at fd 3 and is initialised with kind 2, the
+    // same value a closed descriptor gets -- so the file has to be closed
+    // through vm_fd_close (which flushes a write-mode buffer to disk) instead
+    // of being reported as already closed. Any other kind-2 fd is closed.
+    when fd == 3 && fd_mode[0] >= 0 {
+      hold fc3 = vm_fd_close(3, fd_path_buf, fd_path_len, fd_mode, fd_len, fd_data)
+      give fc3
+    }
+    give 0 - 9
+  }
+  hold fc = vm_fd_close(3, fd_path_buf, fd_path_len, fd_mode, fd_len, fd_data)
+  fdk[fd] = 2
+  give fc
+}
+
+// read(63) on a ring fd: consume the shared pipe buffer (EOF at 0 bytes).
+make sim_do_read(fd: num, ptr: num, cnt: num, img_mem: list, stk_mem: list, page_perm: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list, fdk: list, fdr: list, fdm: list) -> num {
+  when fd < 0 || fd >= 256 {
+    give 0 - 9
+  }
+  when fdk[fd] == 0 {
+    give 0
+  }
+  when fdk[fd] == 2 {
+    give 0 - 9
+  }
+  when fdk[fd] == 1 {
+    when fdm[fd] != 0 {
+      give 0 - 9
+    }
+    hold avail = sim_ring_end - sim_ring_pos
+    hold got = cnt
+    when got > avail {
+      got = avail
+    }
+    when got < 0 {
+      got = 0
+    }
+    hold rdi = 0
+    while rdi < got {
+      hold zb = vmem_st8(img_mem, stk_mem, page_perm, ptr + rdi, sim_ring[sim_ring_pos + rdi])
+      rdi = rdi + 1
+    }
+    sim_ring_pos = sim_ring_pos + got
+    give got
+  }
+  give vm_fd_read(3, ptr, cnt, img_mem, stk_mem, page_perm, fd_mode, fd_offset, fd_len, fd_data)
+}
+
+// write(64) on a ring fd: append to the shared pipe buffer.
+make sim_do_write(fd: num, ptr: num, cnt: num, img_mem: list, stk_mem: list, page_perm: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list, fdk: list, fdr: list, fdm: list) -> num {
+  when fd < 0 || fd >= 256 {
+    give 0 - 9
+  }
+  when fdk[fd] == 2 {
+    give 0 - 9
+  }
+  when fdk[fd] == 1 {
+    when fdm[fd] != 1 {
+      give 0 - 9
+    }
+    hold wri = 0
+    while wri < cnt {
+      hold wb2 = vmem_ld8(img_mem, stk_mem, page_perm, ptr + wri)
+      sim_ring = push(sim_ring, wb2)
+      wri = wri + 1
+    }
+    sim_ring_end = sim_ring_end + cnt
+    give cnt
+  }
+  when fdk[fd] == 0 {
+    give 0 - 9
+  }
+  give vm_fd_write(3, ptr, cnt, img_mem, stk_mem, page_perm, fd_mode, fd_offset, fd_len, fd_data)
+}
+
 make parse_uint(s: str) -> num {
   hold n = len(s)
   when n == 0 {
@@ -212,6 +477,79 @@ make a64_ror(lo: num, hi: num, k: num, out: list) -> num {
   out[0] = u32(bit_or(t1[0], t2[0]))
   out[1] = u32(bit_or(t1[1], t2[1]))
   give 0
+}
+
+// Apply the shifted-register shift field (bits 23:22 type, 15:10 amount) to a
+// 64-bit operand pair at the given width. sf = 0 keeps the 32-bit semantics
+// (ASR signs from bit 31, amounts >= 32 zero/fill), sf = 1 uses the full
+// 64-bit helpers. Returns [lo, hi].
+make a64_shift_operand(lo: num, hi: num, shamt: num, shtype: num, sf: num) -> list {
+  hold ol = u32(lo)
+  hold oh = u32(hi)
+  when shamt > 0 {
+    when sf == 0 {
+      when shtype == 0 {
+        when shamt >= 32 {
+          ol = 0
+        } otherwise {
+          ol = u32(bit_and(ol, mask32b(32 - shamt)) * shl(1, shamt))
+        }
+      }
+      when shtype == 1 {
+        when shamt >= 32 {
+          ol = 0
+        } otherwise {
+          ol = shr(ol, shamt)
+        }
+      }
+      when shtype == 2 {
+        hold sg32 = 0
+        when ol >= 2147483648 {
+          sg32 = 1
+        }
+        when shamt >= 32 {
+          when sg32 == 1 {
+            ol = 4294967295
+          } otherwise {
+            ol = 0
+          }
+        } otherwise {
+          ol = shr(ol, shamt)
+          when sg32 == 1 {
+            ol = u32(bit_or(ol, u32(4294967295 - shr(4294967295, shamt))))
+          }
+        }
+      }
+      when shtype == 3 {
+        hold kr = shamt
+        when kr >= 32 {
+          kr = kr - 32
+        }
+        when kr > 0 {
+          hold hir = shr(ol, 32 - kr)
+          hold lor = u32(ol - shl(hir, 32 - kr))
+          ol = u32(shl(lor, kr) + hir)
+        }
+      }
+    } otherwise {
+      hold msh = [0, 0]
+      when shtype == 0 {
+        hold z1 = a64_shl(ol, oh, shamt, msh)
+      }
+      when shtype == 1 {
+        hold z1 = a64_shr(ol, oh, shamt, msh)
+      }
+      when shtype == 2 {
+        hold z1 = a64_asr(ol, oh, shamt, msh)
+      }
+      when shtype == 3 {
+        hold z1 = a64_ror(ol, oh, shamt, msh)
+      }
+      ol = msh[0]
+      oh = msh[1]
+    }
+  }
+  give [ol, oh]
 }
 
 make a64_clip(lo: num, hi: num, bits: num, out: list) -> num {
@@ -914,7 +1252,7 @@ make mem_check(page_perm: list, addr: num, size: num, req_pf: num) -> num {
     }
     give 2
   }
-  hold fu = fail_isa(1, concat("unmapped memory access at vaddr ", istr(addr)))
+  hold fu = fail_isa(1, concat(concat("unmapped memory access at vaddr ", istr(addr)), concat(" (pc=", concat(istr(isa_pc), ")"))))
   give 0
 }
 
@@ -1258,7 +1596,7 @@ make arm_cond_ok(cond: num, nf: num, zf: num, cf: num, vf: num) -> num {
 
 // ---- RV64IM Execution Loop ------------------------------------------------
 
-make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list) -> list {
+make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list, start_rlo: list, start_rhi: list, start_sp: num, fd_kind: list, fd_ring: list, fd_rmode: list) -> list {
   hold rlo = []
   hold rhi = []
   hold f_lo = []
@@ -1271,9 +1609,20 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
     f_hi = push(f_hi, 0)
     ri = ri + 1
   }
-  // x2 = sp = 0x80000000 - 16
-  rlo[2] = 2147483632
-  rhi[2] = 0
+  // x2 = sp = mid-window; init_guest_stack placed the argc/argv/envp words
+  // at this address before exec, with push space below it. A forked child
+  // resumes with the parent's saved registers instead.
+  when len(start_rlo) > 0 {
+    hold sri = 0
+    while sri < 32 {
+      rlo[sri] = start_rlo[sri]
+      rhi[sri] = start_rhi[sri]
+      sri = sri + 1
+    }
+  } otherwise {
+    rlo[2] = 2147434496
+    rhi[2] = 0
+  }
 
   hold pc = entry
   hold steps = 0
@@ -1282,6 +1631,7 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
       hold fa = fail_isa(1, concat("RV64 misaligned PC ", istr(pc)))
     }
     hold w = vmem_ld32(img_mem, stk_mem, page_perm, pc, 1)
+    isa_pc = pc
     steps = steps + 1
     hold op = bit_and(w, 127)
     hold rd = bit_and(shr(w, 7), 31)
@@ -1629,6 +1979,27 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
         hold z_xi = set_rv_64(rlo, rhi, rd, bit_xor(xlo, ilo), bit_xor(xhi, ihi))
         handled = 1
       }
+      // Shift-immediate group (f3 = 5): SRLI (bit 30 clear) and SRAI (bit 30
+      // set) with bits [29:26] = 0000 / 10000. This group was missing, so
+      // run_command's (status >> 8) decode -- rv emits srli t, t, 8 as
+      // f3 = 5 -- fell through to the illegal-word refusal.
+      when f3 == 5 {
+        hold shamt5 = bit_and(shr(w, 20), 63)
+        hold sra5 = bit_and(shr(w, 30), 1)
+        hold top5 = bit_and(shr(w, 26), 31)
+        when sra5 == 0 && top5 == 0 {
+          hold so5 = [0, 0]
+          hold z_shr5 = a64_shr(xlo, xhi, shamt5, so5)
+          hold z_srli5 = set_rv_64(rlo, rhi, rd, so5[0], so5[1])
+          handled = 1
+        }
+        when sra5 == 1 && top5 == 16 {
+          hold so5b = [0, 0]
+          hold z_sar5 = a64_asr(xlo, xhi, shamt5, so5b)
+          hold z_srai5 = set_rv_64(rlo, rhi, rd, so5b[0], so5b[1])
+          handled = 1
+        }
+      }
       when f3 == 6 {
         hold z_oi = set_rv_64(rlo, rhi, rd, bit_or(xlo, ilo), bit_or(xhi, ihi))
         handled = 1
@@ -1766,16 +2137,25 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
       when sysno == 56 {
         hold path = vmem_read_cstr(img_mem, stk_mem, page_perm, rlo[11])
         hold fd = vm_fd_open(path, rlo[12], fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+        when fd == 3 {
+          fd_kind[3] = 3
+        }
         hold z_open = set_rv_s32(rlo, rhi, 10, fd)
         handled = 1
       }
       when sysno == 57 {
-        hold rc_close = vm_fd_close(rlo[10], fd_path_buf, fd_path_len, fd_mode, fd_len, fd_data)
+        hold rc_close = sim_do_close(rlo[10], fd_path_buf, fd_path_len, fd_mode, fd_len, fd_data, fd_kind, fd_ring, fd_rmode)
         hold z_close = set_rv_s32(rlo, rhi, 10, rc_close)
         handled = 1
       }
       when sysno == 63 {
-        hold nread = vm_fd_read(rlo[10], rlo[11], rlo[12], img_mem, stk_mem, page_perm, fd_mode, fd_offset, fd_len, fd_data)
+        hold rfd = rlo[10]
+        // An empty pipe with a parked child means the child has not run
+        // yet: run it to completion, then retry the read.
+        when rfd >= 0 && rfd < 256 && fd_kind[rfd] == 1 && fd_rmode[rfd] == 0 && sim_ring_end <= sim_ring_pos && sim_fork_pid >= 0 && sim_fork_status < 0 {
+          sim_fork_status = sim_child_exec(img_mem, stk_mem, page_perm, max_steps, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+        }
+        hold nread = sim_do_read(rfd, rlo[11], rlo[12], img_mem, stk_mem, page_perm, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, fd_kind, fd_ring, fd_rmode)
         hold z_read = set_rv_s32(rlo, rhi, 10, nread)
         handled = 1
       }
@@ -1784,16 +2164,44 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
         hold buf = rlo[11]
         hold cnt = rlo[12]
         hold nw = 0
-        when fd == 1 || fd == 2 {
+        when fd >= 0 && fd < 256 && fd_kind[fd] == 0 {
           while nw < cnt {
             hold wb = vmem_ld8(img_mem, stk_mem, page_perm, buf + nw)
             out_bytes = push(out_bytes, wb)
             nw = nw + 1
           }
         } otherwise {
-          nw = vm_fd_write(fd, buf, cnt, img_mem, stk_mem, page_perm, fd_mode, fd_offset, fd_len, fd_data)
+          nw = sim_do_write(fd, buf, cnt, img_mem, stk_mem, page_perm, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, fd_kind, fd_ring, fd_rmode)
         }
         hold z_wr = set_rv_s32(rlo, rhi, 10, nw)
+        handled = 1
+      }
+      when sysno == 22 {
+        hold prc = sim_do_pipe(rlo[10], img_mem, stk_mem, page_perm, fd_kind, fd_ring, fd_rmode)
+        hold z_pipe = set_rv_s32(rlo, rhi, 10, prc)
+        handled = 1
+      }
+      when sysno == 24 {
+        hold drc = sim_do_dup3(rlo[10], rlo[11], fd_kind, fd_ring, fd_rmode)
+        hold z_dup = set_rv_s32(rlo, rhi, 10, drc)
+        handled = 1
+      }
+      when sysno == 220 {
+        hold cpid = sim_do_clone(next_pc, rlo[2], 10, rlo, rhi, fd_kind, fd_ring, fd_rmode)
+        hold z_clone = set_rv_s32(rlo, rhi, 10, cpid)
+        handled = 1
+      }
+      when sysno == 221 {
+        hold epath = vmem_read_cstr(img_mem, stk_mem, page_perm, rlo[10])
+        hold est = sim_do_execve(epath, img_mem, stk_mem, page_perm, fd_kind, fd_ring, fd_rmode, out_bytes)
+        meta[0] = steps
+        meta[1] = est
+        meta[2] = len(out_bytes)
+        give out_bytes
+      }
+      when sysno == 260 {
+        hold wst = sim_do_wait4(rlo[10], img_mem, stk_mem, page_perm, max_steps, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+        hold z_wait = set_rv_s32(rlo, rhi, 10, wst)
         handled = 1
       }
       when sysno == 93 {
@@ -1820,7 +2228,7 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
 
 // ---- AArch64 Execution Loop -----------------------------------------------
 
-make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list) -> list {
+make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list, start_rlo: list, start_rhi: list, start_sp: num, fd_kind: list, fd_ring: list, fd_rmode: list) -> list {
   hold rlo = []
   hold rhi = []
   hold f_lo = []
@@ -1833,7 +2241,18 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
     f_hi = push(f_hi, 0)
     ri = ri + 1
   }
-  hold sp_lo = 2147483632
+  hold sp_lo = 2147434496
+  when len(start_rlo) > 0 {
+    hold ari = 0
+    while ari < 32 {
+      rlo[ari] = start_rlo[ari]
+      rhi[ari] = start_rhi[ari]
+      ari = ari + 1
+    }
+    when start_sp > 0 {
+      sp_lo = start_sp
+    }
+  }
   hold nf = 0
   hold zf = 0
   hold cf = 0
@@ -1846,6 +2265,7 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       hold fa = fail_isa(1, concat("AArch64 misaligned PC ", istr(pc)))
     }
     hold w = vmem_ld32(img_mem, stk_mem, page_perm, pc, 1)
+    isa_pc = pc
     steps = steps + 1
     hold next_pc = pc + 4
     hold handled = 0
@@ -2058,6 +2478,11 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         mlo = rlo[rm]
         mhi = rhi[rm]
       }
+      hold shamt_r = bit_and(shr(w, 10), 63)
+      hold shtyp_r = bit_and(shr(w, 22), 3)
+      hold zmsh = a64_shift_operand(mlo, mhi, shamt_r, shtyp_r, sf)
+      mlo = zmsh[0]
+      mhi = zmsh[1]
       when sf == 0 {
         hold rr32 = 0
         when is_sub_r == 0 {
@@ -2169,6 +2594,11 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         lm_lo = rlo[rm]
         lm_hi = rhi[rm]
       }
+      hold shamt_l = bit_and(shr(w, 10), 63)
+      hold shtyp_l = bit_and(shr(w, 22), 3)
+      hold zlsh = a64_shift_operand(lm_lo, lm_hi, shamt_l, shtyp_l, sf)
+      lm_lo = zlsh[0]
+      lm_hi = zlsh[1]
       hold lo_out = 0
       hold hi_out = 0
       when opc_l == 0 {
@@ -2182,6 +2612,34 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       when opc_l == 2 {
         lo_out = bit_xor(ln_lo, lm_lo)
         hi_out = bit_xor(ln_hi, lm_hi)
+      }
+      // opc = 11 is ANDS: the AND result plus the NZ flags. This was falling
+      // through with lo_out still 0 and -- worse -- without touching nf/zf, so
+      // a following B.cond consumed whatever N/Z the previous arithmetic had
+      // left behind (spawn's pipe check reads it right after ANDS XZR,X0,X0).
+      // C and V stay untouched: the emitted flag tests only consume N/Z here.
+      when opc_l == 3 {
+        lo_out = bit_and(ln_lo, lm_lo)
+        hi_out = bit_and(ln_hi, lm_hi)
+        when sf == 0 {
+          nf = 0
+          when lo_out >= 2147483648 {
+            nf = 1
+          }
+          zf = 0
+          when lo_out == 0 {
+            zf = 1
+          }
+        } otherwise {
+          nf = 0
+          when hi_out >= 2147483648 {
+            nf = 1
+          }
+          zf = 0
+          when lo_out == 0 && hi_out == 0 {
+            zf = 1
+          }
+        }
       }
       when sf == 0 {
         hold zl0 = set_arm_w(rlo, rhi, rd, lo_out)
@@ -2961,6 +3419,27 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       handled = 1
     }
 
+    // 10b. Compare and Branch CBZ/CBNZ (0x34/0x35, sf in bit 31):
+    //      (w >> 24) & 63 == 52 (CBZ) or 53 (CBNZ)
+    when handled == 0 && (bit_and(shr(w, 24), 63) == 52 || bit_and(shr(w, 24), 63) == 53) {
+      hold cbz_rt = bit_and(w, 31)
+      hold cbz_imm = signext(bit_and(shr(w, 5), 524287), 19)
+      hold cbz_val = rlo[cbz_rt]
+      when bit_and(shr(w, 31), 1) == 1 {
+        // X-form: the value spans the pair.
+        when rhi[cbz_rt] != 0 {
+          cbz_val = cbz_val + 1
+        }
+      }
+      hold cbz_take = 0
+      when cbz_val == 0 && bit_and(shr(w, 24), 63) == 52 { cbz_take = 1 }
+      when cbz_val != 0 && bit_and(shr(w, 24), 63) == 53 { cbz_take = 1 }
+      when cbz_take == 1 {
+        next_pc = pc + cbz_imm * 4
+      }
+      handled = 1
+    }
+
     // 11. RET Rn ((w & 0xFFFFFC1F) == 0xD65F0000 -> (w >> 10) == 3512256)
     when handled == 0 && shr(w, 10) == 3512256 && rd == 0 {
       when rn == 31 {
@@ -2976,16 +3455,25 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       when asys == 56 {
         hold apath = vmem_read_cstr(img_mem, stk_mem, page_perm, rlo[1])
         hold afd_open = vm_fd_open(apath, rlo[2], fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+        when afd_open == 3 {
+          fd_kind[3] = 3
+        }
         hold zao = set_arm_w(rlo, rhi, 0, afd_open)
         handled = 1
       }
       when asys == 57 {
-        hold afd_close = vm_fd_close(rlo[0], fd_path_buf, fd_path_len, fd_mode, fd_len, fd_data)
+        hold afd_close = sim_do_close(rlo[0], fd_path_buf, fd_path_len, fd_mode, fd_len, fd_data, fd_kind, fd_ring, fd_rmode)
         hold zac = set_arm_w(rlo, rhi, 0, afd_close)
         handled = 1
       }
       when asys == 63 {
-        hold anread = vm_fd_read(rlo[0], rlo[1], rlo[2], img_mem, stk_mem, page_perm, fd_mode, fd_offset, fd_len, fd_data)
+        hold arfd = rlo[0]
+        // An empty pipe with a parked child means the child has not run
+        // yet: run it to completion, then retry the read.
+        when arfd >= 0 && arfd < 256 && fd_kind[arfd] == 1 && fd_rmode[arfd] == 0 && sim_ring_end <= sim_ring_pos && sim_fork_pid >= 0 && sim_fork_status < 0 {
+          sim_fork_status = sim_child_exec(img_mem, stk_mem, page_perm, max_steps, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+        }
+        hold anread = sim_do_read(arfd, rlo[1], rlo[2], img_mem, stk_mem, page_perm, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, fd_kind, fd_ring, fd_rmode)
         hold zar = set_arm_w(rlo, rhi, 0, anread)
         handled = 1
       }
@@ -2994,16 +3482,44 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         hold abuf = rlo[1]
         hold acnt = rlo[2]
         hold awi = 0
-        when afd == 1 || afd == 2 {
+        when afd >= 0 && afd < 256 && fd_kind[afd] == 0 {
           while awi < acnt {
             hold awb = vmem_ld8(img_mem, stk_mem, page_perm, abuf + awi)
             out_bytes = push(out_bytes, awb)
             awi = awi + 1
           }
         } otherwise {
-          awi = vm_fd_write(afd, abuf, acnt, img_mem, stk_mem, page_perm, fd_mode, fd_offset, fd_len, fd_data)
+          awi = sim_do_write(afd, abuf, acnt, img_mem, stk_mem, page_perm, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, fd_kind, fd_ring, fd_rmode)
         }
         hold zwr = set_arm_x(rlo, rhi, 0, awi, 0)
+        handled = 1
+      }
+      when asys == 22 {
+        hold aprc = sim_do_pipe(rlo[0], img_mem, stk_mem, page_perm, fd_kind, fd_ring, fd_rmode)
+        hold zapipe = set_arm_x(rlo, rhi, 0, aprc, 0)
+        handled = 1
+      }
+      when asys == 24 {
+        hold adrc = sim_do_dup3(rlo[0], rlo[1], fd_kind, fd_ring, fd_rmode)
+        hold zadup = set_arm_x(rlo, rhi, 0, adrc, 0)
+        handled = 1
+      }
+      when asys == 220 {
+        hold acpid = sim_do_clone(next_pc, sp_lo, 0, rlo, rhi, fd_kind, fd_ring, fd_rmode)
+        hold zacpid = set_arm_x(rlo, rhi, 0, acpid, 0)
+        handled = 1
+      }
+      when asys == 221 {
+hold aepath = vmem_read_cstr(img_mem, stk_mem, page_perm, rlo[0])
+        hold aest = sim_do_execve(aepath, img_mem, stk_mem, page_perm, fd_kind, fd_ring, fd_rmode, out_bytes)
+        meta[0] = steps
+        meta[1] = aest
+        meta[2] = len(out_bytes)
+        give out_bytes
+      }
+      when asys == 260 {
+        hold awst = sim_do_wait4(rlo[0], img_mem, stk_mem, page_perm, max_steps, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+        hold zawst = set_arm_x(rlo, rhi, 0, awst, 0)
         handled = 1
       }
       when asys == 93 {
@@ -3029,6 +3545,100 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
 }
 
 // ---- ELF64 Loader & CLI Dispatch ------------------------------------------
+
+// Kernel-style guest stack for both ELF64 lanes: the argc word sits where the
+// guest sp starts (mid-window, leaving push space below it), the argv/envp
+// pointer arrays follow it, and the strings live 1 KiB above so the arrays can
+// never collide with them. The environment blob is this process's own
+// /proc/self/environ, so getenv in the guest sees exactly what the native
+// lanes see when the gates run.
+make init_guest_stack(stk_mem: list, elf_path: str) -> num {
+  hold win0 = 2147418112
+  hold sbase = 2147434496
+  hold str0 = sbase + 1024
+  hold s = str0
+  hold i = 0
+  while i < len(elf_path) {
+    stk_mem[s - win0] = sx_index(elf_path, i)
+    s = s + 1
+    i = i + 1
+  }
+  hold path_addr = str0
+  stk_mem[s - win0] = 0
+  s = s + 1
+  hold envs = []
+  hold nr = read_bytes("/proc/self/environ", envs)
+  when nr < 0 {
+    nr = 0
+  }
+  hold env_addrs = []
+  hold seg_start = 0
+  hold j = 0
+  while j <= nr {
+    hold at_end = 0
+    when j == nr {
+      at_end = 1
+    }
+    hold at_nul = 0
+    when at_end == 0 {
+      when envs[j] == 0 {
+        at_nul = 1
+      }
+    }
+    when at_end == 1 || at_nul == 1 {
+      when j > seg_start {
+        hold env_addr = s
+        hold k = seg_start
+        while k < j {
+          stk_mem[s - win0] = envs[k]
+          s = s + 1
+          k = k + 1
+        }
+        stk_mem[s - win0] = 0
+        s = s + 1
+        env_addrs = push(env_addrs, env_addr)
+      }
+      seg_start = j + 1
+    }
+    j = j + 1
+  }
+  hold wp = sbase
+  hold n = 0
+  while n < 8 {
+    stk_mem[wp - win0 + n] = bit_and(shr(1, n * 8), 255)
+    n = n + 1
+  }
+  wp = wp + 8
+  n = 0
+  while n < 8 {
+    stk_mem[wp - win0 + n] = bit_and(shr(path_addr, n * 8), 255)
+    n = n + 1
+  }
+  wp = wp + 8
+  n = 0
+  while n < 8 {
+    stk_mem[wp - win0 + n] = 0
+    n = n + 1
+  }
+  wp = wp + 8
+  hold ei = 0
+  while ei < len(env_addrs) {
+    hold ea = env_addrs[ei]
+    n = 0
+    while n < 8 {
+      stk_mem[wp - win0 + n] = bit_and(shr(ea, n * 8), 255)
+      n = n + 1
+    }
+    wp = wp + 8
+    ei = ei + 1
+  }
+  n = 0
+  while n < 8 {
+    stk_mem[wp - win0 + n] = 0
+    n = n + 1
+  }
+  give 0
+}
 
 make main_isa() -> num {
   hold want_arch = "auto"
@@ -3206,10 +3816,35 @@ make main_isa() -> num {
     fd_data = push(fd_data, 0)
     fi = fi + 1
   }
+  // Per-process fd table: 0-2 are the stdio handles, everything else
+  // starts closed. kind: 0 stdio, 1 ring (spawn pipe), 2 closed, 3 file.
+  hold fd_kind = []
+  hold fd_ring = []
+  hold fd_rmode = []
+  fi = 0
+  while fi < 256 {
+    when fi < 3 {
+      fd_kind = push(fd_kind, 0)
+    } otherwise {
+      // fd 3 is the single file slot: kind 3 keeps it distinct from a
+      // closed descriptor (kind 2), so close/read/write route it to the
+      // vm_fd_* file routines and sim_fd_alloc never hands it out.
+      when fi == 3 {
+        fd_kind = push(fd_kind, 3)
+      } otherwise {
+        fd_kind = push(fd_kind, 2)
+      }
+    }
+    fd_ring = push(fd_ring, 0)
+    fd_rmode = push(fd_rmode, 0)
+    fi = fi + 1
+  }
+  sim_arch = emach
+  hold z_igs = init_guest_stack(stk_mem, elf_path)
   when emach == 183 {
-    out_bytes = exec_arm64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+    out_bytes = exec_arm64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, [], [], 0, fd_kind, fd_ring, fd_rmode)
   } otherwise {
-    out_bytes = exec_rv64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+    out_bytes = exec_rv64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, [], [], 0, fd_kind, fd_ring, fd_rmode)
   }
 
   hold total_out = meta[2]

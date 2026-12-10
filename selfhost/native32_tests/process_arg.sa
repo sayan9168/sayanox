@@ -1,0 +1,24 @@
+// R02: regression fixtures for the rv64 process-control fixes (arg/getenv).
+//
+// process_arg: argc/argv/getenv are all non-trivial, so every one of the
+// three reads goes through the length path on a non-empty index. rv64 used
+// to load argv from the live sp instead of the captured entry sp (indexing
+// garbage), and the strlen counter started from t5 (publishing idx+len).
+// All six must read 1, byte-identical on every lane.
+//
+// process_nest: a statement that reads arg() nested inside another call
+// (hold n = len(arg(0))) used to crash on rv64 (lbu t6,0(t3) with t3=0).
+// All three must read 1 on every lane.
+
+hold a = arg_count()
+hold b = arg_count() > 0
+hold c = string_eq(arg(0), arg(0))
+hold d = len(arg(1)) == 0
+hold e = len(getenv("PATH")) >= 0
+hold f = getenv("SAYANOX_DOES_NOT_EXIST") == ""
+show a
+show b
+show c
+show d
+show e
+show f

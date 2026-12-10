@@ -754,6 +754,36 @@ hold fn_ptypetbl = ""
 // copies it out immediately after the call, before any other call can run, so
 // one slot is enough even under recursion.
 hold fn_retpair = 0 - 1
+// R02 process-control surface: argv_slot holds the entry stack pointer captured
+// before anything is pushed (argc at [sp], the argv pointers at sp + word.., the
+// environment pointers at sp + word * (argc + 2)); envname_slot is the runtime
+// copy of getenv's name pair at the call site; empty_slot is the [10, 0] cell
+// an out-of-range argument or a missing variable publishes as the empty string.
+// They are allocated only when the program names the matching builtin, so every
+// other image stays byte-identical.
+hold argv_slot = 0 - 1
+hold argv_used = 0
+hold envname_slot = 0 - 1
+hold empty_slot = 0 - 1
+// run_command/spawn surface: rc_argv is the execve argv array
+// ["/bin/sh", "-c", <cmd>, 0] (word-sized entries, pooled "/bin/sh" and "-c"
+// beside it), rc_status is the wait4 status word, rc_recvbuf is the bounded
+// child_recv/child_line buffer, rc_hslot parks a handle expression across a
+// string materialisation, and the sp_* slots are the spawn scratch: the
+// 8 x 4-word child table (pid, in, out, live), two pipe() result pairs, the
+// execve argv [path, 0] and a copy of the spawn path. All are allocated only
+// when the program names the matching builtin.
+hold rc_argv = 0 - 1
+hold rc_sh = 0 - 1
+hold rc_dash = 0 - 1
+hold rc_status = 0 - 1
+hold rc_recvbuf = 0 - 1
+hold rc_hslot = 0 - 1
+hold sp_table = 0 - 1
+hold sp_pA = 0 - 1
+hold sp_pB = 0 - 1
+hold sp_argv = 0 - 1
+hold sp_path = 0 - 1
 // String parameters are copied out of the caller-pushed argument area into
 // ordinary local frame pairs by the prologue, so the body reads them exactly
 // like any other string local. These lists carry the pending copies.
@@ -1645,7 +1675,10 @@ make emit_call_tokens(toks: str, openat: num, close: num, fi: num, nm: str, sour
     hold badarity = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": '", nm)), concat(concat("' takes ", numstr(fn_arity[fi])), concat(concat(" numeric arguments, not ", numstr(nargs)), ""))))
   }
   when fn_builtin[fi] == 1 {
-    hold p0 = arg_token_text(toks, source, afrom[0], aupto[0])
+    hold p0 = ""
+    when nargs > 0 {
+      p0 = arg_token_text(toks, source, afrom[0], aupto[0])
+    }
     hold p1 = ""
     when nargs > 1 {
       p1 = arg_token_text(toks, source, afrom[1], aupto[1])
@@ -4165,6 +4198,59 @@ make a_abs(xs: list, rd: num, v: num) -> list {
   give xs
 }
 
+// AArch64 word builders for the arg/getenv/publish inlines. Every imm12
+// field is passed as the raw field value (word offsets for LDR/STR W,
+// byte offsets for LDRB/STRB); forms without an offset keep it 0.
+make a_ldr_w(xs: list, rt: num, rn: num, imm12: num) -> list {
+  give e_w(xs, 3107979264 + imm12 * 1024 + rn * 32 + rt)
+}
+make a_str_w(xs: list, rt: num, rn: num, imm12: num) -> list {
+  give e_w(xs, 3103784960 + imm12 * 1024 + rn * 32 + rt)
+}
+make a_ldrb(xs: list, rt: num, rn: num, off: num) -> list {
+  give e_w(xs, 960495616 + off * 1024 + rn * 32 + rt)
+}
+make a_strb(xs: list, rt: num, rn: num, off: num) -> list {
+  give e_w(xs, 956301312 + off * 1024 + rn * 32 + rt)
+}
+// SUBS XZR, Rn, Rm (register CMP) and SUBS XZR, Rn, #imm (immediate CMP).
+make a_cmp_w(xs: list, rn: num, rm: num) -> list {
+  give e_w(xs, 1795162112 + rm * 65536 + rn * 32 + 31)
+}
+make a_subs_w(xs: list, rd: num, rn: num, imm: num) -> list {
+  give e_w(xs, 1895825408 + imm * 1024 + rn * 32 + rd)
+}
+make a_add_w(xs: list, rd: num, rn: num, imm: num) -> list {
+  give e_w(xs, 285212672 + imm * 1024 + rn * 32 + rd)
+}
+make a_add_x(xs: list, rd: num, rn: num, imm: num) -> list {
+  give e_w(xs, 2432696320 + imm * 1024 + rn * 32 + rd)
+}
+make a_add_sp_x(xs: list, rd: num) -> list {
+  give e_w(xs, 2432696320 + 31 * 32 + rd)
+}
+// ADD Xd, Xn, Xm (lsl #0) and ADD Xd, Xn, Xm, lsl #3.
+make a_add_reg_x(xs: list, rd: num, rn: num, rm: num) -> list {
+  give e_w(xs, 2332033024 + rm * 65536 + rn * 32 + rd)
+}
+make a_add_reg_w(xs: list, rd: num, rn: num, rm: num) -> list {
+  give e_w(xs, 184549376 + rm * 65536 + rn * 32 + rd)
+}
+make a_add_lsl3_x(xs: list, rd: num, rn: num, rm: num) -> list {
+  give e_w(xs, 2332033024 + 3 * 1024 + rm * 65536 + rn * 32 + rd)
+}
+// MOV (register): ORR Rd, ZR, Rm -- W and X forms.
+make a_mov_w(xs: list, rd: num, rm: num) -> list {
+  give e_w(xs, 704643072 + rm * 65536 + 31 * 32 + rd)
+}
+make a_mov_x(xs: list, rd: num, rm: num) -> list {
+  give e_w(xs, 2852126720 + rm * 65536 + 31 * 32 + rd)
+}
+// B.<cond> with a zero displacement; patch with a_imm19.
+make a_bcond(xs: list, cond: num) -> list {
+  give e_w(xs, 1409286144 + cond)
+}
+
 // Load the 32-bit word at an absolute address and push it, without a fixup.
 make emit_load_abs(xs: list, arch: num, addr: num) -> list {
   when arch == 0 {
@@ -4444,6 +4530,9 @@ make append_text(data: list, lit: str) -> list {
         }
         when esc == 116 {
           b = 9
+        }
+        when esc == 114 {
+          b = 13
         }
         data = push(data, b)
         i = i + 2
@@ -13040,10 +13129,17 @@ make fn_user_count() -> num {
 // call reaches it through the same path as a user function. A program that
 // declares a `make` of that name keeps its own function: the builtin is not
 // added, and the call then resolves to the body as usual.
-make io_declare(nm: str, arity: num, retstr: num) -> num {
+make io_declare(nm: str, arity: num, retstr: num, ptyp: num) -> num {
   when slot_of(fn_names, nm) >= 0 { give 0 }
   hold parms = "|p=0|"
   hold ptypes = "|p=1|"
+  when ptyp == 0 {
+    ptypes = "|p=0|"
+  }
+  when arity == 0 {
+    parms = ""
+    ptypes = ""
+  }
   when arity > 1 {
     parms = "|p=0|q=0|"
     ptypes = "|p=1|q=1|"
@@ -13073,13 +13169,51 @@ make io_declare(nm: str, arity: num, retstr: num) -> num {
 make io_scan() -> num {
   hold prog = concat(src, fn_bodytbl)
   when io_has(prog, "write_file(") == 1 {
-    hold dw = io_declare("write_file", 2, 0)
+    hold dw = io_declare("write_file", 2, 0, 1)
   }
   when io_has(prog, "read_file(") == 1 {
-    hold dr = io_declare("read_file", 1, 1)
+    hold dr = io_declare("read_file", 1, 1, 1)
   }
   when io_has(prog, "http_get(") == 1 {
-    hold dh = io_declare("http_get", 1, 1)
+    hold dh = io_declare("http_get", 1, 1, 1)
+  }
+  // R02 process-control surface: `arg_count()` answers in the accumulator,
+  // `arg(i)` and `getenv(name)` publish a string pair, so they are declared
+  // with the same table mechanics as the file builtins and lower inline in
+  // emit_io_call -- no shared io block, no io_st flags, no call tail. The name
+  // registration is what turns the tokenizer's unknown-call refusal into a
+  // builtin slot; the entry-time stack-pointer capture is driven by its own
+  // pre-entry scan of the same three spellings.
+  when io_has(prog, "arg_count(") == 1 {
+    hold dac = io_declare("arg_count", 0, 0, 0)
+  }
+  when io_has(prog, "arg(") == 1 {
+    hold dag = io_declare("arg", 1, 1, 0)
+  }
+  when io_has(prog, "getenv(") == 1 {
+    hold dge = io_declare("getenv", 1, 1, 1)
+  }
+  // The R02 process surface: run_command and spawn lower to fork/exec/wait
+  // inline, the child_* family answers through the guest's own 8-slot table.
+  // run_command/spawn/child_* take their string argument the way file paths
+  // do, and child_recv/child_line publish their string pair like read_file.
+  when io_has(prog, "run_command(") == 1 {
+    hold drc = io_declare("run_command", 1, 0, 1)
+  }
+  when io_has(prog, "spawn(") == 1 {
+    hold dsp = io_declare("spawn", 1, 0, 1)
+  }
+  when io_has(prog, "child_send(") == 1 {
+    hold dcs = io_declare("child_send", 2, 0, 1)
+  }
+  when io_has(prog, "child_recv(") == 1 {
+    hold dcv = io_declare("child_recv", 2, 1, 1)
+  }
+  when io_has(prog, "child_line(") == 1 {
+    hold dcl = io_declare("child_line", 1, 1, 1)
+  }
+  when io_has(prog, "child_close(") == 1 {
+    hold dcc = io_declare("child_close", 1, 0, 1)
   }
   give 0
 }
@@ -13342,6 +13476,10 @@ make io_imm(xs: list, ah: num, v: num) -> list {
 // x0 for the result; RV64IM uses a0..a3 with a7 for the number and a0 for both.
 make io_arg_imm(xs: list, ah: num, k: num, v: num) -> list {
   when ah == 0 {
+    // i386's int 0x80 takes four arguments (ebx, ecx, edx, esi); the fifth
+    // clone argument exists only on the 64-bit targets, where fork-like
+    // clone ignores it anyway, so k == 4 stores nothing here.
+    when k == 4 { give xs }
     hold dst = 3
     when k == 1 { dst = 1 }
     when k == 2 { dst = 2 }
@@ -13386,6 +13524,14 @@ make io_nr(n: num) -> num {
   when n == 57 { give 6 }
   when n == 63 { give 3 }
   when n == 64 { give 4 }
+  // The process surface: clone/fork, execve, wait4, pipe and dup3.
+  // i386 has fork (2) rather than clone, execve is 11, wait4 is 114, pipe is
+  // 42 and there is no dup3, so dup3's flags-0 form lowers to dup2 (63).
+  when n == 220 { give 2 }
+  when n == 221 { give 11 }
+  when n == 260 { give 114 }
+  when n == 22 { give 42 }
+  when n == 24 { give 63 }
   give n
 }
 
@@ -14020,15 +14166,2367 @@ make emit_http_inline(xs: list, ah: num) -> list {
   give xs
 }
 
+// ---- R02: arg_count / arg / getenv, inline ---------------------------------
+// These three lower at their call site with no shared io block and no io_st
+// flags: arg_count answers in the accumulator, arg and getenv publish their
+// (pointer, length) pair at dva_of(fn_retpair) like every other `-> str`
+// builtin. Both string results are copied into the concat bump heap first, so
+// show/len/string_eq/concat all see a stable span whose byte at [len] is
+// show's newline and whose byte at [len + 1] is the C lanes' NUL -- copying is
+// what keeps a second arg(0) from measuring past a corrupted terminator and
+// keeps concat(arg(0), getenv("X")) from aliasing one scratch. The entry
+// stack pointer lives in argv_slot: argc at [sp], the argv pointers at
+// sp + word.., the environment pointers at sp + word * (argc + 2).
+
+// Copy eax/x6/a0 = src, edx/x7/t4 = len into the concat heap, terminate with
+// [len] = 10 and [len + 1] = 0, and publish (dest, len) at fn_retpair. A copy
+// whose new cursor would cross the mapped 60 KiB heap exits 1 with no output,
+// exactly like concat. Register contract per arch: i386 clobbers
+// eax/ebx/ecx/edx/esi/edi (the frame base lives in a data word, as concat
+// assumes); AArch64 clobbers x0 and x6..x12/x14; RV64 clobbers a0 and
+// t0..t6. The heap end is dva_of(126976), the same word concat compares to.
+make emit_heap_publish_inline() -> num {
+  when arch == 0 {
+    code = e1(code, 137)
+    code = e1(code, 198)
+    code = e1(code, 161)
+    code = e32(code, dva_of(heap_cursor_slot))
+    code = e1(code, 137)
+    code = e1(code, 195)
+    code = e1(code, 1)
+    code = e1(code, 208)
+    code = e1(code, 131)
+    code = e1(code, 192)
+    code = e1(code, 2)
+    code = e1(code, 61)
+    code = e32(code, dva_of(126976))
+    code = e1(code, 15)
+    code = e1(code, 134)
+    hold hp_goodd = len(code)
+    code = e32(code, 0)
+    hold hp_fault = len(code)
+    code = io_imm(code, 0, 1)
+    code = emit_exit_with_acc(code, 0)
+    hold hp_good = len(code)
+    code = patch32(code, hp_goodd, hp_good - (hp_goodd + 4))
+    code = e1(code, 163)
+    code = e32(code, dva_of(heap_cursor_slot))
+    code = e1(code, 137)
+    code = e1(code, 209)
+    code = e1(code, 137)
+    code = e1(code, 223)
+    code = e1(code, 243)
+    code = e1(code, 164)
+    code = e1(code, 198)
+    code = e1(code, 7)
+    code = e1(code, 10)
+    code = e1(code, 71)
+    code = e1(code, 198)
+    code = e1(code, 7)
+    code = e1(code, 0)
+    code = e1(code, 137)
+    code = e1(code, 216)
+    code = e1(code, 163)
+    code = e32(code, dva_of(fn_retpair))
+    code = e1(code, 161)
+    code = e32(code, dva_of(heap_cursor_slot))
+    code = e1(code, 41)
+    code = e1(code, 216)
+    code = e1(code, 131)
+    code = e1(code, 232)
+    code = e1(code, 2)
+    code = e1(code, 163)
+    code = e32(code, dva_of(fn_retpair) + 4)
+    give 0
+  }
+  when arch == 2 {
+    code = rv_li32(code, 5, dva_of(heap_cursor_slot))
+    code = e_w(code, rv_i(0, 5, 2, 5, 3))
+    code = e_w(code, rv_r(0, 10, 5, 0, 7, 51))
+    code = e_w(code, rv_i(2, 7, 0, 7, 19))
+    code = rv_li32(code, 6, dva_of(126976))
+    hold hp_jge = len(code)
+    code = e_w(code, rv_b_word(0, 7, 6, 7))
+    code = io_imm(code, 2, 1)
+    code = emit_exit_with_acc(code, 2)
+    hold hp_good = len(code)
+    code = set_w(code, hp_jge, rv_b_word(hp_good - hp_jge, 7, 6, 7))
+    code = e_w(code, rv_i(0, 5, 0, 29, 19))
+    code = e_w(code, rv_i(0, 7, 0, 28, 19))
+    code = rv_li32(code, 5, dva_of(heap_cursor_slot))
+    code = e_w(code, rv_s(0, 7, 5, 2))
+    code = e_w(code, rv_i(0, 0, 0, 31, 19))
+    hold hp_cl = len(code)
+    code = e_w(code, rv_b_word(0, 10, 31, 7))
+    code = e_w(code, rv_r(0, 31, 30, 0, 6, 51))
+    code = e_w(code, rv_i(0, 6, 4, 7, 3))
+    code = e_w(code, rv_r(0, 31, 29, 0, 6, 51))
+    code = e_w(code, rv_s(0, 7, 6, 0))
+    code = e_w(code, rv_i(1, 31, 0, 31, 19))
+    hold hp_cback = len(code)
+    code = e_w(code, rv_j_word(0, 0))
+    hold hp_cdone = len(code)
+    code = set_w(code, hp_cl, rv_b_word(hp_cdone - hp_cl, 10, 31, 7))
+    code = set_w(code, hp_cback, rv_j_word(hp_cl - hp_cback, 0))
+    code = e_w(code, rv_r(0, 10, 29, 0, 6, 51))
+    code = e_w(code, rv_i(10, 0, 0, 7, 19))
+    code = e_w(code, rv_s(0, 7, 6, 0))
+    code = e_w(code, rv_i(1, 6, 0, 6, 19))
+    code = e_w(code, rv_i(0, 0, 0, 7, 19))
+    code = e_w(code, rv_s(0, 7, 6, 0))
+    code = e_w(code, rv_i(0, 29, 0, 10, 19))
+    code = io_st_acc(code, 2, dva_of(fn_retpair))
+    code = e_w(code, rv_r(32, 29, 28, 0, 10, 51))
+    code = e_w(code, rv_i(0 - 2, 10, 0, 10, 19))
+    code = io_st_acc(code, 2, dva_of(fn_retpair) + 4)
+    give 0
+  }
+  code = a_abs(code, 9, dva_of(heap_cursor_slot))
+  code = a_ldr_w(code, 2, 9, 0)
+  code = a_add_w(code, 10, 2, 2)
+  code = a_add_reg_w(code, 10, 10, 7)
+  code = a_abs(code, 12, dva_of(126976))
+  code = a_cmp_w(code, 10, 12)
+  hold hp_ls = len(code)
+  code = a_bcond(code, 9)
+  code = io_imm(code, 1, 1)
+  code = emit_exit_with_acc(code, 1)
+  hold hp_good = len(code)
+  code = a_imm19(code, hp_ls, hp_good - hp_ls)
+  code = a_str_w(code, 10, 9, 0)
+  code = a_mov_w(code, 0, 2)
+  code = a_movz(code, 0, 1, 0)
+  hold hp_cl = len(code)
+  code = a_cmp_w(code, 1, 7)
+  hold hp_bhs = len(code)
+  code = a_bcond(code, 2)
+  code = a_add_reg_x(code, 9, 6, 1)
+  code = a_ldrb(code, 8, 9, 0)
+  code = a_add_reg_x(code, 9, 0, 1)
+  code = a_strb(code, 8, 9, 0)
+  code = a_add_x(code, 1, 1, 1)
+  hold hp_cback = len(code)
+  code = e_w(code, 335544320)
+  hold hp_cdone = len(code)
+  code = a_imm19(code, hp_bhs, hp_cdone - hp_bhs)
+  code = a_imm26(code, hp_cback, hp_cl - hp_cback)
+  code = a_add_reg_x(code, 9, 0, 7)
+  code = a_movz(code, 0, 8, 10)
+  code = a_strb(code, 8, 9, 0)
+  code = a_add_x(code, 9, 9, 1)
+  code = a_movz(code, 0, 8, 0)
+  code = a_strb(code, 8, 9, 0)
+  code = a_abs(code, 9, dva_of(fn_retpair))
+  code = a_str_w(code, 0, 9, 0)
+  code = a_abs(code, 9, dva_of(fn_retpair) + 4)
+  code = a_mov_w(code, 0, 7)
+  code = a_str_w(code, 0, 9, 0)
+  give 0
+}
+
+// Publish the shared [10, 0] empty cell as (empty_slot, 0): show writes its
+// one newline byte, len answers 0, string_eq agrees with every C lane's "".
+make emit_publish_empty_inline() -> num {
+  when arch == 0 {
+    code = io_imm(code, 0, dva_of(empty_slot))
+    code = io_st_acc(code, 0, dva_of(fn_retpair))
+    code = e1(code, 49)
+    code = e1(code, 192)
+    code = io_st_acc(code, 0, dva_of(fn_retpair) + 4)
+    give 0
+  }
+  when arch == 2 {
+    code = io_imm(code, 2, dva_of(empty_slot))
+    code = io_st_acc(code, 2, dva_of(fn_retpair))
+    code = io_imm(code, 2, 0)
+    code = io_st_acc(code, 2, dva_of(fn_retpair) + 4)
+    give 0
+  }
+  code = io_imm(code, 1, dva_of(empty_slot))
+  code = io_st_acc(code, 1, dva_of(fn_retpair))
+  code = io_imm(code, 1, 0)
+  code = io_st_acc(code, 1, dva_of(fn_retpair) + 4)
+  give 0
+}
+
+// arg_count(): argc is the first word at the captured entry stack pointer.
+make emit_arg_count_inline() -> num {
+  when arch == 0 {
+    code = e1(code, 161)
+    code = e32(code, dva_of(argv_slot))
+    code = e1(code, 139)
+    code = e1(code, 0)
+    give 0
+  }
+  when arch == 2 {
+    code = rv_li32(code, 5, dva_of(argv_slot))
+    code = e_w(code, rv_i(0, 5, 2, 5, 3))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    give 0
+  }
+  code = a_abs(code, 9, dva_of(argv_slot))
+  code = a_ldr_w(code, 0, 9, 0)
+  code = a_ldr_w(code, 0, 0, 0)
+  give 0
+}
+
+// arg(i): evaluate i in the accumulator, range-check it against argc, take
+// the pointer at the captured entry sp + (i + 1) * word, measure it, and
+// publish it through the heap copy. Negative or >= argc publishes the empty
+// cell; a measure that runs off the stack window faults like any other
+// emulator memory refusal.
+make emit_arg_inline(idxtext: str) -> num {
+  hold idxdone = emit_expression(idxtext)
+  when arch == 0 {
+    code = emit_jmp(code, 0)
+    hold ar_jm = len(code) - 4
+    hold ar_fault = len(code)
+    code = io_imm(code, 0, 1)
+    code = emit_exit_with_acc(code, 0)
+    hold ar_main = len(code)
+    code = patch_jmp(code, 0, ar_jm, ar_main)
+    code = e1(code, 131)
+    code = e1(code, 248)
+    code = e1(code, 0)
+    code = e1(code, 15)
+    code = e1(code, 140)
+    hold ar_jl = len(code)
+    code = e32(code, 0)
+    code = e1(code, 137)
+    code = e1(code, 195)
+    code = e1(code, 161)
+    code = e32(code, dva_of(argv_slot))
+    code = e1(code, 139)
+    code = e1(code, 8)
+    code = e1(code, 57)
+    code = e1(code, 203)
+    code = e1(code, 15)
+    code = e1(code, 131)
+    hold ar_jae = len(code)
+    code = e32(code, 0)
+    code = e1(code, 141)
+    code = e1(code, 68)
+    code = e1(code, 152)
+    code = e1(code, 4)
+    code = e1(code, 139)
+    code = e1(code, 0)
+    code = e1(code, 51)
+    code = e1(code, 210)
+    hold ar_sl = len(code)
+    code = e1(code, 128)
+    code = e1(code, 60)
+    code = e1(code, 16)
+    code = e1(code, 0)
+    hold ar_je = len(code)
+    code = e1(code, 116)
+    code = e1(code, 0)
+    code = e1(code, 66)
+    hold ar_eb = len(code)
+    code = e1(code, 235)
+    code = e1(code, 0)
+    code = patch_rel8(code, ar_je, len(code) - (ar_je + 2))
+    code = patch_rel8(code, ar_eb, ar_sl - (ar_eb + 2))
+    hold hpd = emit_heap_publish_inline()
+    code = emit_jmp(code, 0)
+    hold ar_endj = len(code) - 4
+    hold ar_empty = len(code)
+    hold epd = emit_publish_empty_inline()
+    code = patch_jmp(code, 0, ar_endj, len(code))
+    code = patch32(code, ar_jl, ar_empty - (ar_jl + 4))
+    code = patch32(code, ar_jae, ar_empty - (ar_jae + 4))
+    give 0
+  }
+  when arch == 2 {
+    code = emit_jmp(code, 2)
+    hold ar_jm = len(code) - 4
+    hold ar_fault = len(code)
+    code = io_imm(code, 2, 1)
+    code = emit_exit_with_acc(code, 2)
+    hold ar_main = len(code)
+    code = patch_jmp(code, 2, ar_jm, ar_main)
+    hold ar_lt = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 4))
+    // Read argc/argv from the entry sp captured in argv_slot, never from the
+    // live sp: a nested expression (string_eq's second argument, say) still
+    // holds pending value-stack pushes below the entry point, and reading the
+    // array from there walks into those words and dereferences garbage.
+    code = rv_li32(code, 5, dva_of(argv_slot))
+    code = e_w(code, rv_i(0, 5, 2, 5, 3))
+    code = e_w(code, rv_i(0, 5, 2, 11, 3))
+    hold ar_jae = len(code)
+    code = e_w(code, rv_b_word(0, 11, 10, 7))
+    code = e_w(code, rv_i(1, 10, 0, 28, 19))
+    code = e_w(code, rv_i(3, 28, 1, 28, 19))
+    code = e_w(code, rv_r(0, 28, 5, 0, 28, 51))
+    code = e_w(code, rv_i(0, 28, 2, 28, 3))
+    code = e_w(code, rv_i(0, 28, 0, 30, 19))
+    // The measure loop counts in a0, which still holds the index here; for a
+    // non-zero index it would publish index + length. Start the count at zero
+    // now that the pointer is in t5 and the index has done its range check.
+    code = e_w(code, rv_i(0, 0, 0, 10, 19))
+    hold ar_sl = len(code)
+    code = e_w(code, rv_i(0, 28, 4, 31, 3))
+    hold ar_je = len(code)
+    code = e_w(code, rv_b_word(0, 0, 31, 0))
+    code = e_w(code, rv_i(1, 28, 0, 28, 19))
+    code = e_w(code, rv_i(1, 10, 0, 10, 19))
+    hold ar_back = len(code)
+    code = e_w(code, rv_j_word(0, 0))
+    hold ar_done = len(code)
+    code = set_w(code, ar_je, rv_b_word(ar_done - ar_je, 0, 31, 0))
+    code = set_w(code, ar_back, rv_j_word(ar_sl - ar_back, 0))
+    hold hpd = emit_heap_publish_inline()
+    code = emit_jmp(code, 2)
+    hold ar_endj = len(code) - 4
+    hold ar_empty = len(code)
+    hold epd = emit_publish_empty_inline()
+    code = patch_jmp(code, 2, ar_endj, len(code))
+    code = set_w(code, ar_lt, rv_b_word(ar_empty - ar_lt, 0, 10, 4))
+    code = set_w(code, ar_jae, rv_b_word(ar_empty - ar_jae, 11, 10, 5))
+    give 0
+  }
+  code = emit_jmp(code, 1)
+  hold ar_jm = len(code) - 4
+  hold ar_fault = len(code)
+  code = io_imm(code, 1, 1)
+  code = emit_exit_with_acc(code, 1)
+  hold ar_main = len(code)
+  code = patch_jmp(code, 1, ar_jm, ar_main)
+  code = a_subs_w(code, 31, 0, 0)
+  hold ar_lt = len(code)
+  code = a_bcond(code, 11)
+  code = a_mov_w(code, 14, 0)
+  code = a_abs(code, 9, dva_of(argv_slot))
+  code = a_ldr_w(code, 0, 9, 0)
+  code = a_ldr_w(code, 1, 0, 0)
+  code = a_cmp_w(code, 1, 14)
+  hold ar_hs = len(code)
+  code = a_bcond(code, 9)
+  code = a_add_w(code, 15, 14, 1)
+  code = a_add_lsl3_x(code, 2, 0, 15)
+  code = a_ldr_w(code, 1, 2, 0)
+  code = a_mov_x(code, 3, 1)
+  code = a_movz(code, 0, 0, 0)
+  hold ar_sl = len(code)
+  code = a_cmp_w(code, 0, 1)
+  hold ar_jb = len(code)
+  code = a_bcond(code, 2)
+  code = a_add_reg_x(code, 9, 3, 0)
+  code = a_ldrb(code, 2, 9, 0)
+  code = a_cmp_w(code, 2, 31)
+  hold ar_je = len(code)
+  code = a_bcond(code, 0)
+  code = a_add_w(code, 0, 0, 1)
+  hold ar_back = len(code)
+  code = e_w(code, 335544320)
+  hold ar_done = len(code)
+  code = a_imm19(code, ar_jb, ar_done - ar_jb)
+  code = a_imm19(code, ar_je, ar_done - ar_je)
+  code = a_imm26(code, ar_back, ar_sl - ar_back)
+  code = a_mov_x(code, 6, 3)
+  code = a_mov_w(code, 7, 0)
+  hold hpd = emit_heap_publish_inline()
+  code = emit_jmp(code, 1)
+  hold ar_endj = len(code) - 4
+  hold ar_empty = len(code)
+  hold epd = emit_publish_empty_inline()
+  code = patch_jmp(code, 1, ar_endj, len(code))
+  code = a_imm19(code, ar_lt, ar_empty - ar_lt)
+  code = a_imm19(code, ar_hs, ar_empty - ar_hs)
+  give 0
+}
+
+// getenv(name): copy the name pair into envname_slot at run time, then walk
+// the environment at sp + word * (argc + 2) -- a NULL-terminated pointer array
+// into NUL-terminated strings, the layout every Linux kernel starts the stack
+// with -- comparing bytes up to the '=' and publishing the value after it.
+// A missing variable publishes the empty cell, like the C lanes' "".
+make emit_getenv_inline(namearg: str) -> num {
+  when envname_slot < 0 {
+    envname_slot = len(data)
+    data = put_zeros(data, 8)
+  }
+  hold nslot = materialize_str_value(namearg)
+  hold nsrc = nslot
+  when fn_active >= 0 && nslot >= fn_frame_mark - 256 {
+    nsrc = frame_pair_to_abs(nslot)
+  }
+  hold pcopy = abs_pair_copy(nsrc, envname_slot)
+  when arch == 0 {
+    code = emit_jmp(code, 0)
+    hold ge_jm = len(code) - 4
+    hold ge_fault = len(code)
+    code = io_imm(code, 0, 1)
+    code = emit_exit_with_acc(code, 0)
+    hold ge_main = len(code)
+    code = patch_jmp(code, 0, ge_jm, ge_main)
+    code = e1(code, 161)
+    code = e32(code, dva_of(argv_slot))
+    code = e1(code, 139)
+    code = e1(code, 8)
+    code = e1(code, 141)
+    code = e1(code, 68)
+    code = e1(code, 136)
+    code = e1(code, 8)
+    hold ge_loop = len(code)
+    code = e1(code, 139)
+    code = e1(code, 16)
+    code = e1(code, 131)
+    code = e1(code, 192)
+    code = e1(code, 4)
+    code = e1(code, 133)
+    code = e1(code, 210)
+    code = e1(code, 15)
+    code = e1(code, 132)
+    hold ge_je0 = len(code)
+    code = e32(code, 0)
+    code = e1(code, 137)
+    code = e1(code, 197)
+    code = e1(code, 161)
+    code = e32(code, dva_of(envname_slot))
+    code = e1(code, 137)
+    code = e1(code, 198)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(envname_slot) + 4)
+    code = e1(code, 51)
+    code = e1(code, 201)
+    hold ge_cl = len(code)
+    code = e1(code, 57)
+    code = e1(code, 203)
+    code = e1(code, 15)
+    code = e1(code, 134)
+    hold ge_jae = len(code)
+    code = e32(code, 0)
+    code = e1(code, 138)
+    code = e1(code, 4)
+    code = e1(code, 14)
+    code = e1(code, 58)
+    code = e1(code, 4)
+    code = e1(code, 10)
+    code = e1(code, 15)
+    code = e1(code, 133)
+    hold ge_jne1 = len(code)
+    code = e32(code, 0)
+    code = e1(code, 65)
+    hold ge_eb1 = len(code)
+    code = e1(code, 235)
+    code = e1(code, 0)
+    hold ge_done = len(code)
+    code = patch_rel8(code, ge_eb1, ge_cl - (ge_eb1 + 2))
+    code = patch32(code, ge_jae, ge_done - (ge_jae + 4))
+    code = e1(code, 128)
+    code = e1(code, 60)
+    code = e1(code, 26)
+    code = e1(code, 61)
+    code = e1(code, 15)
+    code = e1(code, 133)
+    hold ge_jne2 = len(code)
+    code = e32(code, 0)
+    code = e1(code, 141)
+    code = e1(code, 68)
+    code = e1(code, 90)
+    code = e1(code, 1)
+    code = e1(code, 51)
+    code = e1(code, 201)
+    hold ge_vl = len(code)
+    code = e1(code, 128)
+    code = e1(code, 60)
+    code = e1(code, 8)
+    code = e1(code, 0)
+    hold ge_vje = len(code)
+    code = e1(code, 116)
+    code = e1(code, 0)
+    code = e1(code, 65)
+    hold ge_veb = len(code)
+    code = e1(code, 235)
+    code = e1(code, 0)
+    hold ge_vdone = len(code)
+    code = patch_rel8(code, ge_vje, ge_vdone - (ge_vje + 2))
+    code = patch_rel8(code, ge_veb, ge_vl - (ge_veb + 2))
+    code = e1(code, 137)
+    code = e1(code, 202)
+    hold hpd = emit_heap_publish_inline()
+    code = emit_jmp(code, 0)
+    hold ge_endj = len(code) - 4
+    hold ge_next = len(code)
+    code = e1(code, 137)
+    code = e1(code, 232)
+    code = e1(code, 233)
+    hold ge_back = len(code)
+    code = e32(code, 0)
+    code = patch32(code, ge_back, ge_loop - (ge_back + 4))
+    hold ge_empty = len(code)
+    hold epd = emit_publish_empty_inline()
+    code = patch_jmp(code, 0, ge_endj, len(code))
+    code = patch32(code, ge_je0, ge_empty - (ge_je0 + 4))
+    code = patch32(code, ge_jne1, ge_next - (ge_jne1 + 4))
+    code = patch32(code, ge_jne2, ge_next - (ge_jne2 + 4))
+    give 0
+  }
+  when arch == 2 {
+    code = emit_jmp(code, 2)
+    hold ge_jm = len(code) - 4
+    hold ge_fault = len(code)
+    code = io_imm(code, 2, 1)
+    code = emit_exit_with_acc(code, 2)
+    hold ge_main = len(code)
+    code = patch_jmp(code, 2, ge_jm, ge_main)
+    code = rv_li32(code, 5, dva_of(argv_slot))
+    code = e_w(code, rv_i(0, 5, 2, 5, 3))
+    code = e_w(code, rv_i(0, 5, 0, 10, 19))
+    code = e_w(code, rv_i(0, 10, 2, 12, 3))
+    code = e_w(code, rv_i(2, 12, 0, 13, 19))
+    code = e_w(code, rv_i(3, 13, 1, 13, 19))
+    code = e_w(code, rv_r(0, 13, 10, 0, 11, 51))
+    hold ge_loop = len(code)
+    code = e_w(code, rv_i(0, 11, 2, 14, 3))
+    code = e_w(code, rv_i(8, 11, 0, 11, 19))
+    hold ge_je0 = len(code)
+    code = e_w(code, rv_b_word(0, 0, 14, 0))
+    code = rv_li32(code, 5, dva_of(envname_slot))
+    code = e_w(code, rv_i(0, 5, 2, 15, 3))
+    code = e_w(code, rv_i(4, 5, 2, 16, 3))
+    code = e_w(code, rv_i(0, 0, 0, 17, 19))
+    hold ge_cl = len(code)
+    hold ge_jae = len(code)
+    code = e_w(code, rv_b_word(0, 16, 17, 5))
+    code = e_w(code, rv_r(0, 17, 15, 0, 7, 51))
+    code = e_w(code, rv_i(0, 7, 4, 28, 3))
+    code = e_w(code, rv_r(0, 17, 14, 0, 5, 51))
+    code = e_w(code, rv_i(0, 5, 4, 29, 3))
+    hold ge_jne1 = len(code)
+    code = e_w(code, rv_b_word(0, 29, 28, 1))
+    code = e_w(code, rv_i(1, 17, 0, 17, 19))
+    hold ge_cback = len(code)
+    code = e_w(code, rv_j_word(0, 0))
+    hold ge_done = len(code)
+    code = set_w(code, ge_jae, rv_b_word(ge_done - ge_jae, 16, 17, 5))
+    code = set_w(code, ge_cback, rv_j_word(ge_cl - ge_cback, 0))
+    code = e_w(code, rv_r(0, 16, 14, 0, 7, 51))
+    code = e_w(code, rv_i(0, 7, 4, 28, 3))
+    code = rv_li32(code, 6, 61)
+    hold ge_jne2 = len(code)
+    code = e_w(code, rv_b_word(0, 6, 28, 1))
+    code = e_w(code, rv_r(0, 16, 14, 0, 10, 51))
+    code = e_w(code, rv_i(1, 10, 0, 10, 19))
+    code = e_w(code, rv_i(0, 0, 0, 29, 19))
+    hold ge_vl = len(code)
+    code = e_w(code, rv_r(0, 29, 10, 0, 5, 51))
+    code = e_w(code, rv_i(0, 5, 4, 6, 3))
+    hold ge_vje = len(code)
+    code = e_w(code, rv_b_word(0, 0, 6, 0))
+    code = e_w(code, rv_i(1, 29, 0, 29, 19))
+    hold ge_vback = len(code)
+    code = e_w(code, rv_j_word(0, 0))
+    hold ge_vdone = len(code)
+    code = set_w(code, ge_vje, rv_b_word(ge_vdone - ge_vje, 0, 6, 0))
+    code = set_w(code, ge_vback, rv_j_word(ge_vl - ge_vback, 0))
+    code = e_w(code, rv_i(0, 10, 0, 30, 19))
+    code = e_w(code, rv_i(0, 29, 0, 10, 19))
+    hold hpd = emit_heap_publish_inline()
+    code = emit_jmp(code, 2)
+    hold ge_endj = len(code) - 4
+    hold ge_next = len(code)
+    hold ge_nback = len(code)
+    code = e_w(code, rv_j_word(0, 0))
+    code = set_w(code, ge_nback, rv_j_word(ge_loop - ge_nback, 0))
+    hold ge_empty = len(code)
+    hold epd = emit_publish_empty_inline()
+    code = patch_jmp(code, 2, ge_endj, len(code))
+    code = set_w(code, ge_je0, rv_b_word(ge_empty - ge_je0, 0, 14, 0))
+    code = set_w(code, ge_jne1, rv_b_word(ge_next - ge_jne1, 29, 28, 1))
+    code = set_w(code, ge_jne2, rv_b_word(ge_next - ge_jne2, 6, 28, 1))
+    give 0
+  }
+  code = emit_jmp(code, 1)
+  hold ge_jm = len(code) - 4
+  hold ge_fault = len(code)
+  code = io_imm(code, 1, 1)
+  code = emit_exit_with_acc(code, 1)
+  hold ge_main = len(code)
+  code = patch_jmp(code, 1, ge_jm, ge_main)
+  code = a_abs(code, 9, dva_of(argv_slot))
+  code = a_ldr_w(code, 0, 9, 0)
+  code = a_ldr_w(code, 1, 0, 0)
+  code = a_add_w(code, 2, 1, 2)
+  code = a_add_lsl3_x(code, 2, 0, 2)
+  hold ge_loop = len(code)
+  code = a_ldr_w(code, 4, 2, 0)
+  code = a_cmp_w(code, 4, 31)
+  hold ge_je0 = len(code)
+  code = a_bcond(code, 0)
+  code = a_abs(code, 13, dva_of(envname_slot))
+  code = a_ldr_w(code, 5, 13, 0)
+  code = a_ldr_w(code, 6, 13, 1)
+  code = a_movz(code, 0, 7, 0)
+  hold ge_cl = len(code)
+  code = a_cmp_w(code, 7, 6)
+  hold ge_jae = len(code)
+  code = a_bcond(code, 2)
+  code = a_add_reg_x(code, 9, 5, 7)
+  code = a_ldrb(code, 10, 9, 0)
+  code = a_add_reg_x(code, 9, 4, 7)
+  code = a_ldrb(code, 11, 9, 0)
+  code = a_cmp_w(code, 11, 10)
+  hold ge_jne1 = len(code)
+  code = a_bcond(code, 1)
+  code = a_add_w(code, 7, 7, 1)
+  hold ge_cback = len(code)
+  code = e_w(code, 335544320)
+  hold ge_done = len(code)
+  code = a_imm19(code, ge_jae, ge_done - ge_jae)
+  code = a_imm26(code, ge_cback, ge_cl - ge_cback)
+  code = a_add_reg_x(code, 9, 4, 6)
+  code = a_ldrb(code, 10, 9, 0)
+  code = a_subs_w(code, 31, 10, 61)
+  hold ge_jne2 = len(code)
+  code = a_bcond(code, 1)
+  code = a_add_reg_x(code, 8, 4, 6)
+  code = a_add_x(code, 8, 8, 1)
+  code = a_movz(code, 0, 12, 0)
+  hold ge_vl = len(code)
+  code = a_add_reg_x(code, 9, 8, 12)
+  code = a_ldrb(code, 10, 9, 0)
+  code = a_cmp_w(code, 10, 31)
+  hold ge_vje = len(code)
+  code = a_bcond(code, 0)
+  code = a_add_w(code, 12, 12, 1)
+  hold ge_vback = len(code)
+  code = e_w(code, 335544320)
+  hold ge_vdone = len(code)
+  code = a_imm19(code, ge_vje, ge_vdone - ge_vje)
+  code = a_imm26(code, ge_vback, ge_vl - ge_vback)
+  code = a_mov_x(code, 6, 8)
+  code = a_mov_w(code, 7, 12)
+  hold hpd = emit_heap_publish_inline()
+  code = emit_jmp(code, 1)
+  hold ge_endj = len(code) - 4
+  hold ge_next = len(code)
+  code = a_add_x(code, 2, 2, 8)
+  hold ge_nback = len(code)
+  code = e_w(code, 335544320)
+  code = a_imm26(code, ge_nback, ge_loop - ge_nback)
+  hold ge_empty = len(code)
+  hold epd = emit_publish_empty_inline()
+  code = patch_jmp(code, 1, ge_endj, len(code))
+  code = a_imm19(code, ge_je0, ge_empty - ge_je0)
+  code = a_imm19(code, ge_jne1, ge_next - ge_jne1)
+  code = a_imm19(code, ge_jne2, ge_next - ge_jne2)
+  give 0
+}
+
+// ---- R02: run_command / spawn / child_* ------------------------------------
+// These six lower at their call site with no shared io block and no io_st
+// flags, exactly like arg_count: run_command and spawn answer in the
+// accumulator, child_send answers 0/1, child_close answers 0/-1, and
+// child_recv/child_line publish their (pointer, length) pair at fn_retpair.
+// Every data slot they need is pooled on first use, so an image that names
+// none of them keeps every byte it had.
+
+// Place a 32-bit little-endian word at an absolute data offset, leaving the
+// bytes around it untouched (the 64-bit targets store word-sized entries whose
+// upper half is already zero). Same idiom as patch32 over the code list.
+make data_set4(xs: list, at: num, v: num) -> list {
+  hold u = v
+  when u < 0 {
+    u = u + 4294967296
+  }
+  xs[at] = bit_and(u, 255)
+  xs[at + 1] = bit_and(shr(u, 8), 255)
+  xs[at + 2] = bit_and(shr(u, 16), 255)
+  xs[at + 3] = bit_and(shr(u, 24), 255)
+  give xs
+}
+
+// The entry environment pointer into the register that holds execve's third
+// argument (i386 edx, AArch64 x10, RV64 a2): envp = sp + word * (argc + 2),
+// read back from the captured entry stack pointer in argv_slot. Scratch is
+// eax/edx, x9/x10, t0/t1 -- never a register the caller still needs.
+make emit_envp(xs: list, archn: num) -> list {
+  when archn == 0 {
+    xs = e1(xs, 161)
+    xs = e32(xs, dva_of(argv_slot))
+    xs = e1(xs, 139)
+    xs = e1(xs, 16)
+    xs = e1(xs, 141)
+    xs = e1(xs, 84)
+    xs = e1(xs, 144)
+    xs = e1(xs, 8)
+    give xs
+  }
+  when archn == 2 {
+    xs = rv_li32(xs, 5, dva_of(argv_slot))
+    xs = e_w(xs, rv_i(0, 5, 2, 5, 3))
+    xs = e_w(xs, rv_i(0, 5, 2, 6, 3))
+    xs = e_w(xs, rv_i(3, 6, 1, 6, 19))
+    xs = e_w(xs, rv_r(0, 5, 6, 0, 6, 51))
+    xs = e_w(xs, rv_i(16, 6, 0, 12, 19))
+    give xs
+  }
+  xs = a_abs(xs, 9, dva_of(argv_slot))
+  xs = a_ldr_w(xs, 9, 9, 0)
+  xs = a_ldr_w(xs, 10, 9, 0)
+  xs = a_add_lsl3_x(xs, 10, 9, 10)
+  xs = a_add_x(xs, 10, 10, 16)
+  give xs
+}
+
+// run_command(cmd): fork + execve("/bin/sh", ["/bin/sh", "-c", cmd, 0], envp)
+// + wait4, answering system(cmd) exactly -- the exit status when the shell
+// exited normally, -1 when the shell could not be started or did not exit.
+// A literal command is pooled NUL-terminated; any other string value is
+// copied into the shared path scratch the way a file path is.
+make emit_run_command_inline(cmdarg: str) -> num {
+  hold cmdptr = 0
+  when is_text_literal(cmdarg) == 1 {
+    hold coff = len(data)
+    data = append_text(data, sub(cmdarg, 1, len(cmdarg) - 1))
+    data = push(data, 0)
+    cmdptr = dva_of(coff)
+  } otherwise {
+    when all_digits(cmdarg) == 1 {
+      hold numcmd = fail(1, concat(concat("line ", numstr(lineno)), ": run_command takes a string, not a number"))
+    }
+    when slot_of(names, cmdarg) >= 0 && slot_of(strnames, cmdarg) < 0 {
+      hold numvarcmd = fail(1, concat(concat("line ", numstr(lineno)), ": run_command takes a string, not a numeric variable"))
+    }
+    hold cslot = materialize_str_value(cmdarg)
+    hold csrc = cslot
+    when fn_active >= 0 && cslot >= fn_frame_mark - 256 {
+      csrc = frame_pair_to_abs(cslot)
+    }
+    hold ccopy = abs_pair_copy(csrc, io_st[0])
+    hold cres = io_reserve_path()
+    code = emit_io_path_copy(code, arch, dva_of(io_path))
+    cmdptr = dva_of(io_path)
+  }
+  // Pool "/bin/sh", "-c", the argv array [sh, -c, cmd, 0] and the wait
+  // status word once per image.
+  when rc_argv < 0 {
+    rc_sh = len(data)
+    data = append_text(data, "/bin/sh")
+    data = push(data, 0)
+    rc_dash = len(data)
+    data = append_text(data, "-c")
+    data = push(data, 0)
+    while bit_and(len(data), 7) != 0 {
+      data = push(data, 0)
+    }
+    rc_argv = len(data)
+    hold entw = 4
+    when arch != 0 { entw = 8 }
+    data = put_zeros(data, entw * 4)
+    data = data_set4(data, rc_argv, dva_of(rc_sh))
+    data = data_set4(data, rc_argv + entw, dva_of(rc_dash))
+    rc_status = len(data)
+    data = put_zeros(data, 4)
+  }
+  when rc_status < 0 {
+    rc_status = len(data)
+    data = put_zeros(data, 4)
+  }
+  // argv[2] = cmd (word-sized entries: offset 8 on i386, 16 elsewhere).
+  hold argv2 = dva_of(rc_argv) + 8
+  when arch != 0 { argv2 = dva_of(rc_argv) + 16 }
+  code = io_imm(code, arch, cmdptr)
+  code = io_st_acc(code, arch, argv2)
+  when arch == 0 {
+    code = io_syscall(code, 0, 220)
+    code = e1(code, 133)
+    code = e1(code, 192)
+    hold rc_jz = len(code)
+    code = e1(code, 15)
+    code = e1(code, 132)
+    code = e32(code, 0)
+    hold rc_js = len(code)
+    code = e1(code, 15)
+    code = e1(code, 136)
+    code = e32(code, 0)
+    // parent: wait4(pid, &status, 0, 0)
+    code = e1(code, 137)
+    code = e1(code, 195)
+    code = e1(code, 185)
+    code = e32(code, dva_of(rc_status))
+    code = e1(code, 49)
+    code = e1(code, 210)
+    code = e1(code, 49)
+    code = e1(code, 246)
+    code = io_syscall(code, 0, 260)
+    code = e1(code, 133)
+    code = e1(code, 192)
+    hold rc_jw = len(code)
+    code = e1(code, 15)
+    code = e1(code, 136)
+    code = e32(code, 0)
+    code = e1(code, 161)
+    code = e32(code, dva_of(rc_status))
+    code = e1(code, 168)
+    code = e1(code, 127)
+    hold rc_jnx = len(code)
+    code = e1(code, 15)
+    code = e1(code, 133)
+    code = e32(code, 0)
+    code = e1(code, 193)
+    code = e1(code, 232)
+    code = e1(code, 8)
+    code = e1(code, 37)
+    code = e32(code, 255)
+    code = emit_jmp(code, 0)
+    hold rc_jd1 = len(code) - 4
+    hold rc_not = len(code)
+    code = io_imm(code, 0, 0 - 1)
+    code = emit_jmp(code, 0)
+    hold rc_jd2 = len(code) - 4
+    hold rc_wf = len(code)
+    code = io_imm(code, 0, 0 - 1)
+    code = emit_jmp(code, 0)
+    hold rc_jd3 = len(code) - 4
+    hold rc_ff = len(code)
+    code = io_imm(code, 0, 0 - 1)
+    code = emit_jmp(code, 0)
+    hold rc_jd4 = len(code) - 4
+    hold rc_ch = len(code)
+    code = io_arg_imm(code, 0, 0, dva_of(rc_sh))
+    code = io_arg_imm(code, 0, 1, dva_of(rc_argv))
+    code = emit_envp(code, 0)
+    code = io_syscall(code, 0, 221)
+    code = io_imm(code, 0, 127)
+    code = emit_exit_with_acc(code, 0)
+    hold rc_done = len(code)
+    code = patch32(code, rc_jz + 2, rc_ch - (rc_jz + 6))
+    code = patch32(code, rc_js + 2, rc_ff - (rc_js + 6))
+    code = patch32(code, rc_jw + 2, rc_wf - (rc_jw + 6))
+    code = patch32(code, rc_jnx + 2, rc_not - (rc_jnx + 6))
+    code = patch_jmp(code, 0, rc_jd1, rc_done)
+    code = patch_jmp(code, 0, rc_jd2, rc_done)
+    code = patch_jmp(code, 0, rc_jd3, rc_done)
+    code = patch_jmp(code, 0, rc_jd4, rc_done)
+  }
+  when arch == 2 {
+    code = rv_li32(code, 5, dva_of(rc_argv) + 16)
+    code = rv_li32(code, 6, cmdptr)
+    code = e_w(code, rv_s(0, 6, 5, 2))
+    code = io_arg_imm(code, 2, 0, 17)
+    code = io_arg_imm(code, 2, 1, 0)
+    code = io_arg_imm(code, 2, 2, 0)
+    code = io_arg_imm(code, 2, 3, 0)
+    code = io_arg_imm(code, 2, 4, 0)
+    code = io_syscall(code, 2, 220)
+    hold rc_jz = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 0))
+    hold rc_js = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 4))
+    code = io_arg_imm(code, 2, 1, dva_of(rc_status))
+    code = io_arg_imm(code, 2, 2, 0)
+    code = io_arg_imm(code, 2, 3, 0)
+    code = io_syscall(code, 2, 260)
+    hold rc_jw = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 4))
+    code = rv_li32(code, 5, dva_of(rc_status))
+    code = e_w(code, rv_i(0, 5, 2, 5, 3))
+    code = e_w(code, rv_i(127, 5, 7, 6, 19))
+    hold rc_jnx = len(code)
+    code = e_w(code, rv_b_word(0, 0, 6, 1))
+    code = e_w(code, rv_i(8, 5, 5, 5, 19))
+    code = e_w(code, rv_i(255, 5, 7, 10, 19))
+    code = emit_jmp(code, 2)
+    hold rc_jd1 = len(code) - 4
+    hold rc_not = len(code)
+    code = io_imm(code, 2, 0 - 1)
+    code = emit_jmp(code, 2)
+    hold rc_jd2 = len(code) - 4
+    hold rc_wf = len(code)
+    code = io_imm(code, 2, 0 - 1)
+    code = emit_jmp(code, 2)
+    hold rc_jd3 = len(code) - 4
+    hold rc_ff = len(code)
+    code = io_imm(code, 2, 0 - 1)
+    code = emit_jmp(code, 2)
+    hold rc_jd4 = len(code) - 4
+    hold rc_ch = len(code)
+    code = emit_envp(code, 2)
+    code = io_arg_imm(code, 2, 0, dva_of(rc_sh))
+    code = io_arg_imm(code, 2, 1, dva_of(rc_argv))
+    code = io_syscall(code, 2, 221)
+    code = io_imm(code, 2, 127)
+    code = emit_exit_with_acc(code, 2)
+    hold rc_done = len(code)
+    code = set_w(code, rc_jz, rv_b_word(rc_ch - rc_jz, 0, 10, 0))
+    code = set_w(code, rc_js, rv_b_word(rc_ff - rc_js, 0, 10, 4))
+    code = set_w(code, rc_jw, rv_b_word(rc_wf - rc_jw, 0, 10, 4))
+    code = set_w(code, rc_jnx, rv_b_word(rc_not - rc_jnx, 0, 6, 1))
+    code = patch_jmp(code, 2, rc_jd1, rc_done)
+    code = patch_jmp(code, 2, rc_jd2, rc_done)
+    code = patch_jmp(code, 2, rc_jd3, rc_done)
+    code = patch_jmp(code, 2, rc_jd4, rc_done)
+  }
+  when arch == 1 {
+    code = io_imm(code, 1, cmdptr)
+    code = io_st_acc(code, 1, dva_of(rc_argv) + 16)
+    code = io_arg_imm(code, 1, 0, 17)
+    code = io_arg_imm(code, 1, 1, 0)
+    code = io_arg_imm(code, 1, 2, 0)
+    code = io_arg_imm(code, 1, 3, 0)
+    code = io_arg_imm(code, 1, 4, 0)
+    code = io_syscall(code, 1, 220)
+    hold rc_jz = len(code)
+    code = e_w(code, 872415232)
+    code = a_imm19(code, rc_jz, 0)
+    hold rc_js = len(code)
+    code = e_w(code, 3925868575)
+    hold rc_jsb = len(code)
+    code = a_bcond(code, 4)
+    code = a_imm19(code, rc_jsb, 0)
+    code = io_arg_imm(code, 1, 1, dva_of(rc_status))
+    code = io_arg_imm(code, 1, 2, 0)
+    code = io_arg_imm(code, 1, 3, 0)
+    code = io_syscall(code, 1, 260)
+    hold rc_jw = len(code)
+    code = e_w(code, 3925868575)
+    hold rc_jwb = len(code)
+    code = a_bcond(code, 4)
+    code = a_imm19(code, rc_jwb, 0)
+    code = a_abs(code, 9, dva_of(rc_status))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = a_movz(code, 0, 1, 127)
+    code = e_w(code, 167837697)
+    code = a_subs_w(code, 31, 1, 0)
+    hold rc_jnx = len(code)
+    code = e_w(code, 889192449)
+    code = a_imm19(code, rc_jnx, 0)
+    code = e_w(code, 1393064960)
+    code = a_movz(code, 0, 1, 255)
+    code = e_w(code, 167837696)
+    code = emit_jmp(code, 1)
+    hold rc_jd1 = len(code) - 4
+    hold rc_not = len(code)
+    code = io_imm(code, 1, 0 - 1)
+    code = emit_jmp(code, 1)
+    hold rc_jd2 = len(code) - 4
+    hold rc_wf = len(code)
+    code = io_imm(code, 1, 0 - 1)
+    code = emit_jmp(code, 1)
+    hold rc_jd3 = len(code) - 4
+    hold rc_ff = len(code)
+    code = io_imm(code, 1, 0 - 1)
+    code = emit_jmp(code, 1)
+    hold rc_jd4 = len(code) - 4
+    hold rc_ch = len(code)
+    code = emit_envp(code, 1)
+    code = io_arg_imm(code, 1, 0, dva_of(rc_sh))
+    code = io_arg_imm(code, 1, 1, dva_of(rc_argv))
+    code = e_w(code, 2852783074)
+    code = io_syscall(code, 1, 221)
+    code = io_imm(code, 1, 127)
+    code = emit_exit_with_acc(code, 1)
+    hold rc_done = len(code)
+    code = a_imm19(code, rc_jz, rc_ch - rc_jz)
+    code = a_imm19(code, rc_jsb, rc_ff - rc_jsb)
+    code = a_imm19(code, rc_jwb, rc_wf - rc_jwb)
+    code = a_imm19(code, rc_jnx, rc_not - rc_jnx)
+    code = patch_jmp(code, 1, rc_jd1, rc_done)
+    code = patch_jmp(code, 1, rc_jd2, rc_done)
+    code = patch_jmp(code, 1, rc_jd3, rc_done)
+    code = patch_jmp(code, 1, rc_jd4, rc_done)
+  }
+  give 0
+}
+
+// spawn(path): the C lanes' sx_spawn -- a free slot in the guest's 8-entry
+// [pid, in, out, live] table, two pipes, fork, and in the child dup2 the read
+// ends onto stdin/stdout, close the originals and execve the path with no
+// arguments. Answers the handle (slot + 1) or 0 when no slot, pipe or fork is
+// available. The path pointer is pooled NUL-terminated when it is a literal
+// and copied into the shared path scratch otherwise; the execve argv
+// [path, 0] and a copy of the pointer live in pooled words so the forked
+// child reads its own snapshot of them.
+make emit_spawn_inline(patharg: str) -> num {
+  hold pathptr = 0
+  when is_text_literal(patharg) == 1 {
+    hold pfoff = len(data)
+    data = append_text(data, sub(patharg, 1, len(patharg) - 1))
+    data = push(data, 0)
+    pathptr = dva_of(pfoff)
+  } otherwise {
+    when all_digits(patharg) == 1 {
+      hold numspawn = fail(1, concat(concat("line ", numstr(lineno)), ": spawn takes a string path, not a number"))
+    }
+    when slot_of(names, patharg) >= 0 && slot_of(strnames, patharg) < 0 {
+      hold numvarspawn = fail(1, concat(concat("line ", numstr(lineno)), ": spawn takes a string path, not a numeric variable"))
+    }
+    hold pslot = materialize_str_value(patharg)
+    hold psrc = pslot
+    when fn_active >= 0 && pslot >= fn_frame_mark - 256 {
+      psrc = frame_pair_to_abs(pslot)
+    }
+    hold pcopy = abs_pair_copy(psrc, io_st[0])
+    hold pres = io_reserve_path()
+    code = emit_io_path_copy(code, arch, dva_of(io_path))
+    pathptr = dva_of(io_path)
+  }
+  // Pool the scratch once per image: the 8 x 4-word child table, two pipe()
+  // result pairs, the execve argv [path, 0] and a copy of the path pointer.
+  when sp_table < 0 {
+    while bit_and(len(data), 7) != 0 {
+      data = push(data, 0)
+    }
+    sp_table = len(data)
+    data = put_zeros(data, 32)
+    sp_pA = len(data)
+    data = put_zeros(data, 8)
+    sp_pB = len(data)
+    data = put_zeros(data, 8)
+    while bit_and(len(data), 7) != 0 {
+      data = push(data, 0)
+    }
+    sp_argv = len(data)
+    hold sentw = 4
+    when arch != 0 { sentw = 8 }
+    data = put_zeros(data, sentw * 2)
+    sp_path = len(data)
+    data = put_zeros(data, 4)
+  }
+  when rc_hslot < 0 {
+    rc_hslot = len(data)
+    data = put_zeros(data, 4)
+  }
+  // [sp_path] = path; [sp_argv] = path (its second word is already zero).
+  code = io_imm(code, arch, pathptr)
+  code = io_st_acc(code, arch, dva_of(sp_path))
+  code = io_imm(code, arch, pathptr)
+  code = io_st_acc(code, arch, dva_of(sp_argv))
+  when arch == 0 {
+    code = e1(code, 49)
+    code = e1(code, 201)
+    hold sp_loop = len(code)
+    code = e1(code, 137)
+    code = e1(code, 200)
+    code = e1(code, 193)
+    code = e1(code, 224)
+    code = e1(code, 4)
+    code = e1(code, 5)
+    code = e32(code, dva_of(sp_table))
+    code = e1(code, 131)
+    code = e1(code, 120)
+    code = e1(code, 12)
+    code = e1(code, 0)
+    hold sp_je = len(code)
+    code = e1(code, 15)
+    code = e1(code, 132)
+    code = e32(code, 0)
+    code = e1(code, 255)
+    code = e1(code, 193)
+    code = e1(code, 131)
+    code = e1(code, 249)
+    code = e1(code, 8)
+    hold sp_jl = len(code)
+    code = e1(code, 15)
+    code = e1(code, 140)
+    code = e32(code, 0)
+    code = e1(code, 49)
+    code = e1(code, 192)
+    code = emit_jmp(code, 0)
+    hold sp_jfull = len(code) - 4
+    hold sp_found = len(code)
+    code = e1(code, 163)
+    code = e32(code, dva_of(rc_hslot))
+    code = e1(code, 187)
+    code = e32(code, dva_of(sp_pA))
+    code = io_syscall(code, 0, 22)
+    code = e1(code, 133)
+    code = e1(code, 192)
+    hold sp_jpa = len(code)
+    code = e1(code, 15)
+    code = e1(code, 136)
+    code = e32(code, 0)
+    code = e1(code, 187)
+    code = e32(code, dva_of(sp_pB))
+    code = io_syscall(code, 0, 22)
+    code = e1(code, 133)
+    code = e1(code, 192)
+    hold sp_jpb = len(code)
+    code = e1(code, 15)
+    code = e1(code, 136)
+    code = e32(code, 0)
+    code = io_syscall(code, 0, 220)
+    code = e1(code, 133)
+    code = e1(code, 192)
+    hold sp_jfork = len(code)
+    code = e1(code, 15)
+    code = e1(code, 136)
+    code = e32(code, 0)
+    hold sp_jz = len(code)
+    code = e1(code, 15)
+    code = e1(code, 132)
+    code = e32(code, 0)
+    code = e1(code, 137)
+    code = e1(code, 198)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA))
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pB) + 4)
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 61)
+    code = e32(code, dva_of(rc_hslot))
+    code = e1(code, 137)
+    code = e1(code, 240)
+    code = e1(code, 137)
+    code = e1(code, 7)
+    code = e1(code, 139)
+    code = e1(code, 5)
+    code = e32(code, dva_of(sp_pA) + 4)
+    code = e1(code, 137)
+    code = e1(code, 71)
+    code = e1(code, 4)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pB))
+    code = e1(code, 137)
+    code = e1(code, 95)
+    code = e1(code, 8)
+    code = e1(code, 199)
+    code = e1(code, 71)
+    code = e1(code, 12)
+    code = e1(code, 1)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 0)
+    code = e1(code, 137)
+    code = e1(code, 200)
+    code = e1(code, 64)
+    code = emit_jmp(code, 0)
+    hold sp_jdone1 = len(code) - 4
+    hold sp_pa = len(code)
+    code = e1(code, 49)
+    code = e1(code, 192)
+    code = emit_jmp(code, 0)
+    hold sp_jdone2 = len(code) - 4
+    hold sp_pb = len(code)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA))
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA) + 4)
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 49)
+    code = e1(code, 192)
+    code = emit_jmp(code, 0)
+    hold sp_jdone3 = len(code) - 4
+    hold sp_fork = len(code)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA))
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA) + 4)
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pB))
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pB) + 4)
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 49)
+    code = e1(code, 192)
+    code = emit_jmp(code, 0)
+    hold sp_jdone4 = len(code) - 4
+    hold sp_child = len(code)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA))
+    code = e1(code, 49)
+    code = e1(code, 201)
+    code = io_syscall(code, 0, 24)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pB) + 4)
+    code = e1(code, 185)
+    code = e32(code, 1)
+    code = io_syscall(code, 0, 24)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA))
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pA) + 4)
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pB))
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_pB) + 4)
+    code = io_syscall(code, 0, 57)
+    code = e1(code, 139)
+    code = e1(code, 29)
+    code = e32(code, dva_of(sp_path))
+    code = e1(code, 185)
+    code = e32(code, dva_of(sp_argv))
+    code = emit_envp(code, 0)
+    code = io_syscall(code, 0, 221)
+    code = io_imm(code, 0, 127)
+    code = emit_exit_with_acc(code, 0)
+    hold sp_done = len(code)
+    code = patch32(code, sp_je + 2, sp_found - (sp_je + 6))
+    code = patch32(code, sp_jl + 2, sp_loop - (sp_jl + 6))
+    code = patch32(code, sp_jpa + 2, sp_pa - (sp_jpa + 6))
+    code = patch32(code, sp_jpb + 2, sp_pb - (sp_jpb + 6))
+    code = patch32(code, sp_jfork + 2, sp_fork - (sp_jfork + 6))
+    code = patch32(code, sp_jz + 2, sp_child - (sp_jz + 6))
+    code = patch_jmp(code, 0, sp_jfull, sp_done)
+    code = patch_jmp(code, 0, sp_jdone1, sp_done)
+    code = patch_jmp(code, 0, sp_jdone2, sp_done)
+    code = patch_jmp(code, 0, sp_jdone3, sp_done)
+    code = patch_jmp(code, 0, sp_jdone4, sp_done)
+  }
+  when arch == 2 {
+    code = rv_li32(code, 5, dva_of(sp_path))
+    code = rv_li32(code, 6, pathptr)
+    code = e_w(code, rv_s(0, 6, 5, 2))
+    code = rv_li32(code, 5, dva_of(sp_argv))
+    code = rv_li32(code, 6, pathptr)
+    code = e_w(code, rv_s(0, 6, 5, 2))
+    code = rv_li32(code, 5, dva_of(sp_table))
+    code = rv_li32(code, 28, 0)
+    hold sp_loop = len(code)
+    code = e_w(code, rv_i(12, 5, 2, 7, 3))
+    hold sp_je = len(code)
+    code = e_w(code, rv_b_word(0, 0, 7, 0))
+    code = e_w(code, rv_i(16, 5, 0, 5, 19))
+    code = e_w(code, rv_i(1, 28, 0, 28, 19))
+    code = rv_li32(code, 7, 8)
+    hold sp_jl = len(code)
+    code = e_w(code, rv_b_word(0, 7, 28, 4))
+    code = rv_li32(code, 10, 0)
+    code = emit_jmp(code, 2)
+    hold sp_jfull = len(code) - 4
+    hold sp_found = len(code)
+    code = rv_li32(code, 6, dva_of(rc_hslot))
+    code = e_w(code, rv_s(0, 5, 6, 2))
+    code = io_arg_imm(code, 2, 0, dva_of(sp_pA))
+    code = io_syscall(code, 2, 22)
+    hold sp_jpa = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 4))
+    code = io_arg_imm(code, 2, 0, dva_of(sp_pB))
+    code = io_syscall(code, 2, 22)
+    hold sp_jpb = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 4))
+    code = io_arg_imm(code, 2, 0, 17)
+    code = io_arg_imm(code, 2, 1, 0)
+    code = io_arg_imm(code, 2, 2, 0)
+    code = io_arg_imm(code, 2, 3, 0)
+    code = io_arg_imm(code, 2, 4, 0)
+    code = io_syscall(code, 2, 220)
+    hold sp_jz = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 0))
+    hold sp_jfork = len(code)
+    code = e_w(code, rv_b_word(0, 0, 10, 4))
+    code = e_w(code, rv_i(0, 10, 0, 29, 19))
+    code = rv_li32(code, 5, dva_of(sp_pA))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = rv_li32(code, 5, dva_of(sp_pB))
+    code = e_w(code, rv_i(4, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = rv_li32(code, 5, dva_of(rc_hslot))
+    code = e_w(code, rv_i(0, 5, 2, 5, 3))
+    code = e_w(code, rv_s(0, 29, 5, 2))
+    code = rv_li32(code, 6, dva_of(sp_pA))
+    code = e_w(code, rv_i(4, 6, 2, 6, 3))
+    code = e_w(code, rv_s(4, 6, 5, 2))
+    code = rv_li32(code, 6, dva_of(sp_pB))
+    code = e_w(code, rv_i(0, 6, 2, 6, 3))
+    code = e_w(code, rv_s(8, 6, 5, 2))
+    code = rv_li32(code, 6, 1)
+    code = e_w(code, rv_s(12, 6, 5, 2))
+    code = e_w(code, rv_i(1, 28, 0, 10, 19))
+    code = emit_jmp(code, 2)
+    hold sp_jdone1 = len(code) - 4
+    hold sp_pa = len(code)
+    code = rv_li32(code, 10, 0)
+    code = emit_jmp(code, 2)
+    hold sp_jdone2 = len(code) - 4
+    hold sp_pb = len(code)
+    code = rv_li32(code, 5, dva_of(sp_pA))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = e_w(code, rv_i(4, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = rv_li32(code, 10, 0)
+    code = emit_jmp(code, 2)
+    hold sp_jdone3 = len(code) - 4
+    hold sp_fork = len(code)
+    code = rv_li32(code, 5, dva_of(sp_pA))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = e_w(code, rv_i(4, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = rv_li32(code, 5, dva_of(sp_pB))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = e_w(code, rv_i(4, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = rv_li32(code, 10, 0)
+    code = emit_jmp(code, 2)
+    hold sp_jdone4 = len(code) - 4
+    hold sp_child = len(code)
+    code = rv_li32(code, 5, dva_of(sp_pA))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_arg_imm(code, 2, 1, 0)
+    code = io_arg_imm(code, 2, 2, 0)
+    code = io_syscall(code, 2, 24)
+    code = rv_li32(code, 5, dva_of(sp_pB))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = e_w(code, rv_i(4, 5, 2, 10, 3))
+    code = io_arg_imm(code, 2, 1, 1)
+    code = io_arg_imm(code, 2, 2, 0)
+    code = io_syscall(code, 2, 24)
+    code = rv_li32(code, 5, dva_of(sp_pA))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = e_w(code, rv_i(4, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = rv_li32(code, 5, dva_of(sp_pB))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = e_w(code, rv_i(4, 5, 2, 10, 3))
+    code = io_syscall(code, 2, 57)
+    code = emit_envp(code, 2)
+    code = rv_li32(code, 5, dva_of(sp_path))
+    code = e_w(code, rv_i(0, 5, 2, 10, 3))
+    code = io_arg_imm(code, 2, 1, dva_of(sp_argv))
+    code = io_syscall(code, 2, 221)
+    code = io_imm(code, 2, 127)
+    code = emit_exit_with_acc(code, 2)
+    hold sp_done = len(code)
+    code = set_w(code, sp_je, rv_b_word(sp_found - sp_je, 0, 7, 0))
+    code = set_w(code, sp_jl, rv_b_word(sp_loop - sp_jl, 7, 28, 4))
+    code = set_w(code, sp_jpa, rv_b_word(sp_pa - sp_jpa, 0, 10, 4))
+    code = set_w(code, sp_jpb, rv_b_word(sp_pb - sp_jpb, 0, 10, 4))
+    code = set_w(code, sp_jz, rv_b_word(sp_child - sp_jz, 0, 10, 0))
+    code = set_w(code, sp_jfork, rv_b_word(sp_fork - sp_jfork, 0, 10, 4))
+    code = patch_jmp(code, 2, sp_jfull, sp_done)
+    code = patch_jmp(code, 2, sp_jdone1, sp_done)
+    code = patch_jmp(code, 2, sp_jdone2, sp_done)
+    code = patch_jmp(code, 2, sp_jdone3, sp_done)
+    code = patch_jmp(code, 2, sp_jdone4, sp_done)
+  }
+  when arch == 1 {
+    code = io_imm(code, 1, pathptr)
+    code = io_st_acc(code, 1, dva_of(sp_path))
+    code = io_imm(code, 1, pathptr)
+    code = io_st_acc(code, 1, dva_of(sp_argv))
+    code = a_abs(code, 9, dva_of(sp_table))
+    code = a_movz(code, 0, 10, 0)
+    hold sp_loop = len(code)
+    code = a_ldr_w(code, 1, 9, 3)
+    hold sp_je = len(code)
+    code = e_w(code, 872415233)
+    code = a_imm19(code, sp_je, 0)
+    code = a_add_x(code, 9, 9, 16)
+    code = a_add_w(code, 10, 10, 1)
+    code = a_subs_w(code, 31, 10, 8)
+    hold sp_jl = len(code)
+    code = a_bcond(code, 11)
+    code = a_imm19(code, sp_jl, 0)
+    code = io_imm(code, 1, 0)
+    code = emit_jmp(code, 1)
+    hold sp_jfull = len(code) - 4
+    hold sp_found = len(code)
+    code = a_abs(code, 11, dva_of(rc_hslot))
+    code = a_str_w(code, 9, 11, 0)
+    code = io_arg_imm(code, 1, 0, dva_of(sp_pA))
+    code = io_syscall(code, 1, 22)
+    code = e_w(code, 3925868575)
+    hold sp_jpa = len(code)
+    code = a_bcond(code, 4)
+    code = a_imm19(code, sp_jpa, 0)
+    code = io_arg_imm(code, 1, 0, dva_of(sp_pB))
+    code = io_syscall(code, 1, 22)
+    code = e_w(code, 3925868575)
+    hold sp_jpb = len(code)
+    code = a_bcond(code, 4)
+    code = a_imm19(code, sp_jpb, 0)
+    code = io_arg_imm(code, 1, 0, 17)
+    code = io_arg_imm(code, 1, 1, 0)
+    code = io_arg_imm(code, 1, 2, 0)
+    code = io_arg_imm(code, 1, 3, 0)
+    code = io_arg_imm(code, 1, 4, 0)
+    code = io_syscall(code, 1, 220)
+    hold sp_jz = len(code)
+    code = e_w(code, 872415232)
+    code = a_imm19(code, sp_jz, 0)
+    code = e_w(code, 3925868575)
+    hold sp_jfork = len(code)
+    code = a_bcond(code, 4)
+    code = a_imm19(code, sp_jfork, 0)
+    code = a_mov_x(code, 12, 0)
+    code = a_mov_w(code, 13, 10)
+    code = a_abs(code, 9, dva_of(sp_pA))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_syscall(code, 1, 57)
+    code = a_abs(code, 9, dva_of(sp_pB))
+    code = a_ldr_w(code, 0, 9, 1)
+    code = io_syscall(code, 1, 57)
+    code = a_abs(code, 9, dva_of(rc_hslot))
+    code = a_ldr_w(code, 9, 9, 0)
+    code = a_mov_x(code, 0, 12)
+    code = a_str_w(code, 0, 9, 0)
+    code = a_abs(code, 10, dva_of(sp_pA))
+    code = a_ldr_w(code, 0, 10, 1)
+    code = a_str_w(code, 0, 9, 1)
+    code = a_abs(code, 10, dva_of(sp_pB))
+    code = a_ldr_w(code, 0, 10, 0)
+    code = a_str_w(code, 0, 9, 2)
+    code = a_movz(code, 0, 0, 1)
+    code = a_str_w(code, 0, 9, 3)
+    code = a_add_w(code, 0, 13, 1)
+    code = emit_jmp(code, 1)
+    hold sp_jdone1 = len(code) - 4
+    hold sp_pa = len(code)
+    code = io_imm(code, 1, 0)
+    code = emit_jmp(code, 1)
+    hold sp_jdone2 = len(code) - 4
+    hold sp_pb = len(code)
+    code = a_abs(code, 9, dva_of(sp_pA))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_syscall(code, 1, 57)
+    code = a_ldr_w(code, 0, 9, 1)
+    code = io_syscall(code, 1, 57)
+    code = io_imm(code, 1, 0)
+    code = emit_jmp(code, 1)
+    hold sp_jdone3 = len(code) - 4
+    hold sp_fork = len(code)
+    code = a_abs(code, 9, dva_of(sp_pA))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_syscall(code, 1, 57)
+    code = a_ldr_w(code, 0, 9, 1)
+    code = io_syscall(code, 1, 57)
+    code = a_abs(code, 9, dva_of(sp_pB))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_syscall(code, 1, 57)
+    code = a_ldr_w(code, 0, 9, 1)
+    code = io_syscall(code, 1, 57)
+    code = io_imm(code, 1, 0)
+    code = emit_jmp(code, 1)
+    hold sp_jdone4 = len(code) - 4
+    hold sp_child = len(code)
+    code = a_abs(code, 9, dva_of(sp_pA))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_arg_imm(code, 1, 1, 0)
+    code = io_arg_imm(code, 1, 2, 0)
+    code = io_syscall(code, 1, 24)
+    code = a_abs(code, 9, dva_of(sp_pB))
+    code = a_ldr_w(code, 0, 9, 1)
+    code = io_arg_imm(code, 1, 1, 1)
+    code = io_arg_imm(code, 1, 2, 0)
+    code = io_syscall(code, 1, 24)
+    code = a_abs(code, 9, dva_of(sp_pA))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_syscall(code, 1, 57)
+    code = a_ldr_w(code, 0, 9, 1)
+    code = io_syscall(code, 1, 57)
+    code = a_abs(code, 9, dva_of(sp_pB))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_syscall(code, 1, 57)
+    code = a_ldr_w(code, 0, 9, 1)
+    code = io_syscall(code, 1, 57)
+    code = emit_envp(code, 1)
+    code = a_abs(code, 9, dva_of(sp_path))
+    code = a_ldr_w(code, 0, 9, 0)
+    code = io_arg_imm(code, 1, 1, dva_of(sp_argv))
+    code = e_w(code, 2852783074)
+    code = io_syscall(code, 1, 221)
+    code = io_imm(code, 1, 127)
+    code = emit_exit_with_acc(code, 1)
+    hold sp_done = len(code)
+    code = a_imm19(code, sp_je, sp_found - sp_je)
+    code = a_imm19(code, sp_jl, sp_loop - sp_jl)
+    code = a_imm19(code, sp_jpa, sp_pa - sp_jpa)
+    code = a_imm19(code, sp_jpb, sp_pb - sp_jpb)
+    code = a_imm19(code, sp_jz, sp_child - sp_jz)
+    code = a_imm19(code, sp_jfork, sp_fork - sp_jfork)
+    code = patch_jmp(code, 1, sp_jfull, sp_done)
+    code = patch_jmp(code, 1, sp_jdone1, sp_done)
+    code = patch_jmp(code, 1, sp_jdone2, sp_done)
+    code = patch_jmp(code, 1, sp_jdone3, sp_done)
+    code = patch_jmp(code, 1, sp_jdone4, sp_done)
+  }
+  give 0
+}
+
+// child_send / child_recv / child_line / child_close: the guest's own 8-slot
+// [pid, in, out, live] table answers handles 1..8 exactly like the C lanes'
+// sx_procs array; an out-of-range or dead handle answers 0/""/""/-1. The
+// table, the 4 KiB receive buffer and the wait status word are pooled on
+// first use, only when the program names the matching builtin.
+// kind: 1 = child_send (data arg), 2 = child_recv (count arg), 3 = child_line,
+// 4 = child_close.
+make emit_child_inline(kind: num, harg: str, sarg: str, narg: str) -> num {
+  when rc_hslot < 0 {
+    rc_hslot = len(data)
+    data = put_zeros(data, 4)
+  }
+  when kind == 2 || kind == 3 {
+    when rc_recvbuf < 0 {
+      rc_recvbuf = len(data)
+      data = put_zeros(data, 4100)
+    }
+    when empty_slot < 0 {
+      empty_slot = len(data)
+      data = push(data, 10)
+      data = push(data, 0)
+    }
+    heap_on = 1
+  }
+  when kind == 4 {
+    when rc_status < 0 {
+      rc_status = len(data)
+      data = put_zeros(data, 4)
+    }
+  }
+  // child_send stages its data pair into the io block's scratch first, so the
+  // handle expression below cannot alias it.
+  when kind == 1 {
+    hold csior = io_reserve()
+    when all_digits(sarg) == 1 {
+      hold numdata = fail(1, concat(concat("line ", numstr(lineno)), ": child_send's data must be a string, not a number"))
+    }
+    when slot_of(names, sarg) >= 0 && slot_of(strnames, sarg) < 0 {
+      hold numvardata = fail(1, concat(concat("line ", numstr(lineno)), ": child_send's data must be a string, not a numeric variable"))
+    }
+    hold csslot = materialize_str_value(sarg)
+    hold cssrc = csslot
+    when fn_active >= 0 && csslot >= fn_frame_mark - 256 {
+      cssrc = frame_pair_to_abs(csslot)
+    }
+    hold cscopy = abs_pair_copy(cssrc, io_st[0])
+  }
+  when arch == 0 {
+    // Fall-through from the previous inline lands here; jump over
+    // the answer bodies to the real code.
+    code = emit_jmp(code, 0)
+    hold centry = len(code) - 4
+    // The three answers an invalid handle can take, emitted first so every
+    // check can jump straight at them.
+    hold f0 = len(code)
+    code = io_imm(code, 0, 0)
+    code = emit_jmp(code, 0)
+    hold f0j = len(code) - 4
+    hold fneg = len(code)
+    code = io_imm(code, 0, 0 - 1)
+    code = emit_jmp(code, 0)
+    hold fnegj = len(code) - 4
+    hold fempty = len(code)
+    hold cepd = emit_publish_empty_inline()
+    code = emit_jmp(code, 0)
+    hold femptyj = len(code) - 4
+    hold ftgt = f0
+    when kind == 2 { ftgt = fempty }
+    when kind == 3 { ftgt = fempty }
+    when kind == 4 { ftgt = fneg }
+    code = patch_jmp(code, 0, centry, len(code))
+    when kind == 2 {
+      hold c2nd = emit_expression(narg)
+      code = e1(code, 133)
+      code = e1(code, 192)
+      hold c2jneg = len(code)
+      code = e1(code, 15)
+      code = e1(code, 136)
+      code = e32(code, 0)
+      code = e1(code, 61)
+      code = e32(code, 4097)
+      hold c2jcap = len(code)
+      code = e1(code, 15)
+      code = e1(code, 131)
+      code = e32(code, 0)
+      code = io_st_acc(code, 0, dva_of(rc_hslot))
+      code = emit_jmp(code, 0)
+      hold c2jcont = len(code) - 4
+      hold c2cap = len(code)
+      code = io_imm(code, 0, 4096)
+      code = io_st_acc(code, 0, dva_of(rc_hslot))
+      hold c2cont = len(code)
+      code = patch_jmp(code, 0, c2jcont, c2cont)
+      code = patch32(code, c2jneg + 2, fempty - (c2jneg + 6))
+      code = patch32(code, c2jcap + 2, c2cap - (c2jcap + 6))
+    }
+    hold c1hd = emit_expression(harg)
+    code = e1(code, 133)
+    code = e1(code, 192)
+    code = e1(code, 15)
+    code = e1(code, 142)
+    hold c1jle = len(code) - 2
+    code = e32(code, 0)
+    code = e1(code, 131)
+    code = e1(code, 248)
+    code = e1(code, 8)
+    code = e1(code, 15)
+    code = e1(code, 143)
+    hold c1jg = len(code) - 2
+    code = e32(code, 0)
+    code = e1(code, 72)
+    code = e1(code, 193)
+    code = e1(code, 224)
+    code = e1(code, 4)
+    code = e1(code, 5)
+    code = e32(code, dva_of(sp_table))
+    code = e1(code, 137)
+    code = e1(code, 199)
+    code = e1(code, 131)
+    code = e1(code, 127)
+    code = e1(code, 12)
+    code = e1(code, 0)
+    code = e1(code, 15)
+    code = e1(code, 132)
+    hold c1jne = len(code) - 2
+    code = e32(code, 0)
+    code = patch32(code, c1jle + 2, ftgt - (c1jle + 6))
+    code = patch32(code, c1jg + 2, ftgt - (c1jg + 6))
+    code = patch32(code, c1jne + 2, ftgt - (c1jne + 6))
+    when kind == 1 {
+      code = e1(code, 139)
+      code = e1(code, 95)
+      code = e1(code, 4)
+      code = e1(code, 139)
+      code = e1(code, 53)
+      code = e32(code, io_abs(0))
+      code = e1(code, 139)
+      code = e1(code, 21)
+      code = e32(code, io_abs(4))
+      hold c1loop = len(code)
+      code = e1(code, 133)
+      code = e1(code, 210)
+      code = e1(code, 15)
+      code = e1(code, 142)
+      hold c1jok = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 137)
+      code = e1(code, 241)
+      code = io_syscall(code, 0, 64)
+      code = e1(code, 133)
+      code = e1(code, 192)
+      code = e1(code, 15)
+      code = e1(code, 142)
+      hold c1jbad = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 41)
+      code = e1(code, 194)
+      code = e1(code, 1)
+      code = e1(code, 198)
+      code = emit_jmp(code, 0)
+      hold c1jback = len(code) - 4
+      hold c1ok = len(code)
+      code = patch_jmp(code, 0, c1jback, c1loop)
+      code = patch32(code, c1jok + 2, c1ok - (c1jok + 6))
+      code = patch32(code, c1jbad + 2, f0 - (c1jbad + 6))
+      code = io_imm(code, 0, 1)
+      code = emit_jmp(code, 0)
+      hold c1jd = len(code) - 4
+    }
+    when kind == 2 {
+      code = e1(code, 139)
+      code = e1(code, 21)
+      code = e32(code, dva_of(rc_hslot))
+      code = e1(code, 190)
+      code = e32(code, dva_of(rc_recvbuf))
+      hold c2loop = len(code)
+      code = e1(code, 133)
+      code = e1(code, 210)
+      code = e1(code, 15)
+      code = e1(code, 142)
+      hold c2jpub = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 139)
+      code = e1(code, 95)
+      code = e1(code, 8)
+      code = e1(code, 137)
+      code = e1(code, 241)
+      code = io_syscall(code, 0, 63)
+      code = e1(code, 133)
+      code = e1(code, 192)
+      code = e1(code, 15)
+      code = e1(code, 142)
+      hold c2jpub2 = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 1)
+      code = e1(code, 198)
+      code = e1(code, 41)
+      code = e1(code, 194)
+      code = emit_jmp(code, 0)
+      hold c2jback = len(code) - 4
+      hold c2pub = len(code)
+      code = patch_jmp(code, 0, c2jback, c2loop)
+      code = patch32(code, c2jpub + 2, c2pub - (c2jpub + 6))
+      code = patch32(code, c2jpub2 + 2, c2pub - (c2jpub2 + 6))
+      code = e1(code, 161)
+      code = e32(code, dva_of(rc_hslot))
+      code = e1(code, 41)
+      code = e1(code, 208)
+      code = e1(code, 137)
+      code = e1(code, 194)
+      code = e1(code, 184)
+      code = e32(code, dva_of(rc_recvbuf))
+      hold c2hpd = emit_heap_publish_inline()
+      code = emit_jmp(code, 0)
+      hold c2jd = len(code) - 4
+    }
+    when kind == 3 {
+      code = e1(code, 139)
+      code = e1(code, 95)
+      code = e1(code, 8)
+      code = e1(code, 190)
+      code = e32(code, dva_of(rc_recvbuf))
+      code = e1(code, 186)
+      code = e32(code, 1)
+      hold c3loop = len(code)
+      code = e1(code, 137)
+      code = e1(code, 241)
+      code = e1(code, 129)
+      code = e1(code, 233)
+      code = e32(code, dva_of(rc_recvbuf))
+      code = e1(code, 129)
+      code = e1(code, 249)
+      code = e32(code, 4094)
+      code = e1(code, 15)
+      code = e1(code, 141)
+      hold c3jpub = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 137)
+      code = e1(code, 241)
+      code = io_syscall(code, 0, 63)
+      code = e1(code, 133)
+      code = e1(code, 192)
+      code = e1(code, 15)
+      code = e1(code, 142)
+      hold c3jpub2 = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 15)
+      code = e1(code, 182)
+      code = e1(code, 14)
+      code = e1(code, 131)
+      code = e1(code, 249)
+      code = e1(code, 10)
+      code = e1(code, 15)
+      code = e1(code, 132)
+      hold c3jeq = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 70)
+      code = emit_jmp(code, 0)
+      hold c3jback = len(code) - 4
+      hold c3pub = len(code)
+      code = patch_jmp(code, 0, c3jback, c3loop)
+      code = patch32(code, c3jpub + 2, c3pub - (c3jpub + 6))
+      code = patch32(code, c3jpub2 + 2, c3pub - (c3jpub2 + 6))
+      code = patch32(code, c3jeq + 2, c3pub - (c3jeq + 6))
+      code = e1(code, 15)
+      code = e1(code, 182)
+      code = e1(code, 78)
+      code = e1(code, 255)
+      code = e1(code, 131)
+      code = e1(code, 249)
+      code = e1(code, 13)
+      code = e1(code, 15)
+      code = e1(code, 133)
+      hold c3jnost = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 129)
+      code = e1(code, 254)
+      code = e32(code, dva_of(rc_recvbuf))
+      code = e1(code, 15)
+      code = e1(code, 134)
+      hold c3jbe = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 78)
+      hold c3nost = len(code)
+      code = patch32(code, c3jnost + 2, c3nost - (c3jnost + 6))
+      code = patch32(code, c3jbe + 2, c3nost - (c3jbe + 6))
+      code = e1(code, 137)
+      code = e1(code, 240)
+      code = e1(code, 45)
+      code = e32(code, dva_of(rc_recvbuf))
+      code = e1(code, 137)
+      code = e1(code, 194)
+      code = e1(code, 184)
+      code = e32(code, dva_of(rc_recvbuf))
+      hold c3hpd = emit_heap_publish_inline()
+      code = emit_jmp(code, 0)
+      hold c3jd = len(code) - 4
+    }
+    when kind == 4 {
+      code = e1(code, 139)
+      code = e1(code, 95)
+      code = e1(code, 4)
+      code = io_syscall(code, 0, 57)
+      code = e1(code, 139)
+      code = e1(code, 31)
+      code = e1(code, 185)
+      code = e32(code, dva_of(rc_status))
+      code = e1(code, 49)
+      code = e1(code, 210)
+      code = e1(code, 49)
+      code = e1(code, 246)
+      code = io_syscall(code, 0, 260)
+      code = e1(code, 133)
+      code = e1(code, 192)
+      code = e1(code, 15)
+      code = e1(code, 136)
+      hold c4jw = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 139)
+      code = e1(code, 95)
+      code = e1(code, 8)
+      code = io_syscall(code, 0, 57)
+      code = e1(code, 199)
+      code = e1(code, 71)
+      code = e1(code, 12)
+      code = e1(code, 0)
+      code = e1(code, 0)
+      code = e1(code, 0)
+      code = e1(code, 0)
+      code = e1(code, 161)
+      code = e32(code, dva_of(rc_status))
+      code = e1(code, 168)
+      code = e1(code, 127)
+      code = e1(code, 15)
+      code = e1(code, 133)
+      hold c4jnx = len(code) - 2
+      code = e32(code, 0)
+      code = e1(code, 193)
+      code = e1(code, 232)
+      code = e1(code, 8)
+      code = e1(code, 37)
+      code = e32(code, 255)
+      code = emit_jmp(code, 0)
+      hold c4jd = len(code) - 4
+      hold c4not = len(code)
+      code = patch32(code, c4jnx + 2, c4not - (c4jnx + 6))
+      code = io_imm(code, 0, 0 - 1)
+      code = emit_jmp(code, 0)
+      hold c4jn = len(code) - 4
+      hold c4wf = len(code)
+      code = patch32(code, c4jw + 2, c4wf - (c4jw + 6))
+      code = io_imm(code, 0, 0 - 1)
+      code = emit_jmp(code, 0)
+      hold c4jwn = len(code) - 4
+    }
+    hold cdone = len(code)
+    code = patch_jmp(code, 0, f0j, cdone)
+    code = patch_jmp(code, 0, fnegj, cdone)
+    code = patch_jmp(code, 0, femptyj, cdone)
+    when kind == 1 {
+      code = patch_jmp(code, 0, c1jd, cdone)
+    }
+    when kind == 2 {
+      code = patch_jmp(code, 0, c2jd, cdone)
+    }
+    when kind == 3 {
+      code = patch_jmp(code, 0, c3jd, cdone)
+    }
+    when kind == 4 {
+      code = patch_jmp(code, 0, c4jd, cdone)
+      code = patch_jmp(code, 0, c4jn, cdone)
+      code = patch_jmp(code, 0, c4jwn, cdone)
+    }
+  }
+  when arch == 2 {
+    // Fall-through from the previous inline lands here; jump over
+    // the answer bodies to the real code.
+    code = emit_jmp(code, 2)
+    hold centry = len(code) - 4
+    hold f0 = len(code)
+    code = io_imm(code, 2, 0)
+    code = emit_jmp(code, 2)
+    hold f0j = len(code) - 4
+    hold fneg = len(code)
+    code = io_imm(code, 2, 0 - 1)
+    code = emit_jmp(code, 2)
+    hold fnegj = len(code) - 4
+    hold fempty = len(code)
+    hold cepd = emit_publish_empty_inline()
+    code = emit_jmp(code, 2)
+    hold femptyj = len(code) - 4
+    hold ftgt = f0
+    when kind == 2 { ftgt = fempty }
+    when kind == 3 { ftgt = fempty }
+    when kind == 4 { ftgt = fneg }
+    code = patch_jmp(code, 2, centry, len(code))
+    when kind == 2 {
+      hold c2nd = emit_expression(narg)
+      hold c2jneg = len(code)
+      code = e_w(code, rv_b_word(fempty - 0, 0, 10, 4))
+      code = rv_li32(code, 6, 4097)
+      hold c2jcap = len(code)
+      code = e_w(code, rv_b_word(0, 6, 10, 5))
+      code = io_st_acc(code, 2, dva_of(rc_hslot))
+      code = emit_jmp(code, 2)
+      hold c2jcont = len(code) - 4
+      hold c2cap = len(code)
+      code = io_imm(code, 2, 4096)
+      code = io_st_acc(code, 2, dva_of(rc_hslot))
+      hold c2cont = len(code)
+      code = patch_jmp(code, 2, c2jcont, c2cont)
+      code = set_w(code, c2jneg, rv_b_word(fempty - c2jneg, 0, 10, 4))
+      code = set_w(code, c2jcap, rv_b_word(c2cap - c2jcap, 6, 10, 5))
+    }
+    hold c1hd = emit_expression(harg)
+    code = e_w(code, rv_i(-1, 10, 0, 5, 19))
+    code = e_w(code, rv_b_word(ftgt - 0, 0, 5, 4))
+    hold c1jlt = len(code) - 4
+    code = rv_li32(code, 6, 8)
+    code = e_w(code, rv_b_word(ftgt - 0, 6, 5, 5))
+    hold c1jge = len(code) - 4
+    code = e_w(code, rv_i(4, 5, 1, 5, 19))
+    code = rv_li32(code, 7, dva_of(sp_table))
+    code = e_w(code, rv_r(0, 7, 5, 0, 5, 51))
+    code = e_w(code, rv_i(12, 5, 2, 7, 3))
+    code = e_w(code, rv_b_word(ftgt - 0, 0, 7, 0))
+    hold c1jeq = len(code) - 4
+    code = set_w(code, c1jlt, rv_b_word(ftgt - c1jlt, 0, 5, 4))
+    code = set_w(code, c1jge, rv_b_word(ftgt - c1jge, 6, 5, 5))
+    code = set_w(code, c1jeq, rv_b_word(ftgt - c1jeq, 0, 7, 0))
+    when kind == 1 {
+      code = rv_li32(code, 7, io_abs(0))
+      code = e_w(code, rv_i(0, 7, 2, 7, 3))
+      code = rv_li32(code, 6, io_abs(4))
+      code = e_w(code, rv_i(0, 6, 2, 6, 3))
+      code = e_w(code, rv_i(0, 6, 0, 13, 19))
+      hold c1loop = len(code)
+      code = e_w(code, rv_b_word(0, 0, 13, 0))
+      hold c1jok = len(code) - 4
+      code = e_w(code, rv_i(4, 5, 2, 10, 3))
+      code = e_w(code, rv_i(0, 7, 0, 11, 19))
+      code = e_w(code, rv_i(0, 13, 0, 12, 19))
+      code = io_syscall(code, 2, 64)
+      code = e_w(code, rv_b_word(f0 - 0, 0, 10, 4))
+      hold c1jblt = len(code) - 4
+      code = e_w(code, rv_b_word(f0 - 0, 0, 10, 0))
+      hold c1jbeq = len(code) - 4
+      code = e_w(code, rv_r(0, 10, 7, 0, 7, 51))
+      code = e_w(code, rv_r(32, 10, 13, 0, 13, 51))
+      code = emit_jmp(code, 2)
+      hold c1jback = len(code) - 4
+      hold c1ok = len(code)
+      code = patch_jmp(code, 2, c1jback, c1loop)
+      code = set_w(code, c1jok, rv_b_word(c1ok - c1jok, 0, 13, 0))
+      code = set_w(code, c1jblt, rv_b_word(f0 - c1jblt, 0, 10, 4))
+      code = set_w(code, c1jbeq, rv_b_word(f0 - c1jbeq, 0, 10, 0))
+      code = io_imm(code, 2, 1)
+      code = emit_jmp(code, 2)
+      hold c1jd = len(code) - 4
+    }
+    when kind == 2 {
+      code = rv_li32(code, 6, dva_of(rc_hslot))
+      code = e_w(code, rv_i(0, 6, 2, 13, 3))
+      code = rv_li32(code, 7, dva_of(rc_recvbuf))
+      hold c2loop = len(code)
+      code = e_w(code, rv_b_word(0, 0, 13, 0))
+      hold c2jpub = len(code) - 4
+      code = e_w(code, rv_i(8, 5, 2, 10, 3))
+      code = e_w(code, rv_i(0, 7, 0, 11, 19))
+      code = e_w(code, rv_i(0, 13, 0, 12, 19))
+      code = io_syscall(code, 2, 63)
+      code = e_w(code, rv_b_word(0, 0, 10, 4))
+      hold c2jblt = len(code) - 4
+      code = e_w(code, rv_b_word(0, 0, 10, 0))
+      hold c2jbeq = len(code) - 4
+      code = e_w(code, rv_r(0, 10, 7, 0, 7, 51))
+      code = e_w(code, rv_r(32, 10, 13, 0, 13, 51))
+      code = emit_jmp(code, 2)
+      hold c2jback = len(code) - 4
+      hold c2pub = len(code)
+      code = patch_jmp(code, 2, c2jback, c2loop)
+      code = set_w(code, c2jpub, rv_b_word(c2pub - c2jpub, 0, 13, 0))
+      code = set_w(code, c2jblt, rv_b_word(c2pub - c2jblt, 0, 10, 4))
+      code = set_w(code, c2jbeq, rv_b_word(c2pub - c2jbeq, 0, 10, 0))
+      code = rv_li32(code, 6, dva_of(rc_hslot))
+      code = e_w(code, rv_i(0, 6, 2, 28, 3))
+      code = e_w(code, rv_r(32, 13, 28, 0, 28, 51))
+      code = rv_li32(code, 30, dva_of(rc_recvbuf))
+      code = e_w(code, rv_i(0, 28, 0, 10, 19))
+      hold c2hpd = emit_heap_publish_inline()
+      code = emit_jmp(code, 2)
+      hold c2jd = len(code) - 4
+    }
+    when kind == 3 {
+      code = rv_li32(code, 7, dva_of(rc_recvbuf))
+      code = rv_li32(code, 6, dva_of(rc_recvbuf))
+      hold c3loop = len(code)
+      code = e_w(code, rv_r(0, 6, 7, 0, 28, 51))
+      code = rv_li32(code, 29, 4094)
+      code = e_w(code, rv_b_word(0, 29, 28, 5))
+      hold c3jpub = len(code) - 4
+      code = e_w(code, rv_i(8, 5, 2, 10, 3))
+      code = e_w(code, rv_i(0, 7, 0, 11, 19))
+      code = io_arg_imm(code, 2, 2, 1)
+      code = io_syscall(code, 2, 63)
+      code = e_w(code, rv_b_word(0, 0, 10, 4))
+      hold c3jblt = len(code) - 4
+      code = e_w(code, rv_b_word(0, 0, 10, 0))
+      hold c3jbeq = len(code) - 4
+      code = e_w(code, rv_i(0, 7, 4, 30, 3))
+      code = rv_li32(code, 29, 10)
+      code = e_w(code, rv_b_word(0, 29, 30, 0))
+      hold c3jeq = len(code) - 4
+      code = e_w(code, rv_i(1, 7, 0, 7, 19))
+      code = emit_jmp(code, 2)
+      hold c3jback = len(code) - 4
+      hold c3pub = len(code)
+      code = patch_jmp(code, 2, c3jback, c3loop)
+      code = set_w(code, c3jpub, rv_b_word(c3pub - c3jpub, 29, 28, 5))
+      code = set_w(code, c3jblt, rv_b_word(c3pub - c3jblt, 0, 10, 4))
+      code = set_w(code, c3jbeq, rv_b_word(c3pub - c3jbeq, 0, 10, 0))
+      code = set_w(code, c3jeq, rv_b_word(c3pub - c3jeq, 29, 30, 0))
+      code = e_w(code, rv_i(-1, 7, 4, 30, 3))
+      code = e_w(code, rv_b_word(0, 6, 7, 0))
+      hold c3jeq0 = len(code) - 4
+      code = rv_li32(code, 29, 13)
+      code = e_w(code, rv_b_word(0, 29, 30, 1))
+      hold c3jne13 = len(code) - 4
+      code = e_w(code, rv_i(-1, 7, 0, 7, 19))
+      hold c3nost = len(code)
+      code = set_w(code, c3jeq0, rv_b_word(c3nost - c3jeq0, 6, 7, 0))
+      code = set_w(code, c3jne13, rv_b_word(c3nost - c3jne13, 29, 30, 1))
+      code = e_w(code, rv_r(0, 6, 7, 0, 28, 51))
+      code = e_w(code, rv_i(0, 6, 0, 30, 19))
+      code = e_w(code, rv_i(0, 28, 0, 10, 19))
+      hold c3hpd = emit_heap_publish_inline()
+      code = emit_jmp(code, 2)
+      hold c3jd = len(code) - 4
+    }
+    when kind == 4 {
+      code = e_w(code, rv_i(4, 5, 2, 10, 3))
+      code = io_syscall(code, 2, 57)
+      code = e_w(code, rv_i(0, 5, 2, 10, 3))
+      code = io_arg_imm(code, 2, 1, dva_of(rc_status))
+      code = io_arg_imm(code, 2, 2, 0)
+      code = io_arg_imm(code, 2, 3, 0)
+      code = io_syscall(code, 2, 260)
+      code = e_w(code, rv_b_word(0, 0, 10, 4))
+      hold c4jw = len(code) - 4
+      code = e_w(code, rv_i(8, 5, 2, 10, 3))
+      code = io_syscall(code, 2, 57)
+      code = e_w(code, rv_s(0, 0, 5, 2))
+      code = rv_li32(code, 6, dva_of(rc_status))
+      code = e_w(code, rv_i(0, 6, 2, 6, 3))
+      code = e_w(code, rv_i(127, 6, 7, 7, 19))
+      code = e_w(code, rv_b_word(0, 0, 7, 1))
+      hold c4jnx = len(code) - 4
+      code = e_w(code, rv_i(8, 6, 5, 6, 19))
+      code = e_w(code, rv_i(255, 6, 7, 10, 19))
+      code = emit_jmp(code, 2)
+      hold c4jd = len(code) - 4
+      hold c4not = len(code)
+      code = set_w(code, c4jnx, rv_b_word(c4not - c4jnx, 0, 7, 1))
+      code = io_imm(code, 2, 0 - 1)
+      code = emit_jmp(code, 2)
+      hold c4jn = len(code) - 4
+      hold c4wf = len(code)
+      code = set_w(code, c4jw, rv_b_word(c4wf - c4jw, 0, 10, 4))
+      code = io_imm(code, 2, 0 - 1)
+      code = emit_jmp(code, 2)
+      hold c4jwn = len(code) - 4
+    }
+    hold cdone = len(code)
+    code = patch_jmp(code, 2, f0j, cdone)
+    code = patch_jmp(code, 2, fnegj, cdone)
+    code = patch_jmp(code, 2, femptyj, cdone)
+    when kind == 1 {
+      code = patch_jmp(code, 2, c1jd, cdone)
+    }
+    when kind == 2 {
+      code = patch_jmp(code, 2, c2jd, cdone)
+    }
+    when kind == 3 {
+      code = patch_jmp(code, 2, c3jd, cdone)
+    }
+    when kind == 4 {
+      code = patch_jmp(code, 2, c4jd, cdone)
+      code = patch_jmp(code, 2, c4jn, cdone)
+      code = patch_jmp(code, 2, c4jwn, cdone)
+    }
+  }
+  when arch == 1 {
+    // Fall-through from the previous inline lands here; jump over
+    // the answer bodies to the real code.
+    code = emit_jmp(code, 1)
+    hold centry = len(code) - 4
+    hold f0 = len(code)
+    code = io_imm(code, 1, 0)
+    code = emit_jmp(code, 1)
+    hold f0j = len(code) - 4
+    hold fneg = len(code)
+    code = io_imm(code, 1, 0 - 1)
+    code = emit_jmp(code, 1)
+    hold fnegj = len(code) - 4
+    hold fempty = len(code)
+    hold cepd = emit_publish_empty_inline()
+    code = emit_jmp(code, 1)
+    hold femptyj = len(code) - 4
+    hold ftgt = f0
+    when kind == 2 { ftgt = fempty }
+    when kind == 3 { ftgt = fempty }
+    when kind == 4 { ftgt = fneg }
+    code = patch_jmp(code, 1, centry, len(code))
+    when kind == 2 {
+      hold c2nd = emit_expression(narg)
+      code = e_w(code, 3925868575)
+      hold c2jneg = len(code)
+      code = a_bcond(code, 4)
+      code = a_imm19(code, c2jneg, fempty - c2jneg)
+      code = a_movz(code, 0, 1, 4096)
+      code = a_cmp_w(code, 0, 1)
+      hold c2jle = len(code)
+      code = a_bcond(code, 13)
+      code = a_movz(code, 0, 0, 4096)
+      hold c2park = len(code)
+      code = a_imm19(code, c2jle, c2park - c2jle)
+      code = io_st_acc(code, 1, dva_of(rc_hslot))
+    }
+    hold c1hd = emit_expression(harg)
+    code = a_subs_w(code, 31, 0, 1)
+    hold c1jlt = len(code)
+    code = a_bcond(code, 11)
+    code = a_imm19(code, c1jlt, ftgt - c1jlt)
+    code = a_subs_w(code, 31, 0, 8)
+    hold c1jgt = len(code)
+    code = a_bcond(code, 12)
+    code = a_imm19(code, c1jgt, ftgt - c1jgt)
+    code = e_w(code, 1358955520)
+    code = e_w(code, 1394371584)
+    code = a_abs(code, 9, dva_of(sp_table))
+    code = a_add_reg_x(code, 9, 9, 0)
+    code = a_ldr_w(code, 1, 9, 3)
+    hold c1jeq = len(code)
+    code = e_w(code, 872415233)
+    code = a_imm19(code, c1jeq, ftgt - c1jeq)
+    when kind == 1 {
+      code = a_ldr_w(code, 0, 9, 1)
+      code = a_abs(code, 10, io_abs(0))
+      code = a_ldr_w(code, 10, 10, 0)
+      code = a_abs(code, 11, io_abs(0))
+      code = a_ldr_w(code, 12, 11, 1)
+      hold c1loop = len(code)
+      code = a_subs_w(code, 31, 12, 0)
+      hold c1jok = len(code)
+      code = a_bcond(code, 0)
+      code = a_ldr_w(code, 0, 9, 1)
+      code = a_mov_x(code, 1, 10)
+      code = a_mov_x(code, 2, 12)
+      code = io_syscall(code, 1, 64)
+      code = e_w(code, 3925868575)
+      hold c1jle = len(code)
+      code = a_bcond(code, 13)
+      code = e_w(code, 1258291596)
+      code = a_add_reg_x(code, 10, 10, 0)
+      code = emit_jmp(code, 1)
+      hold c1jback = len(code) - 4
+      hold c1ok = len(code)
+      code = patch_jmp(code, 1, c1jback, c1loop)
+      code = a_imm19(code, c1jok, c1ok - c1jok)
+      code = a_imm19(code, c1jle, f0 - c1jle)
+      code = io_imm(code, 1, 1)
+      code = emit_jmp(code, 1)
+      hold c1jd = len(code) - 4
+    }
+    when kind == 2 {
+      code = a_abs(code, 11, dva_of(rc_hslot))
+      code = a_ldr_w(code, 12, 11, 0)
+      code = a_abs(code, 10, dva_of(rc_recvbuf))
+      hold c2loop = len(code)
+      code = a_subs_w(code, 31, 12, 0)
+      hold c2jpub = len(code)
+      code = a_bcond(code, 0)
+      code = a_ldr_w(code, 0, 9, 2)
+      code = a_mov_x(code, 1, 10)
+      code = a_mov_x(code, 2, 12)
+      code = io_syscall(code, 1, 63)
+      code = e_w(code, 3925868575)
+      hold c2jle = len(code)
+      code = a_bcond(code, 13)
+      code = e_w(code, 1258291596)
+      code = a_add_reg_x(code, 10, 10, 0)
+      code = emit_jmp(code, 1)
+      hold c2jback = len(code) - 4
+      hold c2pub = len(code)
+      code = patch_jmp(code, 1, c2jback, c2loop)
+      code = a_imm19(code, c2jpub, c2pub - c2jpub)
+      code = a_imm19(code, c2jle, c2pub - c2jle)
+      code = a_abs(code, 11, dva_of(rc_hslot))
+      code = a_ldr_w(code, 13, 11, 0)
+      code = e_w(code, 1259078061)
+      code = a_abs(code, 6, dva_of(rc_recvbuf))
+      code = a_mov_x(code, 7, 13)
+      hold c2hpd = emit_heap_publish_inline()
+      code = emit_jmp(code, 1)
+      hold c2jd = len(code) - 4
+    }
+    when kind == 3 {
+      code = a_abs(code, 10, dva_of(rc_recvbuf))
+      code = a_mov_x(code, 11, 10)
+      code = a_movz(code, 0, 2, 1)
+      hold c3loop = len(code)
+      code = e_w(code, 1258946924)
+      code = a_subs_w(code, 31, 12, 4094)
+      hold c3jpub = len(code)
+      code = a_bcond(code, 10)
+      code = a_ldr_w(code, 0, 9, 2)
+      code = a_mov_x(code, 1, 11)
+      code = io_syscall(code, 1, 63)
+      code = e_w(code, 3925868575)
+      hold c3jle = len(code)
+      code = a_bcond(code, 13)
+      code = a_ldrb(code, 3, 11, 0)
+      code = a_subs_w(code, 31, 3, 10)
+      hold c3jeq = len(code)
+      code = a_bcond(code, 0)
+      code = a_add_x(code, 11, 11, 1)
+      code = emit_jmp(code, 1)
+      hold c3jback = len(code) - 4
+      hold c3pub = len(code)
+      code = patch_jmp(code, 1, c3jback, c3loop)
+      code = a_imm19(code, c3jpub, c3pub - c3jpub)
+      code = a_imm19(code, c3jle, c3pub - c3jle)
+      code = a_imm19(code, c3jeq, c3pub - c3jeq)
+      code = e_w(code, 3506439532)
+      code = a_ldrb(code, 3, 12, 0)
+      code = a_subs_w(code, 31, 3, 13)
+      hold c3jnost = len(code)
+      code = a_bcond(code, 1)
+      code = a_cmp_w(code, 11, 10)
+      hold c3jeq0 = len(code)
+      code = a_bcond(code, 0)
+      code = e_w(code, 3506439531)
+      hold c3nost = len(code)
+      code = a_imm19(code, c3jnost, c3nost - c3jnost)
+      code = a_imm19(code, c3jeq0, c3nost - c3jeq0)
+      code = e_w(code, 1258946925)
+      code = a_mov_x(code, 6, 10)
+      code = a_mov_x(code, 7, 13)
+      hold c3hpd = emit_heap_publish_inline()
+      code = emit_jmp(code, 1)
+      hold c3jd = len(code) - 4
+    }
+    when kind == 4 {
+      code = a_ldr_w(code, 0, 9, 1)
+      code = io_syscall(code, 1, 57)
+      code = a_ldr_w(code, 0, 9, 0)
+      code = io_arg_imm(code, 1, 1, dva_of(rc_status))
+      code = io_arg_imm(code, 1, 2, 0)
+      code = io_arg_imm(code, 1, 3, 0)
+      code = io_syscall(code, 1, 260)
+      code = e_w(code, 3925868575)
+      hold c4jw = len(code)
+      code = a_bcond(code, 4)
+      code = a_ldr_w(code, 0, 9, 2)
+      code = io_syscall(code, 1, 57)
+      code = a_movz(code, 0, 0, 0)
+      code = a_str_w(code, 0, 9, 3)
+      code = a_abs(code, 11, dva_of(rc_status))
+      code = a_ldr_w(code, 0, 11, 0)
+      code = a_movz(code, 0, 1, 127)
+      code = e_w(code, 167837697)
+      code = a_subs_w(code, 31, 1, 0)
+      hold c4jnx = len(code)
+      code = e_w(code, 889192449)
+      code = e_w(code, 1393064960)
+      code = a_movz(code, 0, 1, 255)
+      code = e_w(code, 167837696)
+      code = emit_jmp(code, 1)
+      hold c4jd = len(code) - 4
+      hold c4not = len(code)
+      code = a_imm19(code, c4jnx, c4not - c4jnx)
+      code = io_imm(code, 1, 0 - 1)
+      code = emit_jmp(code, 1)
+      hold c4jn = len(code) - 4
+      hold c4wf = len(code)
+      code = a_imm19(code, c4jw, c4wf - c4jw)
+      code = io_imm(code, 1, 0 - 1)
+      code = emit_jmp(code, 1)
+      hold c4jwn = len(code) - 4
+    }
+    hold cdone = len(code)
+    code = patch_jmp(code, 1, f0j, cdone)
+    code = patch_jmp(code, 1, fnegj, cdone)
+    code = patch_jmp(code, 1, femptyj, cdone)
+    when kind == 1 {
+      code = patch_jmp(code, 1, c1jd, cdone)
+    }
+    when kind == 2 {
+      code = patch_jmp(code, 1, c2jd, cdone)
+    }
+    when kind == 3 {
+      code = patch_jmp(code, 1, c3jd, cdone)
+    }
+    when kind == 4 {
+      code = patch_jmp(code, 1, c4jd, cdone)
+      code = patch_jmp(code, 1, c4jn, cdone)
+      code = patch_jmp(code, 1, c4jwn, cdone)
+    }
+  }
+  give 0
+}
+
 // One file/http builtin call site. File paths are pooled with NUL; http URLs are
 // parsed at compile time (http://a.b.c.d:port/path) and pooled as request + sockaddr.
 // write_file's text pair is copied in beside it; the shared file routines are reached
 // through a forward call patched once placed. http_get is emitted inline per site
 // (socket/connect/send/recv/close + header parse) and publishes its `-> str` pair
 // where emit_str_call copies from, with empty string on any syscall failure.
+// arg_count/arg/getenv are the R02 process-control surface: they lower above,
+// before any io block exists, and give 0 so no call tail or io_st flag is
+// recorded for them.
 make emit_io_call(fi: num, patharg: str, textarg: str) -> num {
-  hold ior = io_reserve()
   hold nm = nth_field(fn_nametbl, fi)
+  when string_eq(nm, "arg_count") == 1 {
+    hold acd = emit_arg_count_inline()
+    give 0
+  }
+  when string_eq(nm, "arg") == 1 {
+    hold ard = emit_arg_inline(patharg)
+    give 0
+  }
+  when string_eq(nm, "getenv") == 1 {
+    hold ged = emit_getenv_inline(patharg)
+    give 0
+  }
+  when string_eq(nm, "run_command") == 1 {
+    hold rcd = emit_run_command_inline(patharg)
+    give 0
+  }
+  when string_eq(nm, "spawn") == 1 {
+    hold spd = emit_spawn_inline(patharg)
+    give 0
+  }
+  when string_eq(nm, "child_send") == 1 {
+    hold csd = emit_child_inline(1, patharg, textarg, "")
+    give 0
+  }
+  when string_eq(nm, "child_recv") == 1 {
+    hold cvd = emit_child_inline(2, patharg, "", textarg)
+    give 0
+  }
+  when string_eq(nm, "child_line") == 1 {
+    hold cld = emit_child_inline(3, patharg, "", "")
+    give 0
+  }
+  when string_eq(nm, "child_close") == 1 {
+    hold ccd = emit_child_inline(4, patharg, "", "")
+    give 0
+  }
+  hold ior = io_reserve()
   hold is_http = 0
   when string_eq(nm, "http_get") == 1 { is_http = 1 }
   when is_http == 1 {
@@ -17488,6 +19986,42 @@ make run() -> num {
     dbl_st[2] = 0
   }
 
+  // R02: a program that names arg_count(, arg( or getenv( captures the entry
+  // stack pointer into a data word before the entry pushes anything, and (for
+  // arg/getenv) reserves the [10, 0] empty cell plus the 60 KiB concat heap its
+  // per-call copy needs. The pre-scan is a plain substring test over the whole
+  // source, so an image that names none of the three keeps every byte it had.
+  when io_has(concat(src, fn_bodytbl), "arg_count(") == 1 {
+    argv_used = 1
+  }
+  when io_has(concat(src, fn_bodytbl), "arg(") == 1 {
+    argv_used = 1
+    heap_on = 1
+  }
+  when io_has(concat(src, fn_bodytbl), "getenv(") == 1 {
+    argv_used = 1
+    heap_on = 1
+  }
+  // run_command and spawn build an execve envp from the same captured entry
+  // stack pointer (the environment pointers at sp + word * (argc + 2)), so
+  // they capture it too -- but neither publishes a heap pair, so no heap is
+  // reserved for them here.
+  when io_has(concat(src, fn_bodytbl), "run_command(") == 1 {
+    argv_used = 1
+  }
+  when io_has(concat(src, fn_bodytbl), "spawn(") == 1 {
+    argv_used = 1
+  }
+  when argv_used == 1 {
+    argv_slot = len(data)
+    data = put_zeros(data, 4)
+  }
+  when argv_used == 1 && empty_slot < 0 {
+    empty_slot = len(data)
+    data = push(data, 10)
+    data = push(data, 0)
+  }
+
   hold entry_off = len(code)
   // Initialise the concat bump pointer at entry, with the target's own data base.
   when arch == 0 {
@@ -17511,6 +20045,28 @@ make run() -> num {
       code = a_movz(code, 0, 1, bit_and(4268032, 65535))
       code = a_movk16(code, 0, 1, bit_and(shr(4268032, 16), 65535))
       code = e_w(code, 3103785249)
+    }
+  }
+
+  // R02: capture the entry stack pointer into argv_slot before the entry
+  // pushes anything. argc sits at [sp]; the argv pointers follow at sp + word,
+  // and the environment pointers at sp + word * (argc + 2), on every target
+  // including a real Linux kernel, so the arg/getenv inlines read the layout
+  // back from this one word.
+  when argv_used == 1 {
+    when arch == 0 {
+      code = e1(code, 137)
+      code = e1(code, 224)
+      code = io_st_acc(code, 0, dva_of(argv_slot))
+    } otherwise {
+      when arch == 2 {
+        code = e_w(code, rv_i(0, 2, 0, 5, 19))
+        code = e_w(code, rv_i(0, 5, 0, 10, 19))
+        code = io_st_acc(code, 2, dva_of(argv_slot))
+      } otherwise {
+        code = a_add_sp_x(code, 0)
+        code = io_st_acc(code, 1, dva_of(argv_slot))
+      }
     }
   }
 

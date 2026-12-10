@@ -118,6 +118,31 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   `close`, then scans the buffer for `\r\n\r\n` and returns the body after it —
   headers are stripped, a missing terminator or any syscall failure returns the
   empty string, matching the file-API failure contract.
+- `arg_count()`, `arg(i)` and `getenv(NAME)` (2026-12-08) read the process
+  surface on all three targets. `arg_count()` answers the entry `argc` in the
+  accumulator. `arg(i)` answers `argv[i]` as an ordinary string value: the
+  index is range-checked against `argc` first, a negative index or one past
+  the end publishes the shared empty cell (`len` 0, equal to `""` in
+  `string_eq`, exactly what the C lanes answer for an absent argument), and an
+  in-range pointer is measured and copied into the concat heap like any other
+  runtime string, so the result survives the next call. The entry stack
+  pointer is captured into a hidden data word before anything is pushed and
+  every target reads the array back from that word -- never from the live
+  stack pointer -- so an `arg(...)` nested inside a larger expression
+  (`string_eq(arg(0), arg(0))` is the smallest case) still finds `argc` and
+  the pointers when value-stack pushes sit below the entry point. The measure
+  loop counts from zero, so a non-zero index publishes the length and not
+  index + length. `getenv(NAME)` takes any string value for the name, walks
+  the environment pointer array from the same captured word, compares bytes
+  up to `=` and publishes the value after it, or the empty cell when the name
+  is absent. An image that names none of the three allocates no capture word,
+  no empty cell and no heap, so every other image stays byte-identical. On the
+  ELF64 lanes `tools/sxisaexec.sa` builds the kernel-style
+  `[argc][argv...][NULL][envp...][NULL]` stack for the guest before entry;
+  i386 reads the real kernel stack. Fixtures `process_arg.sa` and
+  `process_nest.sa` (the composition that used to fault RV64IM) answer the
+  same bytes on the x86-64 lane, i386, AArch64 and RV64IM. `run_command` and
+  `spawn` landed on all three targets the same day.
 - `exit(n)` terminates the image with `n` as its status: any integer expression,
   including a call's result. The bytes already written are out (an image writes
   straight to fd 1, so there is nothing buffered to flush) and no statement after
@@ -1124,8 +1149,7 @@ by name. A number as the *first* `concat` operand stays refused, because the C
 lanes reject it too; the second position takes one since 2026-12-05. String
 `==` and `!=` are supported as whole expressions or in parenthesised integer
 expression operands, but do not yet cover every expression context.
-Process-control builtins beyond
-`exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
+a `read_file`
 longer than 4096 bytes; a list larger than the concat heap allows
 (4096 32-bit elements in one list; the push that needs a larger block exits 1,
 where the C lanes reallocate); whole-list rebinding; nested/list struct fields (refused by
@@ -1177,3 +1201,28 @@ The existing heap, frame and image-size limits still apply, and initializer
 code size grows with the number of elements. C output may evaluate literal
 element calls in a different order; the order fixture uses native AOT. See
 [the gate log](gate-logs/2026-12-06-r02-list-growth-local.md).
+
+**Process control: `arg_count`, `arg`, `getenv` (2026-12-08).** The three
+process-surface builtins the C lanes already had now lower on i386, AArch64
+and RV64IM: `arg_count()` answers the entry `argc`, `arg(i)` answers `argv[i]`
+as an ordinary string value (a negative index or one past the end publishes
+the shared empty cell, matching the C lanes' `""` for an absent argument), and
+`getenv(name)` takes any string value, walks the environment pointer array and
+publishes the bytes after `=` or the empty cell when the name is absent. The
+entry stack pointer is captured into a hidden data word before anything is
+pushed, and every target reads `argc`, the argv pointers and the envp array
+back from that word rather than from the live stack pointer -- the defect this
+slice closed: on RV64IM the second `arg(...)` of `string_eq(arg(0), arg(0))`
+used to compute its base from a `sp` that still held the first argument's
+pending value-stack pushes, walked into those words and dereferenced address 0
+(`unmapped memory access at vaddr 0`); the same measurement loop also counted
+from the index instead of zero, so a non-zero index would have published
+index + length. An image that names none of the three allocates no capture
+word, no empty cell and no concat heap, so every other image stays
+byte-identical. On the ELF64 lanes `tools/sxisaexec.sa` builds the
+kernel-style `[argc][argv...][NULL][envp...][NULL]` stack for the guest before
+entry; i386 reads the real kernel stack. `run_command` and `spawn` landed
+on all three targets the same day. Fixtures `process_arg.sa` and
+`process_nest.sa` answer the same bytes on
+the x86-64 lane, i386, AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-process-control.md).
