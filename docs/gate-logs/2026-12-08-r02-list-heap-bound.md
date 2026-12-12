@@ -115,3 +115,52 @@ socket program by a machine model with no sockets, not the machine code.
 Implementing either gap is separate work: a socket builtin in the IR VM and a
 socket ABI in the emulator. Neither is on the R02 list, and neither has anything
 to do with list growth.
+
+## Merging with the process surface
+
+This branch's base was rolled back while it was being worked on, so the work was
+redone and committed on top of `2c56a1b`. Upstream had meanwhile advanced to
+`497c943` through `a2b2113`, which added the process-control surface: `clone`,
+`execve`, `wait4`, `pipe(22)`, `dup3(24)` and a per-process fd table in the
+emulator, and `run_command`/`spawn` in the emitter. The two lineages both rewrite
+`tools/native32.sa` and `tools/sxisaexec.sa`, so the merge resolved sixteen
+hunks by combining them:
+
+* **The exec loops** take upstream's spawn parameters — `start_rlo`, `start_rhi`,
+  `fd_kind`, `fd_ring`, `fd_rmode` — for a forked child to resume with the
+  parent's registers and stack pointer.
+* **The entry stack** is upstream's `init_guest_stack`, which supersedes the
+  inline builder this branch carried. It lays out the same `[argc][argv0][NULL]
+  [envp...][NULL]` at `2147434496` and, unlike the inline version, reads a real
+  environment from `/proc/self/environ` instead of publishing a fixed `PATH`.
+  The guest program captures its own `sp` into `argv_slot`, so no arg inline
+  changed.
+* **The syscall blocks are the union**: `pipe`, `dup3`, `clone`, `execve` and
+  `wait4` beside this branch's `brk(214)`.
+* **The AArch64 shifted-register operand** now uses upstream's
+  `a64_shift_operand`, which subsumes the inline shift fix this branch carried
+  (the one that made `add x9,x2,x15,lsl #3` work) and additionally handles
+  `sf == 0`, where the shift wraps at 32 bits.
+* **The per-image `sim_brk_cur`/`sim_arena` reset** is kept.
+
+### After the merge
+
+Checked directly, then by the full gate set:
+
+| check | result |
+| --- | --- |
+| `list_grow_heap` — 131073rd push | exit 1, 0 bytes, arm64 and riscv64 |
+| `list_grow`, `list_grow_exact` | match `.want` on arm64 and riscv64 |
+| `process_arg`, `process_nest` | match `.want` on arm64 and riscv64 |
+| i386 `list_grow` pin | still 8316 |
+
+| target | result |
+| --- | --- |
+| `test-native32` | `[OK]` |
+| `test-sxisaexec` | `[OK]` |
+| `test-fn-budget` | `[OK]` |
+| `test-native-arm64` | `[OK]` |
+| `test-native-riscv64` | `[OK]` |
+| `test-trust-anchor` | `[OK]` |
+| `test-doc-claims` | `[OK]` |
+| `test-docsite` | `[OK]` |
