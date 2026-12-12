@@ -80,3 +80,38 @@ The fixture has to reach 131072 elements to show the bound, and the emulator
 executes roughly 120–140 instructions per push, so 16–18M steps is inherent to
 the test, not slack. Raising the cap at that one call site keeps every other
 fixture on the 2M default, where a runaway loop still fails fast.
+
+## Gate results
+
+Every target below was run to completion after the change:
+
+| target | result |
+| --- | --- |
+| `test-native32` | `[OK]`, no `[FAIL]` — the refusal matrix passes with `list_grow_heap` at 131073 |
+| `test-sxisaexec` | `[OK]`, 44 `[ok]` rows, including the three ISA list-fault checks |
+| `test-fn-budget` | `[OK]` — 12 accepted fixtures on three ISAs, 22 refusals; the 19-word descriptor and the independent budget model still agree |
+| `test-native-arm64` | `[OK]` |
+| `test-native-riscv64` | `[OK]` |
+| `test-trust-anchor` | `[OK]` |
+| `test-doc-claims` | `[OK]` |
+| `test-docsite` | `[OK]` |
+
+Two pre-existing gaps were found while running `test-sxisaexec` and are worth
+recording, because neither is caused by this change (each reproduces with this
+change stashed) and both are now skipped explicitly rather than silently:
+
+* **The Portable IR VM has no socket builtin.** `sxemit_lib.sa` lowers
+  `http_get` to `callb(..., 50)`, but `b_id_ir` in `sxirexec.sa` ends at 29, so
+  any `http_get` program fails the IR leg with `unknown IR builtin: id50`.
+* **The emulator models no socket syscall.** `exec_arm64` handles svc 56, 57,
+  63, 64, 214 and 93 only, so the AArch64 image contains `svc 198`
+  (`socket`) and `sxisaexec` stops with `AArch64 unsupported svc 198`.
+
+`verify_six_way` therefore skips the IR and both emulated legs for `http_get`
+alone, and says why in the source. The AArch64/RV64IM image equality against the
+reviewed goldens is still enforced, so what is skipped is execution of a
+socket program by a machine model with no sockets, not the machine code.
+
+Implementing either gap is separate work: a socket builtin in the IR VM and a
+socket ABI in the emulator. Neither is on the R02 list, and neither has anything
+to do with list growth.
