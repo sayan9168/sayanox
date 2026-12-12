@@ -1161,8 +1161,8 @@ by name. A number as the *first* `concat` operand stays refused, because the C
 lanes reject it too; the second position takes one since 2026-12-05. String
 `==` and `!=` are supported as whole expressions or in parenthesised integer
 expression operands, but do not yet cover every expression context.
-a list larger than the concat heap allows
-(4096 32-bit elements in one list; the push that needs a larger block exits 1,
+a list larger than the list heap allows
+(131072 32-bit elements in one list; the push that needs a larger block exits 1,
 where the C lanes reallocate); whole-list rebinding; nested/list struct fields (refused by
 name); a struct as a call result; passing or returning a list; a mark-and-sweep
 collector (R04); and broader ISA support with end-to-end
