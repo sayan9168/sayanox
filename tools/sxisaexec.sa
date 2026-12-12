@@ -57,6 +57,82 @@ make parse_uint(s: str) -> num {
   give v
 }
 
+// ---- The list heap arena ---------------------------------------------------
+// The image window ends at 0x424000 and everything above it up to 0x600000 is
+// the arena a program may raise its break into: 1,835,008 bytes, 448 pages.
+// It is *not* loaded eagerly -- a program that grows a list may touch megabytes
+// and img_mem is a Sayanox list -- so it is a sparse side list indexed from
+// sim_brk_base. Only the pages `brk` has granted are mapped; a byte above the
+// break faults, which is what a program that walks past its own block sees.
+hold sim_brk_base = 4341760
+hold sim_brk_end = 6291456
+hold sim_brk_cur = 4341760
+// The arena's bytes, grown on demand: sim_arena[i] is the byte at
+// sim_brk_base + i. arena_len tracks how much of it an image has touched.
+hold sim_arena = []
+// The guest program counter of the instruction being executed, kept current by
+// both execution loops so a memory fault can name the instruction that caused
+// it. Without it a refusal reads "unmapped memory access at vaddr 0" and there
+// is no way to tell which load or store got there.
+hold isa_pc = 0
+
+// One past the last mapped byte of the arena: the break rounded up to a page.
+make sim_brk_page_end() -> num {
+  hold rem = rem_u32(sim_brk_cur - sim_brk_base, 4096)
+  when rem == 0 {
+    give sim_brk_cur
+  }
+  give sim_brk_cur + 4096 - rem
+}
+
+// The `brk` syscall: `want` is the address the program asks the break to move
+// to, and the answer is the break the process now has -- the new one when the
+// raise fit inside the arena, the old one when it did not, exactly as Linux
+// answers. 0 asks for the current break without moving it, which is what every
+// allocator does first.
+make sim_brk(want: num) -> num {
+  when want == 0 {
+    give sim_brk_cur
+  }
+  when want < sim_brk_base {
+    give sim_brk_cur
+  }
+  when want > sim_brk_end {
+    give sim_brk_cur
+  }
+  sim_brk_cur = want
+  give want
+}
+
+make arena_get(off: num) -> num {
+  when off < len(sim_arena) {
+    give sim_arena[off]
+  }
+  give 0
+}
+
+make arena_put(off: num, vb: num) -> num {
+  hold i = len(sim_arena)
+  while i <= off {
+    sim_arena = push(sim_arena, 0)
+    i = i + 1
+  }
+  sim_arena[off] = bit_and(vb, 255)
+  give 0
+}
+
+make arena_ld32(off: num) -> num {
+  give arena_get(off) + arena_get(off + 1) * 256 + arena_get(off + 2) * 65536 + arena_get(off + 3) * 16777216
+}
+
+make arena_st32(off: num, u: num) -> num {
+  hold z0 = arena_put(off, bit_and(u, 255))
+  hold z1 = arena_put(off + 1, bit_and(shr(u, 8), 255))
+  hold z2 = arena_put(off + 2, bit_and(shr(u, 16), 255))
+  hold z3 = arena_put(off + 3, bit_and(shr(u, 24), 255))
+  give 0
+}
+
 make u32(v: num) -> num {
   hold r = v % 4294967296
   when r < 0 {
@@ -907,6 +983,25 @@ make mem_check(page_perm: list, addr: num, size: num, req_pf: num) -> num {
     }
     give 1
   }
+  // List-heap arena: 4341760 .. 6291455, RW, as far as `brk` has raised the
+  // break. Below the break it is writable and readable; above it is not
+  // mapped, which is what a program that walks past its own block should see.
+  when addr >= sim_brk_base && last < sim_brk_end {
+    // The permission bits are 1 = execute, 2 = write, 4 = read, the same ELF
+    // PF_* values the loader stores. The arena is data: a fetch faults, reads
+    // and writes do not.
+    when bit_and(req_pf, 1) != 0 {
+      hold fa = fail_isa(1, "execution fault on the list heap")
+    }
+    // The mapping is page-granular, so a byte in the break's own page is
+    // mapped even when it is past the break word itself -- which is exactly
+    // why a bump allocator may write up to a page past what it asked for and
+    // why the allocator never relies on it.
+    when last >= sim_brk_page_end() {
+      hold fb = fail_isa(1, concat(concat("arena above break at vaddr ", istr(addr)), concat(concat(" brk=", istr(sim_brk_cur)), "")))
+    }
+    give 3
+  }
   // Stack window: 2147418112 .. 2147483647 (PF_R | PF_W = 6)
   when addr >= 2147418112 && last < 2147483648 {
     when bit_and(6, req_pf) != req_pf {
@@ -914,7 +1009,9 @@ make mem_check(page_perm: list, addr: num, size: num, req_pf: num) -> num {
     }
     give 2
   }
-  hold fu = fail_isa(1, concat("unmapped memory access at vaddr ", istr(addr)))
+  hold fua = concat("unmapped memory access at vaddr ", istr(addr))
+  hold fub = concat(fua, concat(" pc=", istr(isa_pc)))
+  hold fu = fail_isa(1, concat(concat("unmapped memory access at vaddr ", istr(addr)), concat(concat(" pc=", istr(isa_pc)), "")))
   give 0
 }
 
@@ -922,6 +1019,9 @@ make vmem_ld8(img_mem: list, stk_mem: list, page_perm: list, addr: num) -> num {
   hold seg = mem_check(page_perm, addr, 1, 4)
   when seg == 1 {
     give img_mem[addr - 4194304]
+  }
+  when seg == 3 {
+    give arena_get(addr - sim_brk_base)
   }
   give stk_mem[addr - 2147418112]
 }
@@ -933,6 +1033,10 @@ make vmem_st8(img_mem: list, stk_mem: list, page_perm: list, addr: num, b: num) 
     img_mem[addr - 4194304] = vb
     give 0
   }
+  when seg == 3 {
+    hold zs = arena_put(addr - sim_brk_base, vb)
+    give 0
+  }
   stk_mem[addr - 2147418112] = vb
   give 0
 }
@@ -942,6 +1046,9 @@ make vmem_ld32(img_mem: list, stk_mem: list, page_perm: list, addr: num, req_pf:
   when seg == 1 {
     hold o = addr - 4194304
     give img_mem[o] + img_mem[o + 1] * 256 + img_mem[o + 2] * 65536 + img_mem[o + 3] * 16777216
+  }
+  when seg == 3 {
+    give arena_ld32(addr - sim_brk_base)
   }
   hold s = addr - 2147418112
   give stk_mem[s] + stk_mem[s + 1] * 256 + stk_mem[s + 2] * 65536 + stk_mem[s + 3] * 16777216
@@ -958,6 +1065,10 @@ make vmem_st32(img_mem: list, stk_mem: list, page_perm: list, addr: num, v: num)
     img_mem[o + 3] = bit_and(shr(u, 24), 255)
     give 0
   }
+  when seg == 3 {
+    hold za = arena_st32(addr - sim_brk_base, u)
+    give 0
+  }
   hold s = addr - 2147418112
   stk_mem[s] = bit_and(u, 255)
   stk_mem[s + 1] = bit_and(shr(u, 8), 255)
@@ -968,6 +1079,12 @@ make vmem_st32(img_mem: list, stk_mem: list, page_perm: list, addr: num, v: num)
 
 make vmem_ld64(img_mem: list, stk_mem: list, page_perm: list, addr: num, req_pf: num, out_hl: list) -> num {
   hold seg = mem_check(page_perm, addr, 8, req_pf)
+  when seg == 3 {
+    hold ao = addr - sim_brk_base
+    out_hl[0] = arena_ld32(ao + 4)
+    out_hl[1] = arena_ld32(ao)
+    give 0
+  }
   hold base = addr - 4194304
   when seg == 2 {
     base = addr - 2147418112
@@ -985,6 +1102,12 @@ make vmem_ld64(img_mem: list, stk_mem: list, page_perm: list, addr: num, req_pf:
 
 make vmem_st64(img_mem: list, stk_mem: list, page_perm: list, addr: num, hi: num, lo: num) -> num {
   hold seg = mem_check(page_perm, addr, 8, 2)
+  when seg == 3 {
+    hold ao = addr - sim_brk_base
+    hold zs0 = arena_st32(ao, lo)
+    hold zs1 = arena_st32(ao + 4, hi)
+    give 0
+  }
   hold base = addr - 4194304
   when seg == 2 {
     base = addr - 2147418112
@@ -1258,7 +1381,7 @@ make arm_cond_ok(cond: num, nf: num, zf: num, cf: num, vf: num) -> num {
 
 // ---- RV64IM Execution Loop ------------------------------------------------
 
-make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list) -> list {
+make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list, entry_sp: num) -> list {
   hold rlo = []
   hold rhi = []
   hold f_lo = []
@@ -1271,8 +1394,8 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
     f_hi = push(f_hi, 0)
     ri = ri + 1
   }
-  // x2 = sp = 0x80000000 - 16
-  rlo[2] = 2147483632
+  // x2 = sp: the kernel-style entry stack the loader built (argc, argv, envp)
+  rlo[2] = entry_sp
   rhi[2] = 0
 
   hold pc = entry
@@ -1281,6 +1404,7 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
     when bit_and(pc, 3) != 0 {
       hold fa = fail_isa(1, concat("RV64 misaligned PC ", istr(pc)))
     }
+    isa_pc = pc
     hold w = vmem_ld32(img_mem, stk_mem, page_perm, pc, 1)
     steps = steps + 1
     hold op = bit_and(w, 127)
@@ -1796,6 +1920,14 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
         hold z_wr = set_rv_s32(rlo, rhi, 10, nw)
         handled = 1
       }
+      when sysno == 214 {
+        // brk(0) answers the current break; a raise is honoured up to the
+        // arena's end and refused (the old break comes back) past it, which is
+        // how the allocator learns it is out of memory.
+        hold nb = sim_brk(rlo[10])
+        hold z_brk = set_rv_s32(rlo, rhi, 10, nb)
+        handled = 1
+      }
       when sysno == 93 {
         hold rv_a0 = rlo[10]
         hold rv_ex = bit_and(rv_a0, 255)
@@ -1820,7 +1952,7 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
 
 // ---- AArch64 Execution Loop -----------------------------------------------
 
-make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list) -> list {
+make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_steps: num, out_bytes: list, meta: list, fd_path_buf: list, fd_path_len: list, fd_mode: list, fd_offset: list, fd_len: list, fd_data: list, entry_sp: num) -> list {
   hold rlo = []
   hold rhi = []
   hold f_lo = []
@@ -1833,7 +1965,9 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
     f_hi = push(f_hi, 0)
     ri = ri + 1
   }
-  hold sp_lo = 2147483632
+  // sp starts at the entry stack the loader built (argc, argv, envp); a forked
+  // child resumes with the parent's saved stack pointer instead.
+  hold sp_lo = entry_sp
   hold nf = 0
   hold zf = 0
   hold cf = 0
@@ -1845,6 +1979,7 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
     when bit_and(pc, 3) != 0 {
       hold fa = fail_isa(1, concat("AArch64 misaligned PC ", istr(pc)))
     }
+    isa_pc = pc
     hold w = vmem_ld32(img_mem, stk_mem, page_perm, pc, 1)
     steps = steps + 1
     hold next_pc = pc + 4
@@ -2057,6 +2192,36 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       when rm < 31 {
         mlo = rlo[rm]
         mhi = rhi[rm]
+      }
+      // The third operand is shifted before the add: shift type in bits 23..22
+      // (0 LSL, 1 LSR, 2 ASR, 3 ROR) and amount in bits 15..10. This path used
+      // to ignore both fields, so `add x9,x2,x15,lsl #3` -- the scale-by-8 of
+      // an index into a 64-bit pointer array -- added the index unshifted and
+      // every argv/envp walk read the wrong slot.
+      hold sh_type_r = bit_and(shr(w, 22), 3)
+      hold sh_amt_r = bit_and(shr(w, 10), 63)
+      when sh_amt_r != 0 {
+        hold sm_o = [0, 0]
+        hold sm_z = a64_shl(mlo, mhi, sh_amt_r, sm_o)
+        when sh_type_r == 1 {
+          hold sr_z = a64_shr(mlo, mhi, sh_amt_r, sm_o)
+        }
+        when sh_type_r == 2 {
+          hold sa_z = a64_asr(mlo, mhi, sh_amt_r, sm_o)
+        }
+        when sh_type_r == 3 {
+          // ROR by k == the low k bits of the high word followed by the rest:
+          // a 64-bit rotate is shl(64 - k) | shr(k).
+          hold rl_o = [0, 0]
+          hold rh_o = [0, 0]
+          hold rl_z = a64_shl(mlo, mhi, 64 - sh_amt_r, rl_o)
+          hold rh_z = a64_shr(mlo, mhi, sh_amt_r, rh_o)
+          sm_o[0] = bit_or(rl_o[0], rh_o[0])
+          sm_o[1] = bit_or(rl_o[1], rh_o[1])
+        }
+        // a64_shl/a64_shr/a64_asr write [0] = the low word, [1] = the high.
+        mlo = sm_o[0]
+        mhi = sm_o[1]
       }
       when sf == 0 {
         hold rr32 = 0
@@ -2789,6 +2954,7 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         base_ls = rlo[rn]
       }
       hold adr_ls = u32(base_ls + off_ls)
+
       when sz_ls == 0 && opc_ls == 0 {
         hold bv_s = 0
         when rd < 31 {
@@ -3006,6 +3172,11 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         hold zwr = set_arm_x(rlo, rhi, 0, awi, 0)
         handled = 1
       }
+      when asys == 214 {
+        hold anb = sim_brk(rlo[0])
+        hold zanb = set_arm_x(rlo, rhi, 0, anb, 0)
+        handled = 1
+      }
       when asys == 93 {
         hold arm_x0 = rlo[0]
         hold arm_ex = bit_and(arm_x0, 255)
@@ -3206,10 +3377,64 @@ make main_isa() -> num {
     fd_data = push(fd_data, 0)
     fi = fi + 1
   }
+  // The kernel-style entry stack, so `arg_count()`/`arg(i)`/`getenv(name)`
+  // work on the ELF64 lanes exactly as they do on i386, where the real kernel
+  // builds it: at the entry sp, `[argc][argv[0]..argv[argc-1]][NULL]` and then
+  // the environment `[env0..envN][NULL]`. native32 reads them back from a word
+  // it fills with the entry sp, so they have to be laid out before entry. There
+  // is one argument, the image path, and no environment of our own; PATH is
+  // published so a `getenv("PATH")` probe has something to find, which is what
+  // `process_arg.sa` checks.
+  hold argstr = elf_path
+  hold envstr = "PATH=/usr/bin:/bin"
+  hold arg_base = 2147483648 - 512
+  hold ai2 = 0
+  while ai2 <= len(argstr) {
+    hold ch = 0
+    when ai2 < len(argstr) {
+      ch = sx_index(argstr, ai2)
+    }
+    hold zc = vmem_st8(img_mem, stk_mem, page_perm, arg_base + ai2, ch)
+    ai2 = ai2 + 1
+  }
+  hold env_base = arg_base + len(argstr) + 1
+  hold ei2 = 0
+  while ei2 <= len(envstr) {
+    hold ech = 0
+    when ei2 < len(envstr) {
+      ech = sx_index(envstr, ei2)
+    }
+    hold zce = vmem_st8(img_mem, stk_mem, page_perm, env_base + ei2, ech)
+    ei2 = ei2 + 1
+  }
+  // The slots go right below the strings: argc, one argv pointer, the NULL,
+  // one envp pointer, the NULL. Every slot is a full 64-bit word (8 bytes, big
+  // endian half first), which is the ELF64 ABI the arg/getenv encoders already
+  // assume -- they stride the arrays with `index * 8`, and a 4-byte layout here
+  // made `arg(0)` read the low half of a pointer and dereference address 0.
+  hold sp_base = 2147483648 - 64
+  hold zw0 = vmem_st64(img_mem, stk_mem, page_perm, sp_base, 0, 1)
+  hold zw1 = vmem_st64(img_mem, stk_mem, page_perm, sp_base + 8, 0, arg_base)
+  hold zw2 = vmem_st64(img_mem, stk_mem, page_perm, sp_base + 16, 0, 0)
+  // One environment entry, then its NULL. getenv walks to the NULL, so the
+  // array has to be terminated even though it holds only the one string.
+  hold zw3 = vmem_st64(img_mem, stk_mem, page_perm, sp_base + 24, 0, env_base)
+  hold zw4 = vmem_st64(img_mem, stk_mem, page_perm, sp_base + 32, 0, 0)
+  hold entry_sp = sp_base
+
+
+
   when emach == 183 {
-    out_bytes = exec_arm64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+    // Every image starts with the break at the end of the image window and an
+    // empty arena: the heap words live in the image itself, so a fresh load
+    // must not inherit a previous run's raise.
+    sim_brk_cur = sim_brk_base
+    sim_arena = []
+    out_bytes = exec_arm64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, entry_sp)
   } otherwise {
-    out_bytes = exec_rv64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data)
+    sim_brk_cur = sim_brk_base
+    sim_arena = []
+    out_bytes = exec_rv64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, entry_sp)
   }
 
   hold total_out = meta[2]

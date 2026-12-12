@@ -121,8 +121,9 @@ build system: the quoting rules are the shell's, which is why the command lines
 it is given are built from paths this repository controls. `tools/sxdiag.sa`
 is the first consumer -- the four negative-diagnostic suites that used to be
 four `.sh` files -- and `make test-sxdiag` pins its status mapping
-(`show run_command("exit 3")` prints `3`). seed-min and the native backend
-refuse it like every other late builtin.
+(`show run_command("exit 3")` prints `3`). seed-min refuses it like every
+other late builtin; the native32 backend landed it on i386/AArch64/RV64IM on
+2026-12-08, the same day as `spawn`.
 
 `getenv(name)` was added on 2026-10-22 for the same reason, one step further:
 it is what let `tools/sxpkg.sh` disappear. The wrapper existed to read

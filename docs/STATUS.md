@@ -67,6 +67,54 @@ no longer be stored in a numeric struct field, assigned to a string field,
 passed to a `str` parameter, given by a `-> str` make, used as a `concat`
 operand, or cross the two 8-byte kinds in a `hold`.
 
+**2026-12-08: `run_command` and `spawn` — landed.** The two remaining
+process-surface builtins now lower on i386/AArch64/RV64IM with the C lanes'
+semantics: `run_command(cmd)` hands the command line to `/bin/sh -c` and
+publishes the exit status as a number (`show run_command("exit 3")` prints
+`3`; `-1` when the shell cannot start), with stdout/stderr inherited;
+`spawn(path)` starts a program with no arguments over two pipes, returns a
+handle in 1-8, and `child_send`/`child_recv`/`child_line`/`child_close`
+answer `0`/`""`/`""`/`-1` for a dead or never-spawned handle instead of
+crashing. The ELF64 lanes execute the children under `sxisaexec`'s single
+shared ring and single child slot; a second live spawn fails the same way the
+8-slot table refuses a ninth. Fixtures `file_io.sa` (write_file/read_file
+over a variable path, on all three targets) and the four-lane `spm`/`sp3`
+spawn probes answer the same bytes on the x86-64 lane, i386, AArch64 and
+RV64IM. See [the gate log](gate-logs/2026-12-08-r02-run-command-spawn.md).
+
+**2026-12-08: `read_file` of any length below the heap — landed.** The builtin
+used to perform one bounded 4096-byte read, so a longer file lost its tail. It
+now reads the descriptor to EOF in 4096-byte chunks into the concat bump heap,
+so the result is an ordinary heap span that outlives the call (and a second
+read's bytes survive too), the walk that stops at the first NUL leaves the
+newline it always did, and a file larger than the 60 KiB heap exits 1 with no
+output exactly like an oversized `concat`. Fixture `read_big.sa` over a
+5001-byte data file answers the same seven values on the x86-64 lane, i386,
+AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-read-file-length.md).
+
+**2026-12-08: `arg_count`/`arg` and `getenv` — landed.** The three
+process-surface builtins now lower on i386/AArch64/RV64IM: `arg_count()`
+answers the entry `argc`, `arg(i)` answers `argv[i]` as a string value (a
+negative index or one past the end publishes the shared empty cell, the `""`
+the C lanes answer for an absent argument), and `getenv(name)` takes any
+string value and publishes the bytes after `=` or the empty cell when the name
+is absent. The entry stack pointer is captured into a hidden data word before
+anything is pushed and every target reads the array back from that word --
+never from the live stack pointer. That closed a real RV64IM fault: the second
+`arg(...)` inside `string_eq(arg(0), arg(0))` computed its base from a `sp`
+still holding the first argument's pending value-stack pushes, walked into
+those words and dereferenced address 0 (`unmapped memory access at vaddr 0`);
+the same measurement loop counted from the index instead of zero, so a
+non-zero index would have published index + length. On the ELF64 lanes
+`sxisaexec` builds the kernel-style `[argc][argv...][NULL][envp...][NULL]`
+stack for the guest before entry; i386 reads the real kernel stack. An image
+that names none of the three allocates no capture word, no empty cell and no
+heap, so every other image stays byte-identical. Fixtures `process_arg.sa`
+and `process_nest.sa` answer the same bytes on the x86-64 lane, i386,
+AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-process-control.md).
+
 **2026-12-04: `numstr` — landed.** `numstr(<number>)` answers the `%g`
 spelling of a number as a STRING value on i386/AArch64/RV64IM, exactly as the
 two full C lanes do: `show numstr(42)` → `42`, `show numstr(1000000)` →
@@ -233,17 +281,21 @@ copies the old block and updates the descriptor. Every read and write goes
 through the pointer word, so elements written before the move are still there,
 an alias (`hold alias = xs`) sees the move because it shares the descriptor,
 and a list of doubles grows the same way on i386. The heap is a bump allocator
-with no free, so the old block is abandoned: one list of 32-bit elements holds
-4096 of them, and the push that would need a larger block exits 1 with no
-output, like the concat heap and the index bounds; a block that ends exactly on
+with no free, so the old block is abandoned: the list heap is the single 1 MiB
+`brk` grant the image asks for, so one list of 32-bit elements holds 131072 of
+them, and the push that would need a larger block exits 1 with no
+output, like the concat heap and the index bounds. That bound is the backend's
+and not the host's -- i386's `brk` would grant more, so the allocator compares
+the block's end against the break it was given instead of raising it again, and
+the out-of-memory answer is the same on all three targets; a block that ends exactly on
 the heap's last byte fits, as a `concat` whose cursor lands there does. A
 growable list in a frame
 costs 19 words instead of 17 (the capacity and pointer words), which
 `docs/BUDGET.md`, the independent budget model and `list_grow_fixed.sa` now
-state. Fixtures `list_grow.sa` (8308 bytes on all three targets, past sixteen
-through both names), `list_grow_exact.sa` (22724 bytes on all three, the exact
-fit), `fp_list_grow.sa` (9064 bytes on i386; the empty-origin
-forms moved out of `fp_list.sa`, now 8992) and `list_grow_heap.sa` (the 4097th
+state. Fixtures `list_grow.sa` (8316 bytes on all three targets, past sixteen
+through both names), `list_grow_exact.sa` (22732 bytes on all three, the exact
+fit), `fp_list_grow.sa` (9072 bytes on i386; the empty-origin
+forms moved out of `fp_list.sa`, now 8992) and `list_grow_heap.sa` (the 131073rd
 push exits 1 with no output on all three targets);
 `list_grow_capacity.sa` is gone. 966-pair sweep against the previous tool: 25
 differences, every one a fixture with an empty-origin list that is pushed, and

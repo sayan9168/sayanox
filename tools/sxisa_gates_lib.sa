@@ -224,7 +224,11 @@ make xc_containers(d: str, arch: str) -> num {
       // fp_show: 20 `show` lines, all folded to string literals, plus the data
       // they carry. Pinned like every other fixture so a silent change in the
       // fold shows up as a byte difference, not just as different output.
-      when string_eq(name, "list_grow") == 1 { expected = 8308 }
+      // 8308 -> 8316: the growth routine now asks `brk` for the block instead
+      // of taking it from the 60 KiB concat heap, which costs the allocator's
+      // raise/retry code. The same +8 lands on all three targets because the
+      // routine is the same size in each instruction set here.
+      when string_eq(name, "list_grow") == 1 { expected = 8316 }
       when string_eq(name, "text") == 1 { expected = 8285 }
       when string_eq(name, "strcopy") == 1 { expected = 8309 }
       when string_eq(name, "streq") == 1 { expected = 8370 }
@@ -299,12 +303,20 @@ make xc_containers(d: str, arch: str) -> num {
       // pointer, length) beside its sixteen elements, so the fixture also
       // pushes past the first block and reads what was written before the
       // move. Two more data words; the growth code is inside the two pages.
-      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8308, "growing list i386 image size") }
+      // 8300 -> 8308: an empty-origin list carries a descriptor (capacity,
+      // pointer, length) beside its sixteen elements, so the fixture also
+      // pushes past the first block and reads what was written before the
+      // move. Two more data words; the growth code is inside the two pages.
+      // 8308 -> 8316: growth comes from the `brk` heap now, not the concat
+      // heap, which costs the allocator's raise/retry code.
+      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8316, "growing list i386 image size") }
       // 14399 + 14399 + 2 bytes of concat pad, then a 4096-element block that
       // ends on the heap's last byte: the exact fit, pinned on all three ISAs.
       // The first build of this slice refused it on RV64IM alone (`bgeu`
       // against the heap end, where i386 and AArch64 compare with `ja`/`b.hi`).
-      when string_eq(name, "list_grow_exact") == 1 { hold size = gl_assert_eq_num(path_size(image), 22724, "exact-fit growth i386 image size") }
+      // 22724 -> 22732: same +8 as list_grow -- growth comes from the `brk`
+      // heap now, so the allocator's raise/retry code is part of the image.
+      when string_eq(name, "list_grow_exact") == 1 { hold size = gl_assert_eq_num(path_size(image), 22732, "exact-fit growth i386 image size") }
       when string_eq(name, "struct_string_index") == 1 { hold size = gl_assert_eq_num(path_size(image), 8287, "struct string index i386 image size") }
       when string_eq(name, "struct_string_extra") == 1 { hold size = gl_assert_eq_num(path_size(image), 8328, "struct string selector initializer i386 image size") }
       when string_eq(name, "struct_string_assign") == 1 { hold size = gl_assert_eq_num(path_size(image), 8484, "string field assignment i386 image size") }
@@ -682,7 +694,11 @@ make xc_containers(d: str, arch: str) -> num {
       // alias) moved to fp_list_grow.sa, which also grows past the first
       // block; this fixture is the fixed list literal alone.
       when string_eq(fname, "fp_list") == 1 { fexpected = 8992 }
-      when string_eq(fname, "fp_list_grow") == 1 { fexpected = 9064 }
+      // 9064 -> 9072: the allocator no longer carries the raise-and-retry path
+      // (the heap is the one `brk` grant), which is one more register save on
+      // the double-width copy than it was, but the same +8 on every image that
+      // grows a list.
+      when string_eq(fname, "fp_list_grow") == 1 { fexpected = 9072 }
       hold fsize = gl_assert_eq_num(path_size(fimage), fexpected, "double expression i386 image size")
       hold fx_legal = pg_emit(0, fsource, kp_join(d, "fx2.c"), 0)
       hold fx_built = gl_compile_c(kp_join(d, "fx2.c"), kp_join(d, "fx2"), "-Werror=implicit-function-declaration")
@@ -786,6 +802,34 @@ make xc_containers(d: str, arch: str) -> num {
     when string_eq(arch, "i386") == 1 { hold fv_pub = xb_publish(fv_image) }
     hold fv_run = pg_capture(fv_cmd, kp_join(d, "file_io_var.out"))
     hold fv_value = gl_assert_files_eq(kp_join(d, "file_io_var.out"), "selfhost/native32_tests/file_io_var.want", "variable path output oracle")
+  }
+  // R02: a file longer than one 4096-byte read. The reader takes the whole file
+  // in 4096-byte chunks into the concat bump heap, so the length and the bytes at
+  // the chunk boundary have to be the file's own. The oracle is the C lane's
+  // answer for the same program, on every architecture.
+  hold rb_source = "selfhost/native32_tests/read_big.sa"
+  hold rb_image = kp_join(d, "read_big.elf")
+  hold rb_build = pg_command(xc_command(rb_source, rb_image, arch), "long read encode")
+  rb_build = pg_command(xc_command(rb_source, kp_join(d, "read_big-again.elf"), arch), "deterministic long read encode")
+  hold rb_same = gl_assert_files_eq(rb_image, kp_join(d, "read_big-again.elf"), "repeatable long read image")
+  hold rb_header = xc_header(rb_image, arch)
+  hold rb_cmd = concat("./tools/sxisaexec --arch ", concat(arch, concat(" ", gl_sh_quote(rb_image))))
+  hold rb_can = 1
+  when string_eq(arch, "i386") == 0 {
+    hold rb_alt = pg_command(xc_command(rb_source, kp_join(d, "read_big-i386.elf"), "i386"), "long read alternate encoder")
+    hold rb_data = xc_data(rb_image, kp_join(d, "read_big-i386.elf"))
+  } otherwise {
+    rb_cmd = gl_sh_quote(rb_image)
+    when can_run == 0 { rb_can = 0 }
+    hold rb_legal = pg_emit(0, rb_source, kp_join(d, "rb.c"), 0)
+    hold rb_built = gl_compile_c(kp_join(d, "rb.c"), kp_join(d, "rb"), "-Werror=implicit-function-declaration")
+    hold rb_crun = pg_capture(gl_sh_quote(kp_join(d, "rb")), kp_join(d, "rb.out"))
+    hold rb_cvalue = gl_assert_files_eq(kp_join(d, "rb.out"), "selfhost/native32_tests/read_big.want", "C lane agrees with read_big.want")
+  }
+  when rb_can == 1 {
+    when string_eq(arch, "i386") == 1 { hold rb_pub = xb_publish(rb_image) }
+    hold rb_run = pg_capture(rb_cmd, kp_join(d, "read_big.out"))
+    hold rb_value = gl_assert_files_eq(kp_join(d, "read_big.out"), "selfhost/native32_tests/read_big.want", "long read output oracle")
   }
   // A double divisor of zero: exit 1 with no output, as for an integer one.
   hold fz_source = "selfhost/native32_tests/fp_mod_zero.sa"
@@ -1006,11 +1050,16 @@ make xc_containers(d: str, arch: str) -> num {
   // the oracle because this fixture includes parenthesised strings.
   // Fixed aliases share slots, including in recursive frames.
   hold fixed_alias = xc_text_oracle("list_fixed_alias", "list-fixed-alias", 8272, d, arch, can_run)
-  hold local_grow = xc_text_oracle("list_grow_local", "list-grow-local", 8250, d, arch, can_run)
-  hold literal_grow = xc_text_oracle("list_literal_grow", "list-literal-grow", 8328, d, arch, can_run)
-  hold literal_grow_long = xc_text_oracle("list_literal_grow_long", "list-literal-grow-long", 8320, d, arch, can_run)
-  hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8334, d, arch, can_run)
-  hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8325, d, arch, can_run)
+  // 8250 -> 8258: the list heap is one `brk` grant, so the allocator keeps its
+  // raise/retry registers for the copy instead of reloading them.
+  hold local_grow = xc_text_oracle("list_grow_local", "list-grow-local", 8258, d, arch, can_run)
+  // The four `literal_grow` fixtures each grow a literal-origin list, so they
+  // pay the same +8 as `list_grow`: the allocator no longer carries the
+  // raise/retry path, because the list heap is one `brk` grant.
+  hold literal_grow = xc_text_oracle("list_literal_grow", "list-literal-grow", 8336, d, arch, can_run)
+  hold literal_grow_long = xc_text_oracle("list_literal_grow_long", "list-literal-grow-long", 8328, d, arch, can_run)
+  hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8342, d, arch, can_run)
+  hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8333, d, arch, can_run)
   hold sc = xc_aot_oracle("string_compare", "string-compare", 8425, d, arch, can_run)
   hold scn = xc_aot_oracle("string_compare_nested", "string-compare-nested", 8373, d, arch, can_run)
   hold scb = xc_aot_oracle("string_compare_nested_body", "string-compare-nested-body", 8284, d, arch, can_run)

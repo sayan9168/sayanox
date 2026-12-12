@@ -95,13 +95,18 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   at; any other value is copied at run time into a 1024-byte scratch in the
   image and NUL-terminated there, and a path of 1024 bytes or more is treated as
   one the kernel cannot open (empty string / 0). `write_file`'s text must be a
-  string, not a number. `read_file` performs
-  one bounded read of 4096 bytes and returns the span up to the first NUL, so a
-  file whose bytes contain a NUL reads back truncated and a file longer than 4096
-  bytes reads back its first 4096; a path that cannot be opened gives the empty
-  string, and `write_file` answers 0 for a failure rather than faulting. Each image
+  string, not a number. `read_file` reads the descriptor to EOF in 4096-byte
+  chunks and returns the span up to the first NUL, so a file whose bytes contain a
+  NUL reads back truncated and a file of any length below the heap's 60 KiB reads
+  back whole (until 2026-12-08 it performed one bounded 4096-byte read, so a
+  longer file lost its tail). The chunks land in the concat bump heap, so the
+  result is an ordinary heap span that survives the call -- and so do the bytes of
+  a second read -- and a file larger than the heap exits 1 with no output exactly
+  like an oversized `concat`. A path that cannot be opened gives the empty string,
+  and `write_file` answers 0 for a failure rather than faulting. Each image
   carries at most one routine per builtin and one lazily reserved 4129-byte data
-  block holding the arguments, the descriptor, the counts and the buffer (plus
+  block holding the arguments, the descriptor, the counts and the payload header
+  the read fills in (plus
   the 1024-byte path scratch, taken only by a program that names a non-literal
   path), so a program that never names a builtin emits neither. See
   [the gate log](gate-logs/2026-11-23-arm64-isa-coverage.md).
@@ -118,6 +123,31 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   `close`, then scans the buffer for `\r\n\r\n` and returns the body after it —
   headers are stripped, a missing terminator or any syscall failure returns the
   empty string, matching the file-API failure contract.
+- `arg_count()`, `arg(i)` and `getenv(NAME)` (2026-12-08) read the process
+  surface on all three targets. `arg_count()` answers the entry `argc` in the
+  accumulator. `arg(i)` answers `argv[i]` as an ordinary string value: the
+  index is range-checked against `argc` first, a negative index or one past
+  the end publishes the shared empty cell (`len` 0, equal to `""` in
+  `string_eq`, exactly what the C lanes answer for an absent argument), and an
+  in-range pointer is measured and copied into the concat heap like any other
+  runtime string, so the result survives the next call. The entry stack
+  pointer is captured into a hidden data word before anything is pushed and
+  every target reads the array back from that word -- never from the live
+  stack pointer -- so an `arg(...)` nested inside a larger expression
+  (`string_eq(arg(0), arg(0))` is the smallest case) still finds `argc` and
+  the pointers when value-stack pushes sit below the entry point. The measure
+  loop counts from zero, so a non-zero index publishes the length and not
+  index + length. `getenv(NAME)` takes any string value for the name, walks
+  the environment pointer array from the same captured word, compares bytes
+  up to `=` and publishes the value after it, or the empty cell when the name
+  is absent. An image that names none of the three allocates no capture word,
+  no empty cell and no heap, so every other image stays byte-identical. On the
+  ELF64 lanes `tools/sxisaexec.sa` builds the kernel-style
+  `[argc][argv...][NULL][envp...][NULL]` stack for the guest before entry;
+  i386 reads the real kernel stack. Fixtures `process_arg.sa` and
+  `process_nest.sa` (the composition that used to fault RV64IM) answer the
+  same bytes on the x86-64 lane, i386, AArch64 and RV64IM. `run_command` and
+  `spawn` landed on all three targets the same day.
 - `exit(n)` terminates the image with `n` as its status: any integer expression,
   including a call's result. The bytes already written are out (an image writes
   straight to fd 1, so there is nothing buffered to flush) and no statement after
@@ -535,15 +565,22 @@ goes through the pointer word, so nothing else changed: the 17th push is an
 ordinary push, elements written before the move are still there, an alias sees
 the move because it shares the descriptor, and a list of doubles grows the same
 way (its element size is passed to the routine). The old block is abandoned --
-the heap is a bump allocator with no free -- so one list of 32-bit elements holds
-4096 of them before the heap is exhausted, and the push that needs a larger block
-exits 1 with no output, like the concat heap and the index bounds. A block that
+the heap is a bump allocator with no free -- and the list heap is the single
+1 MiB `brk` grant the image asks for, so one list of 32-bit elements holds
+131072 of them before the heap is exhausted, and the push that needs a block of
+1048576 more exits 1 with no output, like the concat heap and the index bounds.
+That number is the backend's, not the host's: i386's `brk` would grant more, so
+an allocator that asked for a larger break would refuse at a machine-dependent
+point -- and on a Linux host with overcommit it would effectively never refuse
+at all. The allocator compares the block's end against the break it was given
+instead of raising it a second time, so the out-of-memory answer is the same on
+all three targets. A block that
 ends exactly on the heap's last byte fits, as a `concat` whose cursor lands
 there does. A growable
 list in a frame costs 19 words (16 elements, the name slot and the two new
 descriptor words). Fixtures `list_grow.sa` (past sixteen through both names),
 `list_grow_exact.sa` (the exact fit, on all three targets),
-`fp_list_grow.sa` (doubles, i386) and `list_grow_heap.sa` (the 4097th push);
+`fp_list_grow.sa` (doubles, i386) and `list_grow_heap.sa` (the 131073rd push);
 `list_grow_capacity.sa`, which pinned the 17th push as a fault, is gone. See
 [the gate log](gate-logs/2026-12-05-r02-list-growth.md).
 
@@ -1124,9 +1161,7 @@ by name. A number as the *first* `concat` operand stays refused, because the C
 lanes reject it too; the second position takes one since 2026-12-05. String
 `==` and `!=` are supported as whole expressions or in parenthesised integer
 expression operands, but do not yet cover every expression context.
-Process-control builtins beyond
-`exit(n)` (`arg_count`/`arg`, `getenv`, `run_command`, `spawn`); a `read_file`
-longer than 4096 bytes; a list larger than the concat heap allows
+a list larger than the concat heap allows
 (4096 32-bit elements in one list; the push that needs a larger block exits 1,
 where the C lanes reallocate); whole-list rebinding; nested/list struct fields (refused by
 name); a struct as a call result; passing or returning a list; a mark-and-sweep
@@ -1134,8 +1169,9 @@ collector (R04); and broader ISA support with end-to-end
 parity for each. "General dynamically allocated lists" and "general structs" are
 no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
 2026-11-23 for the two builtins, has taken any string value as its path since
-2026-12-03, and performs one bounded 4 KiB read; appending, directory listing
-and any larger read are still outside the subset. Do not count emulator-only FP probes as compiler support.
+2026-12-03 and reads a file of any length below the heap's 60 KiB since
+2026-12-08; appending, directory listing and a file larger than the heap are
+still outside the subset. Do not count emulator-only FP probes as compiler support.
 
 The legacy seed/gen2 reference grammar does not accept a spaced `len (` call or
 `len("literal")` directly inside an index. The six-way harness uses
@@ -1177,3 +1213,28 @@ The existing heap, frame and image-size limits still apply, and initializer
 code size grows with the number of elements. C output may evaluate literal
 element calls in a different order; the order fixture uses native AOT. See
 [the gate log](gate-logs/2026-12-06-r02-list-growth-local.md).
+
+**Process control: `arg_count`, `arg`, `getenv` (2026-12-08).** The three
+process-surface builtins the C lanes already had now lower on i386, AArch64
+and RV64IM: `arg_count()` answers the entry `argc`, `arg(i)` answers `argv[i]`
+as an ordinary string value (a negative index or one past the end publishes
+the shared empty cell, matching the C lanes' `""` for an absent argument), and
+`getenv(name)` takes any string value, walks the environment pointer array and
+publishes the bytes after `=` or the empty cell when the name is absent. The
+entry stack pointer is captured into a hidden data word before anything is
+pushed, and every target reads `argc`, the argv pointers and the envp array
+back from that word rather than from the live stack pointer -- the defect this
+slice closed: on RV64IM the second `arg(...)` of `string_eq(arg(0), arg(0))`
+used to compute its base from a `sp` that still held the first argument's
+pending value-stack pushes, walked into those words and dereferenced address 0
+(`unmapped memory access at vaddr 0`); the same measurement loop also counted
+from the index instead of zero, so a non-zero index would have published
+index + length. An image that names none of the three allocates no capture
+word, no empty cell and no concat heap, so every other image stays
+byte-identical. On the ELF64 lanes `tools/sxisaexec.sa` builds the
+kernel-style `[argc][argv...][NULL][envp...][NULL]` stack for the guest before
+entry; i386 reads the real kernel stack. `run_command` and `spawn` landed
+on all three targets the same day. Fixtures `process_arg.sa` and
+`process_nest.sa` answer the same bytes on
+the x86-64 lane, i386, AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-process-control.md).
