@@ -406,6 +406,14 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
   when run_command(concat(sh_q(seed_exe), concat(" > ", sh_q(ref_out)))) != 0 {
     hold fs3 = fail_t(concat(name, ": seed binary failed"))
   }
+  when string_eq(name, "http_get") == 1 {
+    // This row must run without a listener: every host backend then returns
+    // an empty body for both URLs. Pin that result independently instead of
+    // letting every backend agree on the same networking mistake.
+    hold http_want = concat(stem, ".offline.want")
+    when write_file(http_want, "\n0\n0\n") != 1 { hold fhw = fail_t("http_get offline oracle write") }
+    hold chw = assert_files_eq(http_want, ref_out, "http_get no-listener oracle")
+  }
 
   // 2. gen2 + cc
   hold g2_c = concat(stem, ".gen2.c")
@@ -481,17 +489,24 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
   when run_command(concat("./tools/native32 ", concat(sh_q(sa_path), concat(" ", concat(sh_q(a64_elf), " arm64"))))) != 0 {
     hold fa1 = fail_t(concat(name, ": native32 arm64 failed"))
   }
-  when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(a64_out), concat(" --stats ", concat(sh_q(a64_stat), concat(" ", sh_q(a64_elf))))))) != 0 {
-    hold fa2 = fail_t(concat(name, ": sxisaexec arm64 failed"))
-  }
-  hold ca64 = assert_files_eq(ref_out, a64_out, concat(name, " seed vs AArch64 sxisaexec"))
-
-  when len(golden_arm64) > 0 {
-    hold g_out = concat(stem, ".golden_arm64.out")
-    when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(g_out), concat(" ", sh_q(golden_arm64))))) != 0 {
-      hold fgld = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_arm64)))
+  when string_eq(name, "http_get") == 1 {
+    // Match test-native-arm64: sxisaexec deliberately has no socket ABI. The
+    // generated network image still has to equal the reviewed golden byte for
+    // byte; native live HTTP behavior belongs to test-sxnet.
+    when len(golden_arm64) == 0 { hold fag = fail_t("http_get requires reviewed arm64 golden") }
+    hold ca64g = assert_files_eq(golden_arm64, a64_elf, "http_get generated vs reviewed AArch64 network ELF")
+  } otherwise {
+    when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(a64_out), concat(" --stats ", concat(sh_q(a64_stat), concat(" ", sh_q(a64_elf))))))) != 0 {
+      hold fa2 = fail_t(concat(name, ": sxisaexec arm64 failed"))
     }
-    hold cgld = assert_files_eq(ref_out, g_out, concat(name, " seed vs tracked golden arm64.elf"))
+    hold ca64 = assert_files_eq(ref_out, a64_out, concat(name, " seed vs AArch64 sxisaexec"))
+    when len(golden_arm64) > 0 {
+      hold g_out = concat(stem, ".golden_arm64.out")
+      when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(g_out), concat(" ", sh_q(golden_arm64))))) != 0 {
+        hold fgld = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_arm64)))
+      }
+      hold cgld = assert_files_eq(ref_out, g_out, concat(name, " seed vs tracked golden arm64.elf"))
+    }
   }
 
   // 6. RISC-V RV64IM ELF64 via native32 riscv64 executed by sxisaexec!
@@ -501,20 +516,28 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
   when run_command(concat("./tools/native32 ", concat(sh_q(sa_path), concat(" ", concat(sh_q(rv_elf), " riscv64"))))) != 0 {
     hold frv1 = fail_t(concat(name, ": native32 riscv64 failed"))
   }
-  when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(rv_out), concat(" --stats ", concat(sh_q(rv_stat), concat(" ", sh_q(rv_elf))))))) != 0 {
-    hold frv2 = fail_t(concat(name, ": sxisaexec riscv64 failed"))
-  }
-  hold crv = assert_files_eq(ref_out, rv_out, concat(name, " seed vs RV64IM sxisaexec"))
-
-  when len(golden_riscv64) > 0 {
-    hold gr_out = concat(stem, ".golden_riscv64.out")
-    when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(gr_out), concat(" ", sh_q(golden_riscv64))))) != 0 {
-      hold fgldr = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_riscv64)))
+  when string_eq(name, "http_get") == 1 {
+    when len(golden_riscv64) == 0 { hold frg = fail_t("http_get requires reviewed riscv64 golden") }
+    hold crvg = assert_files_eq(golden_riscv64, rv_elf, "http_get generated vs reviewed RV64IM network ELF")
+  } otherwise {
+    when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(rv_out), concat(" --stats ", concat(sh_q(rv_stat), concat(" ", sh_q(rv_elf))))))) != 0 {
+      hold frv2 = fail_t(concat(name, ": sxisaexec riscv64 failed"))
     }
-    hold cgldr = assert_files_eq(ref_out, gr_out, concat(name, " seed vs tracked golden riscv64.elf"))
+    hold crv = assert_files_eq(ref_out, rv_out, concat(name, " seed vs RV64IM sxisaexec"))
+    when len(golden_riscv64) > 0 {
+      hold gr_out = concat(stem, ".golden_riscv64.out")
+      when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(gr_out), concat(" ", sh_q(golden_riscv64))))) != 0 {
+        hold fgldr = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_riscv64)))
+      }
+      hold cgldr = assert_files_eq(ref_out, gr_out, concat(name, " seed vs tracked golden riscv64.elf"))
+    }
   }
 
-  show concat("[ok] 6-way execution parity verified on ", concat(name, " (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)"))
+  when string_eq(name, "http_get") == 1 {
+    show "[ok] http_get host/IR execution parity, offline oracle, and byte-exact AArch64/RV64IM network ELF goldens"
+  } otherwise {
+    show concat("[ok] 6-way execution parity verified on ", concat(name, " (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)"))
+  }
   give 0
 }
 
