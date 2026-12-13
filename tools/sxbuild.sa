@@ -465,6 +465,8 @@ make tool_source_for(name: str) -> str {
   when string_eq(name, "sxnet_server") == 1 { give "tools/sxnet_server.sa" }
   when string_eq(name, "sxnet_curl") == 1 { give "tools/sxnet_curl.sa" }
   when string_eq(name, "sxpkg_transfer_test") == 1 { give "tools/sxpkg_transfer_test.sa" }
+  when string_eq(name, "sxai") == 1 { give "tools/sxai.sa" }
+  when string_eq(name, "sxai_test") == 1 { give "tools/sxai_test.sa" }
   when string_eq(name, "native_aot") == 1 {
     give "selfhost/native_aot.sa"
   }

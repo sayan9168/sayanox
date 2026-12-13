@@ -1,0 +1,11 @@
+# Merge the trained adapter into a standalone model directory.
+# Do not use quantization_bit when merging.
+model_name_or_path: {{BASE_MODEL}}
+adapter_name_or_path: ../sayanox-runs/lora
+template: {{TEMPLATE}}
+trust_remote_code: true
+
+export_dir: ../sayanox-runs/merged
+export_size: 5
+export_device: cpu
+export_legacy_format: false

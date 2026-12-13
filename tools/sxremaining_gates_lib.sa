@@ -264,19 +264,30 @@ make xr_primitives(d: str) -> num {
 }
 make xr_bytes(d: str) -> num {
   hold gate = "test-read-bytes"
-  hold dir = gl_ensure_dir(concat(d, "/run"))
   hold source = xr_fixture(gate, "read_bytes.sa", d)
-  hold base = concat(d, "/bytes")
-  hold emitted = pg_emit(1, source, concat(base, ".c"), 0)
-  hold clean = pg_not_contains(concat(base, ".c"), "#error")
-  hold built = gl_compile_c(concat(base, ".c"), base, xr_strict_flags())
-  hold command = concat(gl_sh_quote(base), concat(" ", gl_sh_quote(path_real(concat(d, "/run")))))
-  hold exact = gl_assert_out(command, "1\n4\n4\n72\n0\n255\n10\n4\n8\n72\n-1\n8\n1\n8", concat(d, "/bytes.out"))
-  hold size1 = gl_assert_eq_num(path_size(concat(d, "/run/WRITEBIN")), 4, "binary NUL survives write")
-  hold size2 = gl_assert_eq_num(path_size(concat(d, "/run/WRITEBIN2")), 8, "second read appends buffer")
+  // Seed-min intentionally refuses this surface; gen2 and native AOT must
+  // agree on the binary round-trip, append and missing-file contracts.
+  hold stage = 1
+  while stage < 3 {
+    hold suffix = gl_istr(stage)
+    hold run = concat(concat(d, "/run"), suffix)
+    hold made = gl_ensure_dir(run)
+    hold base = concat(concat(d, "/bytes"), suffix)
+    hold output = base
+    when stage == 1 { output = concat(base, ".c") }
+    hold emitted = pg_emit(stage, source, output, 0)
+    when stage == 1 {
+      hold clean = pg_not_contains(output, "#error")
+      hold built = gl_compile_c(output, base, xr_strict_flags())
+    }
+    hold command = concat(gl_sh_quote(base), concat(" ", gl_sh_quote(path_real(run))))
+    hold exact = gl_assert_out(command, "1\n4\n4\n72\n0\n255\n10\n4\n8\n72\n-1\n8\n1\n8", concat(base, ".out"))
+    hold size1 = gl_assert_eq_num(path_size(concat(run, "/WRITEBIN")), 4, "binary NUL survives write")
+    hold size2 = gl_assert_eq_num(path_size(concat(run, "/WRITEBIN2")), 8, "second read appends buffer")
+    stage = stage + 1
+  }
   source = xr_fixture(gate, "read_bytes_seed.sa", d)
-  hold seed = xr_reject(0, source, concat(d, "/seed"), "call names an unknown function or builtin")
-  give xr_reject(2, source, concat(d, "/native"), "")
+  give xr_reject(0, source, concat(d, "/seed"), "call names an unknown function or builtin")
 }
 make xr_cond(d: str) -> num {
   hold matrix = xr_matrix("test-cond-string", 0, 1, d, "a condition must be numeric")

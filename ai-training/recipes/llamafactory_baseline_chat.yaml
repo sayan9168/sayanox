@@ -1,0 +1,7 @@
+# Unadapted baseline with the SAME model/template as LoRA inference.
+# Interactive: llamafactory-cli chat llamafactory_baseline_chat.yaml
+# API:         llamafactory-cli api llamafactory_baseline_chat.yaml
+model_name_or_path: {{BASE_MODEL}}
+template: {{TEMPLATE}}
+infer_backend: huggingface
+trust_remote_code: true

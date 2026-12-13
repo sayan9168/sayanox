@@ -1,0 +1,11 @@
+# Python 3.11+; LLaMA-Factory v0.9.5 compatible direct dependency pins.
+# Install the PyTorch wheel appropriate for your CUDA/ROCm/CPU platform first.
+# These versions were metadata-checked against upstream v0.9.5 constraints;
+# no GPU training job has been executed in this repository session.
+llamafactory==0.9.5
+transformers==5.6.0
+datasets==4.0.0
+accelerate==1.11.0
+peft==0.18.1
+trl==0.24.0
+torchdata==0.11.0

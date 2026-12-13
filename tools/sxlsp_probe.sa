@@ -301,11 +301,22 @@ make run_probe_part1(bin: str, work: str) -> num {
   ok = check_has("closed document answers empty", out2, "\"id\":8,\"result\":[]")
   ok = check_lacks("closed document not served from another buffer", out2, "\"name\":\"thrice\"")
 
-  // Session 3: 4-slot cap
-  hold s3 = concat(init, concat(cap_open(abs_work, 1), concat(cap_open(abs_work, 2), concat(cap_open(abs_work, 3), concat(cap_open(abs_work, 4), concat(cap_open(abs_work, 5), concat(cap_sym(abs_work, 11, 1), concat(cap_sym(abs_work, 12, 5), concat(shut, exitmsg)))))))))
+  // Session 3: 6-slot cap; the seventh open evicts slot zero (oldest).
+  hold s3 = init
+  hold capn = 1
+  while capn <= 7 {
+    s3 = concat(s3, cap_open(abs_work, capn))
+    capn = capn + 1
+  }
+  s3 = concat(s3, cap_sym(abs_work, 11, 1))
+  s3 = concat(s3, cap_sym(abs_work, 12, 5))
+  s3 = concat(s3, cap_sym(abs_work, 13, 7))
+  s3 = concat(s3, concat(shut, exitmsg))
   hold out3 = run_lsp_raw(bin, s3)
-  ok = check_lacks("fifth document evicts the oldest", out3, "\"name\":\"f1\"")
-  ok = check_has("newest document still served", out3, "\"name\":\"f5\"")
+  ok = check_lacks("seventh document evicts the oldest", out3, "\"name\":\"f1\"")
+  ok = check_has("evicted document answers empty", out3, "\"id\":11,\"result\":[]")
+  ok = check_has("middle document still served", out3, "\"name\":\"f5\"")
+  ok = check_has("newest document still served", out3, "\"name\":\"f7\"")
   give 0
 }
 

@@ -29,7 +29,9 @@ when path_kind(path) != 1 {
 hold raw = read_file(path)
 hold dir = dir_of(path)
 hold src = expand_use(raw, dir, 0)
-hold st = make_state(len(src))
+// Match native_aot's delegated full-selfhost profile, including its
+// 20-parameter and 2048-global phase-one boundaries.
+hold st = new_full_state(len(src))
 hold pool = []
 hold c0 = collect_defs(src, st, pool)
 

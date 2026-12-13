@@ -1,5 +1,6 @@
-sxdbg: at src 0x00004a (ip 0/134, depth 0)
-sxdbg: break at ip 89
-sxdbg: at src 0x0001c8 (ip 89/134, depth 2)
-sxdbg: at src 0x0001c8 (ip 89/134, depth 2)
-sxdbg: quit after 46 instructions and 2 stops
+sxdbg: at src 0x000062 (ip 0/134, depth 0)
+sxdbg: break at ip 46
+2
+sxdbg: at src 0x000133 (ip 46/134, depth 3)
+sxdbg: at src 0x000133 (ip 46/134, depth 3)
+sxdbg: quit after 142 instructions and 2 stops
