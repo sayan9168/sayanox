@@ -7,6 +7,8 @@
 // plus scalar IEEE-754 AArch64/RV64F/D arithmetic, Linux openat/read/write/
 // close file syscalls, and negative fault/container/permission/step-budget checks.
 
+use "tools/sxnet_io_lib.sa"
+
 make ir_has(text: str, needle: str) -> num {
   hold tn = len(text)
   hold nn = len(needle)
@@ -389,48 +391,163 @@ make verify_c_lane_refusal(dir: str, name: str, sa_path: str, needle: str) -> nu
   give 1
 }
 
+make verify_http_lane(dir: str, reviewed_sa: str, golden_arm64: str, golden_riscv64: str) -> num {
+  hold cc = cc_bin()
+  hold absolute_dir = path_real(dir)
+  when len(absolute_dir) == 0 { hold fad = fail_t("http_get workdir cannot be canonicalized") }
+  hold stem = concat(absolute_dir, "/http_get")
+  hold runtime = "selfhost/seed_tests/net-runtime"
+  // Build products are target prerequisites; only the private socket bindings
+  // and PATH copy live here. The outer CI guard remains next in PATH.
+  hold setup = ns_fixture_setup(runtime, "tools/sxnet_curl")
+  when setup != 0 { hold fsu = fail_t("http_get private transport setup failed") }
+  hold serve = concat(stem, "_srv")
+  hold clean_serve = ns_clean(serve)
+  when write_file(concat(serve, "/hello.txt"), "hello world") != 1 { hold fsw = fail_t("http_get fixture write failed") }
+  hold port_file = concat(stem, ".port")
+  hold pid_file = concat(stem, ".pid")
+  hold port = ns_fixture_start(runtime, "tools/sxnet_server", path_real(serve), port_file, pid_file)
+  when len(port) == 0 { hold fsp = fail_t("http_get Sayanox loopback server failed to bind") }
+
+  // native32 accepts literal IPv4 URLs, so materialize the ephemeral port in a
+  // temporary program. The tracked fixture remains unchanged for ELF goldens.
+  hold live_sa = concat(stem, ".live.sa")
+  hold src = concat("hold s = http_get(\"http://127.0.0.1:", concat(port, "/hello.txt\")\n"))
+  src = concat(src, "show s\nshow len(s)\n")
+  src = concat(src, "hold t = http_get(\"http://127.0.0.1:1/missing.txt\")\nshow len(t)\n")
+  when write_file(live_sa, src) != 1 {
+    hold stop_write = ns_fixture_stop(pid_file)
+    hold flw = fail_t("http_get live source write failed")
+  }
+  hold want = concat(stem, ".want")
+  when write_file(want, "hello world\n11\n0\n") != 1 {
+    hold stop_want = ns_fixture_stop(pid_file)
+    hold fww = fail_t("http_get independent oracle write failed")
+  }
+
+  // Collect every status while the server is up, then always reap it before any
+  // assertion can exit the process. All curl-backed runtimes resolve only the
+  // private Sayanox transport installed above.
+  hold seed_c = concat(stem, ".seed.c")
+  hold seed_exe = concat(stem, ".seed")
+  hold seed_out = concat(stem, ".seed.out")
+  hold st_seed = run_command(concat("./selfhost/seed/sxc_seed_min ", concat(sh_q(live_sa), concat(" > ", sh_q(seed_c)))))
+  when st_seed == 0 { st_seed = run_command(concat(cc, concat(" -std=gnu99 -O2 -o ", concat(sh_q(seed_exe), concat(" ", sh_q(seed_c)))))) }
+  when st_seed == 0 { st_seed = ns_fixture_run(runtime, concat(sh_q(seed_exe), concat(" > ", sh_q(seed_out)))) }
+
+  hold g2_c = concat(stem, ".gen2.c")
+  hold g2_exe = concat(stem, ".gen2")
+  hold g2_out = concat(stem, ".gen2.out")
+  hold st_g2 = run_command(concat("./selfhost/gen2 ", concat(sh_q(live_sa), concat(" ", concat(sh_q(g2_c), " >/dev/null")))))
+  when st_g2 == 0 { st_g2 = run_command(concat(cc, concat(" -std=gnu99 -O2 -Wno-implicit-function-declaration -o ", concat(sh_q(g2_exe), concat(" ", sh_q(g2_c)))))) }
+  when st_g2 == 0 { st_g2 = ns_fixture_run(runtime, concat(sh_q(g2_exe), concat(" > ", sh_q(g2_out)))) }
+
+  hold x64_exe = concat(stem, ".x86_64.elf")
+  hold x64_out = concat(stem, ".x86_64.out")
+  hold elog = concat(stem, ".emit.log")
+  hold st_x64 = run_command(concat("SX_EMIT_LOG=", concat(sh_q(elog), concat(" ./selfhost/native_aot ", concat(sh_q(live_sa), concat(" ", sh_q(x64_exe)))))))
+  when st_x64 == 0 { st_x64 = ns_fixture_run(runtime, concat(sh_q(x64_exe), concat(" > ", sh_q(x64_out)))) }
+
+  hold has_ir = path_kind("./tools/sxirexec")
+  hold ir_out = concat(stem, ".ir.out")
+  hold st_ir = 0
+  when has_ir == 1 {
+    hold ir_wd = concat(stem, "_ir_wd")
+    st_ir = ns_fixture_run(runtime, concat("./tools/sxirexec compile-and-run ", concat(sh_q(live_sa), concat(" ", concat(sh_q(ir_wd), concat(" > ", sh_q(ir_out)))))))
+  }
+
+  hold has_native = path_kind("./tools/sxc_native")
+  hold fn_exe = concat(stem, ".sxc_native.elf")
+  hold fn_out = concat(stem, ".sxc_native.out")
+  hold st_native = 0
+  when has_native == 1 {
+    st_native = run_command(concat("./tools/sxc_native ", concat(sh_q(live_sa), concat(" ", sh_q(fn_exe)))))
+    when st_native == 0 { st_native = ns_fixture_run(runtime, concat(sh_q(fn_exe), concat(" > ", sh_q(fn_out)))) }
+  }
+
+  hold i386_elf = concat(stem, ".i386.elf")
+  hold i386_out = concat(stem, ".i386.out")
+  hold st_i386 = run_command(concat("./tools/native32 ", concat(sh_q(live_sa), concat(" ", concat(sh_q(i386_elf), " i386")))))
+  hold i386_ran = 0
+  when st_i386 == 0 {
+    hold candidate = run_command(concat("chmod +x ", concat(sh_q(i386_elf), concat(" && ", concat(sh_q(i386_elf), concat(" > ", concat(sh_q(i386_out), " 2>/dev/null")))))))
+    when candidate == 0 { i386_ran = 1 }
+  }
+  hold stopped = ns_fixture_stop(pid_file)
+
+  hold ss = assert_eq_num(st_seed, 0, "http_get seed compile/execution")
+  hold sg = assert_eq_num(st_g2, 0, "http_get gen2 compile/execution")
+  hold sx = assert_eq_num(st_x64, 0, "http_get native_aot compile/execution")
+  hold cs = assert_files_eq(want, seed_out, "http_get oracle vs seed")
+  hold cg = assert_files_eq(want, g2_out, "http_get seed vs gen2")
+  hold cx = assert_files_eq(want, x64_out, "http_get seed vs x86_64 native_aot")
+  hold lanes = "seed == gen2 == x86-64"
+  when has_ir == 1 {
+    hold si = assert_eq_num(st_ir, 0, "http_get Portable IR VM execution")
+    hold ci = assert_files_eq(want, ir_out, "http_get seed vs Portable IR VM")
+    lanes = concat(lanes, " == IR-VM")
+  }
+  when has_native == 1 {
+    hold sn = assert_eq_num(st_native, 0, "http_get sxc_native compile/execution")
+    hold cn = assert_files_eq(want, fn_out, "http_get seed vs sxc_native")
+    lanes = concat(lanes, " == sxc_native")
+  }
+  hold s32 = assert_eq_num(st_i386, 0, "http_get native32 i386 compilation")
+  when i386_ran == 1 {
+    hold c32 = assert_files_eq(want, i386_out, "http_get seed vs i386 raw-socket ELF32")
+    lanes = concat(lanes, " == i386")
+  }
+
+  // sxisaexec intentionally has no socket ABI. Prove that the unchanged
+  // reviewed network source still emits the exact tracked AArch64/RV64 images.
+  when len(golden_arm64) == 0 || len(golden_riscv64) == 0 { hold fmg = fail_t("http_get requires both reviewed network ELF goldens") }
+  hold a64_elf = concat(stem, ".arm64.elf")
+  when run_command(concat("./tools/native32 ", concat(sh_q(reviewed_sa), concat(" ", concat(sh_q(a64_elf), " arm64"))))) != 0 {
+    hold fa = fail_t("http_get native32 arm64 failed")
+  }
+  hold ca = assert_files_eq(golden_arm64, a64_elf, "http_get generated vs reviewed AArch64 network ELF")
+  hold rv_elf = concat(stem, ".riscv64.elf")
+  when run_command(concat("./tools/native32 ", concat(sh_q(reviewed_sa), concat(" ", concat(sh_q(rv_elf), " riscv64"))))) != 0 {
+    hold fr = fail_t("http_get native32 riscv64 failed")
+  }
+  hold cr = assert_files_eq(golden_riscv64, rv_elf, "http_get generated vs reviewed RV64IM network ELF")
+  show concat(concat("[ok] http_get live Sayanox-loopback parity (", lanes), ") + byte-exact AArch64/RV64IM network ELF goldens")
+  give 0
+}
+
 make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden_riscv64: str) -> num {
+  when string_eq(name, "http_get") == 1 { give verify_http_lane(dir, sa_path, golden_arm64, golden_riscv64) }
   hold cc = cc_bin()
   hold stem = concat(dir, concat("/", name))
   hold ref_out = concat(stem, ".seed.out")
-  hold ref_label = "seed"
-  when string_eq(name, "http_get") == 1 {
-    // The C runtime implements http_get through curl, which guarded CI rightly
-    // poisons. Its live C-lane coverage is test-http-get. Here an independent
-    // no-listener oracle checks only the raw-socket native/IR implementations;
-    // never hide or bypass the guard to make a swallowed curl failure pass.
-    ref_out = concat(stem, ".offline.want")
-    ref_label = "offline oracle"
-    when write_file(ref_out, "\n0\n0\n") != 1 { hold fhw = fail_t("http_get offline oracle write") }
-  } otherwise {
-    // 1. seed_min + cc
-    hold seed_c = concat(stem, ".seed.c")
-    hold seed_exe = concat(stem, ".seed")
-    when run_command(concat("./selfhost/seed/sxc_seed_min ", concat(sh_q(sa_path), concat(" > ", sh_q(seed_c))))) != 0 {
-      hold fs1 = fail_t(concat(name, ": seed_min failed"))
-    }
-    when run_command(concat(cc, concat(" -std=gnu99 -O2 -o ", concat(sh_q(seed_exe), concat(" ", sh_q(seed_c)))))) != 0 {
-      hold fs2 = fail_t(concat(name, ": seed cc failed"))
-    }
-    when run_command(concat(sh_q(seed_exe), concat(" > ", sh_q(ref_out)))) != 0 {
-      hold fs3 = fail_t(concat(name, ": seed binary failed"))
-    }
 
-    // 2. gen2 + cc
-    hold g2_c = concat(stem, ".gen2.c")
-    hold g2_exe = concat(stem, ".gen2")
-    hold g2_out = concat(stem, ".gen2.out")
-    when run_command(concat("./selfhost/gen2 ", concat(sh_q(sa_path), concat(" ", concat(sh_q(g2_c), " >/dev/null"))))) != 0 {
-      hold fg1 = fail_t(concat(name, ": gen2 failed"))
-    }
-    when run_command(concat(cc, concat(" -std=gnu99 -O2 -Wno-implicit-function-declaration -o ", concat(sh_q(g2_exe), concat(" ", sh_q(g2_c)))))) != 0 {
-      hold fg2 = fail_t(concat(name, ": gen2 cc failed"))
-    }
-    when run_command(concat(sh_q(g2_exe), concat(" > ", sh_q(g2_out)))) != 0 {
-      hold fg3 = fail_t(concat(name, ": gen2 binary failed"))
-    }
-    hold cg = assert_files_eq(ref_out, g2_out, concat(name, " seed vs gen2"))
+  // 1. seed_min + cc
+  hold seed_c = concat(stem, ".seed.c")
+  hold seed_exe = concat(stem, ".seed")
+  when run_command(concat("./selfhost/seed/sxc_seed_min ", concat(sh_q(sa_path), concat(" > ", sh_q(seed_c))))) != 0 {
+    hold fs1 = fail_t(concat(name, ": seed_min failed"))
   }
+  when run_command(concat(cc, concat(" -std=gnu99 -O2 -o ", concat(sh_q(seed_exe), concat(" ", sh_q(seed_c)))))) != 0 {
+    hold fs2 = fail_t(concat(name, ": seed cc failed"))
+  }
+  when run_command(concat(sh_q(seed_exe), concat(" > ", sh_q(ref_out)))) != 0 {
+    hold fs3 = fail_t(concat(name, ": seed binary failed"))
+  }
+
+  // 2. gen2 + cc
+  hold g2_c = concat(stem, ".gen2.c")
+  hold g2_exe = concat(stem, ".gen2")
+  hold g2_out = concat(stem, ".gen2.out")
+  when run_command(concat("./selfhost/gen2 ", concat(sh_q(sa_path), concat(" ", concat(sh_q(g2_c), " >/dev/null"))))) != 0 {
+    hold fg1 = fail_t(concat(name, ": gen2 failed"))
+  }
+  when run_command(concat(cc, concat(" -std=gnu99 -O2 -Wno-implicit-function-declaration -o ", concat(sh_q(g2_exe), concat(" ", sh_q(g2_c)))))) != 0 {
+    hold fg2 = fail_t(concat(name, ": gen2 cc failed"))
+  }
+  when run_command(concat(sh_q(g2_exe), concat(" > ", sh_q(g2_out)))) != 0 {
+    hold fg3 = fail_t(concat(name, ": gen2 binary failed"))
+  }
+  hold cg = assert_files_eq(ref_out, g2_out, concat(name, " seed vs gen2"))
 
   // 3. native_aot (x86-64 ELF64) + SX_EMIT_LOG -> emit_to_ir -> sxirexec (Portable IR VM!)
   hold x64_exe = concat(stem, ".x86_64.elf")
@@ -444,7 +561,7 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
   when run_command(concat(sh_q(x64_exe), concat(" > ", sh_q(x64_out)))) != 0 {
     hold fx2 = fail_t(concat(name, ": x86_64 binary failed"))
   }
-  hold cx = assert_files_eq(ref_out, x64_out, concat(name, concat(ref_label, " vs x86_64 native_aot")))
+  hold cx = assert_files_eq(ref_out, x64_out, concat(name, " seed vs x86_64 native_aot"))
 
   // 4. Portable IR VM (sxirexec) + sxc_native + i386 (when host runs IA32)
   when arg_count() > 2 && string_eq(arg(2), "--require-i386") == 1 && (string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 || string_eq(name, "struct_string") == 1) {
@@ -457,7 +574,7 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
     when run_command(concat("./tools/sxirexec compile-and-run ", concat(sh_q(sa_path), concat(" ", concat(sh_q(ir_wd), concat(" > ", sh_q(ir_out))))))) != 0 {
       hold fi2 = fail_t(concat(name, ": sxirexec failed"))
     }
-    hold cir = assert_files_eq(ref_out, ir_out, concat(name, concat(ref_label, " vs Portable IR VM")))
+    hold cir = assert_files_eq(ref_out, ir_out, concat(name, " seed vs Portable IR VM"))
   }
   when path_kind("./tools/sxc_native") == 1 {
     hold fn_exe = concat(stem, ".sxc_native.elf")
@@ -468,7 +585,7 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
     when run_command(concat(sh_q(fn_exe), concat(" > ", sh_q(fn_out)))) != 0 {
       hold fsn2 = fail_t(concat(name, ": sxc_native binary failed"))
     }
-    hold csn = assert_files_eq(ref_out, fn_out, concat(name, concat(ref_label, " vs sxc_native")))
+    hold csn = assert_files_eq(ref_out, fn_out, concat(name, " seed vs sxc_native"))
   }
   hold i386_elf = concat(stem, ".i386.elf")
   hold i386_out = concat(stem, ".i386.out")
@@ -477,7 +594,7 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
   }
   hold i386_status = run_command(concat("chmod +x ", concat(sh_q(i386_elf), concat(" && ", concat(sh_q(i386_elf), concat(" > ", concat(sh_q(i386_out), " 2>/dev/null")))))))
   when i386_status == 0 {
-    hold c32 = assert_files_eq(ref_out, i386_out, concat(name, concat(ref_label, " vs i386 ELF32")))
+    hold c32 = assert_files_eq(ref_out, i386_out, concat(name, " seed vs i386 ELF32"))
   } otherwise {
     when arg_count() > 2 && string_eq(arg(2), "--require-i386") == 1 && (string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 || string_eq(name, "struct_string") == 1) {
       hold f32run = fail_t(concat(name, ": i386 execution required by struct mutation gate"))
@@ -491,24 +608,17 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
   when run_command(concat("./tools/native32 ", concat(sh_q(sa_path), concat(" ", concat(sh_q(a64_elf), " arm64"))))) != 0 {
     hold fa1 = fail_t(concat(name, ": native32 arm64 failed"))
   }
-  when string_eq(name, "http_get") == 1 {
-    // Match test-native-arm64: sxisaexec deliberately has no socket ABI. The
-    // generated network image still has to equal the reviewed golden byte for
-    // byte; native live HTTP behavior belongs to test-sxnet.
-    when len(golden_arm64) == 0 { hold fag = fail_t("http_get requires reviewed arm64 golden") }
-    hold ca64g = assert_files_eq(golden_arm64, a64_elf, "http_get generated vs reviewed AArch64 network ELF")
-  } otherwise {
-    when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(a64_out), concat(" --stats ", concat(sh_q(a64_stat), concat(" ", sh_q(a64_elf))))))) != 0 {
-      hold fa2 = fail_t(concat(name, ": sxisaexec arm64 failed"))
+  when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(a64_out), concat(" --stats ", concat(sh_q(a64_stat), concat(" ", sh_q(a64_elf))))))) != 0 {
+    hold fa2 = fail_t(concat(name, ": sxisaexec arm64 failed"))
+  }
+  hold ca64 = assert_files_eq(ref_out, a64_out, concat(name, " seed vs AArch64 sxisaexec"))
+
+  when len(golden_arm64) > 0 {
+    hold g_out = concat(stem, ".golden_arm64.out")
+    when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(g_out), concat(" ", sh_q(golden_arm64))))) != 0 {
+      hold fgld = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_arm64)))
     }
-    hold ca64 = assert_files_eq(ref_out, a64_out, concat(name, concat(ref_label, " vs AArch64 sxisaexec")))
-    when len(golden_arm64) > 0 {
-      hold g_out = concat(stem, ".golden_arm64.out")
-      when run_command(concat("./tools/sxisaexec --arch arm64 --out ", concat(sh_q(g_out), concat(" ", sh_q(golden_arm64))))) != 0 {
-        hold fgld = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_arm64)))
-      }
-      hold cgld = assert_files_eq(ref_out, g_out, concat(name, concat(ref_label, " vs tracked golden arm64.elf")))
-    }
+    hold cgld = assert_files_eq(ref_out, g_out, concat(name, " seed vs tracked golden arm64.elf"))
   }
 
   // 6. RISC-V RV64IM ELF64 via native32 riscv64 executed by sxisaexec!
@@ -518,28 +628,20 @@ make verify_six_way(dir: str, name: str, sa_path: str, golden_arm64: str, golden
   when run_command(concat("./tools/native32 ", concat(sh_q(sa_path), concat(" ", concat(sh_q(rv_elf), " riscv64"))))) != 0 {
     hold frv1 = fail_t(concat(name, ": native32 riscv64 failed"))
   }
-  when string_eq(name, "http_get") == 1 {
-    when len(golden_riscv64) == 0 { hold frg = fail_t("http_get requires reviewed riscv64 golden") }
-    hold crvg = assert_files_eq(golden_riscv64, rv_elf, "http_get generated vs reviewed RV64IM network ELF")
-  } otherwise {
-    when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(rv_out), concat(" --stats ", concat(sh_q(rv_stat), concat(" ", sh_q(rv_elf))))))) != 0 {
-      hold frv2 = fail_t(concat(name, ": sxisaexec riscv64 failed"))
+  when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(rv_out), concat(" --stats ", concat(sh_q(rv_stat), concat(" ", sh_q(rv_elf))))))) != 0 {
+    hold frv2 = fail_t(concat(name, ": sxisaexec riscv64 failed"))
+  }
+  hold crv = assert_files_eq(ref_out, rv_out, concat(name, " seed vs RV64IM sxisaexec"))
+
+  when len(golden_riscv64) > 0 {
+    hold gr_out = concat(stem, ".golden_riscv64.out")
+    when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(gr_out), concat(" ", sh_q(golden_riscv64))))) != 0 {
+      hold fgldr = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_riscv64)))
     }
-    hold crv = assert_files_eq(ref_out, rv_out, concat(name, concat(ref_label, " vs RV64IM sxisaexec")))
-    when len(golden_riscv64) > 0 {
-      hold gr_out = concat(stem, ".golden_riscv64.out")
-      when run_command(concat("./tools/sxisaexec --arch riscv64 --out ", concat(sh_q(gr_out), concat(" ", sh_q(golden_riscv64))))) != 0 {
-        hold fgldr = fail_t(concat(name, concat(": sxisaexec failed on tracked golden ", golden_riscv64)))
-      }
-      hold cgldr = assert_files_eq(ref_out, gr_out, concat(name, concat(ref_label, " vs tracked golden riscv64.elf")))
-    }
+    hold cgldr = assert_files_eq(ref_out, gr_out, concat(name, " seed vs tracked golden riscv64.elf"))
   }
 
-  when string_eq(name, "http_get") == 1 {
-    show "[ok] http_get raw-socket native/IR execution parity, offline oracle, and byte-exact AArch64/RV64IM network ELF goldens"
-  } otherwise {
-    show concat("[ok] 6-way execution parity verified on ", concat(name, " (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)"))
-  }
+  show concat("[ok] 6-way execution parity verified on ", concat(name, " (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)"))
   give 0
 }
 

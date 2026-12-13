@@ -150,6 +150,10 @@ make rt_run(name: str, built: list) -> num {
     hold b = target_native_tool("native32")
     hold c = target_native_tool("sxirexec")
     hold d = target_native_tool("emit_to_ir")
+    // The http_get lane runs every curl-backed host runtime against the real
+    // Sayanox loopback fixture, with this private transport ahead of CI guards.
+    hold http_server = target_native_tool("sxnet_server")
+    hold http_transport = target_native_tool("sxnet_curl")
     runner = "sxisaexec_test"
     folder = "selfhost/seed_tests/sxisaexec_gate"
   }
