@@ -8416,10 +8416,11 @@ make put_u64(xs: list, v: num) -> list {
 }
 
 // ---- integer-only binary64 helper images --------------------------------
-// These little-endian RV64IM/AArch64 text images are generated from
-// tools/native32_softfp.c with Zig/LLVM 0.17.1 -Oz, freestanding and
-// without any floating-point target features on RV64. Internal PC-relative
-// references stay valid when each image is mapped as one executable PT_LOAD.
+// These reviewed little-endian RV64IM/AArch64 instruction images are embedded
+// here as hexadecimal words. The RV64IM image uses integer instructions only;
+// the AArch64 image contains the shared integer-only formatter. Internal
+// PC-relative references stay valid when each image is mapped as one
+// executable PT_LOAD.
 // The RV image starts with eval at +0 and format at +0x28c; the AArch64
 // image contains only the integer-only formatter, whose entry is +0x2c4.
 make native32_softfp_hex_value(c: num) -> num {
