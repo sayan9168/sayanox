@@ -449,7 +449,9 @@ make xa_stdlib_example(line: str) -> str {
 }
 make xa_stdlib_inventory(d: str) -> num {
   hold listing = kp_join(d, "stdlib-files.txt")
-  hold captured = pg_capture("git ls-files 'stdlib/*.sa'", listing)
+  // Git discovers the parent repository from the nested no-Makefile workspace;
+  // anchor pathspecs there and emit root-relative names, not ../../../../ names.
+  hold captured = pg_capture("git ls-files --full-name ':(top)stdlib/*.sa'", listing)
   hold modules = read_file(listing)
   hold doc = read_file("docs/STDLIB.md")
   hold mh = "## Modules referenced by maintained acceptance sources"
@@ -472,7 +474,7 @@ make xa_stdlib_inventory(d: str) -> num {
     pos = pos + 1
     when len(module) > 0 {
       hold candidates_log = kp_join(d, "stdlib-candidates.txt")
-      hold grep_cmd = concat("LC_ALL=C git grep -l -F ", concat(gl_sh_quote(module), " -- 'tools/*.sa' 'selfhost/*.sa' 'selfhost/**/*.sa' ':(exclude)tools/sxaudit_gates_lib.sa'"))
+      hold grep_cmd = concat("LC_ALL=C git grep --full-name -l -F ", concat(gl_sh_quote(module), " -- ':(top)tools/*.sa' ':(top)selfhost/*.sa' ':(top)selfhost/**/*.sa' ':(top,exclude)tools/sxaudit_gates_lib.sa'"))
       hold cmd = concat(concat(grep_cmd, " > "), concat(gl_sh_quote(candidates_log), " 2>/dev/null"))
       hold rc = run_command(cmd)
       when rc != 0 && rc != 1 { give gl_fail(concat("stdlib reference audit failed: ", module)) }
@@ -1031,7 +1033,7 @@ make xa_linguist_row(doc: str, label: str, n: num) -> num {
 }
 make xa_linguist_controls(d: str) -> num {
   hold tracked_path = kp_join(d, "linguist-tracked.txt")
-  hold captured = pg_capture("git ls-files", tracked_path)
+  hold captured = pg_capture("git ls-files --full-name ':(top)**'", tracked_path)
   hold tracked = read_file(tracked_path)
   hold cmd = "git check-attr linguist-generated --"
   hold sa_bytes = 0
@@ -1072,16 +1074,16 @@ make xa_linguist_controls(d: str) -> num {
   }
   when total != logs + b64 + elfs + entry { give gl_fail("unclassified Linguist generated-attribute census entry") }
   hold chunks_path = kp_join(d, "linguist-chunks.txt")
-  hold chunks_rc = pg_capture("git ls-files 'selfhost/compiler_min_gz/*.b64'", chunks_path)
+  hold chunks_rc = pg_capture("git ls-files --full-name ':(top)selfhost/compiler_min_gz/*.b64'", chunks_path)
   hold chunks = xa_line_count(read_file(chunks_path))
   hold sa_path = kp_join(d, "linguist-sa.txt")
-  hold sa_rc = pg_capture("git ls-files '*.sa'", sa_path)
+  hold sa_rc = pg_capture("git ls-files --full-name ':(top)*.sa'", sa_path)
   hold sa_count = xa_line_count(read_file(sa_path))
   hold retired_path = kp_join(d, "linguist-retired.txt")
-  hold retired_rc = pg_capture("git ls-files '*.c' '*.h' '*.sh' Makefile", retired_path)
+  hold retired_rc = pg_capture("git ls-files --full-name ':(top)*.c' ':(top)*.h' ':(top)*.sh' ':(top)Makefile'", retired_path)
   when len(read_file(retired_path)) != 0 { give gl_fail("tracked C/header/shell/Makefile remains in Linguist source census") }
   hold samples_path = kp_join(d, "linguist-samples.txt")
-  hold samples_rc = pg_capture("git ls-files 'samples/Sayanox/*.sa'", samples_path)
+  hold samples_rc = pg_capture("git ls-files --full-name ':(top)samples/Sayanox/*.sa'", samples_path)
   when xa_line_count(read_file(samples_path)) != 6 { give gl_fail("Linguist preparation requires six reviewed local sample candidates") }
   hold doc = read_file("docs/GITHUB_LANGUAGE.md")
   hold r1 = xa_linguist_row(doc, ".log", logs)
@@ -1213,7 +1215,7 @@ make xa_anchor(d: str) -> num {
   hold binary = pg_contains(kp_join(d, "seed.audit"), "file bootstrap/sxc_native.bin")
   hold pins = pg_command("sha256sum -c bootstrap/native.sha256", "native compiler and transitive source integrity")
   hold retired = xa_absent_list("selfhost/seed/sxc_seed_min.c\nselfhost/seed/sxc_seed_min.audit\nMakefile\n")
-  hold tracked = pg_capture("git ls-files '*.c' '*.h'", kp_join(d, "tracked.txt"))
+  hold tracked = pg_capture("git ls-files --full-name ':(top)*.c' ':(top)*.h'", kp_join(d, "tracked.txt"))
   hold names = read_file(kp_join(d, "tracked.txt"))
   hold pos = 0
   while pos < len(names) {

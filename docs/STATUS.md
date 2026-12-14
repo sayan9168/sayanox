@@ -77,7 +77,7 @@ sentence.
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
   `.sa` mapping. Local preparation is not upstream eligibility. The live census
-  is **1,028 tracked `.sa` files / 7,304,859 bytes** after integrating the
+  is **1,028 tracked `.sa` files / 7,305,545 bytes** after integrating the
   PR #151 fixtures (the pre-#151 R01 baseline was 1,024 / 7,162,733; see
   [LINGUIST](LINGUIST.md)), **555** generated-attribute paths and **151**
   compiler bundle chunks; R11 still requires independent
@@ -115,7 +115,7 @@ weights, independent bootstrap or R02–R20 project closure is claimed.
 in **5.482 s**. After its cold prerequisite build, the registered
 `./sx target test-doc-claims` passed in **26.708 s** with **52** active guides,
 **42** negative controls, **150** preflighted commands, **117 = 72 + 45**
-stdlib modules, the **1,028 / 7,304,859-byte** `.sa` census and the live
+stdlib modules, the **1,028 / 7,305,545-byte** `.sa` census and the live
 Native32 boundary pins. With `seed-min` and `native` explicitly built,
 `./sx target test-docsite` passed in **10.091 s**, rendered **51** documents
 and matched its deterministic rerender. `./sx target test-native32`,
