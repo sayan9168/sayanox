@@ -54,6 +54,28 @@ make xc_data_shared_prefix(a: str, b: str) -> num {
   }
   give gl_assert_eq_num(gl_files_equal(a, b), 0, "encoders must emit distinct text")
 }
+
+// Compare all shared data bytes and pin a known i386-only tail. A runtime
+// double return uses x87 scratch/result slots that the no-FPU images do not
+// need; the gate must not confuse those target-specific bytes with budget data.
+make xc_data_shared_prefix_tail(a: str, b: str, tail: num) -> num {
+  hold aa = []
+  hold bb = []
+  hold na = read_bytes(a, aa)
+  hold nb = read_bytes(b, bb)
+  when na <= 8192 || nb <= 8192 {
+    give gl_fail("cross-ISA shared data segment is empty")
+  }
+  when tail <= 0 || na - nb != tail {
+    give gl_fail(concat(concat(concat(concat("cross-ISA i386-only data tail differs from expected ", numstr(tail)), " bytes: "), a), concat(" vs ", b)))
+  }
+  hold i = 8192
+  while i < nb {
+    when aa[i] != bb[i] { give gl_fail("cross-ISA shared data bytes disagree") }
+    i = i + 1
+  }
+  give gl_assert_eq_num(gl_files_equal(a, b), 0, "encoders must emit distinct text")
+}
 make xc_refusals(source_dir: str, d: str, arch: str, module: num, expected: num) -> num {
   hold names = read_dir(source_dir)
   hold total = 0
