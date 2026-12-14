@@ -1,0 +1,22 @@
+// A file longer than the 4096-byte read `read_file` used to perform. Until
+// 2026-12-08 the builtin read one 4096-byte buffer and stopped, so this file read
+// back 4096 bytes of its 5001. The reader now takes the whole file in 4096-byte
+// chunks into the concat bump heap, so the length is the file's own, the byte at
+// the 4096-byte boundary belongs to the second chunk, and the final byte is the
+// file's last byte rather than the newline a short read used to leave behind.
+// The data file cycles A..Z, so every index below is a letter the fixture can
+// name without depending on a line ending.
+hold s = read_file("selfhost/native32_tests/read_big_data.txt")
+show len(s)
+hold a = s[0]
+show a
+hold b = s[5]
+show b
+hold c = s[4095]
+show c
+hold d = s[4096]
+show d
+hold e = s[4999]
+show e
+hold f = s[5000]
+show f

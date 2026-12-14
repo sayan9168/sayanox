@@ -1,7 +1,6 @@
 // R02: a stored double in a condition -- the same rule as a literal one, read
 // from the variable's 8-byte slot: 0.5 and 0 - 0.5 are true, 0.0 and 0 - 0.0
-// are false. Storing a double needs the x87 unit, so i386 answers this and
-// AArch64/RV64IM refuse it.
+// are false. AArch64 uses hardware FP and RV64IM uses the integer-only helper.
 hold q = 0.5
 when q {
   show 1

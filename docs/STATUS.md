@@ -36,11 +36,14 @@ always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
 long fraction, negative, copy, arithmetic interaction, negative copy) matches
 the C lane byte for byte.
 
-One R02 item is **still open** after the 2026-12-05 work below:
+The remaining R02 gap is **still open** after the 2026-12-08 increment below:
 
 | Gap | Why it is open | Size |
 | --- | --- | --- |
-| Integer width | arithmetic on integers is 32-bit: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is no longer part of this gap: since 2026-12-04 it is a double value (`hold m = 3000000000` then `show m` → `3e+09`, as in the C lanes). An expression of literals alone folds in double precision and agrees (`show 2147483647 + 1` → `2.14748e+09`, `show 3000000000 + 1` → `3e+09`), and an expression with one double operand is evaluated on the x87 unit. The *spelling* of a 32-bit integer is no longer part of this gap: since 2026-12-03 all three targets print one with the C lanes' `%g` form | needs a tagged result, not a wider add |
+| Integer width | On i386, a no-call run-time `+ - * / %` expression used directly by `show` or a numeric `when`/`while` condition is evaluated on x87: `hold a = 46341; hold b = 46341; show a * b` prints `2.14749e+09`, and the three-operand product no longer wraps in that context. The new `fp_int_width.sa` fixture checks this against the C lane and checks that the constant product remains folded. AArch64/RV64IM have no FPU and retain the documented run-time wrap (`-2.14748e+09` for the variable product). The make-return slice now also widens a no-call arithmetic `give` from an otherwise-integer `make` on i386 when every call site consumes the whole result directly in `show` (for example, `square(46341)`); AArch64/RV64IM retain the 32-bit return. Remaining width gaps are results stored into integer-typed slots or list elements, arithmetic mixed with calls, and make results consumed outside a whole-call `show`. Arithmetic stored into a slot already typed as double remains on the existing x87 path. A literal of 2^31 or more remains a double value since 2026-12-04, and literal-only expressions fold in double precision on all targets. Since 2026-12-03 all three targets print the 32-bit value they have with the C lanes' `%g` spelling | no-FPU wrap plus untyped stored/call/list results |
+
+**2026-12-08 i386 run-time integer-width slice.** The x87 path handles no-call run-time arithmetic shown directly or consumed by a numeric condition, and a no-call arithmetic `give` from an otherwise-integer `make` when every call site is a whole-call `show`. `fp_int_width.sa` pins the C-lane result, `square(46341)`, both no-FPU wraps, the literal-only fold, all three image sizes and deterministic output. `fp_int_width_scope.sa` separately pins the unchanged 32-bit behavior of stored slots, integer list elements, stored call results and arithmetic mixed with calls. The complete native32/ARM64/RV64IM gate set is in [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Integer-typed stores/lists, call-mixed expressions and returns consumed outside direct `show` remain open.
+
 A second item, a double as a **list element**, closed on i386 on 2026-12-03
 (below), and a third, a decimal literal of any length, with it: a literal past
 15 significant digits or 22 decimal places is now converted to the correctly
@@ -53,9 +56,12 @@ print a number, `%g` of its double value -- the plain digits below 1000000
 (`999999`) and six significant digits with an `e+XX` exponent from 1000000 up
 (`1000000` → `1e+06`, `1234567` → `1.23457e+06`, `9999995` → `1e+07`,
 `-2147483648` → `-2.14748e+09`), rounded to nearest with ties to even. Fixture
-`int_g_print.sa` (8308-byte image on all three targets; the oracle is the C
-lane). The arithmetic is still 32-bit, so the first row of the table above
-stands.
+`int_g_print.sa` (8656-byte i386 image with x87 workspace; 8308 bytes on the
+no-FPU targets; the oracle is the C lane). Its output remains byte-identical on
+all three. The direct-display/condition widening leaves integer-typed stored values and
+list elements unchanged, as well as arithmetic mixed with calls. The later
+make-return slice retypes only eligible no-call arithmetic returns whose call
+sites all show the whole result directly; other result shapes remain open.
 
 A fifth item, an **integer literal of 2^31 or more**, closed on 2026-12-04:
 such a literal is a double value everywhere, because the C lanes keep every
@@ -81,6 +87,17 @@ shared ring and single child slot; a second live spawn fails the same way the
 over a variable path, on all three targets) and the four-lane `spm`/`sp3`
 spawn probes answer the same bytes on the x86-64 lane, i386, AArch64 and
 RV64IM. See [the gate log](gate-logs/2026-12-08-r02-run-command-spawn.md).
+
+**2026-12-08: `read_file` of any length below the heap — landed.** The builtin
+used to perform one bounded 4096-byte read, so a longer file lost its tail. It
+now reads the descriptor to EOF in 4096-byte chunks into the concat bump heap,
+so the result is an ordinary heap span that outlives the call (and a second
+read's bytes survive too), the walk that stops at the first NUL leaves the
+newline it always did, and a file larger than the 60 KiB heap exits 1 with no
+output exactly like an oversized `concat`. Fixture `read_big.sa` over a
+5001-byte data file answers the same seven values on the x86-64 lane, i386,
+AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-read-file-length.md).
 
 **2026-12-08: `arg_count`/`arg` and `getenv` — landed.** The three
 process-surface builtins now lower on i386/AArch64/RV64IM: `arg_count()`
@@ -270,17 +287,21 @@ copies the old block and updates the descriptor. Every read and write goes
 through the pointer word, so elements written before the move are still there,
 an alias (`hold alias = xs`) sees the move because it shares the descriptor,
 and a list of doubles grows the same way on i386. The heap is a bump allocator
-with no free, so the old block is abandoned: one list of 32-bit elements holds
-4096 of them, and the push that would need a larger block exits 1 with no
-output, like the concat heap and the index bounds; a block that ends exactly on
+with no free, so the old block is abandoned: the list heap is the single 1 MiB
+`brk` grant the image asks for, so one list of 32-bit elements holds 131072 of
+them, and the push that would need a larger block exits 1 with no
+output, like the concat heap and the index bounds. That bound is the backend's
+and not the host's -- i386's `brk` would grant more, so the allocator compares
+the block's end against the break it was given instead of raising it again, and
+the out-of-memory answer is the same on all three targets; a block that ends exactly on
 the heap's last byte fits, as a `concat` whose cursor lands there does. A
 growable list in a frame
 costs 19 words instead of 17 (the capacity and pointer words), which
 `docs/BUDGET.md`, the independent budget model and `list_grow_fixed.sa` now
-state. Fixtures `list_grow.sa` (8308 bytes on all three targets, past sixteen
-through both names), `list_grow_exact.sa` (22724 bytes on all three, the exact
-fit), `fp_list_grow.sa` (9064 bytes on i386; the empty-origin
-forms moved out of `fp_list.sa`, now 8992) and `list_grow_heap.sa` (the 4097th
+state. Fixtures `list_grow.sa` (8316 bytes on all three targets, past sixteen
+through both names), `list_grow_exact.sa` (22732 bytes on all three, the exact
+fit), `fp_list_grow.sa` (9072 bytes on i386; the empty-origin
+forms moved out of `fp_list.sa`, now 8992) and `list_grow_heap.sa` (the 131073rd
 push exits 1 with no output on all three targets);
 `list_grow_capacity.sa` is gone. 966-pair sweep against the previous tool: 25
 differences, every one a fixture with an empty-origin list that is pushed, and

@@ -132,9 +132,10 @@ uses an upper bound rather than an exact count, and it is stated as such.
 
 The 16 is the block the emitter reserves in the frame (or, at top level, in the
 data image). Since 2026-12-05 a list that fills that block moves to a block of
-twice the size on the concat heap at run time, so a list can hold more than 16
-elements; what bounds it then is the 60 KiB heap — 4096 32-bit elements in one
-list, fewer when the heap is shared with `concat` — and not this annotation. The
+twice the size on the list heap at run time, so a list can hold more than 16
+elements; what bounds it then is that heap — one 1 MiB `brk` grant, so 131072
+32-bit elements in one list — and not this annotation. The list heap is separate
+from the 60 KiB concat heap, so a `concat` no longer reduces it. The
 `lists` budget is a static fact about the declaration, and 16 stays the number
 to declare.
 

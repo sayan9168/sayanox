@@ -1,0 +1,17 @@
+// Integrated runtime-FP smoke: stored values, arithmetic, comparison,
+// numstr and a run-time number as concat's second operand. This catches
+// cross-target formatting regressions that isolated literal probes can miss.
+hold x = 3.25
+hold y = 1.5
+show x
+show y
+show x + y
+show x - y
+show x * y
+show x / y
+when x > y {
+  show "cmp-ok"
+}
+show numstr(x)
+show concat("v=", x)
+show x / 2

@@ -1,0 +1,23 @@
+// The run-time width fix is intentionally not a whole-program integer retype.
+// Stored integers, integer list elements, call results stored by the caller, and
+// arithmetic mixed with a call remain on the existing 32-bit path.
+hold a = 46341
+hold b = 46341
+hold stored = a * b
+show stored
+hold xs = [a * b]
+show xs[0]
+
+make stored_square(n: num) -> num {
+  give n * n
+}
+hold saved = stored_square(46341)
+show saved
+
+make identity(n: num) -> num {
+  give n
+}
+make mixed_square(n: num) -> num {
+  give n * n + identity(n)
+}
+show mixed_square(46341)
