@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sayan9168/sayanox/blob/main/ai-training/schemas/record.schema.json",
+  "title": "Sayanox AI training record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "split",
+    "family",
+    "task",
+    "language",
+    "instruction",
+    "input",
+    "response",
+    "tags",
+    "code",
+    "stdout",
+    "verify",
+    "bad_code",
+    "source",
+    "license"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,31}$",
+      "minLength": 3,
+      "maxLength": 64
+    },
+    "split": {
+      "enum": [
+        "train",
+        "validation",
+        "eval"
+      ]
+    },
+    "family": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,31}$",
+      "description": "Template/task family. A family must never cross splits.",
+      "minLength": 3,
+      "maxLength": 64
+    },
+    "task": {
+      "enum": [
+        "codegen",
+        "debug",
+        "explain",
+        "translate",
+        "knowledge"
+      ]
+    },
+    "language": {
+      "enum": [
+        "en",
+        "bn",
+        "bn-Latn"
+      ]
+    },
+    "instruction": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192
+    },
+    "input": {
+      "type": "string",
+      "maxLength": 16384
+    },
+    "response": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32768
+    },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "minLength": 1,
+        "maxLength": 32
+      }
+    },
+    "code": {
+      "type": "string",
+      "maxLength": 16384,
+      "description": "Complete canonical .sa solution; empty only for knowledge."
+    },
+    "stdout": {
+      "type": "string",
+      "maxLength": 8192,
+      "description": "Exact expected bytes as UTF-8 text when verify=run."
+    },
+    "verify": {
+      "enum": [
+        "run",
+        "compile",
+        "none"
+      ]
+    },
+    "bad_code": {
+      "type": "string",
+      "maxLength": 8192,
+      "description": "For debug tasks, a program the compiler must reject."
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "license": {
+      "const": "MIT OR Sayanox-1.1"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "task": {
+            "const": "knowledge"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "verify": {
+            "const": "none"
+          },
+          "code": {
+            "maxLength": 0
+          },
+          "bad_code": {
+            "maxLength": 0
+          },
+          "stdout": {
+            "maxLength": 0
+          },
+          "response": {
+            "not": {
+              "pattern": "\\{ give"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "task": {
+            "enum": [
+              "codegen",
+              "explain",
+              "translate",
+              "knowledge"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "bad_code": {
+            "maxLength": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "task": {
+            "enum": [
+              "codegen",
+              "debug",
+              "explain",
+              "translate"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "verify": {
+            "enum": [
+              "run",
+              "compile"
+            ]
+          },
+          "code": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verify": {
+            "const": "compile"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stdout": {
+            "maxLength": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "task": {
+            "const": "debug"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "bad_code": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verify": {
+            "const": "run"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "code",
+          "stdout"
+        ]
+      }
+    }
+  ]
+}

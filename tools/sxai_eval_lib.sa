@@ -1,0 +1,592 @@
+// tools/sxai_eval_lib.sa -- executable model evaluation and provider adapters.
+// Evaluation answers remain in ai-training/eval.jsonl and are used only here.
+// Reports contain candidate outcomes, never canonical code or expected stdout.
+
+use "tools/sxai_lib.sa"
+
+make sxai_safe_remote_model(text: str) -> num {
+  hold n = len(text)
+  when n < 1 || n > 240 { give 0 }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when (c < 97 || c > 122) && (c < 65 || c > 90) && (c < 48 || c > 57) && c != 46 && c != 95 && c != 45 && c != 47 && c != 58 && c != 64 && c != 43 { give 0 }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxai_safe_url(text: str) -> num {
+  hold n = len(text)
+  when n < 10 || n > 600 { give 0 }
+  when gl_starts_with(text, "http://") == 0 && gl_starts_with(text, "https://") == 0 { give 0 }
+  when sxai_has(text, "@") == 1 { give 0 }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when (c < 97 || c > 122) && (c < 65 || c > 90) && (c < 48 || c > 57) && c != 58 && c != 47 && c != 46 && c != 95 && c != 45 && c != 63 && c != 38 && c != 61 && c != 37 && c != 43 && c != 91 && c != 93 { give 0 }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxai_lower_short(text: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(text) {
+    out = concat(out, chr(sxai_fold_byte(sx_index(text, i))))
+    i = i + 1
+  }
+  give out
+}
+
+make sxai_likely_code(text: str) -> num {
+  hold starts = "hold \nshow \nmake \nstruct \nuse \"\n"
+  hold i = 0
+  while i < sxai_line_count(starts) {
+    hold prefix = sxai_line_at(starts, i)
+    when gl_starts_with(text, prefix) == 1 || sxai_has(text, concat("\n", prefix)) == 1 { give 1 }
+    i = i + 1
+  }
+  give 0
+}
+
+make sxai_output_fence(info: str) -> num {
+  give sxai_in_list(info, ",text,txt,output,stdout,console,bash,sh,shell,json,python,py,javascript,js,typescript,ts,c,cpp,diff,")
+}
+
+// Extract the last explicit sayanox/sa fence, otherwise the last plausible
+// unlabelled fence. A truncated fence is a failure, never an excuse to compile
+// an earlier draft. Raw unfenced code is accepted only with a Sayanox starter.
+make sxai_extract_code(original: str) -> str {
+  when sxai_text_ok(original, 65536, 0) == 0 { give "" }
+  hold response = original
+  hold think = sxai_find(response, "</think>")
+  when think >= 0 { response = sxai_slice(response, think + 8, len(response)) }
+  response = sxai_trim(response)
+  hold pos = 0
+  hold saw_fence = 0
+  hold tagged = ""
+  hold plain = ""
+  while pos < len(response) {
+    hold open = sxai_find_from(response, "```", pos)
+    when open < 0 { pos = len(response) } otherwise {
+      saw_fence = 1
+      hold line_end = sxai_find_from(response, "\n", open + 3)
+      when line_end < 0 { give "" }
+      hold info = sxai_lower_short(sxai_trim(sxai_slice(response, open + 3, line_end)))
+      hold space = 0
+      while space < len(info) && sx_index(info, space) != 32 && sx_index(info, space) != 9 { space = space + 1 }
+      info = sxai_slice(info, 0, space)
+      hold close = sxai_find_from(response, "```", line_end + 1)
+      when close < 0 { give "" }
+      hold body = sxai_slice(response, line_end + 1, close)
+      when string_eq(info, "sayanox") == 1 || string_eq(info, "sa") == 1 {
+        tagged = body
+      } otherwise {
+        // Only an actually unlabelled fence may use syntax heuristics. A
+        // rust/python/etc. label is a wrong-language answer, not raw Sayanox.
+        when len(info) == 0 && sxai_likely_code(sxai_trim(body)) == 1 { plain = body }
+      }
+      pos = close + 3
+    }
+  }
+  hold code = ""
+  when len(sxai_trim(tagged)) > 0 { code = sxai_trim(tagged) } otherwise {
+    when len(sxai_trim(plain)) > 0 { code = sxai_trim(plain) } otherwise {
+      when saw_fence == 0 && sxai_likely_code(response) == 1 { code = response }
+    }
+  }
+  when len(code) == 0 || len(code) > 16384 { give "" }
+  give concat(code, "\n")
+}
+
+make sxai_prediction_for(predictions: str, id: str) -> str {
+  hold i = 0
+  while i < sxai_line_count(predictions) {
+    hold row = sxai_line_at(predictions, i)
+    when string_eq(jd_text(row, "id"), id) == 1 { give row }
+    i = i + 1
+  }
+  give ""
+}
+
+make sxai_predictions_error(predictions: str, eval_text: str) -> str {
+  hold shape = sxai_jsonl_error(predictions, sxai_max_records())
+  when len(shape) > 0 { give shape }
+  hold expected = sxai_line_count(eval_text)
+  when sxai_line_count(predictions) != expected { give "prediction count must exactly equal the evaluation task count" }
+  hold seen = ""
+  hold i = 0
+  while i < expected {
+    hold id = jd_text(sxai_line_at(eval_text, i), "id")
+    hold row = sxai_prediction_for(predictions, id)
+    when len(row) == 0 { give concat("missing prediction for ", id) }
+    when jd_len(row, "") != 2 || string_eq(jd_type(row, "id"), "string") == 0 || string_eq(jd_type(row, "response"), "string") == 0 {
+      give "each prediction must have exactly string fields id and response"
+    }
+    when sxai_text_ok(jd_text(row, "response"), 65536, 1) == 0 { give concat("invalid/oversized response for ", id) }
+    when sxai_set_has(seen, id) == 1 { give concat("duplicate prediction id: ", id) }
+    seen = sxai_set_add(seen, id)
+    i = i + 1
+  }
+  // Reject extras as well as duplicates (the count check alone cannot).
+  i = 0
+  while i < sxai_line_count(predictions) {
+    hold id = jd_text(sxai_line_at(predictions, i), "id")
+    when sxai_set_has(sxai_eval_ids(eval_text), id) == 0 { give concat("unknown prediction id: ", id) }
+    i = i + 1
+  }
+  give ""
+}
+
+make sxai_eval_ids(eval_text: str) -> str {
+  hold ids = ""
+  hold i = 0
+  while i < sxai_line_count(eval_text) {
+    ids = sxai_set_add(ids, jd_text(sxai_line_at(eval_text, i), "id"))
+    i = i + 1
+  }
+  give ids
+}
+
+make sxai_breakdown(eval_text: str, passes: list, field: str, values: str) -> str {
+  hold out = jw_obj_empty()
+  hold v = 0
+  while v < sxai_line_count(values) {
+    hold wanted = sxai_line_at(values, v)
+    hold total = 0
+    hold passed = 0
+    hold i = 0
+    while i < sxai_line_count(eval_text) {
+      when string_eq(jd_text(sxai_line_at(eval_text, i), field), wanted) == 1 {
+        total = total + 1
+        passed = passed + passes[i]
+      }
+      i = i + 1
+    }
+    when total > 0 {
+      hold item = jw_obj_empty()
+      item = jw_obj_add(item, "passed", jw_num(passed))
+      item = jw_obj_add(item, "total", jw_num(total))
+      item = jw_obj_add(item, "pass_rate", jw_num(passed / total))
+      out = jw_obj_add(out, wanted, item)
+    }
+    v = v + 1
+  }
+  give out
+}
+
+make sxai_evaluate(pred_path: str, eval_path: str, report_path: str, label: str, model: str, work: str) -> str {
+  when sxai_text_ok(label, 80, 0) == 0 || sxai_text_ok(model, 240, 1) == 0 { give "invalid evaluation label/model metadata" }
+  when sxai_safe_cli_path(report_path) == 0 || sxai_safe_cli_path(work) == 0 { give "unsafe report/work path" }
+  hold eval = sxai_scan(eval_path, "eval", work, 0)
+  when len(eval.error) > 0 { give eval.error }
+  hold ready = sxai_compiler_ready()
+  when len(ready) > 0 { give ready }
+  when path_kind(pred_path) != 1 || path_size(pred_path) > sxai_max_file_bytes() { give "prediction JSONL missing or exceeds 4 MiB" }
+  hold predictions = read_file(pred_path)
+  hold eval_text = read_file(eval_path)
+  hold shape = sxai_predictions_error(predictions, eval_text)
+  when len(shape) > 0 { give shape }
+  when gl_ensure_dir(work) != 1 { give "cannot create evaluation work directory" }
+  hold eval_hash = sxai_sha256(eval_path, work)
+  hold compiler_hash = sxai_sha256(sxai_compiler_path(), work)
+  when len(eval_hash) != 64 || len(compiler_hash) != 64 { give "could not hash evaluation/compiler provenance" }
+  hold results = jw_arr_empty()
+  hold passes = []
+  hold passed = 0
+  hold infra = 0
+  hold i = 0
+  while i < eval.records {
+    hold expected = sxai_line_at(eval_text, i)
+    hold id = jd_text(expected, "id")
+    hold prediction = sxai_prediction_for(predictions, id)
+    hold response = jd_text(prediction, "response")
+    hold code = sxai_extract_code(response)
+    hold stage = "extract"
+    hold diagnostic = "no complete Sayanox program found (empty answer, refusal, prose, or truncated fence)"
+    hold ok = 0
+    when len(code) > 0 {
+      hold stem = concat(work, concat("/candidate-", id))
+      hold compiled = sxai_compile_program(code, stem)
+      stage = compiled.stage
+      diagnostic = sxai_excerpt(compiled.diagnostic, 800)
+      when string_eq(stage, "ok") == 1 {
+        hold ran = sxai_run_program(stem, jd_text(expected, "stdout"))
+        stage = ran.stage
+        diagnostic = sxai_excerpt(ran.diagnostic, 800)
+        when string_eq(stage, "ok") == 1 {
+          ok = 1
+          diagnostic = ""
+        }
+      }
+      hold cleaned = sxai_cleanup_stem(stem)
+    }
+    when ok == 1 { passed = passed + 1 }
+    when string_eq(stage, "infra") == 1 { infra = infra + 1 }
+    push(passes, ok)
+    hold item = jw_obj_empty()
+    item = jw_obj_add(item, "id", jw_str(id))
+    item = jw_obj_add(item, "language", jd_raw(expected, "language"))
+    item = jw_obj_add(item, "task", jd_raw(expected, "task"))
+    item = jw_obj_add(item, "passed", jw_bool(ok))
+    item = jw_obj_add(item, "stage", jw_str(stage))
+    item = jw_obj_add(item, "diagnostic", jw_str(diagnostic))
+    results = jw_arr_add(results, item)
+    i = i + 1
+  }
+  hold report = jw_obj_empty()
+  report = jw_obj_add(report, "schema_version", jw_num(1))
+  report = jw_obj_add(report, "kind", jw_str("sayanox-ai-evaluation"))
+  report = jw_obj_add(report, "split", jw_str("eval"))
+  report = jw_obj_add(report, "label", jw_str(label))
+  report = jw_obj_add(report, "model", jw_str(model))
+  report = jw_obj_add(report, "eval_sha256", jw_str(eval_hash))
+  report = jw_obj_add(report, "compiler_sha256", jw_str(compiler_hash))
+  report = jw_obj_add(report, "judge", jw_str("gen2-C-output + strict gnu11 C + exact UTF-8 stdout"))
+  report = jw_obj_add(report, "total", jw_num(eval.records))
+  report = jw_obj_add(report, "passed", jw_num(passed))
+  report = jw_obj_add(report, "pass_rate", jw_num(passed / eval.records))
+  report = jw_obj_add(report, "infrastructure_failures", jw_num(infra))
+  report = jw_obj_add(report, "by_language", sxai_breakdown(eval_text, passes, "language", "en\nbn\nbn-Latn\n"))
+  report = jw_obj_add(report, "by_task", sxai_breakdown(eval_text, passes, "task", "codegen\ndebug\nexplain\ntranslate\nknowledge\n"))
+  report = jw_obj_add(report, "canonical_answers_included", jw_bool(0))
+  report = jw_obj_add(report, "results", results)
+  hold written = gl_must_write(report_path, concat(jw_pretty(report, 2), "\n"))
+  when infra > 0 { give concat("report written, but compiler infrastructure failed; fix infrastructure before comparing: ", report_path) }
+  give ""
+}
+
+make sxai_json_uint(raw: str, max_value: num) -> num {
+  hold n = len(raw)
+  when n == 0 || n > 9 { give 0 - 1 }
+  when n > 1 && sx_index(raw, 0) == 48 { give 0 - 1 }
+  hold value = 0
+  hold i = 0
+  while i < n {
+    hold c = sx_index(raw, i)
+    when c < 48 || c > 57 { give 0 - 1 }
+    value = value * 10 + c - 48
+    when value > max_value { give 0 - 1 }
+    i = i + 1
+  }
+  give value
+}
+
+make sxai_hash_text_ok(text: str) -> num {
+  when len(text) != 64 { give 0 }
+  hold i = 0
+  while i < 64 {
+    hold c = sx_index(text, i)
+    when (c < 48 || c > 57) && (c < 97 || c > 102) { give 0 }
+    i = i + 1
+  }
+  give 1
+}
+
+// Validate the complete score-bearing report contract before a comparison can
+// consume it. Informational breakdown objects are checked for JSON type; all
+// counts, rates, provenance hashes and per-task outcomes are fail-closed.
+make sxai_report_error(report: str) -> str {
+  when jd_valid(report) == 0 || string_eq(jd_type(report, ""), "object") == 0 || jd_len(report, "") != 16 {
+    give "evaluation report must be one object with exactly 16 fields"
+  }
+  when string_eq(jd_raw(report, "schema_version"), "1") == 0 || string_eq(jd_text(report, "kind"), "sayanox-ai-evaluation") == 0 || string_eq(jd_text(report, "split"), "eval") == 0 {
+    give "evaluation report identity/schema mismatch"
+  }
+  when string_eq(jd_text(report, "judge"), "gen2-C-output + strict gnu11 C + exact UTF-8 stdout") == 0 || string_eq(jd_raw(report, "canonical_answers_included"), "false") == 0 {
+    give "evaluation report judge/answer policy mismatch"
+  }
+  when sxai_text_ok(jd_text(report, "label"), 80, 0) == 0 || sxai_text_ok(jd_text(report, "model"), 240, 1) == 0 { give "invalid report label/model" }
+  when sxai_hash_text_ok(jd_text(report, "eval_sha256")) == 0 || sxai_hash_text_ok(jd_text(report, "compiler_sha256")) == 0 { give "invalid report provenance SHA-256" }
+  hold total = sxai_json_uint(jd_raw(report, "total"), sxai_max_records())
+  when total < 1 { give "invalid report total" }
+  hold passed = sxai_json_uint(jd_raw(report, "passed"), total)
+  hold infra = sxai_json_uint(jd_raw(report, "infrastructure_failures"), total)
+  when passed < 0 || infra < 0 { give "invalid report passed/infrastructure counts" }
+  when string_eq(jd_type(report, "pass_rate"), "number") == 0 || jd_num(report, "pass_rate") != passed / total { give "report pass_rate is inconsistent with passed/total" }
+  when string_eq(jd_type(report, "by_language"), "object") == 0 || string_eq(jd_type(report, "by_task"), "object") == 0 { give "report breakdowns must be objects" }
+  when string_eq(jd_type(report, "results"), "array") == 0 || jd_len(report, "results") != total { give "report result count differs from total" }
+  hold seen = ""
+  hold actual_passed = 0
+  hold actual_infra = 0
+  hold i = 0
+  while i < total {
+    hold item = jd_raw(report, concat("results.", gl_istr(i)))
+    when string_eq(jd_type(item, ""), "object") == 0 || jd_len(item, "") != 6 { give "each report result must have exactly 6 fields" }
+    hold id = jd_text(item, "id")
+    when sxai_safe_id(id) == 0 || sxai_set_has(seen, id) == 1 { give "invalid/duplicate report result id" }
+    seen = sxai_set_add(seen, id)
+    when sxai_in_list(jd_text(item, "language"), ",en,bn,bn-Latn,") == 0 || sxai_in_list(jd_text(item, "task"), ",codegen,debug,explain,translate,knowledge,") == 0 { give "invalid report result language/task" }
+    hold pass_raw = jd_raw(item, "passed")
+    when string_eq(pass_raw, "true") == 0 && string_eq(pass_raw, "false") == 0 { give "invalid boolean pass value in report" }
+    hold stage = jd_text(item, "stage")
+    when sxai_in_list(stage, ",extract,reject,infra,ok,run,stdout,") == 0 { give "invalid report result stage" }
+    when sxai_text_ok(jd_text(item, "diagnostic"), 1024, 1) == 0 { give "invalid report result diagnostic" }
+    when string_eq(pass_raw, "true") == 1 {
+      actual_passed = actual_passed + 1
+      when string_eq(stage, "ok") == 0 || len(jd_text(item, "diagnostic")) > 0 { give "passing report result must have stage=ok and empty diagnostic" }
+    } otherwise {
+      when string_eq(stage, "ok") == 1 { give "failed report result cannot have stage=ok" }
+    }
+    when string_eq(stage, "infra") == 1 { actual_infra = actual_infra + 1 }
+    i = i + 1
+  }
+  when actual_passed != passed || actual_infra != infra { give "report summary counts are inconsistent with per-task results" }
+  give ""
+}
+
+make sxai_report_summary(report: str) -> str {
+  hold out = jw_obj_empty()
+  out = jw_obj_add(out, "label", jd_raw(report, "label"))
+  out = jw_obj_add(out, "model", jd_raw(report, "model"))
+  out = jw_obj_add(out, "passed", jd_raw(report, "passed"))
+  out = jw_obj_add(out, "total", jd_raw(report, "total"))
+  out = jw_obj_add(out, "pass_rate", jd_raw(report, "pass_rate"))
+  give out
+}
+
+make sxai_mcnemar_p(regressed: num, improved: num) -> num {
+  hold n = regressed + improved
+  when n == 0 { give 1 }
+  hold k = regressed
+  when improved < k { k = improved }
+  hold power = 1
+  hold i = 0
+  while i < n {
+    power = power * 2
+    i = i + 1
+  }
+  hold combination = 1
+  hold tail = 0
+  i = 0
+  while i <= k {
+    when i > 0 { combination = combination * (n - i + 1) / i }
+    tail = tail + combination / power
+    i = i + 1
+  }
+  hold p = tail * 2
+  when p > 1 { give 1 }
+  give p
+}
+
+make sxai_compare_reports(baseline_path: str, tuned_path: str, out_path: str) -> str {
+  when path_kind(baseline_path) != 1 || path_kind(tuned_path) != 1 || path_size(baseline_path) > sxai_max_file_bytes() || path_size(tuned_path) > sxai_max_file_bytes() { give "comparison report missing/oversized" }
+  when sxai_safe_cli_path(out_path) == 0 { give "unsafe comparison output path" }
+  hold baseline = read_file(baseline_path)
+  hold tuned = read_file(tuned_path)
+  hold baseline_error = sxai_report_error(baseline)
+  when len(baseline_error) > 0 { give concat("baseline: ", baseline_error) }
+  hold tuned_error = sxai_report_error(tuned)
+  when len(tuned_error) > 0 { give concat("tuned: ", tuned_error) }
+  when string_eq(jd_raw(baseline, "eval_sha256"), jd_raw(tuned, "eval_sha256")) == 0 { give "reports used different evaluation answer-key versions" }
+  when string_eq(jd_raw(baseline, "compiler_sha256"), jd_raw(tuned, "compiler_sha256")) == 0 { give "reports used different compiler binaries; rerun both with one pinned compiler" }
+  hold total = jd_num(baseline, "total")
+  when total < 1 || jd_num(tuned, "total") != total || jd_len(baseline, "results") != total || jd_len(tuned, "results") != total { give "report task counts differ" }
+  when jd_num(baseline, "infrastructure_failures") != 0 || jd_num(tuned, "infrastructure_failures") != 0 { give "cannot compare reports with infrastructure failures" }
+  hold improved = jw_arr_empty()
+  hold regressed = jw_arr_empty()
+  hold seen = ""
+  hold b = 0
+  hold c = 0
+  hold left_sum = 0
+  hold right_sum = 0
+  hold i = 0
+  while i < total {
+    hold left = jd_raw(baseline, concat("results.", gl_istr(i)))
+    hold id = jd_text(left, "id")
+    when sxai_safe_id(id) == 0 || sxai_set_has(seen, id) == 1 { give "invalid/duplicate report result id" }
+    seen = sxai_set_add(seen, id)
+    hold right = ""
+    hold j = 0
+    while j < total {
+      hold candidate = jd_raw(tuned, concat("results.", gl_istr(j)))
+      when string_eq(jd_text(candidate, "id"), id) == 1 { right = candidate }
+      j = j + 1
+    }
+    when len(right) == 0 { give concat("tuned report missing result: ", id) }
+    when string_eq(jd_raw(left, "language"), jd_raw(right, "language")) == 0 || string_eq(jd_raw(left, "task"), jd_raw(right, "task")) == 0 { give concat("report task metadata differs for ", id) }
+    hold lp_raw = jd_raw(left, "passed")
+    hold rp_raw = jd_raw(right, "passed")
+    when (string_eq(lp_raw, "true") == 0 && string_eq(lp_raw, "false") == 0) || (string_eq(rp_raw, "true") == 0 && string_eq(rp_raw, "false") == 0) { give "invalid boolean pass value in report" }
+    hold lp = 0
+    hold rp = 0
+    when string_eq(lp_raw, "true") == 1 { lp = 1 }
+    when string_eq(rp_raw, "true") == 1 { rp = 1 }
+    left_sum = left_sum + lp
+    right_sum = right_sum + rp
+    when lp == 0 && rp == 1 {
+      improved = jw_arr_add(improved, jw_str(id))
+      c = c + 1
+    }
+    when lp == 1 && rp == 0 {
+      regressed = jw_arr_add(regressed, jw_str(id))
+      b = b + 1
+    }
+    i = i + 1
+  }
+  when jd_num(baseline, "passed") != left_sum || jd_num(tuned, "passed") != right_sum { give "report summary counts are inconsistent with per-task results" }
+  hold out = jw_obj_empty()
+  out = jw_obj_add(out, "schema_version", jw_num(1))
+  out = jw_obj_add(out, "kind", jw_str("sayanox-ai-comparison"))
+  out = jw_obj_add(out, "eval_sha256", jd_raw(baseline, "eval_sha256"))
+  out = jw_obj_add(out, "compiler_sha256", jd_raw(baseline, "compiler_sha256"))
+  out = jw_obj_add(out, "baseline", sxai_report_summary(baseline))
+  out = jw_obj_add(out, "finetuned", sxai_report_summary(tuned))
+  out = jw_obj_add(out, "delta_passed", jw_num(jd_num(tuned, "passed") - jd_num(baseline, "passed")))
+  out = jw_obj_add(out, "delta_percentage_points", jw_num((jd_num(tuned, "passed") - jd_num(baseline, "passed")) * 100 / total))
+  out = jw_obj_add(out, "improved_ids", improved)
+  out = jw_obj_add(out, "regressed_ids", regressed)
+  out = jw_obj_add(out, "mcnemar_exact_two_sided_p", jw_num(sxai_mcnemar_p(b, c)))
+  out = jw_obj_add(out, "interpretation", jw_str("Paired executable task outcomes on this small held-out seed benchmark only. Inspect regressions and expand the benchmark; the p-value is exploratory, not proof of general Sayanox competence."))
+  hold written = gl_must_write(out_path, concat(jw_pretty(out, 2), "\n"))
+  give ""
+}
+
+make sxai_eval_request_row(system: str, model: str, row: str) -> str {
+  hold messages = jw_arr_empty()
+  hold sm = jw_obj_empty()
+  sm = jw_obj_add(sm, "role", jw_str("system"))
+  sm = jw_obj_add(sm, "content", jw_str(system))
+  messages = jw_arr_add(messages, sm)
+  hold um = jw_obj_empty()
+  um = jw_obj_add(um, "role", jw_str("user"))
+  um = jw_obj_add(um, "content", jw_str(sxai_user_text(jd_text(row, "instruction"), jd_text(row, "input"))))
+  messages = jw_arr_add(messages, um)
+  hold body = jw_obj_empty()
+  body = jw_obj_add(body, "model", jw_str(model))
+  body = jw_obj_add(body, "messages", messages)
+  body = jw_obj_add(body, "temperature", jw_num(0))
+  body = jw_obj_add(body, "max_tokens", jw_num(2048))
+  body = jw_obj_add(body, "stream", jw_bool(0))
+  hold request = jw_obj_empty()
+  request = jw_obj_add(request, "custom_id", jd_raw(row, "id"))
+  request = jw_obj_add(request, "method", jw_str("POST"))
+  request = jw_obj_add(request, "url", jw_str("/v1/chat/completions"))
+  request = jw_obj_add(request, "body", body)
+  give request
+}
+
+make sxai_write_requests(eval_path: str, system_path: str, model: str, out_path: str, work: str) -> str {
+  when sxai_safe_remote_model(model) == 0 || sxai_safe_cli_path(out_path) == 0 { give "unsafe model/output path" }
+  hold eval = sxai_scan(eval_path, "eval", work, 0)
+  when len(eval.error) > 0 { give eval.error }
+  when path_kind(system_path) != 1 || path_size(system_path) > 65536 { give "system prompt missing/oversized" }
+  hold system = read_file(system_path)
+  when sxai_text_ok(system, 65536, 0) == 0 { give "invalid system prompt" }
+  hold out = ""
+  hold text = read_file(eval_path)
+  hold i = 0
+  while i < eval.records {
+    out = concat(out, concat(sxai_eval_request_row(system, model, sxai_line_at(text, i)), "\n"))
+    i = i + 1
+  }
+  hold written = gl_must_write(out_path, out)
+  give ""
+}
+
+make sxai_import_batch(batch_path: str, eval_path: str, out_path: str, work: str) -> str {
+  when path_kind(batch_path) != 1 || path_size(batch_path) > sxai_max_file_bytes() { give "batch output missing/oversized" }
+  hold eval = sxai_scan(eval_path, "eval", work, 0)
+  when len(eval.error) > 0 { give eval.error }
+  hold batch = read_file(batch_path)
+  hold shape = sxai_jsonl_error(batch, sxai_max_records())
+  when len(shape) > 0 { give shape }
+  hold out = ""
+  hold i = 0
+  while i < sxai_line_count(batch) {
+    hold row = sxai_line_at(batch, i)
+    hold id = jd_text(row, "custom_id")
+    when sxai_safe_id(id) == 0 || string_eq(jd_raw(row, "error"), "null") == 0 { give concat("batch row has an API error or invalid custom_id at line ", gl_istr(i + 1)) }
+    when string_eq(jd_raw(row, "response.status_code"), "200") == 0 { give concat("batch response was not HTTP 200 for ", id) }
+    when string_eq(jd_type(row, "response.body.choices.0.message.content"), "string") == 0 { give concat("batch response has no string assistant content for ", id) }
+    hold prediction = jw_obj_empty()
+    prediction = jw_obj_add(prediction, "id", jw_str(id))
+    prediction = jw_obj_add(prediction, "response", jd_raw(row, "response.body.choices.0.message.content"))
+    out = concat(out, concat(prediction, "\n"))
+    i = i + 1
+  }
+  hold check = sxai_predictions_error(out, read_file(eval_path))
+  when len(check) > 0 { give check }
+  hold written = gl_must_write(out_path, out)
+  give ""
+}
+
+make sxai_safe_api_key(text: str) -> num {
+  when len(text) == 0 { give 1 }
+  when len(text) > 1024 { give 0 }
+  hold i = 0
+  while i < len(text) {
+    hold c = sx_index(text, i)
+    when (c < 97 || c > 122) && (c < 65 || c > 90) && (c < 48 || c > 57) && c != 45 && c != 95 && c != 46 && c != 43 && c != 47 && c != 61 && c != 126 { give 0 }
+    i = i + 1
+  }
+  give 1
+}
+
+// Call an OpenAI-compatible /chat/completions endpoint (vLLM, SGLang, llama.cpp
+// server, or a provider with that API). Credentials come only from the optional
+// SAYANOX_AI_API_KEY environment variable and are never written to predictions.
+make sxai_run_remote_eval(url: str, model: str, eval_path: str, system_path: str, out_path: str, work: str) -> str {
+  when sxai_safe_url(url) == 0 { give "endpoint must be an http(s) chat/completions URL without userinfo/controls" }
+  when sxai_safe_remote_model(model) == 0 || sxai_safe_cli_path(out_path) == 0 || sxai_safe_cli_path(work) == 0 { give "unsafe model/output/work value" }
+  when path_kind(out_path) != 0 { give "refusing to overwrite existing predictions; choose a new output path" }
+  when sxai_safe_api_key(getenv("SAYANOX_AI_API_KEY")) == 0 { give "SAYANOX_AI_API_KEY contains unsupported credential characters" }
+  when run_command("command -v curl >/dev/null 2>&1") != 0 { give "curl is required for remote OpenAI-compatible evaluation" }
+  hold eval = sxai_scan(eval_path, "eval", work, 0)
+  when len(eval.error) > 0 { give eval.error }
+  when path_kind(system_path) != 1 || path_size(system_path) > 65536 { give "system prompt missing/oversized" }
+  hold system = read_file(system_path)
+  when sxai_text_ok(system, 65536, 0) == 0 { give "invalid system prompt" }
+  when gl_ensure_dir(work) != 1 { give "cannot create remote evaluation work directory" }
+  hold auth = concat(work, "/curl-auth.conf")
+  hold request_path = concat(work, "/request.json")
+  hold response_path = concat(work, "/response.json")
+  hold http_path = concat(work, "/http.code")
+  hold log_path = concat(work, "/curl.log")
+  hold eval_text = read_file(eval_path)
+  hold predictions = ""
+  hold i = 0
+  while i < eval.records {
+    hold row = sxai_line_at(eval_text, i)
+    hold id = jd_text(row, "id")
+    hold request = jd_raw(sxai_eval_request_row(system, model, row), "body")
+    hold wr = gl_must_write(request_path, request)
+    hold clean_response = sxai_remove_if_present(response_path)
+    hold clean_http = sxai_remove_if_present(http_path)
+    // The shell expands the secret only into a mode-0600 curl config; neither
+    // the secret nor its file contents enter argv, logs, or output JSONL.
+    hold command = "(umask 077; if [ -n \"\${SAYANOX_AI_API_KEY:-}\" ]; then printf 'header = \"Authorization: Bearer %s\"\\n' \"$SAYANOX_AI_API_KEY\" > "
+    command = concat(command, concat(gl_sh_quote(auth), "; else : > "))
+    command = concat(command, concat(gl_sh_quote(auth), "; fi); LC_ALL=C curl --silent --show-error --connect-timeout 10 --max-time 180 --config "))
+    command = concat(command, concat(gl_sh_quote(auth), " -H 'Content-Type: application/json' --data-binary @"))
+    command = concat(command, concat(gl_sh_quote(request_path), concat(" -o ", gl_sh_quote(response_path))))
+    command = concat(command, concat(" -w '%{http_code}' ", gl_sh_quote(url)))
+    command = concat(command, concat(" > ", concat(gl_sh_quote(http_path), concat(" 2> ", gl_sh_quote(log_path)))))
+    hold rc = run_command(command)
+    hold remove_auth = sxai_remove_if_present(auth)
+    when rc != 0 { give concat(concat("HTTP transport failed for ", concat(id, ": ")), sxai_diagnostic(log_path)) }
+    when path_kind(http_path) != 1 || string_eq(sxai_trim(read_file(http_path)), "200") == 0 {
+      hold code = "missing"
+      when path_kind(http_path) == 1 { code = sxai_trim(read_file(http_path)) }
+      give concat("endpoint returned HTTP ", concat(code, concat(" for ", id)))
+    }
+    when path_kind(response_path) != 1 || path_size(response_path) > sxai_max_file_bytes() { give concat("missing/oversized endpoint JSON for ", id) }
+    hold response = read_file(response_path)
+    when jd_valid(response) == 0 || string_eq(jd_type(response, "choices.0.message.content"), "string") == 0 {
+      give concat("endpoint response has no string choices[0].message.content for ", id)
+    }
+    hold prediction = jw_obj_empty()
+    prediction = jw_obj_add(prediction, "id", jw_str(id))
+    prediction = jw_obj_add(prediction, "response", jd_raw(response, "choices.0.message.content"))
+    predictions = concat(predictions, concat(prediction, "\n"))
+    show concat(concat("[", concat(gl_istr(i + 1), concat("/", concat(gl_istr(eval.records), "] ")))), id)
+    i = i + 1
+  }
+  hold clean_request = sxai_remove_if_present(request_path)
+  hold clean_response = sxai_remove_if_present(response_path)
+  hold clean_http = sxai_remove_if_present(http_path)
+  hold written = gl_must_write(out_path, predictions)
+  give ""
+}

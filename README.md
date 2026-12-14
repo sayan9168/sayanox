@@ -95,6 +95,19 @@ cc -o hello hello.c
 ./hello
 ```
 
+### Teach or fine-tune another AI on Sayanox
+
+The [Sayanox AI Teaching & Training Kit](ai-training/README.md) provides an injectable expert prompt, source-tagged RAG, English/বাংলা/Banglish SFT data, LoRA/QLoRA and provider exports, tokenizer material, SHA-256 provenance, and executable baseline-vs-fine-tuned evaluation:
+
+```sh
+./sx tool sxai
+./tools/sxai validate
+./tools/sxai export ai-training/dist
+./sx target test-sxai
+```
+
+The seed kit specializes an existing code model; it does not claim trained weights or from-scratch foundation-model training. Held-out evaluation answers never enter training/context exports.
+
 ## CI/CD
 
 | Workflow | Current behavior |
@@ -154,7 +167,7 @@ See [docs/STATUS.md](docs/STATUS.md) for the full tested feature matrix and know
 
 ## Status
 
-Two tables, nothing between them. 167 `./sx target test-*` targets back them up; the
+Two tables, nothing between them. 168 `./sx target test-*` targets back them up; the
 four hard gates above have to stay green, with gen3 and gen4 byte-identical,
 for anything to move from the second table to the first.
 
@@ -195,6 +208,7 @@ for anything to move from the second table to the first.
 | 31 | **Published-language v1 C-output self-host** — current published language, not just the pure-min compiler implementation subset; complete post-merge main acceptance passed | `./sx target true-selfhost-full`, [contract](docs/FULL_LANGUAGE_CONTRACT_V1.md), [checkpoint evidence](docs/gate-logs/2026-10-30-gc-full-v1.md) |
 | 32 | **GC: an empty managed heap releases the whole free-list cache** — the emitted C-output collector no longer returns before trimming when nothing is registered, and its trim keeps nothing while `sx_gcall` is null, so a program that dropped every value returns the up to 2,097,152 bytes it used to pin (two blocks per class through 64 KiB). The probe fills all fifteen classes (4,194,176 cached bytes) on an empty heap and requires every list empty and every block freed once; the previous emitter aborts it at `sx_gfree[c]==0` | `./sx target test-gc` (O0 / O2 / ASan+UBSan incl. fake-stack roots) |
 | 33 | **Run-time doubles on i386** — `show` on a double computed at run time pushes the literal halves, `fld`s them, calls a 656-byte in-image `%g` formatter and writes the line it returns; 6 significant digits, trailing zeros stripped, scientific iff `\|x\| >= 1e6` or `\|x\| < 1e-4`, checked against `printf("%g")` on 42 values, while arm64/riscv64 keep folding the same literal to identical bytes | `./sx target test-native32`, `./sx target test-native-arm64`, `./sx target test-native-riscv64`, [evidence](docs/gate-logs/2026-12-01-fp-runtime-doubles.md) |
+| 34 | **AI teaching/training kit** — compiler-checked 60-record English/বাংলা/Banglish SFT curriculum, 12 family-disjoint executable eval tasks, prompt/context/RAG assets, deterministic chat/Alpaca/pretrain/tokenizer/provider exports, LLaMA-Factory LoRA/QLoRA recipes, SHA-256 provenance, and paired baseline/fine-tuned judging; no trained weights claimed | `./sx target test-sxai`, [guide](ai-training/README.md) |
 
 ### Remaining — and where the build refuses to claim it
 

@@ -55,9 +55,14 @@ them, so any accidental invocation fails immediately and leaves evidence that
 
 Consequences:
 
-* No step inside an armed job may call `node`, `npx`, a shell recipe or a
+* No step inside an armed job may call `node`, `npx`, a shell recipe or a host
   network client. That is why documentation deployment is **not** part of
   `ci.yml`.
+* Guarded HTTP acceptance does not disable or replace the outer shims. Its
+  curl-backed runtimes prepend a harness-private Sayanox IPv4 loopback client
+  and fetch from an ephemeral-port Sayanox server; any fall through to the
+  inherited poisoned `curl`/`wget` still records evidence and fails
+  `ci-guard-check`. No external HTTP service is used.
 * `actions/checkout` and `gh` are leaf host boundaries; the guards arm after
   checkout and before any Sayanox gate.
 

@@ -34,7 +34,16 @@ the native subset, so it emits portable IR. This script
 and looks around:
 
 ```
-break src 0x0001c8
+# A scripted debugging session for fact.sa.
+#
+# The session always stops at the entry instruction first: that is where a
+# script sets its breakpoints, before the program has run. After that, one
+# command line is consumed per stop, so "step 3" is followed by whatever the
+# script wants read at the instruction it stopped on.
+#
+# 0x000133 is the source offset prog.ir prints for the recursive call inside
+# fact (`; source-offset 0001c8 -> I102`).
+break src 0x000133
 run
 where
 bt
@@ -42,32 +51,33 @@ info
 step 3
 where
 reg SP
-delete 89
+delete 46
 info
-break 89
+break 46
 continue
 ```
 
 ```
 $ ./tools/sxirexec debug selfhost/debug_tests/fact.sa /tmp/dbg selfhost/debug_tests/fact.session
-sxdbg: at src 0x00004a (ip 0/134, depth 0)
-sxdbg: break at ip 89 (src 0x0001c8)
-sxdbg: at src 0x0001c8 (ip 89/134, depth 2)
-sxdbg: at src 0x0001c8 (ip 89/134, depth 2)
-sxdbg: #0 returns to src 0x000255 (ip 123)
-sxdbg: #1 returns to src 0x000063 (ip 5)
-sxdbg: breakpoints: 89
-sxdbg: at src 0x00007a (ip 7/134, depth 3)
-sxdbg: at src 0x00007a (ip 7/134, depth 3)
-sxdbg: SP = 0x2000ff70 (536936304)
-sxdbg: deleted ip 89; 0 breakpoints
+sxdbg: at src 0x000062 (ip 0/134, depth 0)
+sxdbg: break at ip 46 (src 0x000133)
+2
+sxdbg: at src 0x000133 (ip 46/134, depth 3)
+sxdbg: at src 0x000133 (ip 46/134, depth 3)
+sxdbg: #0 returns to src 0x0001e5 (ip 90)
+sxdbg: #1 returns to src 0x00026d (ip 123)
+sxdbg: #2 returns to src 0x00007b (ip 5)
+sxdbg: breakpoints: 46
+sxdbg: at src 0x000092 (ip 7/134, depth 4)
+sxdbg: at src 0x000092 (ip 7/134, depth 4)
+sxdbg: SP = 0x2000ff38 (536936248)
+sxdbg: deleted ip 46; 0 breakpoints
 sxdbg: no breakpoints
-sxdbg: break at ip 89
-sxdbg: at src 0x0001c8 (ip 89/134, depth 2)
-2
-sxdbg: at src 0x0001c8 (ip 89/134, depth 2)
+sxdbg: break at ip 46
 3
+sxdbg: at src 0x000133 (ip 46/134, depth 3)
 2
+sxdbg: at src 0x000133 (ip 46/134, depth 4)
 9
 sxdbg: end of program after 365 instructions and 5 stops
 ```
@@ -80,12 +90,12 @@ session ended and what it cost.
 
 A stop line carries three coordinates:
 
-* **`src 0x0001c8`** — the byte offset `emit_to_ir --source-offsets` recorded for
+* **`src 0x000133`** — the byte offset `emit_to_ir --source-offsets` recorded for
   this instruction. It is the value `prog.ir` prints itself
-  (`; source-offset 0001c8 -> I102`), so a reader of the listing can set a
+  (`; source-offset 000133 -> I62`), so a reader of the listing can set a
   breakpoint without counting instructions. `break src <offset>` is the
   coordinate to prefer.
-* **`ip 89/134`** — the index of the instruction in the VM's own instruction
+* **`ip 46/134`** — the index of the instruction in the VM's own instruction
   list, which is what `break <n>`, `step` and `next` talk about. It is *not*
   the `I<n>` label in `prog.ir`: the listing also contains the runtime stubs and
   the collector, which the VM executes as builtin calls rather than as
@@ -177,6 +187,6 @@ order.
 * keeps the four 4-way parity cases and the five `native == IR VM` cases that
   were there before the debugger existed.
 
-The transcripts pin the VM's own numbering (`ip 89/134`, `365 instructions`), so
+The transcripts pin the VM's own numbering (`ip 46/134`, `365 instructions`), so
 a change in how instructions are counted, or in the IR this fixture emits, shows
 up as a diff to review instead of drifting quietly.

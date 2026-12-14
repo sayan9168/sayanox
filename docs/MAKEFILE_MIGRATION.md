@@ -60,7 +60,7 @@ permanent refusal in place of implementation. Both are in the accepted main
 chain recorded in [STATUS](STATUS.md). Independent bootstrap trust and full
 native parity remain open, separate from these completed acceptance items.
 
-The network fixture transport is deliberately private: bounded plain HTTP over IPv4 loopback, not a production replacement for curl/TLS. The C-output runtime's curl invocation resolves to the real-socket Sayanox client only inside the harness's private PATH. Native http_get remains an explicit compile refusal, as in the original acceptance contract.
+The network fixture transport is deliberately private: bounded plain HTTP over IPv4 loopback, not a production replacement for curl/TLS. Curl-backed runtimes resolve to the real-socket Sayanox client only inside the harness's private PATH, ahead of the still-armed CI guards; the ISA and native32 HTTP gates use the same boundary with ephemeral-port sources. At this October migration checkpoint the strict native32 backend still refused `http_get`; its later socket lowering and current lane/golden split are recorded in [NATIVE32](NATIVE32.md).
 
 The generated C collector skips ASan-poisoned conservative stack words using the sanitizer interface, keeping actual loads instrumented. The sanitizer gate includes an independently corrupted string-read negative control proving ASan still detects a real fault. Leak detection remains explicitly disabled, matching the original gate.
 

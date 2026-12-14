@@ -1,0 +1,289 @@
+// tools/sxai.sa -- Sayanox AI teaching, export, RAG and executable eval CLI.
+// Build from the repository root with: ./sx tool sxai
+
+use "tools/sxai_eval_lib.sa"
+
+struct SxaiCli {
+  error
+  options
+  positionals
+}
+
+make sxai_usage() -> str {
+  hold u = "Sayanox AI training kit (pure Sayanox tooling)\n\n"
+  u = concat(u, "Usage:\n")
+  u = concat(u, "  sxai doctor\n")
+  u = concat(u, "  sxai validate [--fast] [--records FILE] [--eval FILE] [--work DIR]\n")
+  u = concat(u, "  sxai export [DIR] [--model HF_ID] [--template NAME] [--fast] [--work DIR]\n")
+  u = concat(u, "  sxai verify [DIR] [--work DIR]\n")
+  u = concat(u, "  sxai rag QUERY... [--bundle DIR] [--limit 1..20]\n")
+  u = concat(u, "  sxai context QUERY... [--bundle DIR] [--limit 1..20] [--max-chars N] [--out FILE]\n")
+  u = concat(u, "  sxai requests MODEL [--eval FILE] [--system FILE] [--out FILE]\n")
+  u = concat(u, "  sxai run-eval CHAT_COMPLETIONS_URL MODEL --out FILE [--eval FILE] [--system FILE] [--work DIR]\n")
+  u = concat(u, "  sxai import-batch BATCH_JSONL [--eval FILE] [--out FILE]\n")
+  u = concat(u, "  sxai extract RESPONSE_FILE [--out FILE]\n")
+  u = concat(u, "  sxai judge PREDICTIONS_JSONL --label NAME [--model NAME] [--eval FILE] [--report FILE] [--work DIR]\n")
+  u = concat(u, "  sxai compare BASELINE_JSON FINETUNED_JSON [--out FILE]\n\n")
+  u = concat(u, "Defaults: bundle=ai-training/dist, eval=ai-training/eval.jsonl,\n")
+  u = concat(concat(u, "system=ai-training/system.md, model="), concat(sxai_default_model(), concat(", template=", concat(sxai_default_template(), "\n"))))
+  u = concat(u, "Compiler: ./selfhost/gen2 (override with SAYANOX_AI_C_COMPILER).\n")
+  u = concat(u, "Remote eval reads optional SAYANOX_AI_API_KEY; judge executes model code,\nso run it in an isolated container without secrets or valuable files.\n")
+  give u
+}
+
+make sxai_fail(message: str, code: num) -> num {
+  hold w = write_file("/dev/stderr", concat("sxai: ", concat(message, "\n")))
+  hold stopped = exit(code)
+  give 0
+}
+
+make sxai_cli(start: num, flags: str, booleans: str) -> SxaiCli {
+  hold options = ""
+  hold positionals = ""
+  hold seen = ""
+  hold error = ""
+  hold i = start
+  while i < arg_count() && len(error) == 0 {
+    hold value = arg(i)
+    when gl_starts_with(value, "--") == 1 {
+      when sxai_in_list(value, flags) == 1 {
+        when i + 1 >= arg_count() { error = concat("missing value for ", value) } otherwise {
+          when len(arg(i + 1)) == 0 { error = concat("empty value for ", value) }
+          when sxai_set_has(seen, value) == 1 { error = concat("duplicate option: ", value) }
+          seen = sxai_set_add(seen, value)
+          options = sxai_map_put(options, value, arg(i + 1))
+          i = i + 1
+        }
+      } otherwise {
+        when sxai_in_list(value, booleans) == 1 {
+          when sxai_set_has(seen, value) == 1 { error = concat("duplicate option: ", value) }
+          seen = sxai_set_add(seen, value)
+          options = sxai_map_put(options, value, "1")
+        } otherwise { error = concat("unknown option for this command: ", value) }
+      }
+    } otherwise {
+      when sxai_text_ok(value, 4096, 0) == 0 { error = "empty/invalid command argument" }
+      positionals = concat(positionals, concat(sxai_rs(), concat(value, sxai_rs())))
+    }
+    i = i + 1
+  }
+  hold out = SxaiCli { error: error, options: options, positionals: positionals }
+  give out
+}
+
+make sxai_opt_has(cli: SxaiCli, name: str) -> num {
+  when len(sxai_map_get(cli.options, name)) > 0 { give 1 }
+  give 0
+}
+
+make sxai_opt(cli: SxaiCli, name: str, fallback: str) -> str {
+  hold value = sxai_map_get(cli.options, name)
+  when sxai_opt_has(cli, name) == 0 { give fallback }
+  give value
+}
+
+make sxai_bool(cli: SxaiCli, name: str) -> num {
+  give sxai_opt_has(cli, name)
+}
+
+make sxai_pos(cli: SxaiCli, index: num, fallback: str) -> str {
+  hold value = sxai_set_at(cli.positionals, index)
+  when len(value) == 0 { give fallback }
+  give value
+}
+
+make sxai_pos_join(cli: SxaiCli) -> str {
+  hold out = ""
+  hold i = 0
+  while i < sxai_set_count(cli.positionals) {
+    when i > 0 { out = concat(out, " ") }
+    out = concat(out, sxai_set_at(cli.positionals, i))
+    i = i + 1
+  }
+  give out
+}
+
+make sxai_int(text: str, low: num, high: num) -> num {
+  when len(text) == 0 || len(text) > 7 { give low - 1 }
+  hold value = 0
+  hold i = 0
+  while i < len(text) {
+    hold c = sx_index(text, i)
+    when c < 48 || c > 57 { give low - 1 }
+    value = value * 10 + c - 48
+    i = i + 1
+  }
+  when value < low || value > high { give low - 1 }
+  give value
+}
+
+make sxai_emit(text: str, out_path: str) -> str {
+  when len(out_path) == 0 {
+    hold written = write_out(text)
+    hold flushed = flush_out()
+    give ""
+  }
+  when sxai_safe_cli_path(out_path) == 0 { give "unsafe output path" }
+  hold parent = gl_parent_dir(out_path)
+  when len(parent) > 0 && gl_ensure_dir(parent) != 1 { give "cannot create output parent directory" }
+  when write_file(out_path, text) != 1 { give concat("cannot write ", out_path) }
+  give ""
+}
+
+make sxai_doctor(work: str) -> num {
+  show concat("sxai version: ", sxai_version())
+  show concat("default base model: ", sxai_default_model())
+  show concat("default chat template: ", sxai_default_template())
+  show concat("C-output compiler: ", sxai_compiler_path())
+  hold ready = sxai_compiler_ready()
+  when len(ready) > 0 { give sxai_fail(ready, 1) }
+  when run_command("command -v sha256sum >/dev/null 2>&1") != 0 { give sxai_fail("sha256sum is required", 1) }
+  hold assets = sxai_validate_assets()
+  when len(assets) > 0 { give sxai_fail(assets, 1) }
+  show "required lanes: official gen2 C output, strict gnu11 C, UTF-8 JSON/JSONL, SHA-256"
+  when run_command("command -v curl >/dev/null 2>&1") == 0 { show "optional remote-eval transport: curl available" } otherwise { show "optional remote-eval transport: curl NOT installed" }
+  show "weight-training status: not executed by doctor; no trained weights are claimed"
+  give 0
+}
+
+make sxai_main() -> num {
+  when arg_count() < 2 || string_eq(arg(1), "help") == 1 || string_eq(arg(1), "--help") == 1 || string_eq(arg(1), "-h") == 1 {
+    hold w = write_out(sxai_usage())
+    hold flushed = flush_out()
+    when arg_count() < 2 { give 2 }
+    give 0
+  }
+  hold cmd = arg(1)
+  when string_eq(cmd, "doctor") == 1 {
+    hold cli = sxai_cli(2, ",--work,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 0 { give sxai_fail(concat(cli.error, "\nRun sxai --help"), 2) }
+    give sxai_doctor(sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-doctor"))
+  }
+  when string_eq(cmd, "validate") == 1 {
+    hold cli = sxai_cli(2, ",--records,--eval,--work,", ",--fast,")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 0 { give sxai_fail(concat(cli.error, "\nRun sxai --help"), 2) }
+    hold check = 1 - sxai_bool(cli, "--fast")
+    hold work = sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-validate")
+    hold assets = sxai_validate_assets()
+    when len(assets) > 0 { give sxai_fail(assets, 1) }
+    hold records_path = sxai_opt(cli, "--records", "ai-training/records.jsonl")
+    hold eval_path = sxai_opt(cli, "--eval", "ai-training/eval.jsonl")
+    hold sft = sxai_scan(records_path, "sft", work, check)
+    when len(sft.error) > 0 { give sxai_fail(sft.error, 1) }
+    hold eval = sxai_scan(eval_path, "eval", work, check)
+    when len(eval.error) > 0 { give sxai_fail(eval.error, 1) }
+    hold cross = sxai_cross_error(sft, eval, 1)
+    when len(cross) > 0 { give sxai_fail(cross, 1) }
+    show concat("OK assets; SFT records=", concat(gl_istr(sft.records), concat(" (train=", concat(gl_istr(sft.train), concat(", validation=", concat(gl_istr(sft.validation), ")"))))))
+    hold summary = concat(gl_istr(eval.eval), concat("; runnable SFT=", concat(gl_istr(sft.executable), concat("; rejected negative SFT=", gl_istr(sft.negative)))))
+    show concat("OK held-out eval=", summary)
+    when check == 1 { show concat("OK official compiler lane: ", sxai_compiler_path()) } otherwise { show "FAST ONLY: compiler execution skipped" }
+    show "OK family/prompt/code split isolation; eval answers excluded from exports"
+    give 0
+  }
+  when string_eq(cmd, "export") == 1 {
+    hold cli = sxai_cli(2, ",--model,--template,--work,", ",--fast,")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) > 1 { give sxai_fail(concat(cli.error, "\nRun sxai --help"), 2) }
+    hold out = sxai_pos(cli, 0, "ai-training/dist")
+    hold check = 1 - sxai_bool(cli, "--fast")
+    hold err = sxai_export(out, sxai_opt(cli, "--model", sxai_default_model()), sxai_opt(cli, "--template", sxai_default_template()), check, sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-export"))
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    show concat("OK deterministic Sayanox AI bundle + SHA-256 manifest: ", out)
+    when check == 0 { show "FAST ONLY: compiler acceptance was not rerun in this export" }
+    show "No model weights were trained by export."
+    give 0
+  }
+  when string_eq(cmd, "verify") == 1 {
+    hold cli = sxai_cli(2, ",--work,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) > 1 { give sxai_fail(concat(cli.error, "\nRun sxai --help"), 2) }
+    hold out = sxai_pos(cli, 0, "ai-training/dist")
+    hold err = sxai_verify_bundle(out, sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-verify"))
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    show concat("OK bundle payload/source hashes, schemas, recipes, and leakage checks: ", out)
+    give 0
+  }
+  when string_eq(cmd, "rag") == 1 || string_eq(cmd, "context") == 1 {
+    hold cli = sxai_cli(2, ",--bundle,--limit,--max-chars,--out,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) < 1 { give sxai_fail(concat(cli.error, "\nRAG/context requires a query"), 2) }
+    hold bundle = sxai_opt(cli, "--bundle", "ai-training/dist")
+    hold limit = sxai_int(sxai_opt(cli, "--limit", "5"), 1, 20)
+    when limit < 1 { give sxai_fail("--limit must be an integer in 1..20", 2) }
+    hold query = sxai_pos_join(cli)
+    when string_eq(cmd, "rag") == 1 {
+      when sxai_opt_has(cli, "--max-chars") == 1 || sxai_opt_has(cli, "--out") == 1 { give sxai_fail("rag writes JSON to stdout; --max-chars/--out belong to context", 2) }
+      hold found = sxai_rag_retrieve_json(bundle, query, limit)
+      when len(found) == 0 { give sxai_fail("invalid query or unreadable RAG bundle", 1) }
+      give sxai_fail_or_ok(sxai_emit(found, ""))
+    }
+    hold max_chars = sxai_int(sxai_opt(cli, "--max-chars", "16000"), 2000, 100000)
+    when max_chars < 2000 { give sxai_fail("--max-chars must be an integer in 2000..100000", 2) }
+    hold context = sxai_rag_context(bundle, query, limit, max_chars)
+    when len(context) == 0 { give sxai_fail("invalid query or unreadable RAG bundle", 1) }
+    hold err = sxai_emit(context, sxai_opt(cli, "--out", ""))
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    give 0
+  }
+  when string_eq(cmd, "requests") == 1 {
+    hold cli = sxai_cli(2, ",--eval,--system,--out,--work,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 1 { give sxai_fail(concat(cli.error, "\nrequests requires MODEL"), 2) }
+    hold err = sxai_write_requests(sxai_opt(cli, "--eval", "ai-training/eval.jsonl"), sxai_opt(cli, "--system", "ai-training/system.md"), sxai_pos(cli, 0, ""), sxai_opt(cli, "--out", "eval_openai_batch_requests.jsonl"), sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-requests"))
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    show concat("OK answer-free OpenAI Batch requests: ", sxai_opt(cli, "--out", "eval_openai_batch_requests.jsonl"))
+    give 0
+  }
+  when string_eq(cmd, "run-eval") == 1 {
+    hold cli = sxai_cli(2, ",--eval,--system,--out,--work,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 2 || sxai_opt_has(cli, "--out") == 0 { give sxai_fail(concat(cli.error, "\nrun-eval requires URL MODEL --out FILE"), 2) }
+    hold err = sxai_run_remote_eval(sxai_pos(cli, 0, ""), sxai_pos(cli, 1, ""), sxai_opt(cli, "--eval", "ai-training/eval.jsonl"), sxai_opt(cli, "--system", "ai-training/system.md"), sxai_opt(cli, "--out", ""), sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-remote"))
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    show concat("OK predictions written: ", sxai_opt(cli, "--out", ""))
+    give 0
+  }
+  when string_eq(cmd, "import-batch") == 1 {
+    hold cli = sxai_cli(2, ",--eval,--out,--work,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 1 { give sxai_fail(concat(cli.error, "\nimport-batch requires BATCH_JSONL"), 2) }
+    hold err = sxai_import_batch(sxai_pos(cli, 0, ""), sxai_opt(cli, "--eval", "ai-training/eval.jsonl"), sxai_opt(cli, "--out", "predictions.jsonl"), sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-batch"))
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    show concat("OK validated predictions: ", sxai_opt(cli, "--out", "predictions.jsonl"))
+    give 0
+  }
+  when string_eq(cmd, "extract") == 1 {
+    hold cli = sxai_cli(2, ",--out,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 1 { give sxai_fail(concat(cli.error, "\nextract requires RESPONSE_FILE"), 2) }
+    hold path = sxai_pos(cli, 0, "")
+    when path_kind(path) != 1 || path_size(path) > 65536 { give sxai_fail("response file missing/oversized", 1) }
+    hold code = sxai_extract_code(read_file(path))
+    when len(code) == 0 { give sxai_fail("no complete Sayanox program found", 1) }
+    hold err = sxai_emit(code, sxai_opt(cli, "--out", ""))
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    give 0
+  }
+  when string_eq(cmd, "judge") == 1 {
+    hold cli = sxai_cli(2, ",--label,--model,--eval,--report,--work,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 1 || sxai_opt_has(cli, "--label") == 0 { give sxai_fail(concat(cli.error, "\njudge requires PREDICTIONS --label NAME"), 2) }
+    hold report = sxai_opt(cli, "--report", "sayanox_eval_report.json")
+    hold err = sxai_evaluate(sxai_pos(cli, 0, ""), sxai_opt(cli, "--eval", "ai-training/eval.jsonl"), report, sxai_opt(cli, "--label", ""), sxai_opt(cli, "--model", ""), sxai_opt(cli, "--work", "selfhost/seed_tests/sxai-judge"))
+    when len(err) > 0 { give sxai_fail(err, 2) }
+    hold text = read_file(report)
+    show concat("OK evaluation report: ", concat(report, concat(" — passed ", concat(jd_raw(text, "passed"), concat("/", jd_raw(text, "total"))))))
+    give 0
+  }
+  when string_eq(cmd, "compare") == 1 {
+    hold cli = sxai_cli(2, ",--out,", ",")
+    when len(cli.error) > 0 || sxai_set_count(cli.positionals) != 2 { give sxai_fail(concat(cli.error, "\ncompare requires BASELINE_JSON FINETUNED_JSON"), 2) }
+    hold out = sxai_opt(cli, "--out", "sayanox_comparison.json")
+    hold err = sxai_compare_reports(sxai_pos(cli, 0, ""), sxai_pos(cli, 1, ""), out)
+    when len(err) > 0 { give sxai_fail(err, 1) }
+    show concat("OK paired baseline/fine-tuned comparison: ", out)
+    give 0
+  }
+  give sxai_fail(concat("unknown command: ", concat(cmd, "\nRun sxai --help")), 2)
+}
+
+make sxai_fail_or_ok(error: str) -> num {
+  when len(error) > 0 { give sxai_fail(error, 1) }
+  give 0
+}
+
+hold status = sxai_main()
+when status != 0 { hold stopped = exit(status) }

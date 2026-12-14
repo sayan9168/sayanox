@@ -69,25 +69,6 @@ make contains(hay: str, needle: str) -> num {
   give 0
 }
 
-make strip_ws(s: str) -> str {
-  hold n = len(s)
-  hold a = 0
-  while a < n && (sx_index(s, a) == 32 || sx_index(s, a) == 9 || sx_index(s, a) == 10 || sx_index(s, a) == 13) {
-    a = a + 1
-  }
-  hold b = n
-  while b > a && (sx_index(s, b - 1) == 32 || sx_index(s, b - 1) == 9 || sx_index(s, b - 1) == 10 || sx_index(s, b - 1) == 13) {
-    b = b - 1
-  }
-  hold out = ""
-  hold i = a
-  while i < b {
-    out = concat(out, chr(sx_index(s, i)))
-    i = i + 1
-  }
-  give out
-}
-
 make count_lines(s: str) -> num {
   hold n = len(s)
   hold c = 0
@@ -112,48 +93,16 @@ make cc_bin() -> str {
 // Private native test transport: no Python server or external curl/wget.
 use "tools/sxnet_io_lib.sa"
 make net_setup() -> num {
-  hold dir = "selfhost/seed_tests/net-runtime"
-  hold clean = ns_clean(dir)
-  when make_dir(concat(dir, "/bin")) != 1 { give ns_fail("cannot create private transport PATH") }
-  hold server = ns_emit(concat(dir, "/socket-server"), 0)
-  hold client = ns_emit(concat(dir, "/socket-client"), 1)
-  when server != 0 || client != 0 { give ns_fail("cannot publish native socket bindings") }
-  hold bytes = []
-  hold size = read_bytes("tools/sxnet_curl", bytes)
-  when size < 128 || write_bytes(concat(dir, "/bin/curl"), bytes) != 1 { give ns_fail("cannot install Sayanox fixture transport") }
-  give run_command("chmod 0700 selfhost/seed_tests/net-runtime/bin/curl")
+  give ns_fixture_setup("selfhost/seed_tests/net-runtime", "tools/sxnet_curl")
 }
 make net_run(cmd: str) -> num {
-  hold bin = path_real("selfhost/seed_tests/net-runtime/bin")
-  when len(bin) == 0 { give ns_fail("private transport PATH not prepared") }
-  hold prefix = concat("PATH=", concat(sh_q(concat(bin, concat(":", getenv("PATH")))), " "))
-  give run_command(concat(prefix, cmd))
+  give ns_fixture_run("selfhost/seed_tests/net-runtime", cmd)
 }
 make start_local_http(serve_dir: str, port_file: str, pid_file: str) -> str {
-  hold h = spawn(path_real("tools/sxnet_server"))
-  when h <= 0 { give "" }
-  hold config = concat(serve_dir, concat("\n", concat(port_file, concat("\n", concat(pid_file, concat("\n", concat(path_real("selfhost/seed_tests/net-runtime/socket-server"), "\n")))))))
-  hold sent = child_send(h, config)
-  hold saved = write_file(concat(pid_file, ".handle"), ns_dec(h))
-  when string_eq(child_line(h), "READY") == 0 { hold closed = child_close(h)
-    hold remove_handle = remove_path(concat(pid_file, ".handle"))
-    give "" }
-  give strip_ws(read_file(port_file))
+  give ns_fixture_start("selfhost/seed_tests/net-runtime", "tools/sxnet_server", serve_dir, port_file, pid_file)
 }
 make stop_local_http(pid_file: str) -> num {
-  when len(pid_file) == 0 { give 0 }
-  when path_kind(pid_file) == 1 {
-    hold pid = ns_decimal(read_file(pid_file))
-    when pid > 1 { hold kill = run_command(concat("kill ", concat(ns_dec(pid), " >/dev/null 2>&1"))) }
-    hold rm_pid = remove_path(pid_file)
-  }
-  hold hf = concat(pid_file, ".handle")
-  when path_kind(hf) == 1 {
-    hold h = ns_decimal(read_file(hf))
-    hold closed = child_close(h)
-    hold rm_handle = remove_path(hf)
-  }
-  give 0
+  give ns_fixture_stop(pid_file)
 }
 
 make fail_with_cleanup(msg: str, pid1: str, pid2: str) -> num {

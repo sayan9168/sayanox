@@ -1,0 +1,7 @@
+# Test the LoRA adapter without merging:
+#   llamafactory-cli chat llamafactory_chat.yaml
+model_name_or_path: {{BASE_MODEL}}
+adapter_name_or_path: ../sayanox-runs/lora
+template: {{TEMPLATE}}
+infer_backend: huggingface
+trust_remote_code: true

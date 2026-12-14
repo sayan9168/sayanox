@@ -1,5 +1,6 @@
 // Cross-ISA containers and namespace binder contracts, without host byte tools.
 use "tools/sxisa_targets_lib.sa"
+use "tools/sxnet_io_lib.sa"
 make xc_command(source: str, output: str, arch: str) -> str {
   give concat("./tools/native32 ", concat(gl_sh_quote(source), concat(" ", concat(gl_sh_quote(output), concat(" ", arch)))))
 }
@@ -326,6 +327,83 @@ make xc_aot_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable: 
   }
   give 0
 }
+make xc_c_status(c_path: str, bin_path: str, flags: str) -> num {
+  hold cmd = concat("LC_ALL=C ", concat(gl_sh_quote(gl_cc()), concat(" -o ", concat(gl_sh_quote(bin_path), concat(" ", gl_sh_quote(c_path))))))
+  give run_command(concat(cmd, concat(" -std=gnu11 ", flags)))
+}
+make xc_http_parity(cdir: str, can_run: num) -> num {
+  hold made = gl_ensure_dir(cdir)
+  hold work = path_real(cdir)
+  when len(work) == 0 { give gl_fail("http_get parity workdir cannot be canonicalized") }
+  hold runtime = "selfhost/seed_tests/net-runtime"
+  hold setup = ns_fixture_setup(runtime, "tools/sxnet_curl")
+  when setup != 0 { give gl_fail("native32 http_get private transport setup failed") }
+  hold serve = concat(work, "/srv")
+  hold clean = ns_clean(serve)
+  when write_file(concat(serve, "/hello.txt"), "hello world") != 1 { give gl_fail("native32 http_get fixture write failed") }
+  hold port_file = concat(work, "/http.port")
+  hold pid_file = concat(work, "/http.pid")
+  hold port = ns_fixture_start(runtime, "tools/sxnet_server", path_real(serve), port_file, pid_file)
+  when len(port) == 0 { give gl_fail("native32 http_get loopback server failed to bind") }
+  hold live = concat(work, "/live.sa")
+  hold src = concat("hold s = http_get(\"http://127.0.0.1:", concat(port, "/hello.txt\")\n"))
+  src = concat(src, "show s\nshow len(s)\n")
+  src = concat(src, "hold t = http_get(\"http://127.0.0.1:1/missing.txt\")\nshow len(t)\n")
+  when write_file(live, src) != 1 {
+    hold stop_write = ns_fixture_stop(pid_file)
+    give gl_fail("native32 http_get live source write failed")
+  }
+  hold want = concat(work, "/want")
+  when write_file(want, "hello world\n11\n0\n") != 1 {
+    hold stop_want = ns_fixture_stop(pid_file)
+    give gl_fail("native32 http_get oracle write failed")
+  }
+
+  // Preserve the old seed/gen2/native_aot reference lanes, but route every
+  // curl-backed runtime through the real private Sayanox loopback transport.
+  // Reap the server before any assertion can terminate this gate.
+  hold seed_c = concat(work, "/seed.c")
+  hold seed_bin = concat(work, "/seed")
+  hold seed_out = concat(work, "/seed.out")
+  hold st_seed = run_command(concat("LC_ALL=C ./selfhost/seed/sxc_seed_min ", concat(gl_sh_quote(live), concat(" > ", concat(gl_sh_quote(seed_c), concat(" 2> ", gl_sh_quote(concat(seed_c, ".err"))))))))
+  when st_seed == 0 { st_seed = xc_c_status(seed_c, seed_bin, xr_strict_flags()) }
+  when st_seed == 0 { st_seed = ns_fixture_run(runtime, concat(gl_sh_quote(seed_bin), concat(" > ", gl_sh_quote(seed_out)))) }
+
+  hold g2_c = concat(work, "/gen2.c")
+  hold g2_bin = concat(work, "/gen2")
+  hold g2_out = concat(work, "/gen2.out")
+  hold st_g2 = run_command(concat("LC_ALL=C ./selfhost/gen2 ", concat(gl_sh_quote(live), concat(" ", concat(gl_sh_quote(g2_c), concat(" > ", concat(gl_sh_quote(concat(g2_c, ".emit.log")), concat(" 2> ", gl_sh_quote(concat(g2_c, ".err"))))))))))
+  when st_g2 == 0 && pg_find(read_file(g2_c), "#error") >= 0 { st_g2 = 1 }
+  when st_g2 == 0 { st_g2 = xc_c_status(g2_c, g2_bin, xr_strict_flags()) }
+  when st_g2 == 0 { st_g2 = ns_fixture_run(runtime, concat(gl_sh_quote(g2_bin), concat(" > ", gl_sh_quote(g2_out)))) }
+
+  hold native_bin = concat(work, "/native")
+  hold native_out = concat(work, "/native.out")
+  hold st_native = run_command(concat("LC_ALL=C ./selfhost/native_aot ", concat(gl_sh_quote(live), concat(" ", concat(gl_sh_quote(native_bin), concat(" > ", concat(gl_sh_quote(concat(native_bin, ".emit.log")), concat(" 2> ", gl_sh_quote(concat(native_bin, ".err"))))))))))
+  when st_native == 0 { st_native = ns_fixture_run(runtime, concat(gl_sh_quote(native_bin), concat(" > ", gl_sh_quote(native_out)))) }
+
+  hold live_i386 = concat(work, "/live.i386.elf")
+  hold i386_out = concat(work, "/i386.out")
+  hold st_i386 = run_command(concat("LC_ALL=C ", xc_command(live, live_i386, "i386")))
+  hold st_i386_run = 0
+  when st_i386 == 0 && can_run == 1 {
+    st_i386_run = run_command(concat("chmod +x ", concat(gl_sh_quote(live_i386), concat(" && ", concat(gl_sh_quote(live_i386), concat(" > ", gl_sh_quote(i386_out)))))))
+  }
+  hold stopped = ns_fixture_stop(pid_file)
+
+  hold ss = gl_assert_eq_num(st_seed, 0, "native32 http_get live seed compile/execution")
+  hold sg = gl_assert_eq_num(st_g2, 0, "native32 http_get live gen2 compile/execution")
+  hold sn = gl_assert_eq_num(st_native, 0, "native32 http_get live native_aot compile/execution")
+  hold s32 = gl_assert_eq_num(st_i386, 0, "native32 http_get live i386 compilation")
+  hold cs = gl_assert_files_eq(seed_out, want, "native32 http_get independent live oracle: seed")
+  hold cg = gl_assert_files_eq(g2_out, want, "native32 http_get independent live oracle: gen2")
+  hold cn = gl_assert_files_eq(native_out, want, "native32 http_get independent live oracle: native_aot")
+  when can_run == 1 {
+    hold sr = gl_assert_eq_num(st_i386_run, 0, "native32 http_get live i386 execution")
+    hold cr = gl_assert_files_eq(i386_out, want, "native32 http_get independent live oracle: i386 raw socket")
+  }
+  give 0
+}
 make xc_containers(d: str, arch: str) -> num {
   hold can_run = 1
   when string_eq(arch, "i386") == 1 {
@@ -418,13 +496,18 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "strarity") == 1 { expected = 8572 }
       hold size = gl_assert_eq_num(path_size(file), expected, "reviewed i386 image size")
       hold cdir = kp_join(d, name)
-      hold oracle = xq_parity_unknown(source, cdir)
+      hold oracle = 0
+      when string_eq(name, "http_get") == 1 {
+        oracle = xc_http_parity(cdir, can_run)
+      } otherwise {
+        oracle = xq_parity_unknown(source, cdir)
+      }
       when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "concat_call") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
         hold reviewed = gl_assert_files_eq(kp_join("selfhost/native32_tests", concat(name, ".want")), kp_join(cdir, "seed.out"), "list independent oracle")
       }
       hold nat_magic = xc_hex(kp_join(cdir, "native"), 0, "7f454c4602010100")
       hold nat_machine = xc_int(kp_join(cdir, "native"), 18, 2, 62)
-      when can_run == 1 {
+      when can_run == 1 && string_eq(name, "http_get") == 0 {
         hold executable = xb_publish(file)
         hold run = pg_capture(gl_sh_quote(file), kp_join(d, "i386.out"))
         equal = gl_assert_files_eq(kp_join(cdir, "seed.out"), kp_join(d, "i386.out"), "four-backend/two-ISA parity")

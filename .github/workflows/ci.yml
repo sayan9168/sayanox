@@ -43,7 +43,7 @@ jobs:
       - name: Remaining stdlib, bootstrap resource budget and workflow shape
         run: ./sx target test-remaining-stdlib
       - name: Remaining implemented acceptance executables
-        run: ./sx target test-sxpkg-pubkey test-sxpkg-transfer-hardening test-sxc-native test-sxisaexec test-sxmod-deep test-release-identity
+        run: ./sx target test-sxpkg-pubkey test-sxpkg-transfer-hardening test-sxc-native test-sxisaexec test-sxmod-deep test-release-identity test-sxai
       # The @budget contract gate. Registered as its own step because it is the
       # only place the annotation is actually *checked*: every other lane erases
       # it, so nothing else in CI would notice a broken checker.
