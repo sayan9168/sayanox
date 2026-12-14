@@ -1,10 +1,11 @@
-// R02: the long literals of long_literal.sa as run-time values on i386.
+// R02: the long literals of long_literal.sa as run-time values on every target.
 //
 // long_literal.sa folds every literal at compile time. Here each one is
 // multiplied by a variable, so the value is computed at run time and the
 // image's own %g routine formats it: the path that used to lose a subnormal
-// and to round a seventh digit of 5 twice. The oracle is the C lane, which has
-// neither an 8-byte-pair model nor an x87 path.
+// and to round a seventh digit of 5 twice. The oracle is the C lane. i386 uses
+// x87, AArch64 uses hardware FP, and RV64IM uses the integer-only software-FP
+// helper.
 hold one = 1.0
 show 3.1415926535897931 * one
 show 2.7182818284590452 * one

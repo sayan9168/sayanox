@@ -1,0 +1,26 @@
+// R02: run-time integer-width widening on native32.
+//
+// Sayanox numbers are doubles in the C lanes. With a variable operand, the
+// product of 46341 by 46341 is 2147488281, just beyond a signed 32-bit word.
+// i386 evaluates that expression on x87; AArch64 and RV64IM have no FPU and
+// intentionally retain the documented 32-bit wrap. The literal-only product
+// is folded in double precision on all three targets.
+hold a = 46341
+hold b = 46341
+show a * b
+when a * b > 0 {
+  show 1
+}
+show 46341 * 46341
+
+// A `give` of no-call run-time arithmetic has a double result kind on i386
+// because every call below is a whole-result `show`. Stored or mixed-call uses
+// stay on the 32-bit path; no-FPU targets retain integer returns.
+make square(n: num) -> num {
+  when n == 0 {
+    give 0
+  }
+  give n * n
+}
+show square(0)
+show square(46341)

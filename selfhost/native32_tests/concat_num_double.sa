@@ -1,0 +1,5 @@
+// R02: a run-time double as the second operand of `concat` is formatted by
+// the native runtime helper: hardware FP on AArch64, integer-only soft-float on
+// RV64IM. All three target lanes answer `x4.5`.
+hold n = 3
+show concat("x", n + 1.5)

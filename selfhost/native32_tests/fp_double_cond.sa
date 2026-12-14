@@ -1,8 +1,7 @@
 // R02: a double in a condition. A condition is true when its value is not
 // zero, so 0.5 and 0 - 0.5 are true, 0.0 is false and so is 0 - 0.0 (a negative
-// zero is still zero); a comparison against a double runs on the x87 stack.
-// The test needs the x87 unit, so i386 answers this and AArch64/RV64IM refuse
-// it.
+// zero is still zero); comparisons use the target runtime's FP path. AArch64
+// uses hardware FP and RV64IM uses the integer-only software helper.
 when 0.5 {
   show 1
 } otherwise {

@@ -1,0 +1,4 @@
+// `numstr` of a run-time double. AArch64 uses its hardware FP path and RV64IM
+// uses the integer-only software helper; both format the value as `1.5`, just
+// like i386 and the C lane. numstr_dbl.sa is the broader formatting fixture.
+show numstr(1.5)

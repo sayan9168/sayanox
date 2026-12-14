@@ -1,0 +1,5 @@
+// A stored run-time double used in arithmetic. AArch64 uses hardware FP and
+// RV64IM uses the integer-only soft-float helper; both print 2.5, matching the
+// C lanes. fp_expr.sa is the literal-expression counterpart.
+hold f = 1.5
+show f + 1

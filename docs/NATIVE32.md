@@ -655,9 +655,14 @@ remains the way to use it anywhere else. A `string_eq` inside a `make` body is
 supported (see *String equality inside `make` bodies*).
 Cross-type assignment and using a string as a numeric value are rejected. `/`
 and fractional literals are floating-point: an expression of literals alone
-folds on every target and a run-time one is i386-only (see above). An integer
-computed at run time from integers stays 32-bit (see *Target and runtime
-limits*).
+folds on every target and a run-time one is i386-only (see above). On i386, a
+no-call run-time integer expression used directly by `show` or a numeric
+condition is widened on x87. A no-call arithmetic `give` in an otherwise-
+integer `make` can also use the double return ABI for a non-comparison arithmetic `give`, but only when every call of
+that function consumes the whole result directly in `show`; stored results,
+integer list elements and arithmetic mixed with calls keep the 32-bit path (see
+*Target and runtime limits*). Arithmetic stored into a slot already typed as
+double remains on the existing x87 path.
 
 ## Verification
 
@@ -774,21 +779,29 @@ compiler slice, not a claim of complete language or ABI coverage.
 
 ## Target and runtime limits
 
-- Integer values are 32-bit two's complement, and an integer expression whose
-  operands are all integers is evaluated in 32 bits. Literal arithmetic is
-  folded in double precision and agrees with the C lanes (`show 2147483647 + 1`
-  prints `2.14748e+09` on both), but a value computed at run time from integers
-  wraps: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the
-  C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints
-  `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is not
-  refused: since 2026-12-04 it is a double value, so `hold m = 3000000000`
-  stores it on i386 and `show m` prints `3e+09`, while the two targets without
-  an x87 unit refuse the stored double by name. Printing is not part
-  of that gap any more: since 2026-12-03 a 32-bit integer is *printed* with the
-  C lanes' spelling on all three targets (see *Integer printing* below), so a
-  wrapped value reads as the `%g` form of the 32-bit result, not as its raw
-  digits. Keep computed integer arithmetic in range, or make one operand a
-  double so the expression is evaluated on the x87 unit.
+- **Run-time integer width (2026-12-08 increment).** On i386, a no-call
+  run-time `+ - * / %` expression used directly by `show` or a numeric
+  `when`/`while` condition takes the x87 path for numeric operands. For example,
+  `hold a = 46341; hold b = 46341; show a * b` prints `2.14749e+09`, not a
+  wrapped word. Literal-only arithmetic continues to fold in double precision
+  on all three targets. The same no-call arithmetic can be returned from an
+  otherwise-integer `make` with the double result ABI, but only when every call
+  of that function uses the whole call directly in `show` and no `give` path
+  calls another function. The `square` case in `fp_int_width.sa` therefore prints
+  `2.14749e+09` for `square(46341)` on i386. AArch64 and RV64IM have no FPU, so
+  their run-time product and `square` return retain the documented 32-bit wrap
+  (`-2.14748e+09`); the literal-only product still prints `2.14749e+09`.
+  `fp_int_width_scope.sa` pins the intentionally unchanged boundaries: values
+  stored in integer slots or integer-list elements, a result stored by its
+  caller, and arithmetic mixed with a call all remain 32-bit. A make whose
+  result is used in any context other than a whole-call `show` also keeps its
+  integer ABI. This is deliberately narrower than whole-scope numeric
+  retyping. Arithmetic stored into a slot already typed as double remains on
+  the existing x87 path. An integer literal of 2^31 or more is still a double value, so
+  `hold m = 3000000000` stores it on i386 and `show m` prints `3e+09`, while
+  the two targets without an x87 unit refuse a stored double by name. Printing
+  a 32-bit integer itself is separate: since 2026-12-03 all three targets use
+  the C lanes' `%g` spelling for the value they have (see *Integer printing*).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -996,11 +1009,15 @@ the negate is folded onto 2147483647, which prints the same six digits. Both
 paths share the 32-byte buffer at data + 0. The spelling was checked on 4111
 values per target against a model that matches `printf(\"%g\", (double)i)`
 exactly (the four powers of ten where the form changes, both ends of the 32-bit
-range, the halfway cases, 4000 seeded values). Fixture `int_g_print.sa` (8308
-bytes on all three targets; the oracle is the C lane, asserted in the gate).
-No other image changed size or output, because no other fixture prints an
-integer of 1000000 or more at run time; see
-[the gate log](gate-logs/2026-12-03-r02-int-g-print.md).
+range, the halfway cases, 4000 seeded values). Fixture `int_g_print.sa` is 8656
+bytes on i386 (its run-time subtractions now use the x87 workspace) and 8308 on
+AArch64/RV64IM; the oracle is the C lane, asserted in the gate. The new
+`fp_int_width.sa` regression separately pins a variable product just above
+2^31 and `square(46341)` returned from an otherwise-integer `make`: i386 prints
+`2.14749e+09`, matching the C lane, while AArch64/RV64IM keep the documented
+wrap. `fp_int_width_scope.sa` verifies that integer slots, list elements,
+non-show call results and call-mixed arithmetic remain 32-bit. See
+[the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
 
 **Integer literals of 2^31 or more landed 2026-12-04.** A literal the 32-bit
 integer path cannot hold is a double value on all three targets, because the C
@@ -1153,25 +1170,31 @@ unparenthesised combination legal. See [the gate log](gate-logs/2026-12-06-r02-n
 **Still open.** The formatter itself is i386-only; a target without one is
 refused rather than given an image that would be wrong, so a run-time double on
 AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
-still needs a tagged result: a value computed at run time from integers wraps
-(`hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes
-print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
-it is a double value, as in the C lanes. A double in a struct field is refused
-by name. A number as the *first* `concat` operand stays refused, because the C
-lanes reject it too; the second position takes one since 2026-12-05. String
-`==` and `!=` are supported as whole expressions or in parenthesised integer
-expression operands, but do not yet cover every expression context.
-a list larger than the list heap allows
-(131072 32-bit elements in one list; the push that needs a larger block exits 1,
-where the C lanes reallocate); whole-list rebinding; nested/list struct fields (refused by
-name); a struct as a call result; passing or returning a list; a mark-and-sweep
-collector (R04); and broader ISA support with end-to-end
-parity for each. "General dynamically allocated lists" and "general structs" are
-no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
-2026-11-23 for the two builtins, has taken any string value as its path since
-2026-12-03 and reads a file of any length below the heap's 60 KiB since
-2026-12-08; appending, directory listing and a file larger than the heap are
-still outside the subset. Do not count emulator-only FP probes as compiler support.
+is exact on i386 for no-call run-time arithmetic shown directly or used by a
+numeric condition, and for a `make` return whose every call site shows the
+whole call directly. `fp_int_width.sa` checks the direct and return cases
+against the C lane; `fp_int_width_scope.sa` pins the intentionally unchanged
+integer-width boundaries. AArch64/RV64IM retain the documented 32-bit wrap
+because they have no FPU. The gap remains for a run-time result stored into an
+integer-typed variable or integer list, arithmetic mixed with calls, and a
+`make` result used outside a whole-call `show`; those contexts keep the old
+32-bit shape. A literal of 2^31 or more is no longer part of this gap: it is a
+double value, as in the C lanes. A double in a struct field is refused by name.
+A number as the *first* `concat` operand stays refused, because the C lanes reject
+it too; the second position takes one since 2026-12-05. String `==` and `!=` are
+supported as whole expressions or in parenthesised integer expression
+operands, but do not yet cover every expression context. A list larger than the
+list heap allows (131072 32-bit elements in one list; the push that needs a
+larger block exits 1, where the C lanes reallocate); whole-list rebinding;
+nested/list struct fields (refused by name); a struct as a call result; passing
+or returning a list; a mark-and-sweep collector (R04); and broader ISA support
+with end-to-end parity for each. "General dynamically allocated lists" and
+"general structs" are no longer accurate descriptions of the gap -- the
+specific items above are. Native file I/O landed 2026-11-23 for the two
+builtins, has taken any string value as its path since 2026-12-03 and reads a
+file of any length below the 1 MiB `brk` heap since 2026-12-08; appending,
+directory listing and a file larger than the heap are still outside the subset.
+Do not count emulator-only FP probes as compiler support.
 
 The legacy seed/gen2 reference grammar does not accept a spaced `len (` call or
 `len("literal")` directly inside an index. The six-way harness uses
