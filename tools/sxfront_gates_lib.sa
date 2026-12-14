@@ -176,8 +176,6 @@ make xf_dispatch(name: str) -> num {
   hold cardinality = gl_assert_eq_num(count, expected, "front-end positive fixture cardinality")
   when infer == 0 {
     hold pin = xf_defs_pins(d)
-    hold compiler_refusal = xf_refuse("selfhost/compiler_min.sa", kp_join(d, "compiler_refusal"), 0)
-    hold reason = kp_has(compiler_refusal, "at most 6 params")
   } otherwise { hold pin = xf_infer_pins(d) }
   hold refusals = xf_refusals(d, infer)
   hold tool = "sxdefs"

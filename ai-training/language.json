@@ -1,0 +1,552 @@
+{
+  "schema_version": 1,
+  "language": "Sayanox",
+  "profile": "published-language-v1.0",
+  "package_version": "0.3.30",
+  "file_extension": ".sa",
+  "markdown_fence": "sayanox",
+  "comment": "// to end of line outside a string",
+  "normative_documents": [
+    "docs/FULL_LANGUAGE_PROFILE_V1.md",
+    "docs/FULL_LANGUAGE_CONTRACT_V1.md",
+    "docs/FULL_LANGUAGE_BUILTINS_V1.tsv",
+    "docs/SYNTAX.md",
+    "docs/BUILTINS.md",
+    "docs/GENERICS.md",
+    "docs/MODULES.md",
+    "docs/STATUS.md"
+  ],
+  "reference_compiler": {
+    "name": "gen2/gen3 C-output compiler",
+    "build": "./sx target gen2",
+    "emit": "./selfhost/gen2 input.sa output.c"
+  },
+  "core_keywords": [
+    "hold",
+    "show",
+    "make",
+    "give",
+    "when",
+    "elif",
+    "otherwise",
+    "else",
+    "while",
+    "for",
+    "in",
+    "break",
+    "continue",
+    "struct",
+    "use",
+    "true",
+    "false",
+    "and",
+    "or",
+    "not"
+  ],
+  "sxmod_pass_keywords": [
+    "module",
+    "as",
+    "from"
+  ],
+  "type_keywords": [
+    "num",
+    "str",
+    "list"
+  ],
+  "value_model": {
+    "num": "IEEE double; true/false are 1/0",
+    "str": "NUL-free byte string; UTF-8 preserved but indexed/iterated as bytes",
+    "list": "Growable numeric double list with reference aliasing",
+    "struct": "Nominal product value with source-ordered inferred field kinds",
+    "generic_function": "Monomorphized over num/str/list kinds; no traits",
+    "generic_struct": "Type arguments num/str/list or nested generic struct instances"
+  },
+  "grammar_status": "Informative overview. Context restrictions and runtime contracts in rules and normative_documents are normative.",
+  "grammar_ebnf": "program       := (use | struct | function | statement)*\nbinding       := 'hold' identifier [':' kind] '=' value\nassignment    := identifier '=' value | field '=' value | index '=' number\noutput        := 'show' value\nconditional   := 'when' condition block (chain condition block)* [otherwise block]\nchain         := 'elif' | 'else if' | 'else when' | 'otherwise when'\notherwise     := 'otherwise' | 'else'\nloop          := 'while' condition block | 'for' identifier 'in' iterable block\nblock         := '{' statement* '}'\nfunction      := 'make' name '(' untyped_parameters ')' block\n               | 'make' name '(' typed_parameters ')' '->' kind block\n               | documented_generic_function\nstatement     := binding | assignment | output | conditional | loop\n               | 'give' value | 'break' | 'continue' | 'push' '(' list ',' number ')'\nkind          := 'num' | 'str' | 'list' | concrete_named_struct\niterable      := documented_string_or_list_expression | number '..' number",
+  "operators": [
+    {
+      "tokens": [
+        "*",
+        "/",
+        "%"
+      ],
+      "precedence": 30,
+      "associativity": "left",
+      "notes": "% truncates operands to integers"
+    },
+    {
+      "tokens": [
+        "+",
+        "-"
+      ],
+      "precedence": 20,
+      "associativity": "left",
+      "notes": "string + string concatenates; string/number mixing is invalid"
+    },
+    {
+      "tokens": [
+        "==",
+        "!=",
+        "<",
+        "<=",
+        ">",
+        ">="
+      ],
+      "precedence": 15,
+      "associativity": "documented comparison context",
+      "notes": "operands must have compatible kinds; strings compare contents"
+    },
+    {
+      "tokens": [
+        "not",
+        "!"
+      ],
+      "precedence": 10,
+      "notes": "word not negates the comparison up to the next and/or"
+    },
+    {
+      "tokens": [
+        "and",
+        "&&"
+      ],
+      "precedence": 5,
+      "associativity": "left",
+      "notes": "short-circuit; numeric 0/1"
+    },
+    {
+      "tokens": [
+        "or",
+        "||"
+      ],
+      "precedence": 4,
+      "associativity": "left",
+      "notes": "short-circuit; numeric 0/1"
+    }
+  ],
+  "rules": [
+    "A binding must be introduced with hold before use or plain assignment; its kind is stable.",
+    "A function signature is fully untyped numeric or fully typed with an explicit return kind.",
+    "Typed functions require structurally complete give paths and cannot implicitly capture globals.",
+    "Only push is a documented bare-call statement; bind or show other call results.",
+    "Ranges are end-exclusive with step +1 and live upper-bound evaluation.",
+    "Core lists contain numbers only and alias on assignment/parameter passing.",
+    "String interpolation accepts only num/str identifiers, at most 16 holes per string.",
+    "Bind computed expressions before interpolation; bind lists before literal-headed indexing.",
+    "Bind dotted field reads/source builtin results before using them in a struct initializer; bind a new struct before giving it.",
+    "use is textual splicing with depth at most 8; sxmod is a separate namespacing pass.",
+    "Published C-output gen2/gen3 is the full v1 reference; native and multi-ISA profiles are bounded subsets."
+  ],
+  "builtins": [
+    {
+      "name": "concat",
+      "parameter_kinds": [
+        "str",
+        "str|num"
+      ],
+      "signature_code": "sv",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#concat("
+    },
+    {
+      "name": "len",
+      "parameter_kinds": [
+        "str|list"
+      ],
+      "signature_code": "a",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#len("
+    },
+    {
+      "name": "chr",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#chr("
+    },
+    {
+      "name": "string_eq",
+      "parameter_kinds": [
+        "str",
+        "str"
+      ],
+      "signature_code": "ss",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#string_eq("
+    },
+    {
+      "name": "sx_index",
+      "parameter_kinds": [
+        "str|list",
+        "num"
+      ],
+      "signature_code": "an",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#sx_index("
+    },
+    {
+      "name": "arg_count",
+      "parameter_kinds": [],
+      "signature_code": "",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#arg_count("
+    },
+    {
+      "name": "arg",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#arg("
+    },
+    {
+      "name": "read_file",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#read_file("
+    },
+    {
+      "name": "write_file",
+      "parameter_kinds": [
+        "str",
+        "str"
+      ],
+      "signature_code": "ss",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#write_file("
+    },
+    {
+      "name": "http_get",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#http_get("
+    },
+    {
+      "name": "push",
+      "parameter_kinds": [
+        "list",
+        "num"
+      ],
+      "signature_code": "ln",
+      "returns": "list",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#push("
+    },
+    {
+      "name": "read_line",
+      "parameter_kinds": [],
+      "signature_code": "",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#read_line("
+    },
+    {
+      "name": "read_n",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#read_n("
+    },
+    {
+      "name": "write_out",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#write_out("
+    },
+    {
+      "name": "flush_out",
+      "parameter_kinds": [],
+      "signature_code": "",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#flush_out("
+    },
+    {
+      "name": "numstr",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#numstr("
+    },
+    {
+      "name": "gc",
+      "parameter_kinds": [],
+      "signature_code": "",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#gc("
+    },
+    {
+      "name": "gc_live",
+      "parameter_kinds": [],
+      "signature_code": "",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#gc_live("
+    },
+    {
+      "name": "gc_runs",
+      "parameter_kinds": [],
+      "signature_code": "",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#gc_runs("
+    },
+    {
+      "name": "exit",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/exit_status.sa#exit("
+    },
+    {
+      "name": "read_dir",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#read_dir("
+    },
+    {
+      "name": "path_kind",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#path_kind("
+    },
+    {
+      "name": "path_size",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#path_size("
+    },
+    {
+      "name": "path_real",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#path_real("
+    },
+    {
+      "name": "spawn",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#spawn("
+    },
+    {
+      "name": "child_send",
+      "parameter_kinds": [
+        "num",
+        "str"
+      ],
+      "signature_code": "ns",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#child_send("
+    },
+    {
+      "name": "child_recv",
+      "parameter_kinds": [
+        "num",
+        "num"
+      ],
+      "signature_code": "nn",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#child_recv("
+    },
+    {
+      "name": "child_line",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#child_line("
+    },
+    {
+      "name": "child_close",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/stream_process.sa#child_close("
+    },
+    {
+      "name": "make_dir",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#make_dir("
+    },
+    {
+      "name": "make_link",
+      "parameter_kinds": [
+        "str",
+        "str"
+      ],
+      "signature_code": "ss",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#make_link("
+    },
+    {
+      "name": "remove_path",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#remove_path("
+    },
+    {
+      "name": "write_bytes",
+      "parameter_kinds": [
+        "str",
+        "list"
+      ],
+      "signature_code": "sl",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#write_bytes("
+    },
+    {
+      "name": "bytes_f64",
+      "parameter_kinds": [
+        "list",
+        "num"
+      ],
+      "signature_code": "ln",
+      "returns": "list",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#bytes_f64("
+    },
+    {
+      "name": "read_bytes",
+      "parameter_kinds": [
+        "str",
+        "list"
+      ],
+      "signature_code": "sl",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#read_bytes("
+    },
+    {
+      "name": "bit_and",
+      "parameter_kinds": [
+        "num",
+        "num"
+      ],
+      "signature_code": "nn",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#bit_and("
+    },
+    {
+      "name": "bit_or",
+      "parameter_kinds": [
+        "num",
+        "num"
+      ],
+      "signature_code": "nn",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#bit_or("
+    },
+    {
+      "name": "bit_xor",
+      "parameter_kinds": [
+        "num",
+        "num"
+      ],
+      "signature_code": "nn",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#bit_xor("
+    },
+    {
+      "name": "bit_not",
+      "parameter_kinds": [
+        "num"
+      ],
+      "signature_code": "n",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#bit_not("
+    },
+    {
+      "name": "shl",
+      "parameter_kinds": [
+        "num",
+        "num"
+      ],
+      "signature_code": "nn",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#shl("
+    },
+    {
+      "name": "shr",
+      "parameter_kinds": [
+        "num",
+        "num"
+      ],
+      "signature_code": "nn",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#shr("
+    },
+    {
+      "name": "run_command",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "num",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#run_command("
+    },
+    {
+      "name": "getenv",
+      "parameter_kinds": [
+        "str"
+      ],
+      "signature_code": "s",
+      "returns": "str",
+      "runtime_reference": "selfhost/full_language_tests/builtin_surface.sa#getenv("
+    }
+  ],
+  "ai_response_contract": {
+    "user_languages": [
+      "en",
+      "bn",
+      "bn-Latn"
+    ],
+    "code_fence": "sayanox",
+    "default_answer": "Complete compilable .sa program plus concise explanation unless a fragment was requested",
+    "forbidden_hallucinations": [
+      "let/const/var",
+      "print/println/console.log",
+      "fn/def/func",
+      "semicolon statements",
+      "classes/traits/closures",
+      "string or nested core lists",
+      "${arbitrary expressions}",
+      "import aliases in core use",
+      "invented index builtin"
+    ]
+  }
+}

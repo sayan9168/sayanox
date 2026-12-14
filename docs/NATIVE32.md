@@ -671,16 +671,19 @@ the path held in a variable, copied through another name and built by `concat`
 under `sxisaexec`). The refusals are `refuse/io_num_text.sa`,
 `refuse/io_num_path.sa` and `refuse/io_num_path_var.sa`.
 
-The `http_get.sa` fixture covers the socket builtin on all six execution paths
-(i386 image pinned at 16582 bytes, reviewed AArch64/RV64IM goldens, and
-`http_get.want` as an independent expectation), and runs a live loopback fetch
-against `127.0.0.1:18080/hello.txt` → `hello world` (body only, headers stripped)
-plus `len` 11 and a missing target → empty with `len` 0, which must answer the
-empty string rather than fault. i386 is executed on this host; AArch64/RV64IM are
-checked for deterministic images and reviewed goldens (emulator lacks socket
-syscalls, so the live parity run is i386-only, matching the file-API gate's
-split). URL must be a literal `http://a.b.c.d:port/path`; a variable path or
-non-literal URL is refused at compile time.
+The reviewed `http_get.sa` fixture pins a deterministic 16582-byte i386 image
+and byte-exact AArch64/RV64IM network ELF goldens. Both ISA gates also generate
+a temporary source with an ephemeral loopback port and check a live fetch of
+`/hello.txt` → `hello world` (body only, headers stripped) plus `len` 11 and a
+failed connection → empty with `len` 0 against the independent output
+`hello world\n11\n0\n`. `test-native32` executes that source on seed-min, gen2,
+x86-64 native AOT and the raw-socket i386 image; `test-sxisaexec` additionally
+covers the Portable IR VM and `sxc_native`. Curl-backed host runtimes resolve
+only the harness-private Sayanox loopback transport, ahead of the still-armed
+CI guards. AArch64/RV64IM retain deterministic image and reviewed-golden checks
+because `sxisaexec` intentionally has no socket syscalls. URL must be a literal
+`http://a.b.c.d:port/path`; a variable path or non-literal URL is refused at
+compile time.
 
 The `strcopy.sa` fixture covers the string-value copy on all six execution
 paths (seed-min, gen2, x86-64 native AOT, i386, AArch64, RV64), and its data

@@ -5310,9 +5310,11 @@ while running == 1 {
         when string_eq(uri, uri3) {
           newtxt = txt3
           have = 1
+        }
         when string_eq(uri, uri4) {
           newtxt = txt4
           have = 1
+        }
         when string_eq(uri, uri5) {
           newtxt = txt5
           have = 1
@@ -5390,9 +5392,11 @@ while running == 1 {
         when string_eq(uri, uri3) {
           doc = txt3
           placed = 1
+        }
         when string_eq(uri, uri4) {
           doc = txt4
           placed = 1
+        }
         when string_eq(uri, uri5) {
           doc = txt5
           placed = 1

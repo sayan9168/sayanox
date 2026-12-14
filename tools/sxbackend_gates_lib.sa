@@ -222,7 +222,9 @@ make xb_link(d: str) -> num {
   hold headers = gl_assert_eq_num(xb_integer(bytes, 56, 2), 3, "ELF program headers")
   hold entry = gl_assert_eq_num(xb_integer(bytes, 24, 8), 4198400, "ELF entry")
   hold code = gl_assert_eq_num(xb_integer(bytes, 128, 8), 4096, "code page offset")
-  hold data_at = gl_assert_eq_num(xb_integer(bytes, 184, 8), 12288, "data page offset")
+  // The December 2026 process/runtime additions pushed hello's code segment
+  // past two pages; data now starts on the next 4 KiB boundary (0x4000).
+  hold data_at = gl_assert_eq_num(xb_integer(bytes, 184, 8), 16384, "data page offset")
   hold missing = xb_fail_command(xb_command("sxlink", concat(hello_dir, "/c.elf"), concat(d, "/nope"), concat(d, "/bad.elf")), concat(d, "/missing.err"), "cannot read code.bin")
   // A real non-ELF fixture, not a removed build-file pathname.
   hold nonelf = "not an ELF\n"

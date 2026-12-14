@@ -19,7 +19,7 @@ make rt_lsp_client(name: str) -> str {
 make rt_known(name: str) -> num {
   when string_eq(name, "test-driver") == 1 || string_eq(name, "test-struct-mutation") == 1 || string_eq(name, "test-struct-string") == 1 { give 1 }
   when len(rt_suite(name)) > 0 || len(rt_lsp_client(name)) > 0 { give 1 }
-  when string_eq(name, "test-native-stage2-parity") == 1 || string_eq(name, "test-sxpkg-pubkey") == 1 || string_eq(name, "test-sxpkg-transfer-hardening") == 1 || string_eq(name, "test-sxc-native") == 1 || string_eq(name, "test-sxisaexec") == 1 || string_eq(name, "test-sxmod-deep") == 1 || string_eq(name, "test-lsp") == 1 || string_eq(name, "test-lsp-robust") == 1 || string_eq(name, "test-lsp-budget") == 1 || string_eq(name, "test-release-identity") == 1 {
+  when string_eq(name, "test-native-stage2-parity") == 1 || string_eq(name, "test-sxpkg-pubkey") == 1 || string_eq(name, "test-sxpkg-transfer-hardening") == 1 || string_eq(name, "test-sxc-native") == 1 || string_eq(name, "test-sxisaexec") == 1 || string_eq(name, "test-sxmod-deep") == 1 || string_eq(name, "test-lsp") == 1 || string_eq(name, "test-lsp-robust") == 1 || string_eq(name, "test-lsp-budget") == 1 || string_eq(name, "test-release-identity") == 1 || string_eq(name, "test-sxai") == 1 {
     give 1
   }
   give 0
@@ -86,6 +86,35 @@ make rt_run(name: str, built: list) -> num {
     hold b = target_native_tool("sxpkg_transfer_test")
     give target_run("./tools/sxpkg_transfer_test", name)
   }
+  when string_eq(name, "test-sxai") == 1 {
+    // Only gen2 is required as the C-output oracle; always rebuild both native
+    // AI tools so a warm binary can never satisfy this cold acceptance target.
+    when path_kind("selfhost/gen2") != 1 { hold dep = bt_build(2, built) }
+    hold cli = target_native_tool("sxai")
+    hold ai_suite = target_native_tool("sxai_test")
+    hold folder = "selfhost/seed_tests/sxai_gate"
+    hold dir = gl_clean_dir(folder)
+    hold doctor = target_run("./tools/sxai doctor", "sxai CLI doctor")
+    hold fast = target_run("./tools/sxai validate --fast", "sxai CLI schema validation")
+    hold run_suite = target_run(concat("SAYANOX_AI_C_COMPILER=./selfhost/gen2 ./tools/sxai_test ", sh_quote(folder)), name)
+    hold judge_cmd = concat("SAYANOX_AI_C_COMPILER=./selfhost/gen2 ./tools/sxai judge ", sh_quote(concat(folder, "/oracle.jsonl")))
+    judge_cmd = concat(judge_cmd, concat(" --label cli-control --report ", sh_quote(concat(folder, "/cli-report.json"))))
+    hold cli_judge = target_run(judge_cmd, "sxai CLI judge")
+    hold cli_bundle = concat(folder, "/cli-bundle")
+    hold cli_export = target_run(concat("./tools/sxai export ", concat(sh_quote(cli_bundle), " --fast")), "sxai CLI export")
+    hold cli_verify = target_run(concat("./tools/sxai verify ", sh_quote(cli_bundle)), "sxai CLI verify")
+    hold context_cmd = concat("./tools/sxai context generic struct --bundle ", sh_quote(cli_bundle))
+    context_cmd = concat(context_cmd, concat(" --limit 2 --out ", sh_quote(concat(folder, "/context.md"))))
+    hold cli_context = target_run(context_cmd, "sxai CLI RAG context")
+    hold rag_stdout_cmd = concat("./tools/sxai rag list ki string list support kore --bundle ", sh_quote(cli_bundle))
+    rag_stdout_cmd = concat(rag_stdout_cmd, " --limit 1")
+    // Exercise inherited/regular-file stdout as well as --out; /dev/stdout
+    // truncation used to make this command fail outside a terminal pipe.
+    hold cli_rag_stdout = target_run(rag_stdout_cmd, "sxai CLI RAG stdout")
+    when run_command("./tools/sxai not-a-command >/dev/null 2>&1") == 0 { hold e = fail(1, "sxai accepted an unknown command") }
+    show "=== SXAI-TARGET-OK ==="
+    give 0
+  }
   hold baseline = rt_baseline(built)
   hold suite = rt_suite(name)
   when len(suite) > 0 {
@@ -121,6 +150,10 @@ make rt_run(name: str, built: list) -> num {
     hold b = target_native_tool("native32")
     hold c = target_native_tool("sxirexec")
     hold d = target_native_tool("emit_to_ir")
+    // The http_get lane runs every curl-backed host runtime against the real
+    // Sayanox loopback fixture, with this private transport ahead of CI guards.
+    hold http_server = target_native_tool("sxnet_server")
+    hold http_transport = target_native_tool("sxnet_curl")
     runner = "sxisaexec_test"
     folder = "selfhost/seed_tests/sxisaexec_gate"
   }

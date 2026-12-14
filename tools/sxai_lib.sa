@@ -1,0 +1,1602 @@
+// tools/sxai_lib.sa -- Sayanox AI corpus validation, export and evaluation.
+// Pure Sayanox policy and data logic. Host boundaries are explicit: the
+// published C-output compiler + C11 cc for acceptance, POSIX sh/timeout for
+// bounded child execution, and coreutils sha256sum for payload digests.
+
+use "stdlib/json_write.sa"
+use "stdlib/json_deep.sa"
+use "stdlib/utf8.sa"
+use "tools/sxgate_lib.sa"
+
+make sxai_version() -> str {
+  give "1.0.0"
+}
+
+make sxai_default_model() -> str {
+  give "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+}
+
+make sxai_default_template() -> str {
+  give "qwen"
+}
+
+make sxai_license() -> str {
+  give "MIT OR Sayanox-1.1"
+}
+
+make sxai_max_records() -> num {
+  give 512
+}
+
+make sxai_max_file_bytes() -> num {
+  give 4194304
+}
+
+make sxai_rs() -> str {
+  give chr(30)
+}
+
+make sxai_us() -> str {
+  give chr(31)
+}
+
+// Balanced recursive slicing copies each byte O(log n) times instead of
+// repeatedly reallocating a growing one-byte concat chain. Depth <= 11 for the
+// 65536-byte row bound; small leaves stay simple and deterministic.
+make sxai_slice(text: str, a: num, b: num) -> str {
+  when a < 0 { a = 0 }
+  when b > len(text) { b = len(text) }
+  when b <= a { give "" }
+  hold width = b - a
+  when width <= 64 {
+    hold out = ""
+    hold i = a
+    while i < b {
+      out = concat(out, chr(sx_index(text, i)))
+      i = i + 1
+    }
+    give out
+  }
+  hold half = (width - (width % 2)) / 2
+  hold left = sxai_slice(text, a, a + half)
+  hold right = sxai_slice(text, a + half, b)
+  give concat(left, right)
+}
+
+make sxai_find_from(text: str, needle: str, from: num) -> num {
+  hold n = len(text)
+  hold m = len(needle)
+  when m == 0 {
+    give from
+  }
+  when from < 0 {
+    give 0 - 1
+  }
+  hold i = from
+  while i + m <= n {
+    hold j = 0
+    hold matched = 1
+    while j < m && matched == 1 {
+      when sx_index(text, i + j) != sx_index(needle, j) {
+        matched = 0
+      }
+      j = j + 1
+    }
+    when matched == 1 {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make sxai_find(text: str, needle: str) -> num {
+  give sxai_find_from(text, needle, 0)
+}
+
+make sxai_has(text: str, needle: str) -> num {
+  when sxai_find(text, needle) >= 0 {
+    give 1
+  }
+  give 0
+}
+
+make sxai_replace_all(text: str, needle: str, replacement: str) -> str {
+  when len(needle) == 0 {
+    give text
+  }
+  hold out = ""
+  hold pos = 0
+  hold at = sxai_find_from(text, needle, pos)
+  while at >= 0 {
+    out = concat(out, sxai_slice(text, pos, at))
+    out = concat(out, replacement)
+    pos = at + len(needle)
+    at = sxai_find_from(text, needle, pos)
+  }
+  out = concat(out, sxai_slice(text, pos, len(text)))
+  give out
+}
+
+make sxai_ends_with(text: str, suffix: str) -> num {
+  hold n = len(text)
+  hold m = len(suffix)
+  when m > n {
+    give 0
+  }
+  give string_eq(sxai_slice(text, n - m, n), suffix)
+}
+
+make sxai_first_line(text: str) -> str {
+  hold i = 0
+  while i < len(text) && sx_index(text, i) != 10 {
+    i = i + 1
+  }
+  give sxai_slice(text, 0, i)
+}
+
+make sxai_excerpt(text: str, cap: num) -> str {
+  when u8_valid(text) == 0 {
+    give "<non-UTF-8 diagnostic>"
+  }
+  when len(text) <= cap {
+    give text
+  }
+  hold cut = cap
+  when cut < 0 { cut = 0 }
+  // Do not split a valid multi-byte UTF-8 code point at a byte budget.
+  while cut > 0 && sx_index(text, cut) >= 128 && sx_index(text, cut) <= 191 {
+    cut = cut - 1
+  }
+  give concat(sxai_slice(text, 0, cut), "...")
+}
+
+make sxai_has_non_ws(text: str) -> num {
+  hold i = 0
+  while i < len(text) {
+    hold c = sx_index(text, i)
+    when c != 32 && c != 9 && c != 10 && c != 13 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// Training text is UTF-8 and excludes protocol controls. Tab/LF/CR are data;
+// RS (30) and US (31) remain available for exact in-memory set/map framing.
+make sxai_text_ok(text: str, cap: num, allow_empty: num) -> num {
+  when len(text) > cap {
+    give 0
+  }
+  when allow_empty == 0 && sxai_has_non_ws(text) == 0 {
+    give 0
+  }
+  when u8_valid(text) == 0 {
+    give 0
+  }
+  hold i = 0
+  while i < len(text) {
+    hold c = sx_index(text, i)
+    when c < 32 && c != 9 && c != 10 && c != 13 {
+      give 0
+    }
+    when c == 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxai_safe_id(text: str) -> num {
+  hold n = len(text)
+  when n < 3 || n > 64 {
+    give 0
+  }
+  hold first = sx_index(text, 0)
+  when first < 97 || first > 122 {
+    give 0
+  }
+  when sx_index(text, n - 1) == 45 {
+    give 0
+  }
+  hold i = 1
+  hold previous_dash = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when (c < 97 || c > 122) && (c < 48 || c > 57) && c != 45 {
+      give 0
+    }
+    when c == 45 && previous_dash == 1 {
+      give 0
+    }
+    when c == 45 {
+      previous_dash = 1
+    } otherwise {
+      previous_dash = 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxai_safe_tag(text: str) -> num {
+  hold n = len(text)
+  when n < 1 || n > 32 {
+    give 0
+  }
+  hold i = 0
+  hold previous_dash = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when (c < 97 || c > 122) && (c < 48 || c > 57) && c != 45 {
+      give 0
+    }
+    when c == 45 && previous_dash == 1 { give 0 }
+    when c == 45 { previous_dash = 1 } otherwise { previous_dash = 0 }
+    i = i + 1
+  }
+  when sx_index(text, 0) == 45 || sx_index(text, n - 1) == 45 {
+    give 0
+  }
+  give 1
+}
+
+make sxai_safe_model(text: str) -> num {
+  hold n = len(text)
+  when n < 1 || n > 200 || sxai_has(text, "..") == 1 {
+    give 0
+  }
+  when sx_index(text, 0) == 47 || sx_index(text, n - 1) == 47 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when (c < 97 || c > 122) && (c < 65 || c > 90) && (c < 48 || c > 57) && c != 46 && c != 95 && c != 45 && c != 47 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxai_safe_template(text: str) -> num {
+  hold n = len(text)
+  when n < 1 || n > 64 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when (c < 97 || c > 122) && (c < 48 || c > 57) && c != 95 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxai_safe_cli_path(text: str) -> num {
+  when len(text) == 0 || len(text) > 4096 {
+    give 0
+  }
+  hold i = 0
+  while i < len(text) {
+    hold c = sx_index(text, i)
+    when c < 32 || c == 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  when string_eq(text, "/") == 1 || string_eq(text, ".") == 1 || string_eq(text, "..") == 1 {
+    give 0
+  }
+  give 1
+}
+
+make sxai_in_list(value: str, comma_list: str) -> num {
+  hold needle = concat(",", concat(value, ","))
+  give sxai_has(comma_list, needle)
+}
+
+// Exact sets are framed with RS; exact string->string maps use RS key US value RS.
+make sxai_set_has(set_text: str, value: str) -> num {
+  hold needle = concat(sxai_rs(), concat(value, sxai_rs()))
+  give sxai_has(set_text, needle)
+}
+
+make sxai_set_add(set_text: str, value: str) -> str {
+  when sxai_set_has(set_text, value) == 1 {
+    give set_text
+  }
+  give concat(set_text, concat(sxai_rs(), concat(value, sxai_rs())))
+}
+
+make sxai_map_get(map_text: str, key: str) -> str {
+  hold needle = concat(sxai_rs(), concat(key, sxai_us()))
+  hold at = sxai_find(map_text, needle)
+  when at < 0 {
+    give ""
+  }
+  hold start = at + len(needle)
+  hold stop = start
+  while stop < len(map_text) && sx_index(map_text, stop) != 30 {
+    stop = stop + 1
+  }
+  give sxai_slice(map_text, start, stop)
+}
+
+make sxai_map_put(map_text: str, key: str, value: str) -> str {
+  hold entry = concat(sxai_rs(), concat(key, concat(sxai_us(), concat(value, sxai_rs()))))
+  give concat(map_text, entry)
+}
+
+make sxai_normalize_code(code: str) -> str {
+  hold text = sxai_replace_all(code, "\r\n", "\n")
+  text = sxai_replace_all(text, "\r", "\n")
+  hold out = ""
+  hold pos = 0
+  while pos < len(text) {
+    hold stop = pos
+    while stop < len(text) && sx_index(text, stop) != 10 {
+      stop = stop + 1
+    }
+    hold line_end = stop
+    while line_end > pos && (sx_index(text, line_end - 1) == 32 || sx_index(text, line_end - 1) == 9) {
+      line_end = line_end - 1
+    }
+    when line_end > pos || len(out) > 0 {
+      out = concat(out, sxai_slice(text, pos, line_end))
+      out = concat(out, "\n")
+    }
+    pos = stop + 1
+  }
+  while len(out) >= 2 && sxai_ends_with(out, "\n\n") == 1 {
+    out = sxai_slice(out, 0, len(out) - 1)
+  }
+  give out
+}
+
+make sxai_line_count(text: str) -> num {
+  hold count = 0
+  hold i = 0
+  while i < len(text) {
+    when sx_index(text, i) == 10 {
+      count = count + 1
+    }
+    i = i + 1
+  }
+  give count
+}
+
+make sxai_line_at(text: str, wanted: num) -> str {
+  hold index = 0
+  hold start = 0
+  hold pos = 0
+  while pos < len(text) {
+    when sx_index(text, pos) == 10 {
+      when index == wanted {
+        give sxai_slice(text, start, pos)
+      }
+      index = index + 1
+      start = pos + 1
+    }
+    pos = pos + 1
+  }
+  give ""
+}
+
+make sxai_name_at(names: str, wanted: num) -> str {
+  give sxai_line_at(names, wanted)
+}
+
+make sxai_jsonl_error(text: str, cap: num) -> str {
+  when len(text) == 0 {
+    give "empty JSONL file"
+  }
+  when sx_index(text, len(text) - 1) != 10 {
+    give "JSONL file must end with a newline"
+  }
+  when sxai_has(text, "\r") == 1 {
+    give "JSONL must use LF, not CR/CRLF"
+  }
+  hold count = sxai_line_count(text)
+  when count < 1 || count > cap {
+    give concat("record count outside 1..", gl_istr(cap))
+  }
+  hold i = 0
+  while i < count {
+    hold row = sxai_line_at(text, i)
+    when len(row) == 0 {
+      give concat("blank JSONL line ", gl_istr(i + 1))
+    }
+    when len(row) > 65536 {
+      give concat("JSONL line exceeds 65536 bytes at ", gl_istr(i + 1))
+    }
+    when u8_valid(row) == 0 {
+      give concat("invalid UTF-8 at JSONL line ", gl_istr(i + 1))
+    }
+    when jd_valid(row) == 0 {
+      give concat("invalid JSON at line ", gl_istr(i + 1))
+    }
+    when string_eq(jd_type(row, ""), "object") == 0 {
+      give concat("JSONL row is not an object at line ", gl_istr(i + 1))
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+make sxai_record_key_allowed(key: str) -> num {
+  give sxai_in_list(key, ",schema_version,id,split,family,task,language,instruction,input,response,tags,code,stdout,verify,bad_code,source,license,")
+}
+
+make sxai_record_error(row: str, mode: str) -> str {
+  when jd_valid(row) == 0 || string_eq(jd_type(row, ""), "object") == 0 {
+    give "record must be one valid JSON object"
+  }
+  when jd_len(row, "") != 16 {
+    give "record must contain exactly the 16 schema fields"
+  }
+  hold seen_keys = ""
+  hold k = 0
+  while k < 16 {
+    hold key = jd_key(row, "", k)
+    when sxai_record_key_allowed(key) == 0 {
+      give concat("unknown record field: ", key)
+    }
+    when sxai_set_has(seen_keys, key) == 1 {
+      give concat("duplicate JSON key: ", key)
+    }
+    seen_keys = sxai_set_add(seen_keys, key)
+    k = k + 1
+  }
+  hold required = "schema_version\nid\nsplit\nfamily\ntask\nlanguage\ninstruction\ninput\nresponse\ntags\ncode\nstdout\nverify\nbad_code\nsource\nlicense\n"
+  k = 0
+  while k < 16 {
+    hold field = sxai_line_at(required, k)
+    when jd_has(row, field) == 0 {
+      give concat("missing required field: ", field)
+    }
+    k = k + 1
+  }
+  when string_eq(jd_type(row, "schema_version"), "number") == 0 || string_eq(jd_raw(row, "schema_version"), "1") == 0 {
+    give "schema_version must be integer 1"
+  }
+  hold string_fields = "id\nsplit\nfamily\ntask\nlanguage\ninstruction\ninput\nresponse\ncode\nstdout\nverify\nbad_code\nsource\nlicense\n"
+  k = 0
+  while k < 14 {
+    hold field = sxai_line_at(string_fields, k)
+    when string_eq(jd_type(row, field), "string") == 0 {
+      give concat("field must be a string: ", field)
+    }
+    k = k + 1
+  }
+  hold id = jd_text(row, "id")
+  hold family = jd_text(row, "family")
+  when sxai_safe_id(id) == 0 {
+    give "id must match [a-z][a-z0-9-]{2,63} without doubled/trailing dashes"
+  }
+  when sxai_safe_id(family) == 0 {
+    give "family must use the same safe identifier shape as id"
+  }
+  hold split = jd_text(row, "split")
+  when sxai_in_list(split, ",train,validation,eval,") == 0 {
+    give "split must be train, validation, or eval"
+  }
+  when string_eq(mode, "sft") == 1 && string_eq(split, "eval") == 1 {
+    give "evaluation record found in SFT source"
+  }
+  when string_eq(mode, "eval") == 1 && string_eq(split, "eval") == 0 {
+    give "evaluation source accepts split=eval only"
+  }
+  hold task = jd_text(row, "task")
+  when sxai_in_list(task, ",codegen,debug,explain,translate,knowledge,") == 0 {
+    give "unknown task type"
+  }
+  hold language = jd_text(row, "language")
+  when sxai_in_list(language, ",en,bn,bn-Latn,") == 0 {
+    give "language must be en, bn, or bn-Latn"
+  }
+  hold instruction = jd_text(row, "instruction")
+  hold input = jd_text(row, "input")
+  hold response = jd_text(row, "response")
+  hold code = jd_text(row, "code")
+  hold stdout = jd_text(row, "stdout")
+  hold verify = jd_text(row, "verify")
+  hold bad_code = jd_text(row, "bad_code")
+  hold source = jd_text(row, "source")
+  when sxai_text_ok(instruction, 8192, 0) == 0 { give "instruction is empty, oversized, or invalid UTF-8/control text" }
+  when sxai_text_ok(input, 16384, 1) == 0 { give "input is oversized or invalid UTF-8/control text" }
+  when sxai_text_ok(response, 32768, 0) == 0 { give "response is empty, oversized, or invalid UTF-8/control text" }
+  when sxai_text_ok(code, 16384, 1) == 0 { give "code is oversized or invalid UTF-8/control text" }
+  when sxai_text_ok(stdout, 8192, 1) == 0 { give "stdout is oversized or invalid UTF-8/control text" }
+  when sxai_text_ok(bad_code, 8192, 1) == 0 { give "bad_code is oversized or invalid UTF-8/control text" }
+  when sxai_text_ok(source, 200, 0) == 0 { give "source is empty or oversized" }
+  when string_eq(jd_text(row, "license"), sxai_license()) == 0 { give "unsupported record license" }
+  when string_eq(jd_type(row, "tags"), "array") == 0 { give "tags must be an array" }
+  hold tag_count = jd_len(row, "tags")
+  when tag_count < 1 || tag_count > 8 { give "tags must contain 1..8 unique safe names" }
+  hold tags_seen = ""
+  k = 0
+  while k < tag_count {
+    hold path = gl_istr(k)
+    when string_eq(jd_type(row, concat("tags.", path)), "string") == 0 { give "every tag must be a string" }
+    hold tag = jd_text(row, concat("tags.", path))
+    when sxai_safe_tag(tag) == 0 { give concat("invalid tag: ", tag) }
+    when sxai_set_has(tags_seen, tag) == 1 { give concat("duplicate tag: ", tag) }
+    tags_seen = sxai_set_add(tags_seen, tag)
+    k = k + 1
+  }
+  when sxai_in_list(verify, ",run,compile,none,") == 0 { give "verify must be run, compile, or none" }
+  when string_eq(task, "knowledge") == 1 {
+    when len(code) > 0 || len(bad_code) > 0 || string_eq(verify, "none") == 0 || len(stdout) > 0 {
+      give "knowledge records require empty code/bad_code/stdout and verify=none"
+    }
+    hold inline_give = concat("{", " give")
+    when sxai_has(response, inline_give) == 1 {
+      give "knowledge examples must put give on its own line for the official C-output parser"
+    }
+  } otherwise {
+    when len(code) == 0 || sxai_ends_with(code, "\n") == 0 { give "executable tasks require newline-terminated code" }
+    when string_eq(verify, "run") == 0 && string_eq(verify, "compile") == 0 { give "executable tasks require verify=run or compile" }
+    when string_eq(verify, "compile") == 1 && len(stdout) > 0 { give "compile-only records must not claim unchecked stdout" }
+  }
+  when len(bad_code) > 0 && sxai_ends_with(bad_code, "\n") == 0 { give "bad_code must end with a newline" }
+  when string_eq(task, "debug") == 1 {
+    when len(bad_code) == 0 { give "debug records require bad_code" }
+    when sxai_has(input, bad_code) == 0 { give "debug input must contain exact bad_code" }
+  } otherwise {
+    when len(bad_code) > 0 { give "only debug records may carry bad_code" }
+  }
+  when sxai_in_list(task, ",codegen,debug,translate,") == 1 {
+    when sxai_has(response, code) == 0 || sxai_has(response, "```sayanox\n") == 0 {
+      give "response must contain exact code in a sayanox fence"
+    }
+  }
+  when string_eq(task, "explain") == 1 {
+    when sxai_has(input, code) == 0 || sxai_has(input, "```sayanox\n") == 0 {
+      give "explain input must contain exact code in a sayanox fence"
+    }
+  }
+  when string_eq(task, "eval") == 1 { give "reserved task name" }
+  give ""
+}
+
+struct SxaiScan {
+  error
+  path
+  records
+  train
+  validation
+  eval
+  executable
+  negative
+  ids
+  families
+  prompts
+  codes
+}
+
+make sxai_scan_failure(path: str, message: str) -> SxaiScan {
+  hold out = SxaiScan {
+    error: message,
+    path: path,
+    records: 0,
+    train: 0,
+    validation: 0,
+    eval: 0,
+    executable: 0,
+    negative: 0,
+    ids: "",
+    families: "",
+    prompts: "",
+    codes: ""
+  }
+  give out
+}
+
+// ---- Published-compiler acceptance -----------------------------------------
+
+struct SxaiJudge {
+  stage
+  diagnostic
+  actual
+}
+
+make sxai_judge(stage: str, diagnostic: str, actual: str) -> SxaiJudge {
+  hold out = SxaiJudge { stage: stage, diagnostic: diagnostic, actual: actual }
+  give out
+}
+
+make sxai_compiler_path() -> str {
+  hold configured = getenv("SAYANOX_AI_C_COMPILER")
+  when len(configured) > 0 {
+    give configured
+  }
+  give "./selfhost/gen2"
+}
+
+make sxai_compiler_ready() -> str {
+  hold compiler = sxai_compiler_path()
+  when path_kind(compiler) != 1 {
+    give concat(concat("missing Sayanox C-output compiler: ", compiler), "; run ./sx target gen2 first")
+  }
+  when run_command(concat(concat("command -v ", gl_sh_quote(gl_cc())), " >/dev/null 2>&1")) != 0 {
+    give concat("missing C compiler: ", gl_cc())
+  }
+  when run_command("command -v timeout >/dev/null 2>&1") != 0 {
+    give "missing host timeout command"
+  }
+  when run_command("command -v env >/dev/null 2>&1") != 0 {
+    give "missing host env command for credential-free child execution"
+  }
+  give ""
+}
+
+make sxai_remove_if_present(path: str) -> num {
+  when path_kind(path) == 1 {
+    hold removed = remove_path(path)
+  }
+  give 0
+}
+
+make sxai_cleanup_stem(stem: str) -> num {
+  hold a = sxai_remove_if_present(concat(stem, ".sa"))
+  hold b = sxai_remove_if_present(concat(stem, ".c"))
+  hold c = sxai_remove_if_present(concat(stem, ".bin"))
+  hold d = sxai_remove_if_present(concat(stem, ".emit.log"))
+  hold e = sxai_remove_if_present(concat(stem, ".build.log"))
+  hold f = sxai_remove_if_present(concat(stem, ".actual"))
+  hold g = sxai_remove_if_present(concat(stem, ".run.log"))
+  give 0
+}
+
+make sxai_diagnostic(path: str) -> str {
+  when path_kind(path) != 1 {
+    give "no diagnostic output"
+  }
+  hold size = path_size(path)
+  when size < 0 || size > 65536 { give "<diagnostic exceeded 64 KiB bound>" }
+  give sxai_excerpt(read_file(path), 2000)
+}
+
+// stage=ok means a strict executable was produced. stage=reject is a source
+// refusal; timeout/crash/missing output is infra and must never count as a
+// successful negative test.
+make sxai_compile_program(code: str, stem: str) -> SxaiJudge {
+  hold clean = sxai_cleanup_stem(stem)
+  hold written = gl_must_write(concat(stem, ".sa"), code)
+  hold compiler = sxai_compiler_path()
+  hold source_path = concat(stem, ".sa")
+  hold c_path = concat(stem, ".c")
+  hold binary = concat(stem, ".bin")
+  hold emit_log = concat(stem, ".emit.log")
+  hold build_log = concat(stem, ".build.log")
+  hold emit_cmd = concat("timeout 30 ", gl_sh_quote(compiler))
+  emit_cmd = concat(emit_cmd, concat(" ", concat(gl_sh_quote(source_path), concat(" ", gl_sh_quote(c_path)))))
+  hold emit_rc = gl_run_merged(emit_cmd, emit_log)
+  when emit_rc == 124 || emit_rc >= 125 {
+    give sxai_judge("infra", concat("C-output compiler infrastructure/timeout failure: ", sxai_diagnostic(emit_log)), "")
+  }
+  when emit_rc != 0 {
+    give sxai_judge("reject", sxai_diagnostic(emit_log), "")
+  }
+  when path_kind(c_path) != 1 {
+    give sxai_judge("infra", "C-output compiler produced no C file", "")
+  }
+  when path_size(c_path) > sxai_max_file_bytes() {
+    give sxai_judge("infra", "generated C exceeded 4 MiB bound", "")
+  }
+  hold c_text = read_file(c_path)
+  when gl_has_line_starting(c_text, "#error") == 1 {
+    give sxai_judge("reject", gl_first_line_starting(c_text, "#error"), "")
+  }
+  hold cc_cmd = concat("timeout 30 ", gl_sh_quote(gl_cc()))
+  cc_cmd = concat(cc_cmd, " -std=gnu11 -O2 -Werror=implicit-function-declaration -Werror=incompatible-pointer-types ")
+  cc_cmd = concat(cc_cmd, concat(gl_sh_quote(c_path), concat(" -o ", concat(gl_sh_quote(binary), " -lm"))))
+  hold cc_rc = gl_run_merged(cc_cmd, build_log)
+  when cc_rc == 124 || cc_rc >= 125 {
+    give sxai_judge("infra", concat("C compiler infrastructure/timeout failure: ", sxai_diagnostic(build_log)), "")
+  }
+  when cc_rc != 0 {
+    give sxai_judge("reject", sxai_diagnostic(build_log), "")
+  }
+  when path_kind(binary) != 1 {
+    give sxai_judge("infra", "strict C build produced no executable", "")
+  }
+  give sxai_judge("ok", "", "")
+}
+
+make sxai_run_program(stem: str, expected: str) -> SxaiJudge {
+  hold binary = concat(stem, ".bin")
+  hold actual_path = concat(stem, ".actual")
+  hold run_log = concat(stem, ".run.log")
+  hold ignored_actual = sxai_remove_if_present(actual_path)
+  hold ignored_log = sxai_remove_if_present(run_log)
+  // Keep stdout and stderr separate from the start: programs run exactly once.
+  hold command = concat("(umask 077; ulimit -f 32; ulimit -t 5; ulimit -v 524288; exec env -i PATH=/usr/bin:/bin LC_ALL=C timeout 5 ", gl_sh_quote(binary))
+  command = concat(command, concat(") > ", gl_sh_quote(actual_path)))
+  command = concat(command, concat(" 2> ", gl_sh_quote(run_log)))
+  hold run_rc = run_command(command)
+  when path_kind(actual_path) == 1 && path_size(actual_path) > 8192 {
+    give sxai_judge("stdout", "program stdout exceeded the 8192-byte bound", "<oversized stdout>")
+  }
+  when run_rc == 125 || run_rc == 126 || run_rc == 127 {
+    give sxai_judge("infra", concat("program execution infrastructure failed: ", sxai_diagnostic(run_log)), "")
+  }
+  when run_rc != 0 {
+    hold detail = sxai_diagnostic(run_log)
+    when run_rc == 124 {
+      detail = "program exceeded 5 second timeout"
+    }
+    give sxai_judge("run", detail, "")
+  }
+  when path_kind(actual_path) != 1 {
+    give sxai_judge("run", "program produced no readable stdout file", "")
+  }
+  when path_size(actual_path) > 8192 {
+    give sxai_judge("stdout", "program stdout exceeded the 8192-byte bound", "<oversized stdout>")
+  }
+  hold actual = read_file(actual_path)
+  when u8_valid(actual) == 0 {
+    give sxai_judge("stdout", "program stdout was not valid bounded UTF-8 text", "<non-UTF-8 stdout>")
+  }
+  when string_eq(actual, expected) == 0 {
+    give sxai_judge("stdout", "stdout differs from canonical expected output", sxai_excerpt(actual, 4000))
+  }
+  give sxai_judge("ok", "", actual)
+}
+
+make sxai_scan(path: str, mode: str, work: str, check_code: num) -> SxaiScan {
+  when path_kind(path) != 1 {
+    give sxai_scan_failure(path, "JSONL source does not exist")
+  }
+  when path_size(path) > sxai_max_file_bytes() {
+    give sxai_scan_failure(path, "JSONL source exceeds 4 MiB bound")
+  }
+  when check_code == 1 {
+    hold ready = sxai_compiler_ready()
+    when len(ready) > 0 {
+      give sxai_scan_failure(path, ready)
+    }
+    when gl_ensure_dir(work) != 1 {
+      give sxai_scan_failure(path, concat("cannot create verification work directory: ", work))
+    }
+  }
+  hold text = read_file(path)
+  hold shape = sxai_jsonl_error(text, sxai_max_records())
+  when len(shape) > 0 {
+    give sxai_scan_failure(path, shape)
+  }
+  hold total = sxai_line_count(text)
+  hold train = 0
+  hold validation = 0
+  hold eval = 0
+  hold executable = 0
+  hold negative = 0
+  hold ids = ""
+  hold families = ""
+  hold prompts = ""
+  hold codes = ""
+  hold i = 0
+  while i < total {
+    hold row = sxai_line_at(text, i)
+    hold location = concat(path, concat(":", gl_istr(i + 1)))
+    hold error = sxai_record_error(row, mode)
+    when len(error) > 0 {
+      give sxai_scan_failure(path, concat(location, concat(": ", error)))
+    }
+    hold id = jd_text(row, "id")
+    hold split = jd_text(row, "split")
+    hold family = jd_text(row, "family")
+    when string_eq(mode, "eval") == 1 && string_eq(jd_text(row, "verify"), "run") == 0 {
+      give sxai_scan_failure(path, concat(location, ": every evaluation answer must be executable with verify=run"))
+    }
+    when sxai_set_has(ids, id) == 1 {
+      give sxai_scan_failure(path, concat(location, concat(": duplicate id: ", id)))
+    }
+    ids = sxai_set_add(ids, id)
+    hold prior_split = sxai_map_get(families, family)
+    when len(prior_split) > 0 && string_eq(prior_split, split) == 0 {
+      give sxai_scan_failure(path, concat(location, concat(": family crosses splits: ", family)))
+    }
+    when len(prior_split) == 0 {
+      families = sxai_map_put(families, family, split)
+    }
+    hold prompt = concat(jd_text(row, "instruction"), concat(sxai_us(), jd_text(row, "input")))
+    when sxai_set_has(prompts, prompt) == 1 {
+      give sxai_scan_failure(path, concat(location, concat(": duplicate instruction/input prompt: ", id)))
+    }
+    prompts = sxai_set_add(prompts, prompt)
+    hold code = jd_text(row, "code")
+    when len(code) > 0 {
+      hold normalized = sxai_normalize_code(code)
+      hold code_split = sxai_map_get(codes, normalized)
+      when len(code_split) > 0 && string_eq(code_split, split) == 0 {
+        give sxai_scan_failure(path, concat(location, concat(": normalized solution code crosses splits: ", id)))
+      }
+      when len(code_split) == 0 {
+        codes = sxai_map_put(codes, normalized, split)
+      }
+      executable = executable + 1
+    }
+    when string_eq(split, "train") == 1 { train = train + 1 }
+    when string_eq(split, "validation") == 1 { validation = validation + 1 }
+    when string_eq(split, "eval") == 1 { eval = eval + 1 }
+    when check_code == 1 && len(code) > 0 {
+      hold stem = concat(work, concat("/", concat(id, "-solution")))
+      hold compiled = sxai_compile_program(code, stem)
+      when string_eq(compiled.stage, "ok") == 0 {
+        give sxai_scan_failure(path, concat(location, concat(": solution did not compile (", concat(compiled.stage, concat("): ", compiled.diagnostic)))))
+      }
+      when string_eq(jd_text(row, "verify"), "run") == 1 {
+        hold ran = sxai_run_program(stem, jd_text(row, "stdout"))
+        when string_eq(ran.stage, "ok") == 0 {
+          give sxai_scan_failure(path, concat(location, concat(": solution failed ", concat(ran.stage, concat(" check: ", ran.diagnostic)))))
+        }
+      }
+      hold cleaned = sxai_cleanup_stem(stem)
+    }
+    hold bad_code = jd_text(row, "bad_code")
+    when len(bad_code) > 0 {
+      negative = negative + 1
+      when check_code == 1 {
+        hold bad_stem = concat(work, concat("/", concat(id, "-invalid")))
+        hold rejected = sxai_compile_program(bad_code, bad_stem)
+        when string_eq(rejected.stage, "infra") == 1 {
+          give sxai_scan_failure(path, concat(location, concat(": invalid-program check infrastructure failed: ", rejected.diagnostic)))
+        }
+        when string_eq(rejected.stage, "reject") == 0 {
+          give sxai_scan_failure(path, concat(location, ": bad_code was accepted by the strict compiler pipeline"))
+        }
+        hold bad_cleaned = sxai_cleanup_stem(bad_stem)
+      }
+    }
+    i = i + 1
+  }
+  hold out = SxaiScan {
+    error: "",
+    path: path,
+    records: total,
+    train: train,
+    validation: validation,
+    eval: eval,
+    executable: executable,
+    negative: negative,
+    ids: ids,
+    families: families,
+    prompts: prompts,
+    codes: codes
+  }
+  give out
+}
+
+// Compare a right-hand source against the exact in-memory index of a left scan.
+// strict_families=1 is used against eval; custom SFT additions may extend an
+// existing family only inside that same split.
+make sxai_cross_error(left: SxaiScan, right: SxaiScan, strict_families: num) -> str {
+  when len(left.error) > 0 { give left.error }
+  when len(right.error) > 0 { give right.error }
+  hold text = read_file(right.path)
+  hold i = 0
+  while i < right.records {
+    hold row = sxai_line_at(text, i)
+    hold id = jd_text(row, "id")
+    hold family = jd_text(row, "family")
+    hold split = jd_text(row, "split")
+    when sxai_set_has(left.ids, id) == 1 {
+      give concat(left.path, concat(" vs ", concat(right.path, concat(": duplicate id across sources: ", id))))
+    }
+    hold old_split = sxai_map_get(left.families, family)
+    when len(old_split) > 0 && (strict_families == 1 || string_eq(old_split, split) == 0) {
+      give concat(left.path, concat(" vs ", concat(right.path, concat(": task family leakage/duplicate: ", family))))
+    }
+    hold prompt = concat(jd_text(row, "instruction"), concat(sxai_us(), jd_text(row, "input")))
+    when sxai_set_has(left.prompts, prompt) == 1 {
+      give concat(left.path, concat(" vs ", concat(right.path, concat(": duplicate prompt across sources: ", id))))
+    }
+    hold code = jd_text(row, "code")
+    when len(code) > 0 {
+      hold normalized = sxai_normalize_code(code)
+      when len(sxai_map_get(left.codes, normalized)) > 0 {
+        give concat(left.path, concat(" vs ", concat(right.path, concat(": duplicate solution code across sources: ", id))))
+      }
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// ---- Canonical language assets ---------------------------------------------
+
+make sxai_tsv_field(row: str, wanted: num) -> str {
+  hold field = 0
+  hold start = 0
+  hold i = 0
+  while i <= len(row) {
+    when i == len(row) || sx_index(row, i) == 124 {
+      when field == wanted {
+        give sxai_slice(row, start, i)
+      }
+      field = field + 1
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+make sxai_required_asset_names() -> str {
+  give "ai-training/README.md\nai-training/system.md\nai-training/language.json\nai-training/schemas/record.schema.json\nai-training/dataset_card.md\nai-training/requirements-training.txt\nai-training/requirements-qlora.txt\nai-training/recipes/llamafactory_lora_sft.yaml\nai-training/recipes/llamafactory_qlora_sft.yaml\nai-training/recipes/llamafactory_merge.yaml\nai-training/recipes/llamafactory_baseline_chat.yaml\nai-training/recipes/llamafactory_chat.yaml\n"
+}
+
+make sxai_validate_assets() -> str {
+  hold names = sxai_required_asset_names()
+  hold count = sxai_line_count(names)
+  hold i = 0
+  while i < count {
+    hold path = sxai_line_at(names, i)
+    when path_kind(path) != 1 || path_size(path) == 0 || path_size(path) > 65536 {
+      give concat("missing, empty, or oversized AI asset: ", path)
+    }
+    hold text = read_file(path)
+    when u8_valid(text) == 0 {
+      give concat("AI asset is not valid UTF-8: ", path)
+    }
+    i = i + 1
+  }
+  hold spec = read_file("ai-training/language.json")
+  hold schema = read_file("ai-training/schemas/record.schema.json")
+  when jd_valid(spec) == 0 || string_eq(jd_type(spec, ""), "object") == 0 { give "language.json is not a valid object" }
+  when jd_valid(schema) == 0 || string_eq(jd_type(schema, ""), "object") == 0 { give "record.schema.json is not a valid object" }
+  when string_eq(jd_text(spec, "language"), "Sayanox") == 0 || string_eq(jd_text(spec, "profile"), "published-language-v1.0") == 0 {
+    give "language.json identity/profile mismatch"
+  }
+  when string_eq(jd_text(spec, "file_extension"), ".sa") == 0 || string_eq(jd_text(spec, "markdown_fence"), "sayanox") == 0 {
+    give "language.json extension/fence mismatch"
+  }
+  when jd_len(spec, "builtins") != 43 { give "language.json must list all 43 published builtins" }
+  hold table = read_file("docs/FULL_LANGUAGE_BUILTINS_V1.tsv")
+  hold pos = 0
+  hold builtin_index = 0
+  while pos < len(table) {
+    hold stop = pos
+    while stop < len(table) && sx_index(table, stop) != 10 { stop = stop + 1 }
+    hold line = sxai_slice(table, pos, stop)
+    when len(line) > 0 && sx_index(line, 0) != 35 {
+      hold base = concat("builtins.", gl_istr(builtin_index))
+      when string_eq(jd_text(spec, concat(base, ".name")), sxai_tsv_field(line, 0)) == 0 {
+        give concat("builtin inventory name drift at ", sxai_tsv_field(line, 0))
+      }
+      when string_eq(jd_text(spec, concat(base, ".signature_code")), sxai_tsv_field(line, 1)) == 0 {
+        give concat("builtin inventory signature drift at ", sxai_tsv_field(line, 0))
+      }
+      builtin_index = builtin_index + 1
+    }
+    pos = stop + 1
+  }
+  when builtin_index != 43 { give "published builtin TSV no longer has 43 rows" }
+  hold doc_count = jd_len(spec, "normative_documents")
+  when doc_count < 1 { give "language.json has no normative documents" }
+  i = 0
+  while i < doc_count {
+    hold doc = jd_text(spec, concat("normative_documents.", gl_istr(i)))
+    when path_kind(doc) != 1 || path_size(doc) == 0 {
+      give concat("missing normative language document: ", doc)
+    }
+    i = i + 1
+  }
+  hold prompt = read_file("ai-training/system.md")
+  hold prompt_pins = "hold\nmake\ngive\nwhen\notherwise\n```sayanox\nsx_index\nLists contain numbers only\nidentifier holes\npublished C-output compiler\n"
+  i = 0
+  while i < sxai_line_count(prompt_pins) {
+    hold pin = sxai_line_at(prompt_pins, i)
+    when sxai_has(prompt, pin) == 0 { give concat("system prompt lost required rule: ", pin) }
+    i = i + 1
+  }
+  when sxai_has(prompt, "{{") == 1 { give "system prompt contains an unreplaced template marker" }
+  hold card = read_file("ai-training/dataset_card.md")
+  hold card_marks = "{{TRAIN_COUNT}}\n{{VALIDATION_COUNT}}\n{{EVAL_COUNT}}\n{{RUNNABLE_COUNT}}\n{{NEGATIVE_COUNT}}\n{{PRETRAIN_COUNT}}\n{{BASE_MODEL}}\n{{TEMPLATE}}\n"
+  i = 0
+  while i < sxai_line_count(card_marks) {
+    hold mark = sxai_line_at(card_marks, i)
+    when sxai_has(card, mark) == 0 { give concat("dataset card lost placeholder: ", mark) }
+    i = i + 1
+  }
+  hold recipes = "ai-training/recipes/llamafactory_lora_sft.yaml\nai-training/recipes/llamafactory_qlora_sft.yaml\nai-training/recipes/llamafactory_merge.yaml\nai-training/recipes/llamafactory_baseline_chat.yaml\nai-training/recipes/llamafactory_chat.yaml\n"
+  i = 0
+  while i < 5 {
+    hold recipe_path = sxai_line_at(recipes, i)
+    hold recipe = read_file(recipe_path)
+    when sxai_has(recipe, "{{BASE_MODEL}}") == 0 || sxai_has(recipe, "{{TEMPLATE}}") == 0 {
+      give concat("recipe lost model/template placeholders: ", recipe_path)
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+use "tools/sxai_rag_lib.sa"
+
+// ---- Deterministic training bundle ------------------------------------------
+
+make sxai_payload_names() -> str {
+  give "README.md\nGUIDE.md\nSYSTEM_PROMPT.md\ncontext_pack.md\nrag_chunks.jsonl\ntrain.jsonl\nvalidation.jsonl\nalpaca_train.json\nalpaca_validation.json\npretrain.jsonl\ntokenizer_corpus.jsonl\ntokenizer_plan.json\neval_tasks.jsonl\nlanguage.json\nrecord.schema.json\ndataset_info.json\nrequirements-training.txt\nrequirements-qlora.txt\nllamafactory_lora_sft.yaml\nllamafactory_qlora_sft.yaml\nllamafactory_merge.yaml\nllamafactory_baseline_chat.yaml\nllamafactory_chat.yaml\n"
+}
+
+make sxai_bundle_marker() -> str {
+  give "sayanox-ai-bundle-v1\n"
+}
+
+make sxai_answer_marker() -> str {
+  give "sayanox-ai-answers-v1\n"
+}
+
+make sxai_dir_empty(path: str) -> num {
+  when path_kind(path) != 2 { give 0 }
+  when len(read_dir(path)) == 0 { give 1 }
+  give 0
+}
+
+make sxai_prepare_marked_dir(path: str, marker_name: str, marker_text: str) -> str {
+  when sxai_safe_cli_path(path) == 0 { give "unsafe or empty output path" }
+  hold kind = path_kind(path)
+  when kind != 0 && kind != 2 { give concat("output exists and is not a directory: ", path) }
+  when kind == 2 && sxai_dir_empty(path) == 0 {
+    hold marker_path = concat(path, concat("/", marker_name))
+    when path_kind(marker_path) != 1 || string_eq(read_file(marker_path), marker_text) == 0 {
+      give concat("refusing to overwrite a nonempty unmarked directory: ", path)
+    }
+  }
+  when kind == 0 && gl_ensure_dir(path) != 1 { give concat("cannot create output directory: ", path) }
+  when write_file(concat(path, concat("/", marker_name)), marker_text) != 1 {
+    give concat("cannot mark output directory: ", path)
+  }
+  give ""
+}
+
+make sxai_sha256(path: str, work: str) -> str {
+  when path_kind(path) != 1 { give "" }
+  when gl_ensure_dir(work) != 1 { give "" }
+  hold log = concat(work, "/sha256.out")
+  hold command = concat("sha256sum < ", gl_sh_quote(path))
+  command = concat(command, concat(" > ", gl_sh_quote(log)))
+  when run_command(command) != 0 || path_kind(log) != 1 { give "" }
+  hold text = read_file(log)
+  when len(text) < 64 { give "" }
+  hold digest = sxai_slice(text, 0, 64)
+  hold i = 0
+  while i < 64 {
+    hold c = sx_index(digest, i)
+    when (c < 48 || c > 57) && (c < 97 || c > 102) { give "" }
+    i = i + 1
+  }
+  give digest
+}
+
+make sxai_file_json_named(full_path: str, display_path: str, work: str) -> str {
+  hold digest = sxai_sha256(full_path, work)
+  when len(digest) != 64 { give "" }
+  hold obj = jw_obj_empty()
+  obj = jw_obj_add(obj, "path", jw_str(display_path))
+  obj = jw_obj_add(obj, "bytes", jw_num(path_size(full_path)))
+  obj = jw_obj_add(obj, "sha256", jw_str(digest))
+  give obj
+}
+
+make sxai_file_json(path: str, work: str) -> str {
+  give sxai_file_json_named(path, path, work)
+}
+
+make sxai_array_append(body: str, raw_value: str) -> str {
+  when len(body) == 0 { give raw_value }
+  give concat(body, concat(",\n  ", raw_value))
+}
+
+make sxai_array_finish(body: str) -> str {
+  when len(body) == 0 { give "[]\n" }
+  give concat("[\n  ", concat(body, "\n]\n"))
+}
+
+make sxai_user_text(instruction: str, input: str) -> str {
+  when len(input) == 0 { give instruction }
+  give concat(instruction, concat("\n\n", input))
+}
+
+make sxai_chat_row(system_json: str, row: str) -> str {
+  hold messages = jw_arr_empty()
+  hold system_msg = jw_obj_empty()
+  system_msg = jw_obj_add(system_msg, "role", jw_str("system"))
+  system_msg = jw_obj_add(system_msg, "content", system_json)
+  messages = jw_arr_add(messages, system_msg)
+  hold user_msg = jw_obj_empty()
+  user_msg = jw_obj_add(user_msg, "role", jw_str("user"))
+  user_msg = jw_obj_add(user_msg, "content", jw_str(sxai_user_text(jd_text(row, "instruction"), jd_text(row, "input"))))
+  messages = jw_arr_add(messages, user_msg)
+  hold assistant_msg = jw_obj_empty()
+  assistant_msg = jw_obj_add(assistant_msg, "role", jw_str("assistant"))
+  assistant_msg = jw_obj_add(assistant_msg, "content", jw_str(jd_text(row, "response")))
+  messages = jw_arr_add(messages, assistant_msg)
+  hold out = jw_obj_empty()
+  out = jw_obj_add(out, "messages", messages)
+  give out
+}
+
+make sxai_alpaca_row(system_json: str, row: str) -> str {
+  hold out = jw_obj_empty()
+  out = jw_obj_add(out, "instruction", jw_str(jd_text(row, "instruction")))
+  out = jw_obj_add(out, "input", jw_str(jd_text(row, "input")))
+  out = jw_obj_add(out, "output", jw_str(jd_text(row, "response")))
+  out = jw_obj_add(out, "system", system_json)
+  give out
+}
+
+make sxai_text_row(text: str) -> str {
+  hold out = jw_obj_empty()
+  out = jw_obj_add(out, "text", jw_str(text))
+  give out
+}
+
+make sxai_pretrain_text(row: str) -> str {
+  hold instruction = jd_text(row, "instruction")
+  hold input = jd_text(row, "input")
+  hold response = jd_text(row, "response")
+  hold verify = jd_text(row, "verify")
+  hold task = jd_text(row, "task")
+  hold stdout = jd_text(row, "stdout")
+  hold text = concat("# Sayanox: ", concat(instruction, "\n\n"))
+  when len(input) > 0 {
+    text = concat(text, concat(input, "\n\n"))
+  }
+  text = concat(text, response)
+  when string_eq(verify, "run") == 1 && string_eq(task, "explain") == 0 {
+    text = concat(text, "\nVerified output:\n```text\n")
+    text = concat(text, concat(stdout, "```\n"))
+  }
+  give text
+}
+
+make sxai_eval_task_row(row: str) -> str {
+  hold out = jw_obj_empty()
+  out = jw_obj_add(out, "id", jw_str(jd_text(row, "id")))
+  out = jw_obj_add(out, "instruction", jw_str(jd_text(row, "instruction")))
+  out = jw_obj_add(out, "input", jw_str(jd_text(row, "input")))
+  out = jw_obj_add(out, "language", jw_str(jd_text(row, "language")))
+  out = jw_obj_add(out, "task", jw_str(jd_text(row, "task")))
+  out = jw_obj_add(out, "tags", jd_raw(row, "tags"))
+  give out
+}
+
+make sxai_sharegpt_info(file_name: str) -> str {
+  hold tags = jw_obj_empty()
+  tags = jw_obj_add(tags, "role_tag", jw_str("role"))
+  tags = jw_obj_add(tags, "content_tag", jw_str("content"))
+  tags = jw_obj_add(tags, "user_tag", jw_str("user"))
+  tags = jw_obj_add(tags, "assistant_tag", jw_str("assistant"))
+  tags = jw_obj_add(tags, "system_tag", jw_str("system"))
+  hold columns = jw_obj_empty()
+  columns = jw_obj_add(columns, "messages", jw_str("messages"))
+  hold info = jw_obj_empty()
+  info = jw_obj_add(info, "file_name", jw_str(file_name))
+  info = jw_obj_add(info, "formatting", jw_str("sharegpt"))
+  info = jw_obj_add(info, "columns", columns)
+  info = jw_obj_add(info, "tags", tags)
+  give info
+}
+
+make sxai_dataset_info() -> str {
+  hold root = jw_obj_empty()
+  root = jw_obj_add(root, "sayanox_sft", sxai_sharegpt_info("train.jsonl"))
+  root = jw_obj_add(root, "sayanox_sft_validation", sxai_sharegpt_info("validation.jsonl"))
+  hold alpaca_columns = jw_obj_empty()
+  alpaca_columns = jw_obj_add(alpaca_columns, "prompt", jw_str("instruction"))
+  alpaca_columns = jw_obj_add(alpaca_columns, "query", jw_str("input"))
+  alpaca_columns = jw_obj_add(alpaca_columns, "response", jw_str("output"))
+  alpaca_columns = jw_obj_add(alpaca_columns, "system", jw_str("system"))
+  hold alpaca = jw_obj_empty()
+  alpaca = jw_obj_add(alpaca, "file_name", jw_str("alpaca_train.json"))
+  alpaca = jw_obj_add(alpaca, "formatting", jw_str("alpaca"))
+  alpaca = jw_obj_add(alpaca, "columns", alpaca_columns)
+  root = jw_obj_add(root, "sayanox_alpaca", alpaca)
+  hold pt_columns = jw_obj_empty()
+  pt_columns = jw_obj_add(pt_columns, "prompt", jw_str("text"))
+  hold pretrain = jw_obj_empty()
+  pretrain = jw_obj_add(pretrain, "file_name", jw_str("pretrain.jsonl"))
+  pretrain = jw_obj_add(pretrain, "formatting", jw_str("alpaca"))
+  pretrain = jw_obj_add(pretrain, "columns", pt_columns)
+  root = jw_obj_add(root, "sayanox_pretrain", pretrain)
+  give concat(jw_pretty(root, 2), "\n")
+}
+
+make sxai_tokenizer_plan(spec: str) -> str {
+  hold candidates = jw_arr_empty()
+  hold groups = "core_keywords\ntype_keywords\nsxmod_pass_keywords\n"
+  hold g = 0
+  while g < 3 {
+    hold group = sxai_line_at(groups, g)
+    hold i = 0
+    while i < jd_len(spec, group) {
+      candidates = jw_arr_add(candidates, jd_raw(spec, concat(group, concat(".", gl_istr(i)))))
+      i = i + 1
+    }
+    g = g + 1
+  }
+  // Lists are numeric-only in Sayanox, so spell punctuation candidates as text.
+  hold punctuation = "..\n->\n\${\n==\n!=\n<=\n>=\n&&\n||\n"
+  hold p = 0
+  while p < sxai_line_count(punctuation) {
+    candidates = jw_arr_add(candidates, jw_str(sxai_line_at(punctuation, p)))
+    p = p + 1
+  }
+  hold out = jw_obj_empty()
+  out = jw_obj_add(out, "schema_version", jw_num(1))
+  out = jw_obj_add(out, "candidate_only", jw_bool(1))
+  out = jw_obj_add(out, "add_as_special_tokens", jw_bool(0))
+  out = jw_obj_add(out, "preserve_base_chat_template", jw_bool(1))
+  out = jw_obj_add(out, "resize_token_embeddings_if_added", jw_bool(1))
+  out = jw_obj_add(out, "default_recipe_adds_tokens", jw_bool(0))
+  out = jw_obj_add(out, "normal_token_candidates", candidates)
+  out = jw_obj_add(out, "corpus_file", jw_str("tokenizer_corpus.jsonl"))
+  out = jw_obj_add(out, "strategy", jw_str("Default: keep the code model tokenizer and chat template unchanged; all Sayanox syntax is UTF-8/ASCII-representable. Optional: measure token fertility, then train a byte-level BPE tokenizer from this corpus or add only measured normal tokens. Adding tokens requires training resized embeddings and is not a special-token operation."))
+  give concat(jw_pretty(out, 2), "\n")
+}
+
+make sxai_render_recipe(path: str, model: str, template: str) -> str {
+  hold text = sxai_replace_all(read_file(path), "{{BASE_MODEL}}", model)
+  give sxai_replace_all(text, "{{TEMPLATE}}", template)
+}
+
+make sxai_render_card(sft: SxaiScan, eval: SxaiScan, pretrain_count: num, model: str, template: str) -> str {
+  hold card = read_file("ai-training/dataset_card.md")
+  card = sxai_replace_all(card, "{{TRAIN_COUNT}}", gl_istr(sft.train))
+  card = sxai_replace_all(card, "{{VALIDATION_COUNT}}", gl_istr(sft.validation))
+  card = sxai_replace_all(card, "{{EVAL_COUNT}}", gl_istr(eval.eval))
+  card = sxai_replace_all(card, "{{RUNNABLE_COUNT}}", gl_istr(sft.executable))
+  card = sxai_replace_all(card, "{{NEGATIVE_COUNT}}", gl_istr(sft.negative))
+  card = sxai_replace_all(card, "{{PRETRAIN_COUNT}}", gl_istr(pretrain_count))
+  card = sxai_replace_all(card, "{{BASE_MODEL}}", model)
+  card = sxai_replace_all(card, "{{TEMPLATE}}", template)
+  give card
+}
+
+make sxai_input_file_array(spec: str, work: str) -> str {
+  hold array = jw_arr_empty()
+  hold sources = "ai-training/records.jsonl\nai-training/eval.jsonl\n"
+  sources = concat(sources, sxai_required_asset_names())
+  hold i = 0
+  while i < sxai_line_count(sources) {
+    hold item = sxai_file_json(sxai_line_at(sources, i), work)
+    when len(item) == 0 { give "" }
+    array = jw_arr_add(array, item)
+    i = i + 1
+  }
+  i = 0
+  while i < jd_len(spec, "normative_documents") {
+    hold doc = jd_text(spec, concat("normative_documents.", gl_istr(i)))
+    // FULL_LANGUAGE_BUILTINS_V1.tsv is also independently checked above; avoid
+    // duplicate manifest entries if it appears in both lists.
+    when sxai_has(sources, concat(doc, "\n")) == 0 {
+      hold item = sxai_file_json(doc, work)
+      when len(item) == 0 { give "" }
+      array = jw_arr_add(array, item)
+      sources = concat(sources, concat(doc, "\n"))
+    }
+    i = i + 1
+  }
+  give array
+}
+
+make sxai_json_nonempty_string(doc: str, path: str) -> num {
+  hold at = jd_find(doc, path)
+  when at < 0 || sx_index(doc, at) != 34 { give 0 }
+  hold stop = jd_skip_string(doc, at)
+  when stop > at + 2 { give 1 }
+  give 0
+}
+
+make sxai_chat_file_error(text: str, expected: num) -> str {
+  hold shape = sxai_jsonl_error(text, sxai_max_records())
+  when len(shape) > 0 { give shape }
+  when sxai_line_count(text) != expected { give "chat split count differs from manifest" }
+  hold i = 0
+  while i < expected {
+    hold row = sxai_line_at(text, i)
+    when jd_len(row, "") != 1 || string_eq(jd_type(row, "messages"), "array") == 0 || jd_len(row, "messages") != 3 {
+      give "chat row must contain exactly three messages and no extra top-level fields"
+    }
+    when string_eq(jd_text(row, "messages.0.role"), "system") == 0 || string_eq(jd_text(row, "messages.1.role"), "user") == 0 || string_eq(jd_text(row, "messages.2.role"), "assistant") == 0 {
+      give "chat roles must be system/user/assistant"
+    }
+    hold m = 0
+    while m < 3 {
+      when sxai_json_nonempty_string(row, concat("messages.", concat(gl_istr(m), ".content"))) == 0 {
+        give "empty or invalid chat message content"
+      }
+      m = m + 1
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+make sxai_verify_bundle(out_dir: str, work: str) -> str {
+  hold marker = concat(out_dir, "/.sayanox-ai-bundle")
+  when path_kind(marker) != 1 || string_eq(read_file(marker), sxai_bundle_marker()) == 0 {
+    give "not a marked Sayanox AI bundle"
+  }
+  hold manifest_path = concat(out_dir, "/manifest.json")
+  when path_kind(manifest_path) != 1 { give "bundle manifest.json is missing" }
+  hold manifest = read_file(manifest_path)
+  when jd_valid(manifest) == 0 || string_eq(jd_type(manifest, ""), "object") == 0 { give "bundle manifest is invalid JSON" }
+  when string_eq(jd_text(manifest, "bundle"), "sayanox-ai-training") == 0 || string_eq(jd_raw(manifest, "schema_version"), "1") == 0 {
+    give "bundle identity/schema mismatch"
+  }
+  when string_eq(jd_raw(manifest, "eval_answers_included"), "false") == 0 { give "bundle claims to include evaluation answers" }
+  hold model = jd_text(manifest, "base_model")
+  hold template = jd_text(manifest, "chat_template")
+  when sxai_safe_model(model) == 0 || sxai_safe_template(template) == 0 { give "bundle model/template metadata invalid" }
+  hold names = sxai_payload_names()
+  hold allowed_entries = concat(".sayanox-ai-bundle\nmanifest.json\nchecksums.sha256\n", names)
+  hold listing = read_dir(out_dir)
+  when sxai_line_count(listing) != sxai_line_count(allowed_entries) { give "bundle has unexpected or missing directory entries" }
+  hold entry_index = 0
+  while entry_index < sxai_line_count(listing) {
+    hold entry = sxai_line_at(listing, entry_index)
+    when sxai_has(allowed_entries, concat(entry, "\n")) == 0 { give concat("unexpected file in bundle: ", entry) }
+    entry_index = entry_index + 1
+  }
+  hold expected_files = sxai_line_count(names)
+  when jd_len(manifest, "files") != expected_files { give "bundle payload file count mismatch" }
+  hold checksums = ""
+  hold i = 0
+  while i < expected_files {
+    hold name = sxai_line_at(names, i)
+    hold base = concat("files.", gl_istr(i))
+    when string_eq(jd_text(manifest, concat(base, ".path")), name) == 0 { give concat("unexpected/missing payload order at ", name) }
+    hold full = concat(out_dir, concat("/", name))
+    when path_kind(full) != 1 { give concat("missing payload: ", name) }
+    when jd_num(manifest, concat(base, ".bytes")) != path_size(full) { give concat("payload size mismatch: ", name) }
+    hold digest = sxai_sha256(full, work)
+    when len(digest) != 64 || string_eq(digest, jd_text(manifest, concat(base, ".sha256"))) == 0 {
+      give concat("payload SHA-256 mismatch: ", name)
+    }
+    checksums = concat(checksums, concat(digest, concat("  ", concat(name, "\n"))))
+    i = i + 1
+  }
+  hold input_count = jd_len(manifest, "inputs")
+  when input_count < 1 { give "bundle has no source provenance inputs" }
+  i = 0
+  while i < input_count {
+    hold base = concat("inputs.", gl_istr(i))
+    hold source = jd_text(manifest, concat(base, ".path"))
+    when path_kind(source) != 1 { give concat("missing/stale source input: ", source) }
+    when jd_num(manifest, concat(base, ".bytes")) != path_size(source) { give concat("stale source input size: ", source) }
+    hold source_hash = sxai_sha256(source, work)
+    when string_eq(source_hash, jd_text(manifest, concat(base, ".sha256"))) == 0 { give concat("stale source input SHA-256: ", source) }
+    i = i + 1
+  }
+  hold manifest_hash = sxai_sha256(manifest_path, work)
+  checksums = concat(checksums, concat(manifest_hash, "  manifest.json\n"))
+  hold checksum_path = concat(out_dir, "/checksums.sha256")
+  when path_kind(checksum_path) != 1 || string_eq(read_file(checksum_path), checksums) == 0 { give "checksums.sha256 mismatch" }
+  hold train = read_file(concat(out_dir, "/train.jsonl"))
+  hold validation = read_file(concat(out_dir, "/validation.jsonl"))
+  hold chat_error = sxai_chat_file_error(train, jd_num(manifest, "counts.train"))
+  when len(chat_error) > 0 { give concat("train.jsonl: ", chat_error) }
+  chat_error = sxai_chat_file_error(validation, jd_num(manifest, "counts.validation"))
+  when len(chat_error) > 0 { give concat("validation.jsonl: ", chat_error) }
+  hold pretrain = read_file(concat(out_dir, "/pretrain.jsonl"))
+  hold tokenizer = read_file(concat(out_dir, "/tokenizer_corpus.jsonl"))
+  hold eval_tasks = read_file(concat(out_dir, "/eval_tasks.jsonl"))
+  hold rag = read_file(concat(out_dir, "/rag_chunks.jsonl"))
+  hold context_pack = read_file(concat(out_dir, "/context_pack.md"))
+  hold rag_shape = sxai_jsonl_error(rag, 1024)
+  when len(rag_shape) > 0 || sxai_line_count(rag) != jd_num(manifest, "counts.rag_chunks") { give "rag_chunks.jsonl shape/count mismatch" }
+  hold rag_ids = ""
+  hold r = 0
+  while r < sxai_line_count(rag) {
+    hold chunk = sxai_line_at(rag, r)
+    when jd_len(chunk, "") != 4 || sxai_text_ok(jd_text(chunk, "id"), 96, 0) == 0 || sxai_has(jd_text(chunk, "source"), "eval") == 1 { give "invalid or eval-derived RAG chunk" }
+    when sxai_set_has(rag_ids, jd_text(chunk, "id")) == 1 { give "duplicate RAG chunk id" }
+    rag_ids = sxai_set_add(rag_ids, jd_text(chunk, "id"))
+    r = r + 1
+  }
+  when sxai_has(context_pack, read_file(concat(out_dir, "/SYSTEM_PROMPT.md"))) == 0 { give "context pack does not carry the system prompt" }
+  hold shape = sxai_jsonl_error(pretrain, 2048)
+  when len(shape) > 0 || sxai_line_count(pretrain) != jd_num(manifest, "counts.pretrain") { give "pretrain.jsonl shape/count mismatch" }
+  shape = sxai_jsonl_error(tokenizer, 4096)
+  when len(shape) > 0 || sxai_line_count(tokenizer) != jd_num(manifest, "counts.tokenizer") { give "tokenizer_corpus.jsonl shape/count mismatch" }
+  shape = sxai_jsonl_error(eval_tasks, sxai_max_records())
+  when len(shape) > 0 || sxai_line_count(eval_tasks) != jd_num(manifest, "counts.eval") { give "eval_tasks.jsonl shape/count mismatch" }
+  i = 0
+  while i < sxai_line_count(eval_tasks) {
+    hold task = sxai_line_at(eval_tasks, i)
+    when jd_len(task, "") != 6 || jd_has(task, "response") == 1 || jd_has(task, "code") == 1 || jd_has(task, "stdout") == 1 || jd_has(task, "bad_code") == 1 {
+      give "eval_tasks.jsonl leaked an answer or has wrong schema"
+    }
+    i = i + 1
+  }
+  hold alpaca_train = read_file(concat(out_dir, "/alpaca_train.json"))
+  hold alpaca_validation = read_file(concat(out_dir, "/alpaca_validation.json"))
+  when jd_valid(alpaca_train) == 0 || jd_len(alpaca_train, "") != jd_num(manifest, "counts.train") { give "alpaca_train.json shape/count mismatch" }
+  when jd_valid(alpaca_validation) == 0 || jd_len(alpaca_validation, "") != jd_num(manifest, "counts.validation") { give "alpaca_validation.json shape/count mismatch" }
+  hold static_json = "language.json\nrecord.schema.json\ndataset_info.json\ntokenizer_plan.json\n"
+  i = 0
+  while i < 4 {
+    hold doc = read_file(concat(out_dir, concat("/", sxai_line_at(static_json, i))))
+    when jd_valid(doc) == 0 { give concat("invalid exported JSON: ", sxai_line_at(static_json, i)) }
+    i = i + 1
+  }
+  hold recipes = "llamafactory_lora_sft.yaml\nllamafactory_qlora_sft.yaml\nllamafactory_merge.yaml\nllamafactory_baseline_chat.yaml\nllamafactory_chat.yaml\n"
+  i = 0
+  while i < 5 {
+    hold recipe = read_file(concat(out_dir, concat("/", sxai_line_at(recipes, i))))
+    when sxai_has(recipe, "{{") == 1 || sxai_has(recipe, model) == 0 || sxai_has(recipe, concat("template: ", template)) == 0 {
+      give concat("unrendered or mismatched recipe: ", sxai_line_at(recipes, i))
+    }
+    i = i + 1
+  }
+  // Independent answer-leak check against the current held-out source.
+  hold eval_source = read_file("ai-training/eval.jsonl")
+  // Alpaca/tokenizer files are deterministic alternate encodings of these same
+  // canonical rows. RAG/context are independently scanned because they also
+  // contain normative documentation rather than only canonical chat records.
+  hold searchable = concat(train, concat(validation, concat(pretrain, concat(rag, context_pack))))
+  i = 0
+  while i < sxai_line_count(eval_source) {
+    hold answer = sxai_line_at(eval_source, i)
+    hold user_json = jw_str(sxai_user_text(jd_text(answer, "instruction"), jd_text(answer, "input")))
+    hold code_json = jw_str(jd_text(answer, "code"))
+    hold user_needle = sxai_slice(user_json, 1, len(user_json) - 1)
+    hold code_needle = sxai_slice(code_json, 1, len(code_json) - 1)
+    when sxai_has(searchable, user_needle) == 1 || sxai_has(searchable, code_needle) == 1 {
+      give concat("held-out prompt/solution leaked into training artifacts: ", jd_text(answer, "id"))
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+make sxai_export(out_dir: str, model: str, template: str, check_code: num, work: str) -> str {
+  when sxai_safe_model(model) == 0 { give "base model must be a safe Hugging Face id or local path without spaces/.. (1..200 bytes)" }
+  when sxai_safe_template(template) == 0 { give "chat template must match [a-z0-9_]{1,64}" }
+  when sxai_safe_cli_path(out_dir) == 0 || sxai_safe_cli_path(work) == 0 { give "unsafe export/work path" }
+  hold assets = sxai_validate_assets()
+  when len(assets) > 0 { give assets }
+  hold sft = sxai_scan("ai-training/records.jsonl", "sft", work, check_code)
+  when len(sft.error) > 0 { give sft.error }
+  hold eval = sxai_scan("ai-training/eval.jsonl", "eval", work, check_code)
+  when len(eval.error) > 0 { give eval.error }
+  hold cross = sxai_cross_error(sft, eval, 1)
+  when len(cross) > 0 { give cross }
+  when sft.train < 1 || sft.validation < 1 || eval.eval < 1 { give "train, validation, and eval splits must all be nonempty" }
+  hold system = read_file("ai-training/system.md")
+  hold system_json = jw_str(system)
+  hold spec_text = read_file("ai-training/language.json")
+  hold train_chat = ""
+  hold validation_chat = ""
+  hold train_alpaca = ""
+  hold validation_alpaca = ""
+  hold language_document = concat(system, concat("\n\n# Normative published profile\n\n", read_file("docs/FULL_LANGUAGE_PROFILE_V1.md")))
+  hold pretrain = concat(sxai_text_row(language_document), "\n")
+  hold tokenizer = concat(sxai_text_row(language_document), "\n")
+  hold pretrain_count = 1
+  hold tokenizer_count = 1
+  hold source_text = read_file(sft.path)
+  hold i = 0
+  while i < sft.records {
+    hold row = sxai_line_at(source_text, i)
+    hold chat = concat(sxai_chat_row(system_json, row), "\n")
+    hold alpaca = sxai_alpaca_row(system_json, row)
+    when string_eq(jd_text(row, "split"), "train") == 1 {
+      train_chat = concat(train_chat, chat)
+      train_alpaca = sxai_array_append(train_alpaca, alpaca)
+    } otherwise {
+      validation_chat = concat(validation_chat, chat)
+      validation_alpaca = sxai_array_append(validation_alpaca, alpaca)
+    }
+    hold document = sxai_pretrain_text(row)
+    pretrain = concat(pretrain, concat(sxai_text_row(document), "\n"))
+    tokenizer = concat(tokenizer, concat(sxai_text_row(document), "\n"))
+    pretrain_count = pretrain_count + 1
+    tokenizer_count = tokenizer_count + 1
+    when len(jd_text(row, "code")) > 0 {
+      tokenizer = concat(tokenizer, concat(sxai_text_row(jd_text(row, "code")), "\n"))
+      tokenizer_count = tokenizer_count + 1
+    }
+    i = i + 1
+  }
+  hold eval_tasks = ""
+  hold eval_text = read_file(eval.path)
+  i = 0
+  while i < eval.records {
+    eval_tasks = concat(eval_tasks, concat(sxai_eval_task_row(sxai_line_at(eval_text, i)), "\n"))
+    i = i + 1
+  }
+  hold spec_min = jw_minify(spec_text)
+  hold rag = sxai_build_rag(spec_min, source_text)
+  when rag.count < 1 || len(sxai_jsonl_error(rag.jsonl, 1024)) > 0 { give "could not build bounded RAG index" }
+  hold context_pack = concat(system, "\n\n---\n# Machine-readable Sayanox language profile\n\n```json\n")
+  context_pack = concat(context_pack, concat(spec_text, "\n```\n\nFor narrower prompts, retrieve only relevant source-tagged chunks from `rag_chunks.jsonl`; never add held-out evaluation answers to context.\n"))
+  hold prepared = sxai_prepare_marked_dir(out_dir, ".sayanox-ai-bundle", sxai_bundle_marker())
+  when len(prepared) > 0 { give prepared }
+  when gl_ensure_dir(work) != 1 { give concat("cannot create work directory: ", work) }
+  hold card = sxai_render_card(sft, eval, pretrain_count, model, template)
+  hold w01 = gl_must_write(concat(out_dir, "/README.md"), card)
+  hold w01g = gl_must_write(concat(out_dir, "/GUIDE.md"), read_file("ai-training/README.md"))
+  hold w02 = gl_must_write(concat(out_dir, "/SYSTEM_PROMPT.md"), system)
+  hold w00a = gl_must_write(concat(out_dir, "/context_pack.md"), context_pack)
+  hold w00b = gl_must_write(concat(out_dir, "/rag_chunks.jsonl"), rag.jsonl)
+  hold w03 = gl_must_write(concat(out_dir, "/train.jsonl"), train_chat)
+  hold w04 = gl_must_write(concat(out_dir, "/validation.jsonl"), validation_chat)
+  hold w05 = gl_must_write(concat(out_dir, "/alpaca_train.json"), sxai_array_finish(train_alpaca))
+  hold w06 = gl_must_write(concat(out_dir, "/alpaca_validation.json"), sxai_array_finish(validation_alpaca))
+  hold w07 = gl_must_write(concat(out_dir, "/pretrain.jsonl"), pretrain)
+  hold w08 = gl_must_write(concat(out_dir, "/tokenizer_corpus.jsonl"), tokenizer)
+  hold w09 = gl_must_write(concat(out_dir, "/tokenizer_plan.json"), sxai_tokenizer_plan(jw_minify(spec_text)))
+  hold w10 = gl_must_write(concat(out_dir, "/eval_tasks.jsonl"), eval_tasks)
+  hold w11 = gl_must_write(concat(out_dir, "/language.json"), spec_text)
+  hold w12 = gl_must_write(concat(out_dir, "/record.schema.json"), read_file("ai-training/schemas/record.schema.json"))
+  hold w13 = gl_must_write(concat(out_dir, "/dataset_info.json"), sxai_dataset_info())
+  hold w13a = gl_must_write(concat(out_dir, "/requirements-training.txt"), read_file("ai-training/requirements-training.txt"))
+  hold w13b = gl_must_write(concat(out_dir, "/requirements-qlora.txt"), read_file("ai-training/requirements-qlora.txt"))
+  hold w14 = gl_must_write(concat(out_dir, "/llamafactory_lora_sft.yaml"), sxai_render_recipe("ai-training/recipes/llamafactory_lora_sft.yaml", model, template))
+  hold w15 = gl_must_write(concat(out_dir, "/llamafactory_qlora_sft.yaml"), sxai_render_recipe("ai-training/recipes/llamafactory_qlora_sft.yaml", model, template))
+  hold w16 = gl_must_write(concat(out_dir, "/llamafactory_merge.yaml"), sxai_render_recipe("ai-training/recipes/llamafactory_merge.yaml", model, template))
+  hold w16b = gl_must_write(concat(out_dir, "/llamafactory_baseline_chat.yaml"), sxai_render_recipe("ai-training/recipes/llamafactory_baseline_chat.yaml", model, template))
+  hold w17 = gl_must_write(concat(out_dir, "/llamafactory_chat.yaml"), sxai_render_recipe("ai-training/recipes/llamafactory_chat.yaml", model, template))
+  hold names = sxai_payload_names()
+  hold files = jw_arr_empty()
+  hold checksums = ""
+  i = 0
+  while i < sxai_line_count(names) {
+    hold name = sxai_line_at(names, i)
+    hold record = sxai_file_json_named(concat(out_dir, concat("/", name)), name, work)
+    when len(record) == 0 { give concat("cannot hash exported payload: ", name) }
+    files = jw_arr_add(files, record)
+    checksums = concat(checksums, concat(jd_text(record, "sha256"), concat("  ", concat(name, "\n"))))
+    i = i + 1
+  }
+  hold inputs = sxai_input_file_array(jw_minify(spec_text), work)
+  when len(inputs) == 0 { give "cannot hash canonical source inputs" }
+  hold counts = jw_obj_empty()
+  counts = jw_obj_add(counts, "train", jw_num(sft.train))
+  counts = jw_obj_add(counts, "validation", jw_num(sft.validation))
+  counts = jw_obj_add(counts, "eval", jw_num(eval.eval))
+  counts = jw_obj_add(counts, "executable_sft", jw_num(sft.executable))
+  counts = jw_obj_add(counts, "negative_sft", jw_num(sft.negative))
+  counts = jw_obj_add(counts, "pretrain", jw_num(pretrain_count))
+  counts = jw_obj_add(counts, "tokenizer", jw_num(tokenizer_count))
+  counts = jw_obj_add(counts, "rag_chunks", jw_num(rag.count))
+  hold checks = jw_obj_empty()
+  checks = jw_obj_add(checks, "schema_utf8_and_leakage", jw_str("passed-in-process"))
+  when check_code == 1 {
+    checks = jw_obj_add(checks, "compiler_acceptance", jw_str("passed-in-this-export"))
+  } otherwise {
+    checks = jw_obj_add(checks, "compiler_acceptance", jw_str("not-rerun-by-export; run sxai validate or selftest"))
+  }
+  hold manifest = jw_obj_empty()
+  manifest = jw_obj_add(manifest, "schema_version", jw_num(1))
+  manifest = jw_obj_add(manifest, "bundle", jw_str("sayanox-ai-training"))
+  manifest = jw_obj_add(manifest, "bundle_version", jw_str(sxai_version()))
+  manifest = jw_obj_add(manifest, "language", jw_str("Sayanox"))
+  manifest = jw_obj_add(manifest, "language_profile", jw_str("published-language-v1.0"))
+  manifest = jw_obj_add(manifest, "license", jw_str(sxai_license()))
+  manifest = jw_obj_add(manifest, "base_model", jw_str(model))
+  manifest = jw_obj_add(manifest, "chat_template", jw_str(template))
+  manifest = jw_obj_add(manifest, "eval_answers_included", jw_bool(0))
+  manifest = jw_obj_add(manifest, "counts", counts)
+  manifest = jw_obj_add(manifest, "validation", checks)
+  manifest = jw_obj_add(manifest, "inputs", inputs)
+  manifest = jw_obj_add(manifest, "files", files)
+  hold manifest_path = concat(out_dir, "/manifest.json")
+  hold wm = gl_must_write(manifest_path, concat(jw_pretty(manifest, 2), "\n"))
+  hold manifest_hash = sxai_sha256(manifest_path, work)
+  when len(manifest_hash) != 64 { give "cannot hash bundle manifest" }
+  checksums = concat(checksums, concat(manifest_hash, "  manifest.json\n"))
+  hold wc = gl_must_write(concat(out_dir, "/checksums.sha256"), checksums)
+  give sxai_verify_bundle(out_dir, work)
+}

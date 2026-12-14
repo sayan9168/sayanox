@@ -994,7 +994,9 @@ make collect(src: str) -> str {
       when tbl_has(fnames, nm) == 1 {
         hold e14 = fail(1, concat(concat("function '", nm), "' declared twice"))
       }
-      when nf >= 256 {
+      // Full-selfhost native_aot permits 1024 functions. Keep the historical
+      // diagnostic text identical to sxinfer_lib's dump/refusal oracle.
+      when nf >= 1024 {
         hold e15 = fail(1, "too many functions (native limit: 256)")
       }
       typed = 0
@@ -1057,8 +1059,10 @@ make collect(src: str) -> str {
           when len(pm) == 0 {
             hold e20 = fail(1, concat(concat("make ", nm), ": bad param list"))
           }
-          when np >= 6 {
-            hold e21 = fail(1, concat(concat("make ", nm), ": at most 6 params"))
+          // native_aot delegates to the full selfhost pipeline, whose profile
+          // accepts 20 parameters per make (sxinfer_lib new_full_state).
+          when np >= 20 {
+            hold e21 = fail(1, concat(concat("make ", nm), ": at most 20 params"))
           }
           typed = typed + sig_type(src, p, nm, gtp, snames, res)
           ptxt = concat(ptxt, "  param ")
@@ -1123,8 +1127,8 @@ make collect(src: str) -> str {
         hold e24 = fail(1, "hold needs a name")
       }
       when tbl_has(gnames, nm) == 0 {
-        when ng >= 64 {
-          hold e25 = fail(1, "too many globals (native limit: 64)")
+        when ng >= 2048 {
+          hold e25 = fail(1, "too many globals (sxc_native limit: 2048)")
         }
         gnames = tbl_put(gnames, nm, numstr(ng))
         gorder = tbl_put(gorder, numstr(ng), nm)

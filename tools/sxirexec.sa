@@ -508,6 +508,9 @@ make b_id_ir(name: str) -> num {
   when string_eq(name, "strord") == 1 {
     give 29
   }
+  when string_eq(name, "httpget") == 1 {
+    give 50
+  }
   give 0 - 1
 }
 
@@ -2916,6 +2919,14 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
       }
       when a0 == 28 {
         // gccheck: no-op unless heap exceeds threshold
+      }
+      when a0 == 50 {
+        // httpget(DI=url) -> A; the host builtin returns "" when no server answers.
+        hold hg_url = vm_read_cstr(regs_lo[7], data, stack, heap)
+        hold hg_body = http_get(hg_url)
+        hold hg_addr = vm_alloc_cstr(hg_body, heap, blocks, gc_st)
+        regs_hi[0] = 0
+        regs_lo[0] = hg_addr
       }
     }
     when op == 32 {

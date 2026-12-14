@@ -1,0 +1,3 @@
+# Optional CUDA bitsandbytes QLoRA lane, in addition to training requirements.
+-r requirements-training.txt
+bitsandbytes==0.51.0
