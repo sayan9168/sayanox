@@ -7,7 +7,8 @@ Two layers, and the difference matters:
   below still describes it exactly.
 * **`tools/sxmod.sa`** (2026-10-23) is a source-to-source pass that gives
   modules real namespaces *before* the compiler sees the program. It is
-  written in Sayanox, compiled by gen2, and gated by `make test-sxmod`. See
+  written in Sayanox, built by the Sayanox toolchain, and gated by
+  `./sx target test-sxmod`. See
   "Namespaced modules as a pass" below.
 
 So: there is still no module identity *in the language*. There is now a
@@ -40,7 +41,7 @@ existing backend expanders; no new resolver is introduced here. In particular,
 no general per-import directory stack, package version resolver or canonical
 module identity is promised by this page.
 
-`make test-use` retains its positive direct/nested splice and negative
+`./sx target test-use` retains its positive direct/nested splice and negative
 missing/unquoted path checks. The existing stdlib gates also exercise real
 `.sa` splices; the four bootstrap gates remain the integration contract.
 
@@ -74,7 +75,7 @@ show math.scale            // a module-level `hold`, read by name
 ```
 
 ```sh
-make tools/sxmod
+./sx target tools/sxmod
 ./tools/sxmod selfhost/sxmod_tests/app.sa /tmp/app.sa
 ./selfhost/gen2 /tmp/app.sa /tmp/app.c      # ordinary bootstrap Sayanox
 ```
@@ -92,7 +93,7 @@ show text__add("a", "b")
 **Why this is not cosmetic.** Both fixtures declare `add`. Spliced flat with
 `use`, that program cannot be compiled by anything: seed-min refuses with
 *duplicate function name*, the C gen2 emits is rejected by `cc`, and
-native_aot refuses with *declared twice*. `make test-sxmod` asserts all three
+native_aot refuses with *declared twice*. `./sx target test-sxmod` asserts all three
 failures first, then compiles the namespaced version on all three backends
 and compares stdout. The negative control is the point of the gate.
 

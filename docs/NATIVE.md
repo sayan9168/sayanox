@@ -2,7 +2,7 @@
 
 ## Current implementation
 
-Sayanox has a self-hosted Linux x86-64 native AOT backend written entirely in Sayanox (`selfhost/native_aot.sa` + `tools/sx{enc,infer,data,emit,runtime,gc,link,pipeline}_lib.sa` + `tools/sxdefs.sa`). The 4,598-line C backend `selfhost/native_aot.c` was deleted on 2026-10-24 after Phase D Steps 1–10 proved byte-for-byte parity across every phase.
+Sayanox has a self-hosted Linux x86-64 native AOT backend written entirely in Sayanox (`selfhost/native_aot.sa` + `tools/sx{enc,infer,data,emit,runtime,gc,link,pipeline}_lib.sa` + `tools/sxdefs.sa`). The 4,598-line retired C backend was deleted on 2026-10-24 after Phase D Steps 1–10 proved byte-for-byte parity across every phase.
 
 The path is:
 
@@ -12,7 +12,20 @@ The path is:
 
 The emitted program does not require a generated C file or a second compiler.
 
-The maintained Sayanox native source (`selfhost/native_aot.sa`) covers the pure-min subset PLUS Stage-2 concrete struct-typed `make` functions and `${id}` string interpolation (`./sx target test-native-stage2-parity`): `hold`, `show`, IEEE-double numeric expressions (`+ - * / %`, comparisons, parentheses), `when` / `else` / `otherwise`, `while`, `for`, lists, strings with `${id}` interpolation and the `concat`/`len`/`chr`/`string_eq`/`sx_index` builtins, structs including nested generic instantiations (`Box<Box<num>>`), concrete struct-typed function parameters & returns, `use "file.sa"` module splice (depth <= 8), and top-level `make`/`give` functions with recursion and mark-and-sweep GC. Anything else is a hard error with a clear message — see [`docs/STATUS.md`](STATUS.md) for the exact boundaries. `selfhost/native_src/` (59 historical base64 fragments) was deleted on 2026-10-21, and `selfhost/native_aot.c` was deleted on 2026-10-24.
+The maintained x86-64 compiler is **not a pure-min-only prototype**: it
+compiles the Sayanox driver and maintained tools as well as the typed
+functions, control flow, lists, strings/interpolation, structs/generics,
+textual `use` modules, builtins and conservative mark-and-sweep runtime used
+by those programs. `./sx target test-sxc-native`, `./sx target native-test`
+and `./sx target test-native-stage2-parity` pin their respective slices, and
+[STDLIB](STDLIB.md) names the exact native lane for each library fixture.
+Unsupported forms still fail with a diagnostic rather than silently falling
+back to C. This is not full cross-backend parity: the remaining x86-64
+differences and the separate, narrower `tools/native32.sa` multi-ISA contract
+are itemized in [STATUS](STATUS.md), [REMAINING_WORK](REMAINING_WORK.md#r02--preserved-register-cell)
+and [NATIVE32](NATIVE32.md). `selfhost/native_src/` (59 historical base64
+fragments) was deleted on 2026-10-21, and the retired C backend was deleted on
+2026-10-24.
 
 ## Cranelift status
 
@@ -47,6 +60,7 @@ notes. That implementation was retired; current encoder/emitter ownership is
 `tools/sxenc_lib.sa`, `tools/sxemit_lib.sa` and their Sayanox pipeline/runtime
 libraries. These notes do not prescribe building the deleted C file.
 
+<!-- historical-commands:start -->
 A second target would not be a new file, and none is claimed: `native_aot.c`
 parses and emits in the same walk. What exists now is a **seam** — the
 machine-specific half of the file is delimited and named, and the language half
@@ -195,3 +209,5 @@ abstract registers collapse x86 widths and preserve ABI/layout assumptions.
 See [NATIVE_IR.md](NATIVE_IR.md#strict-log-audit-and-source-offset-correlation-2026-10-16)
 for precise acceptance rules, tests and non-claims. No interpreter or network
 dependency was added.
+
+<!-- historical-commands:end -->

@@ -6,8 +6,9 @@ snippet, the upstream PR checklist and the draft PR text, see
 
 ## Current state
 
-Sayanox files use `.sa`, but the upstream GitHub Linguist language registry
-currently has neither a `Sayanox` language entry nor a `.sa` extension mapping.
+Checked **2026-12-12**: Sayanox files use `.sa`, but upstream GitHub Linguist
+still has neither a `Sayanox` language entry nor an exact `.sa` extension
+mapping. The repository languages API returned `{}` on that date.
 A project-local `.gitattributes` cannot create a new Linguist language, so
 `*.sa linguist-language=Sayanox` stays inert until an upstream entry lands.
 
@@ -19,7 +20,7 @@ foreign-language sources were retired:
 | `tools/docsite.mjs` (JavaScript, 354 lines) | `tools/docsite.sa` + `tools/sxdoc_lib.sa` |
 | `selfhost/stdlib_library_pack_oracle.py` (Python, 832 lines) | frozen `.want` oracles, computed outside Sayanox before retirement |
 
-Before that change GitHub's language API reported exactly one language for this
+Historically, before that change GitHub's language API reported exactly one language for this
 repository — `JavaScript`, 12,741 bytes — because the Sayanox source was invisible
 to Linguist and the docsite generator was the only detectable file. With it gone
 the bar has no detectable implementation language to credit at all. That is the
@@ -37,12 +38,22 @@ two files above went unnoticed: they were never in its field of view.
 - Added a root `.gitattributes` that marks `.sa` as `linguist-detectable` and
   pre-declares `linguist-language=Sayanox`. Both are inert until Linguist learns
   the language; neither mislabels anything today.
-- Marked the generated artifacts as `linguist-generated` — 184 tracked files:
-  the 159 base64 chunk files, the chunk directories under `selfhost/`, the build
-  logs in `docs/logs/`, and the C that the self-hosting compilers emit
-  (`selfhost/gen*.c`, `tools/sxfmt.c` and friends). The hand-written C — the
-  seed, the native AOT backend, the stage-2 template — is left visible on
-  purpose, as are the READMEs that sit inside the chunk directories.
+- Marked generated artifacts as `linguist-generated`. Generated-C rules remain
+  as guards for future artifacts, but no generated or hand-written C is tracked.
+  Hand-written READMEs beside generated chunks stay visible. The dated attribute
+  census below is checked against `git check-attr` by `test-doc-claims`:
+
+  | Generated class | Tracked paths on 2026-12-12 |
+  | --- | ---: |
+  | `.log` | 306 |
+  | `.b64` | 152 |
+  | `selfhost/compiler_min_gz/*.b64` | 151 |
+  | `.elf` | 96 |
+  | `/sx` | 1 |
+  | **Total** | **555** |
+
+  The other `.b64` file is `selfhost/modules/compiler_text.sa.gz.b64`, a package
+  fixture, not a second bootstrap bundle.
 - Added `samples/Sayanox/` with six sample programs in the layout Linguist
   expects, verified by compiling and running them on seed-min, gen2 and
   native AOT.
@@ -97,3 +108,9 @@ References:
 - [Linguist overrides](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md)
 - [Linguist language registry](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml)
 - [Linguist contribution guide](https://github.com/github-linguist/linguist/blob/main/CONTRIBUTING.md#adding-a-language)
+
+## Verification boundary
+
+The empty `{}` result was checked through the GitHub API on 2026-12-12. Local
+`.sa` growth does not satisfy Linguist's independent-adoption requirement; see
+[R11](REMAINING_WORK.md) and the dated census in [LINGUIST](LINGUIST.md).

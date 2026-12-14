@@ -432,7 +432,7 @@ applying it.
   literals. That is the honest boundary: the *encoder* is Sayanox, the
   hand-written runtime stubs are transported.
 * Since 2026-10-24 (Phase D Step 10), `selfhost/native_aot.sa` + `tools/sxenc_lib.sa`
-  IS the sole producer of `./selfhost/native_aot` (`selfhost/native_aot.c` is deleted).
+  IS the sole producer of `./selfhost/native_aot` (the retired C backend is deleted).
 * **Portable IR virtual machine (`tools/sxirexec.sa`, 2026-10-24):**
   `tools/sxirexec` loads the portable IR emitted by `tools/emit_to_ir --strict --source-offsets`
   plus `data.bin` (`SX_LINK_DUMP`) and executes the program on a pure-Sayanox register/stack/heap

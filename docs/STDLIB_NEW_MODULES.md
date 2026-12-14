@@ -1,24 +1,19 @@
-# New Standard Library Modules (December 2026)
+# December 2026 standalone stdlib additions
 
-These modules were added and should be registered in the main `docs/STDLIB.md` table.
+These four modules are registered in the [main standard-library
+inventory](STDLIB.md#standalone-and-example-only-modules). They currently have
+runnable examples, but **no literal reference from maintained `tools/` or
+`selfhost/` acceptance sources**. Do not label them with `test-stdlib-next` or a
+three-backend pass until they have been wired into frozen acceptance fixtures.
 
-## Registered modules
+| Module | Source-level scope | Example | Maintained acceptance |
+| --- | --- | --- | --- |
+| `stdlib/sxlog.sa` | Global-level text logging (`sxlog_*`) and simple `key=value` config (`sxcfg_*`) | [`sxlog_demo.sa`](../examples/sxlog_demo.sa) | Not wired |
+| `stdlib/sxretry.sa` | Linear/exponential retry-delay and attempt-clamping calculations; no sleeping scheduler | [`sxretry_demo.sa`](../examples/sxretry_demo.sa) | Not wired |
+| `stdlib/sxcli.sa` | Lightweight flag, option, positional and usage helpers over `arg_count`/`arg` | [`sxcli_demo.sa`](../examples/sxcli_demo.sa) | Not wired |
+| `stdlib/sxbn.sa` | Bengali greeting and number-to-words helpers for 0–99 | [`sxbn_demo.sa`](../examples/sxbn_demo.sa) | Not wired |
 
-| Module | Helpers | Backends | Gate |
-|---|---|---|---|
-| `stdlib/sxlog.sa` | Lightweight structured logging + simple key=value config (`sxlog_set_level`, `sxlog_debug/info/warn/error`, `sxcfg_parse`, `sxcfg_get`, `sxcfg_has`) | seed-min, gen2, native | `test-stdlib-next` |
-| `stdlib/sxretry.sa` | Retry helpers with linear / exponential backoff (`sxretry_linear`, `sxretry_backoff_ms`, `sxretry_ok`, `sxretry_clamp_attempts`) | seed-min, gen2, native | `test-stdlib-next` |
-| `stdlib/sxcli.sa` | Lightweight CLI argument helpers (`sxcli_count`, `sxcli_get`, `sxcli_has_flag`, `sxcli_get_opt`, `sxcli_has_args`, `sxcli_print_usage`) | seed-min, gen2, native | `test-stdlib-next` |
-| `stdlib/sxbn.sa` | Bengali helpers: number-to-words (0-99) + greeting (`sxbn_num_to_words`, `sxbn_digit_word`, `sxbn_hello`, `sxbn_supported`) | seed-min, gen2, native | `test-stdlib-next` |
-
-## Examples
-
-- `examples/sxlog_demo.sa`
-- `examples/sxretry_demo.sa`
-- `examples/sxcli_demo.sa`
-- `examples/sxbn_demo.sa`
-
-## Note
-
-The main `docs/STDLIB.md` was temporarily overwritten during registration.
-Please restore it from commit `6ca202eef4cf90ab759c68adde1aa5eb5de85a30` (or earlier good version) and insert the four rows above after the `data_analysis.sa` entry.
+R07 follow-up for each module: add independent expected-output and malformed/
+boundary fixtures, compile and execute on the promised backends, document caps
+and global-state behavior, and run fresh guarded CI before moving its row to the
+maintained table.

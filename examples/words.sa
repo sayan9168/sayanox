@@ -1,6 +1,7 @@
 // examples/words.sa -- where a word ends is not where a space is.
 //
-//   ./sx run examples/words.sa
+//   ./sx native examples/words.sa /tmp/sayanox-words
+//   /tmp/sayanox-words
 //
 // stdlib/ugraph.sa answers what a reader sees as one character; a word is the
 // next unit up and it does not follow from spaces either. "don't" is one word

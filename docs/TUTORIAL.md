@@ -14,7 +14,7 @@ Bootstrap the Sayanox-written compiler and run the example through generated
 C:
 
 ```sh
-make true-selfhost
+./sx target true-selfhost
 ./selfhost/gen2 examples/hello.sa /tmp/hello.c
 cc -O2 -o /tmp/hello /tmp/hello.c
 /tmp/hello
@@ -122,21 +122,22 @@ version resolution or package isolation.
 A tested native subset can be built on x86-64 Linux:
 
 ```sh
-make native
+./sx target native
 ./selfhost/native_aot examples/hello.sa /tmp/hello-native
 /tmp/hello-native
 ```
 
 The portable path emits C and still requires a C compiler to build each
-program. Native AOT is not yet portable to other architectures or operating
-systems.
+program. `native_aot` targets Linux x86-64; `tools/native32.sa` separately emits
+a narrower i386/AArch64/RV64IM subset, not full portable language parity.
 
 ## 9. Remaining work
 
-Namespaced modules, a full standard library and automatic memory management
-across all backends are not yet part of the maintained subset. The gen2 path
-does have `for`/`for-in` with `break`/`continue`, `elif`, a mark & sweep
-collector ([`GC.md`](GC.md)) and generics with one or more type parameters
-([`GENERICS.md`](GENERICS.md)); native AOT still bump-allocates. This is an
-incremental milestone, not a claim that every language experiment in the
-repository is production-ready.
+Published-language v1 C-output self-hosting is accepted, but language-level
+module identity, full native parity, precise cross-backend memory contracts and
+deeper tooling/stdlib coverage remain open. Gen2 and x86-64 native AOT support
+`for`/`for-in`, `elif`, generics and conservative mark-and-sweep collection; the
+current seed-min profile also traces strings and list headers/backing buffers
+([`GC.md`](GC.md)). The compatibility full seed and native32 have different,
+explicitly documented memory limits. This is not a claim that every experiment
+or proposed feature is production-ready; see [`REMAINING_WORK.md`](REMAINING_WORK.md).

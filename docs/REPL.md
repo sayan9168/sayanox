@@ -209,12 +209,13 @@ The compiler default is `./selfhost/gen2`; set `SX` to point at another one.
   **Every case that produces a session runs twice** and must print identical
   output, because a tool whose answer depends on which run it is passes once and
   fails the next.
-* `tools/sxdiag.sa` — the `calc-backend` suite, 3 cases: the same source built by
-  `gen2` -> `cc` and by `tools/sxc_native` must print exactly what the shipped
-  `./tools/sxrepl` prints. `selfhost/native_aot` cannot build this tool at all (it
-  has no `exit` builtin), which the suite records rather than leans on.
+* `tools/sxdiag.sa` — the `calc-backend` suite, 4 cases: the shipped
+  `./tools/sxrepl` and the same source built by `gen2` -> `cc`,
+  `tools/sxc_native` and `selfhost/native_aot` must all print identical answers.
+  The suite still handles a narrower/absent optional AOT lane without silently
+  accepting a wrong result when that lane does compile the tool.
 * `tools/sxmore_gates_lib.sa` — `test-sxdiag` runs both suites and asserts the
-  `calc: 19` and `calc-backend: 3` lines.
+  `calc: 19` and `calc-backend: 4` lines.
 
 ```sh
 ./sx target test-sxdiag

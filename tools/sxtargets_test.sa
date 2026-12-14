@@ -204,33 +204,33 @@ when arg_count() == 2 && string_eq(arg(1), "--without-make") == 1 {
   hold workspace = concat(d, "/without_make")
   hold created = gl_clean_dir(workspace)
   hold root = path_real(".")
-  hold index = 0
-  // Native bootstrap is a real dependency, including in the no-Make fixture.
-  while index < 9 {
-    hold name = "tools"
-    when index == 1 { name = "selfhost" }
-    when index == 2 { name = "stdlib" }
-    when index == 3 { name = "docs" }
-    when index == 4 { name = "sx" }
-    when index == 5 { name = ".github" }
-    when index == 6 { name = "README.md" }
-    when index == 7 { name = "registry" }
-    when index == 8 { name = "bootstrap" }
-    hold link = 1
-    when index == 6 {
-      hold readme_copy = gl_must_write(concat(workspace, "/README.md"), read_file(concat(root, "/README.md")))
-    } otherwise {
-      when index == 4 {
-        // The entry-integrity audit requires an actual executable file, not a
-        // symlink. Copy bytes/mode with the permitted host file-copy utility.
-        hold entry_copy = run_command(concat("cp ", concat(gl_sh_quote(concat(root, "/sx")), concat(" ", gl_sh_quote(concat(workspace, "/sx"))))))
-        hold copied = gl_assert_eq_num(entry_copy, 0, "copy native entry into integration workspace")
+  // Mirror all project content, not a partial list that hides examples/samples
+  // from nested audits. Leave .git outside so parent-repository discovery and
+  // root-relative Git queries are exercised; a host Makefile stays excluded.
+  hold wm_names = read_dir(root)
+  hold wm_pos = 0
+  while wm_pos < len(wm_names) {
+    hold wm_start = wm_pos
+    while wm_pos < len(wm_names) && sx_index(wm_names, wm_pos) != 10 { wm_pos = wm_pos + 1 }
+    hold name = gl_slice(wm_names, wm_start, wm_pos)
+    wm_pos = wm_pos + 1
+    when len(name) > 0 && string_eq(name, ".git") == 0 && string_eq(name, "Makefile") == 0 {
+      hold link = 1
+      when string_eq(name, "README.md") == 1 || string_eq(name, ".gitattributes") == 1 {
+        // Keep root metadata real files; docs and the Linguist audit read both.
+        hold metadata_copy = gl_must_write(concat(concat(workspace, "/"), name), read_file(concat(concat(root, "/"), name)))
       } otherwise {
-        link = make_link(concat(concat(root, "/"), name), concat(concat(workspace, "/"), name))
+        when string_eq(name, "sx") == 1 {
+          // The entry-integrity audit requires an actual executable file, not a
+          // symlink. Copy bytes/mode with the permitted host file-copy utility.
+          hold entry_copy = run_command(concat("cp ", concat(gl_sh_quote(concat(root, "/sx")), concat(" ", gl_sh_quote(concat(workspace, "/sx"))))))
+          hold copied = gl_assert_eq_num(entry_copy, 0, "copy native entry into integration workspace")
+        } otherwise {
+          link = make_link(concat(concat(root, "/"), name), concat(concat(workspace, "/"), name))
+        }
       }
+      hold linked = gl_assert_eq_num(link, 1, concat("link workspace ", name))
     }
-    hold linked = gl_assert_eq_num(link, 1, concat("link workspace ", name))
-    index = index + 1
   }
   hold absent = gl_assert_eq_num(path_kind(concat(workspace, "/Makefile")), 0, "integration workspace has no Makefile")
   hold shim = concat(d, "/poison_bin")

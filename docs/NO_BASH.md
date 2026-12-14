@@ -1,77 +1,79 @@
-# Sayanox-owned tooling: migration status
+# Sayanox-owned tooling: interpreter and host boundaries
 
-The project goal is to move compiler and developer-tool **logic** into
-Sayanox. All tracked shell scripts have now been retired (2026-10-25), but the
-Makefile still contains inline POSIX-shell recipes and the bootstrap retains a
-base64/gzip compiler-source recovery fallback. Do not read this as a claim that
-the host build driver is itself a Sayanox program.
+## Current invariant
 
-## No tracked `.sh` scripts; no bash, awk or sed on maintained paths
+No tracked shell scripts, Makefile or maintained foreign-language
+implementation sources remain. Build and test orchestration is Sayanox source
+reached through `./sx`; `git ls-files '*.sh' '*.c' '*.h'` is empty. The offline
+compiler recovery bundle is decoded by Sayanox code embedded in the driver, not
+by a base64/gzip shell recipe.
 
-* `git ls-files '*.sh'` is empty. The last 14 tracked drivers have Sayanox
-  replacements: `tools/sxsuite.sa`, `tools/sxlsp_probe.sa`,
-  `tools/sxpkg_transfer_test.sa`, `tools/sxnet_test.sa`, and `tools/sxpack.sa`.
-  `make test-trust-anchor` and `make test-language-deps` pin this invariant.
-  The bootstrap-source fallback remains an inline Makefile recipe because the
-  Sayanox packer cannot be built before a compiler exists.
-* The LSP build needs no binder at all since 2026-10-17: the folder index is
-  Sayanox (`read_dir`/`path_kind`/`path_size`/`path_real`), so both
-  `tools/lsp_workspace_bind.sa` (itself a Sayanox replacement for the old awk
-  binder) and the C header it injected were deleted.
-* The offline packer and restorer are `tools/sxpack.sa` (Base64 encode/decode,
-  1100-character parts, gzip stream recovery and byte-for-byte archive checks).
-  The regression probes and local HTTP/crawler tests are also Sayanox programs.
-  Makefile recipes still use POSIX tools as build plumbing; Sayanox feature
-  logic, fixtures, protocol checks and assertions live in `.sa`.
-* The legacy sed-based `tools/sayanox-lsp.sh` shell server was deleted. The
-  supported server is `tools/sayanox_lsp.sa`.
-* Python remains an optional dependency only for the local HTTP fixture
-  server used by the Sayanox network/crawler test program; this is not a
-  language runtime or a tracked script.
-* `make test-language-deps` checks the boundary: zero tracked `.sh` files,
-  static Makefile checks, and a PATH shim that makes bash/awk/sed/python/perl/
-  node/ruby fail while the selected language-dependency tests are re-run.
+The CI guard installs failing shims for `make`, `python`, `python3`, `node`,
+`ruby`, `perl`, `curl` and `wget`. Maintained acceptance runs with those shims
+armed and audits their invocation evidence. Private loopback HTTP tests prepend
+a Sayanox transport fixture without disabling the outer guard.
+
+```sh
+./sx target test-language-deps
+./sx target test-doc-claims
+./sx target test-driver
+./sx ci-guard-check
+```
+
+Run `./sx ci-guard` first when reproducing an armed CI environment locally; see
+[CI](CI.md) for the exact `PATH` setup.
 
 ## Sayanox tools built and tested
 
-- `tools/sxfmt.sa` is a conservative formatter written in Sayanox. The
-  maintained `gen2` compiler builds it with `make sxfmt`; `make test-sxfmt`
-  checks brace-aware indentation, strings/comments, final newlines and
-  idempotence. It changes whitespace only; it is not yet a parser-backed
-  formatter.
-- `tools/sxpkg.sa` implements local `init`, `add`, `list`, `remove`, `seed`,
-  `search` and `info` for project locks and the local registry. The shell
-  entrypoint delegates these commands to the Sayanox binary. `make sxpkg`
-  builds it and `make test-sxpkg` covers the command path.
-- `tools/sayanox_lsp.sa` is the language server (diagnostics, symbols,
-  completion, hover, definition, references, workspace symbols, formatting,
-  rename, signature help, code actions). `make lsp` builds it.
-- `tools/lsp_workspace_test.sa` is the LSP test client. It forks the server
-  through the language's own process builtins, so no C harness is left in
-  `tools/`.
+The native tool builder compiles maintained `.sa` tools with the Sayanox native
+compiler and installs a new executable only after compilation succeeds:
 
-## Still to port
+```sh
+./sx tool sxfmt
+./sx tool sxpkg
+./sx tool sayanox_lsp
+./sx tool docsite
+./sx target test-sxfmt test-sxfmt-syntax
+./sx target test-sxpkg test-sxpkg-wrapper test-sxpkg-polish
+./sx target test-lsp test-lsp-robust test-lsp-workspace test-lsp-ide
+./sx target test-docsite
+```
 
-- The transfer *program* of `sync`/`install`/`fetch`: `curl`, or `wget` when
-  there is no curl. Everything around it moved into `tools/sxpkg.sa`, which
-  became the whole package tool on 2026-10-22 -- the wrapper, its opt-in
-  policy, `SAYANOX_ROOT`, its `cut`/`tr` manifest parsing and its `cp`/`mv`
-  staging are gone. The transport stays because
-  `tools/sxpkg_transfer_test.sa` installs mock `curl`/`wget` executables on a
-  controlled `PATH` and asserts their calls: switching to the `http_get`
-  builtin would change the transport subject. This is a documented dependency,
-  not an unfinished shell-porting step.
-- `selfhost/seed/sxc_seed_min.c` is the small trusted bootstrap compiler, and
-  `selfhost/native_aot.c` is the current x86-64 Linux native backend.
-- `Makefile` and its inline POSIX-shell recipes orchestrate the initial build
-  and regression tests; no tracked `.sh` file remains.
+Other Sayanox-owned components include the LSP framed-session clients,
+diagnostic suites, REPL and project CLI, formatter, package transfer/security
+fixtures, network client/server fixtures, portable IR and ISA emulators,
+benchmark/profiler/debugger surfaces, and documentation renderer. Feature
+coverage and limits are documented per tool; being written in Sayanox does not
+make every tool feature-complete.
 
-Pulling the remaining C and build-driver logic into Sayanox is the next phase,
-recorded in [`ALL_SAYANOX_PHASE.md`](ALL_SAYANOX_PHASE.md); `make all-sayanox`
-lists what is left and fails closed.
+## Deliberate external boundaries
 
-A fresh source checkout needs an initial executable compiler somewhere in its
-bootstrap chain. The practical end state is therefore a small, auditable C
-seed plus Sayanox-owned compiler and tool logic — not a claim that source text
-runs without any host tools. Replacing the seed/backend is a later milestone,
-not a prerequisite for moving ordinary compiler and tool logic into Sayanox.
+“No bash/Python critical path” is not “no operating system or host process.”
+The maintained toolchain has these explicit boundaries:
+
+- `/bin/sh` or the platform process launcher starts child commands through
+  `run_command`; Sayanox code owns argv construction, policy and assertions.
+- A host C compiler and linker build generated C on the portable compatibility
+  lane. Native reconstruction and native tool compilation do not compile a
+  maintained C compiler.
+- `sxpkg` starts `curl`, or `wget` when curl is unavailable, only for an opted-in
+  HTTP(S) package transfer. Local registries, `file://` sources, lock resolution,
+  staging, checksums and signature policy are implemented in `tools/sxpkg.sa`.
+  Guarded tests use controlled transports and make no external network calls.
+- `git`, `gh`, `sha256sum`, archive utilities and ordinary filesystem/binutils
+  programs remain leaf dependencies where their command contracts say so.
+- The pinned native anchor and checked-in `sx` executable remain explicit binary
+  trust inputs. Independent reconstruction (R03) is not claimed.
+
+The earlier base64/gzip Makefile recovery fallback, sed-based LSP wrapper,
+Python HTTP fixture server and Node docsite renderer have all been retired.
+Dated migration logs may describe them for historical evidence; they are not
+remaining porting tasks.
+
+## End-state criterion
+
+The practical boundary is a small, auditable set of binary and host-tool trust
+inputs around a Sayanox-owned compiler and toolchain—not source text executing
+without a machine, operating system or initial executable. Continue closing
+trust, native-parity, memory, module, tooling and platform gaps through the
+acceptance criteria in [REMAINING_WORK](REMAINING_WORK.md).

@@ -1,6 +1,7 @@
 // examples/unicode.sa -- why a byte slice is not a character slice.
 //
-//   ./sx run examples/unicode.sa
+//   ./sx native examples/unicode.sa /tmp/sayanox-unicode
+//   /tmp/sayanox-unicode
 //
 // Every older text module in this library counts bytes. That is fine for ASCII
 // and wrong for everything else: it cuts multi-byte sequences in half and

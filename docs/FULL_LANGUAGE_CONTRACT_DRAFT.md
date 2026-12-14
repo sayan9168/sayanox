@@ -1,5 +1,12 @@
-# Full-language self-host contract — agreed scope, draft acceptance
+# Full-language self-host contract — historical agreed-scope draft
 
+> **Superseded historical draft.** The normative accepted contract is
+> [FULL_LANGUAGE_CONTRACT_V1](FULL_LANGUAGE_CONTRACT_V1.md), with
+> [FULL_LANGUAGE_PROFILE_V1](FULL_LANGUAGE_PROFILE_V1.md) and checkpoint evidence
+> in [STATUS](STATUS.md). This page preserves the 2026-10-28 scope discussion;
+> its "draft / no completion claim" status is not the current milestone.
+
+<!-- historical-commands:start -->
 2026-10-28. **Scope A agreed by the user; normative contract/coverage still
 DRAFT, no full-language completion claim.**
 
@@ -78,3 +85,5 @@ units for normalization and coverage. It is not yet a completion certificate.
 
 `true-selfhost-full` intentionally remains fail-closed. Scope approval is not
 approval of implementation completeness or the final acceptance evidence.
+
+<!-- historical-commands:end -->

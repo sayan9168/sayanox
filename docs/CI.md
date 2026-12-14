@@ -77,11 +77,13 @@ by the same compiler as everything else, so rendering needs no host runtime:
 ```
 
 The Markdown engine lives in `tools/sxdoc_lib.sa` and is checked against frozen
-oracles (`selfhost/docsite_helpers.want`, `selfhost/docsite_markdown.want`) that
-were produced by the retired Node renderer before it was deleted, plus a
-byte-for-byte comparison of all 48 generated files against that renderer's
-output. `./sx target test-docsite` runs the fixtures on gen2, seed-min and
-native_aot and rebuilds the real site.
+helper/Markdown oracles (`selfhost/docsite_helpers.want`,
+`selfhost/docsite_markdown.want`) produced by the retired Node renderer before
+it was deleted. `./sx target test-docsite` runs those fixtures on gen2, seed-min
+and native_aot, rebuilds the real site, and requires an indexed nonempty page
+for every current guide (**51 current documents** at the R01 checkpoint), its
+stylesheet and generator credit, plus a byte-identical second index render. It
+does not rerun the retired Node renderer against the growing site.
 
 `docs.yml` renders that site and publishes it with the Vercel CLI. It skips the
 deploy - without failing the workflow - when the token is absent, so a fork or a

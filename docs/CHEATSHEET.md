@@ -3,9 +3,9 @@
 ## Build and run
 
 ```sh
-make doctor
-make true-selfhost
-make gen3
+./sx target doctor
+./sx target true-selfhost
+./sx target gen3
 ./selfhost/gen2 examples/hello.sa /tmp/hello.c
 cc -O2 -o /tmp/hello /tmp/hello.c
 /tmp/hello
@@ -82,10 +82,11 @@ line argument helpers. See [`BUILTINS.md`](BUILTINS.md) and
 On x86-64 Linux:
 
 ```sh
-make native
+./sx target native
 ./selfhost/native_aot examples/hello.sa /tmp/hello-native
 /tmp/hello-native
 ```
 
-The native compiler implements a tested subset and reports clear errors for
-unsupported syntax. It is not a portable replacement for the C backend.
+This x86-64 native compiler implements a documented subset and reports clear
+errors for unsupported syntax. The separate `tools/native32.sa` compiler covers
+a narrower i386/AArch64/RV64IM subset; neither implies full native parity.

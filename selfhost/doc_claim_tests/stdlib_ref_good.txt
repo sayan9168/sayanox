@@ -1,0 +1,2 @@
+use "stdlib/tiny.sa"
+show min2(3, 7)

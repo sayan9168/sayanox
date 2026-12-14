@@ -1,6 +1,7 @@
 // examples/casing.sa -- upper, lower, title and fold the way Unicode means them.
 //
-//   ./sx run examples/casing.sa
+//   ./sx native examples/casing.sa /tmp/sayanox-casing
+//   /tmp/sayanox-casing
 //
 // stdlib/utext.sa has ASCII-only case mapping, which is fine for identifiers and
 // wrong for text: it cannot spell the German sharp s, the "fi" ligature or a

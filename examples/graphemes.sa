@@ -1,6 +1,7 @@
 // examples/graphemes.sa -- what a reader counts is not what a string stores.
 //
-//   ./sx run examples/graphemes.sa
+//   ./sx native examples/graphemes.sa /tmp/sayanox-graphemes
+//   /tmp/sayanox-graphemes
 //
 // stdlib/utf8.sa gives code points and stdlib/utext.sa slices them. Neither is
 // the unit a reader sees: "e" plus a combining acute is two code points and one

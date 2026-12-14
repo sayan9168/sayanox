@@ -1,6 +1,7 @@
 // examples/normalization.sa -- same text, same bytes, or two different strings.
 //
-//   ./sx run examples/normalization.sa
+//   ./sx native examples/normalization.sa /tmp/sayanox-normalization
+//   /tmp/sayanox-normalization
 //
 // stdlib/utf8.sa compares bytes. Two strings a reader cannot tell apart are
 // routinely different byte sequences: an "e" plus a combining acute versus the
