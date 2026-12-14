@@ -1,9 +1,137 @@
 # Status
 
-**2026-11-29: R02 current state — what native32 does and does not do**
+**2026-12-14: R01 current-documentation reconciliation and PR #151/#152 integration.**
 
-The strict native32 backend (`tools/native32.sa`, i386/AArch64/RV64IM) has closed
-most of R02. It compiles: integer expressions, static string spans, `len`, byte
+This increment reconciles the active guides with the current native-anchor /
+Sayanox-source architecture rather than rewriting history into present tense.
+Paired `historical-commands` blocks and narrowly scoped inline exemptions retain
+authentic retired commands and dated measurements. The expanded native
+`test-doc-claims` now checks README plus all 51 top-level `docs/*.md` guides
+(52 active guides total), marker structure and 42 negative stale-claim controls.
+It is a regression oracle for named claims and shapes, not a theorem about every
+sentence.
+
+* **Driver instructions:** fenced and inline `./sx` commands, plus example-source
+  header commands, are collected and checked against the driver's own target
+  registry. A trailing unknown sentinel makes `sxbuild` reject the complete argv
+  before executing any target; **150 unique documented targets/tools** passed
+  that non-executing preflight through the root `./sx` entry. A scratch-output
+  `./sx tool sxpkg` build and an unknown-tool exit-2 control additionally verify
+  the root tool-wrapper mapping rather than inferring it from target names. This covers `test-sxpkg`,
+  `test-sxpkg-transfer-hardening`, `tools/sxpkg` and the other documented lanes.
+  It exposed and removed the fictional `test-lsp-module-matrix` instruction, a
+  retired scraper Makefile reference, an unsupported `target native --debug`
+  flag and five example headers that used the nonexistent `run` subcommand;
+  those examples now use `./sx native <in.sa> <out>`.
+* **Standard library:** [STDLIB](STDLIB.md) once again has detailed contracts,
+  but separates **72 maintained-referenced** modules from **45
+  standalone/example-only** modules (117 total). A literal reference is not a
+  claim that every helper or backend is tested; the four December additions in
+  [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) remain unwired pending R07
+  fixtures. The gate recomputes that classification (excluding the auditor
+  itself), validates every maintained/example path, checks eight advertised
+  definition counts, 15 Unicode/CSV expectation rows and six group totals, and
+  derives the JSON/INI/store/shared-oracle counts and backend labels from live
+  files, including assertion-versus-multiline-output distinctions. This caught
+  later fixture growth and stale prose: `jd_put_raw` now has 133 assertions /
+  135 oracle lines, the shared JSON boundary fixture 103 initial + 78 later
+  assertions (181 lines), the URL/datetime/hash oracles 425 lines in total,
+  UTF-8/utext 1,445 output expectations, library-pack 1,617 assertions / 1,662
+  lines, and `ini.sa` 53 definitions. It also caught prose-only references being
+  treated as imports and the old `gen1_min` label where lane 3 now runs
+  `sxc_native`. Candidate files are now parsed line-by-line to exclude `//`
+  comments and prose strings while retaining genuine generated-fixture source;
+  a comment-only `.sa` control makes eight negative inventory controls (with
+  four positive controls). The `llm.sa` row additionally requires substantive
+  block/model calls, its `ep_next` three-lane fixture wiring and both terminal
+  oracle sentinels.
+  Unicode word-boundary, identifier, normalization and streaming-CSV oracles
+  now live under their own contracts instead of one mixed table. Dated compiler
+  rules that no longer hold—missing forward prototypes and odd-quote comment
+  failures—were moved back into history and tied to their current gates.
+* **Native/R02 boundaries:** [NATIVE](NATIVE.md) no longer describes the full
+  x86-64 compiler as a pure-min-plus-Stage-2-only prototype. The chronological
+  R02 ledger and [NATIVE32](NATIVE32.md) now distinguish landed struct, string,
+  file/process, list-growth, i386-FP and the PR #151 cross-target scalar-FP
+  slice from the actual remaining integer-width, non-i386 double-call/list/
+  index, aggregate, fixed-heap and GC gaps. The 60 KiB concat/read heap and
+  1 MiB list heap are stated separately, and already-fixed R20
+  multiply/high-multiply decoding is no longer listed as missing.
+* **Docsite, REPL and seed-collector boundaries:** [CI](CI.md) and
+  [ALL_SAYANOX_PHASE](ALL_SAYANOX_PHASE.md) now distinguish the live three-lane
+  docsite oracle and 51-document deterministic render gate from the dated
+  48-file Node-renderer comparison. Direct compilation and `sxdiag` probes
+  established that `native_aot` builds `sxrepl` and `sxbench` today: REPL parity
+  is four lanes (`calc-backend: 4`), while `sxbench` intentionally defaults to
+  the shipped full `tools/sxc_native` and offers `--native ./selfhost/native_aot`.
+  [GC](GC.md) and [SYNTAX](SYNTAX.md) now describe current seed list-header,
+  backing-buffer and transitive-payload tracing plus metadata compaction, while
+  retaining the pre-2026-10-28 non-reclamation/no-shrink figures only as dated
+  history.
+* **LSP boundary:** duplicate dated sections in [LSP](LSP.md) were removed and
+  the current capability summary now includes six-slot eviction, multiline
+  `signatureHelp` and `prepareRename`. Source inspection also corrected R05:
+  six-slot storage is not uniform six-slot request coverage—`references`,
+  `workspace/symbol` and some shared lookup helpers still inspect four open
+  overlays. R05 remains open; R01 does not claim an LSP implementation fix.
+* **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
+  `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
+  `.sa` mapping. Local preparation is not upstream eligibility. The live census
+  is **1,028 tracked `.sa` files / 7,304,859 bytes** after integrating the
+  PR #151 fixtures (the pre-#151 R01 baseline was 1,024 / 7,162,733; see
+  [LINGUIST](LINGUIST.md)), **555** generated-attribute paths and **151**
+  compiler bundle chunks; R11 still requires independent
+  adoption, a separately licensed grammar and validated disambiguation/samples.
+  Registration remains **243/243**, with **66 entry**, **300 contract** and one
+  native-anchor pin. `v1.0.5` remains the latest release; R12 stays open for a
+  freshly accepted post-`v1.0.5` publication.
+
+**Pre-rebase R01 verification baseline (2026-12-14, before PR #151/#152):**
+registered `./sx target test-doc-claims` passed in **40.941 s**; `./sx target
+test-docsite` passed in **14.980 s**, rendered all
+**51** documents and matched its deterministic rerender. `./sx verify-entry`,
+`./tools/sxfull verify` and checksum verification passed for **300 contract**,
+**66 entry** and **one native-anchor** records. The `casing`, `graphemes`,
+`normalization`, `unicode` and `words` examples compile, run and produce
+byte-identical output under the real `gen2` C-output lane, `sxc_native` and
+`native_aot`; the updated `./sx native` driver spelling was also executed for
+`words.sa`. Live and guarded `sxdiag` runs both verified **four** REPL compiler
+lanes and the bench suite.
+
+A fresh complete `./sx ci` under `ci-guard`, using a clean `RUNNER_TEMP`,
+finished with `./sx ci-guard-check` green in **6,014 s**. It reached
+`TRUE-SELFHOST-MIN-OK`, the `gen3 == gen4` fixed point,
+`SXC-NATIVE-SELFCOMPILE-OK`, `SXISAEXEC-PARITY-OK` and
+`TRUE-SELFHOST-FULL-V1-OK`, including **76** positive full-contract executions,
+**136** checked C refusals, **184** valid builtin-signature builds, **944**
+builtin refusals and the runtime/import boundary suites. This is local
+acceptance evidence for the R01 source state, not a claim that hosted checks for
+a future commit have already run. This 6,014 s run predates the PR #151/#152
+integration and is retained only as the R01 baseline, not as acceptance of the
+rebased tree. No new cryptographic assurance, hardware execution, trained
+weights, independent bootstrap or R02–R20 project closure is claimed.
+
+**Rebased PR #151/#152 integration verification:** `./sx verify-entry` passed
+in **5.482 s**. After its cold prerequisite build, the registered
+`./sx target test-doc-claims` passed in **26.708 s** with **52** active guides,
+**42** negative controls, **150** preflighted commands, **117 = 72 + 45**
+stdlib modules, the **1,028 / 7,304,859-byte** `.sa` census and the live
+Native32 boundary pins. With `seed-min` and `native` explicitly built,
+`./sx target test-docsite` passed in **10.091 s**, rendered **51** documents
+and matched its deterministic rerender. `./sx target test-native32`,
+`test-native-arm64` and `test-native-riscv64` passed in **89.067 s**,
+**88.701 s** and **100.867 s** respectively; `test-sxisaexec` passed in
+**105.725 s** and `test-fn-budget` in **52.481 s**. Contract **300**, entry
+**66** and native-anchor **one** checksum records verified. A fresh complete
+guarded `./sx ci` on this integrated source state and the hosted PR checks are
+required before merge; the older baseline above is not substituted for either.
+
+**R02 current state — what native32 does and does not do (updated through PR #151/#152)**
+
+This rolling boundary began with the 2026-11-29 snapshot and incorporates the
+later dated slices below. The strict native32 backend
+(`tools/native32.sa`, i386/AArch64/RV64IM) has closed substantial bounded R02
+slices, not full native parity. It compiles: integer expressions, static string spans, `len`, byte
 indexing, nested `concat`, string-value copy, `string_eq`, `chr(<expr>)`, user
 functions (numeric and `str` parameters, `-> str` results, 8 functions /
 6 parameters / 64 live frames), numeric list literals with element reads and
@@ -12,43 +140,42 @@ writes, empty-origin lists that start with a 16-element block and grow past it
 (2026-12-04), **a number as the second `concat` operand** (2026-12-05),
 **list aliasing**
 (`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
-whole-struct `show` (`92cddb4`), `read_file`/`write_file`, **constant-folded
-doubles** (2026-11-30), and a **double shown at run time** (2026-12-01): on i386
-`show <decimal literal>` pushes the value's two 32-bit words and formats it with
-a 656-byte `%g` routine emitted into the image, matching `printf("%g")` on 42
-cross-checked values -- ordinary, both notation switches, and the half-to-even
-rounding ties that a truncating implementation gets wrong. AArch64 and RV64IM
-have no such routine and fold the same literal at compile time; all three
-targets are gated to print identical bytes against one oracle, i386 by
-execution on this host and the other two under `sxisaexec`. Fixtures:
-`fp_show.sa` (folded) and `fp_runtime.sa` (run time).
+whole-struct `show` (`92cddb4`), chunked `read_file`/`write_file`,
+**constant-folded doubles** (2026-11-30), and **selected run-time doubles on all
+three targets** (i386 from 2026-12-01; AArch64/RV64IM in PR #151). i386 uses x87
+and its in-image `%g` routine; AArch64 uses hardware FP plus an embedded
+integer-only formatter; RV64IM uses an embedded integer-only binary64 helper.
+The cross-target oracles cover stored/reassigned static and frame-local values,
+`+ - * /`, the pinned comparison/numeric-condition forms, `%` zero-divisor
+behavior, `numstr`, a run-time second `concat` operand, `chr` of a double
+expression, a run-time double `exit` status and run-time long literals.
+Fixtures include `fp_show.sa`, `fp_runtime.sa`, `fp_runtime_smoke.sa`,
+`fp_stored.sa`, `fp_reassign.sa` and the nine `rfp_names` cases in
+`tools/sxisa_gates_lib.sa`; ELF64 images execute under `sxisaexec`.
 
-A double can now also be **stored**: `hold x = 1.5` allocates an 8-byte slot
-(low word at `slot`, high word at `slot + 4`) in the frame or the static data,
-records the kind of the slot (`1` = string pair, `2` = double) beside the name,
-and `show x` loads both words and reuses the same `%g` routine. That is the
-8-byte memory model for variables on i386; the two other targets refuse it by
-name (*"storing a double is not supported on this target yet; only i386 has a
-floating-point unit"*) rather than emit an image that would print nonsense.
-Copying a stored double (`hold b = a`) copies the kind with the value, and a
-frame-local and a static double are addressed identically, because a slot is
-always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
-long fraction, negative, copy, arithmetic interaction, negative copy) matches
-the C lane byte for byte.
+A stored double has the same 8-byte `(low, high)` slot model on every target:
+`hold x = 1.5`, `hold b = a` and supported reassignment preserve both words and
+the slot kind (`1` = string pair, `2` = double). This scalar support is not the
+whole i386 FP surface: double parameters/results, double lists/growth/aliases
+and double indices remain named AArch64/RV64IM refusals.
 
-The remaining R02 gap is **still open** after the 2026-12-08 increment below:
+The itemized R02 remainder is **still open** after PR #151/#152:
 
-| Gap | Why it is open | Size |
-| --- | --- | --- |
-| Integer width | On i386, a no-call run-time `+ - * / %` expression used directly by `show` or a numeric `when`/`while` condition is evaluated on x87: `hold a = 46341; hold b = 46341; show a * b` prints `2.14749e+09`, and the three-operand product no longer wraps in that context. The new `fp_int_width.sa` fixture checks this against the C lane and checks that the constant product remains folded. AArch64/RV64IM have no FPU and retain the documented run-time wrap (`-2.14748e+09` for the variable product). The make-return slice now also widens a no-call arithmetic `give` from an otherwise-integer `make` on i386 when every call site consumes the whole result directly in `show` (for example, `square(46341)`); AArch64/RV64IM retain the 32-bit return. Remaining width gaps are results stored into integer-typed slots or list elements, arithmetic mixed with calls, and make results consumed outside a whole-call `show`. Arithmetic stored into a slot already typed as double remains on the existing x87 path. A literal of 2^31 or more remains a double value since 2026-12-04, and literal-only expressions fold in double precision on all targets. Since 2026-12-03 all three targets print the 32-bit value they have with the C lanes' `%g` spelling | no-FPU wrap plus untyped stored/call/list results |
+| Gap | Current boundary |
+| --- | --- |
+| Integer width | On i386, no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while` takes x87, and an eligible no-call arithmetic `make` return uses the double ABI only when every caller shows the whole result (`fp_int_width.sa`). Integer-typed stores/list elements, stored call results, call-mixed arithmetic and other return contexts remain 32-bit (`fp_int_width_scope.sa`). AArch64/RV64IM keep all-integer run-time expressions on their 32-bit path, independent of AArch64's hardware support for double-typed expressions; literal-only expressions fold in double precision on all targets. |
+| Non-i386 FP calls, lists and indices | i386 supports the broader `fp_expr`, `fp_cmp`, `fp_call*` and double-list surface. AArch64/RV64IM support the pinned scalar slice above but still refuse double parameters/results, double lists/growth/aliases and double indices; 12 `refuse_no_x87/` controls plus the combined-fixture refusals pin this boundary. |
+| Aggregates and fixed heaps | List parameters/results, whole-list rebinding, nested/list/double struct fields and struct call results remain open. Growable lists have a separate 1 MiB `brk` heap (131072 32-bit elements in one list); strings and `read_file` share the bounded 60 KiB concat/read heap; neither heap reclaims outgrown/dead spans in native32. |
+| Runtime breadth and GC | The bounded file/process surface is landed, but appending, directory APIs, larger inputs, broader language/runtime parity and a native32 collector remain outside the accepted subset. See [REMAINING_WORK](REMAINING_WORK.md) and [NATIVE32](NATIVE32.md); R02 is not closed. |
 
-**2026-12-08 i386 run-time integer-width slice.** The x87 path handles no-call run-time arithmetic shown directly or consumed by a numeric condition, and a no-call arithmetic `give` from an otherwise-integer `make` when every call site is a whole-call `show`. `fp_int_width.sa` pins the C-lane result, `square(46341)`, both no-FPU wraps, the literal-only fold, all three image sizes and deterministic output. `fp_int_width_scope.sa` separately pins the unchanged 32-bit behavior of stored slots, integer list elements, stored call results and arithmetic mixed with calls. The complete native32/ARM64/RV64IM gate set is in [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Integer-typed stores/lists, call-mixed expressions and returns consumed outside direct `show` remain open.
+**2026-12-08 i386 run-time integer-width slice.** The x87 path handles no-call run-time arithmetic shown directly or consumed by a numeric condition, and a no-call arithmetic `give` from an otherwise-integer `make` when every call site is a whole-call `show`. `fp_int_width.sa` pins the C-lane result, `square(46341)`, both no-FPU wraps, the literal-only fold, all three image sizes and deterministic output. `fp_int_width_scope.sa` separately pins the unchanged 32-bit behavior of stored slots, integer list elements, stored call results and arithmetic mixed with calls. AArch64/RV64IM keep those all-integer paths 32-bit even after their scalar double slice landed. The complete native32/ARM64/RV64IM gate set is in [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Integer-typed stores/lists, call-mixed expressions and returns consumed outside direct `show` remain open.
 
 A second item, a double as a **list element**, closed on i386 on 2026-12-03
 (below), and a third, a decimal literal of any length, with it: a literal past
 15 significant digits or 22 decimal places is now converted to the correctly
-rounded double the C lanes' `strtod` returns instead of being refused. On
-AArch64 and RV64IM a run-time double is still refused by name.
+rounded double the C lanes' `strtod` returns instead of being refused. At that 2026-12-03 step AArch64 and RV64IM refused run-time doubles; PR #151
+later landed the scalar slice above, while double lists remain non-i386
+refusals.
 
 A fourth item, the **spelling of an integer printed at run time**, closed on
 2026-12-03: all three targets now print a 32-bit integer the way the C lanes
@@ -57,7 +184,7 @@ print a number, `%g` of its double value -- the plain digits below 1000000
 (`1000000` → `1e+06`, `1234567` → `1.23457e+06`, `9999995` → `1e+07`,
 `-2147483648` → `-2.14748e+09`), rounded to nearest with ties to even. Fixture
 `int_g_print.sa` (8656-byte i386 image with x87 workspace; 8308 bytes on the
-no-FPU targets; the oracle is the C lane). Its output remains byte-identical on
+AArch64/RV64IM integer-only-expression paths; the oracle is the C lane). Its output remains byte-identical on
 all three. The direct-display/condition widening leaves integer-typed stored values and
 list elements unchanged, as well as arithmetic mixed with calls. The later
 make-return slice retypes only eligible no-call arithmetic returns whose call
@@ -68,7 +195,9 @@ such a literal is a double value everywhere, because the C lanes keep every
 number as a double. `hold m = 3000000000` then `show m` prints `3e+09` on
 i386, and every constant over such literals -- an arithmetic expression, a
 comparison, a `when`/`while` condition, a `&&`/`||` chain -- folds on all three
-targets. The same work closed nine silent wrong answers on i386: a double can
+targets. `big_literal_runtime.sa` remains i386-only because it combines a
+stored big literal with double list and call forms, although scalar stored
+doubles themselves now run on all three targets. The same work closed nine silent wrong answers on i386: a double can
 no longer be stored in a numeric struct field, assigned to a string field,
 passed to a `str` parameter, given by a `-> str` make, used as a `concat`
 operand, or cross the two 8-byte kinds in a `hold`.

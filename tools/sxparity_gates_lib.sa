@@ -52,7 +52,7 @@ make ep_snippet(source: str, want: str, base: str) -> num {
 
 // CSV dialect sniffing and JSON path creation: two stdlib surfaces whose
 // expectations come from outside Sayanox, each compiled and run on seed-min,
-// gen2, native_aot and gen1_min, and required to agree with the frozen oracle
+// gen2, native_aot and sxc_native, and required to agree with the frozen oracle
 // and with each other. Split out of ep_next so it can be run on its own.
 make ep_sniff_create() -> num {
   hold dir = "selfhost/seed_tests/stdlib_next"
@@ -369,7 +369,7 @@ make ep_next() -> num {
   // NormalizationTest rows read at run time from selfhost/stdlib_unorm_cases.txt
   // and adds an API layer from the independent Python reference. It is too big
   // for native_aot, so kind 2 is skipped here and covered by the compact
-  // companion below; gen1_min (kind 3) is a C backend and runs the depth
+  // companion below; sxc_native (kind 3) is the full native compiler and runs the depth
   // fixture like the other two.
   hold un_src = "selfhost/stdlib_unorm_test.sa"
   hold un_want = "selfhost/stdlib_unorm.want"
@@ -512,7 +512,7 @@ make ep_next() -> num {
   // Compatibility forms: the same 20034 official rows, now through NFKC and
   // NFKD, split into two payloads read at run time. The depth fixture is too
   // big for native_aot, so kind 2 is skipped here and covered by the compact
-  // companion below; seed-min, gen2 and gen1_min run it.
+  // companion below; seed-min, gen2 and sxc_native run it.
   hold nk_src = "selfhost/stdlib_nfkc_test.sa"
   hold nk_want = "selfhost/stdlib_nfkc.want"
   hold nk_present = bt_require_file(nk_want)
@@ -547,7 +547,7 @@ make ep_next() -> num {
   // per full fold and per SpecialCasing direction from the independent Python
   // reference, plus the properties and the folding invariants. Like uwidth and
   // ugraph it exceeds the bounded native_aot profile, so kind 2 is skipped here
-  // and covered by the compact companion below; seed-min, gen2 and gen1_min all
+  // and covered by the compact companion below; seed-min, gen2 and sxc_native all
   // run it. The fixture is generator-shaped for seed-min: every list literal is
   // built from plain numeric names, and 0x literals are written in decimal.
   hold kc_src = "selfhost/stdlib_ucase_test.sa"

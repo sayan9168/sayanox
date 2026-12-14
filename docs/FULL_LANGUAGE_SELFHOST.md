@@ -16,6 +16,7 @@
 The old subset/refusal descriptions below are historical, not the current v1
 specification or outstanding full-language acceptance blockers.
 
+<!-- historical-commands:start -->
 Updated 2026-10-17. The previous version of this file described a Stage-2 C
 host, a `make stage2` target and a `bootstrap_full_language_selfhost.sh`
 one-command bootstrap. **None of those exist in this repository** — see
@@ -456,3 +457,5 @@ The workaround in the tree is `chr(123)` / `chr(125)`, with a comment at the
 site. This is a gen2 divergence, not a language rule; it is recorded here and
 in [NATIVE32.md](NATIVE32.md) rather than fixed, because the condition
 scanner is shared with the act-8 rewrite and the blast radius is wide.
+
+<!-- historical-commands:end -->

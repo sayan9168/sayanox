@@ -10,12 +10,12 @@ Packages under `registry/<name>/` (`pkg.meta`, `main.sa`).
 
 ## Commands
 
-There is one program, `./tools/sxpkg`, built from `tools/sxpkg.sa` by gen2
-(`make sxpkg`). It answers every command; `tools/sxpkg.sh` was deleted on
+There is one program, `./tools/sxpkg`, built from `tools/sxpkg.sa` by the
+Sayanox native tool builder (`./sx tool sxpkg`). It answers every command; `tools/sxpkg.sh` was deleted on
 2026-10-22 and nothing replaces it.
 
 ```sh
-make sxpkg
+./sx tool sxpkg
 ./tools/sxpkg init
 ./tools/sxpkg sync                    # http(s): needs an opt-in, see below
 ./tools/sxpkg search math
@@ -63,7 +63,7 @@ show dbl(21)
 show sqr(6)
 ```
 
-`make test-pkgs` pins this path: it asserts the seeded `INDEX`, `list`,
+`./sx target test-pkgs` pins this path: it asserts the seeded `INDEX`, `list`,
 `search` and `info` output, then compiles the `use` program above with
 seed-min and gen2 (and native when `selfhost/native_aot` is built) and
 compares stdout. No bootstrap target touches the network — `sync` and a remote `fetch` are the
@@ -79,7 +79,7 @@ export SAYANOX_REGISTRY=https://raw.githubusercontent.com/sayan9168/sayanox/main
 ## Offline lock and integrity sums
 
 Everything in this section works with no network. It is what
-`make test-sxpkg`, `make test-pkgs` and `make test-registry-sums` check.
+`./sx target test-sxpkg`, `./sx target test-pkgs` and `./sx target test-registry-sums` check.
 
 **Lock file.** `sx.lock` holds one `name=version` line per package the project
 has added (`sxpkg add`). It records *which* version a project uses, nothing
@@ -107,12 +107,11 @@ sig=f208da529095dde17fb59dea682aff26d27d8e39a515756dd3630369cbc3d24b
 **The sum.** `sum=` is a *content check*, not a security hash: starting from
 `h = 0`, for each byte `b` of `main.sa` in order, `h = (h * 31 + b) mod
 1000000007`. It is computed by the Sayanox tool itself (`sxpkg sum <file>`
-prints `sxpkg: sum <N> <file>`; the tool is built by gen2). An independent
-`od` + `awk` computation over the same bytes gives the same numbers for all
-three sample packages. It catches an edited or truncated `main.sa` against its recorded
+prints `sxpkg: sum <N> <file>`). Frozen independent expectations pin the
+sample-package values. It catches an edited or truncated `main.sa` against its recorded
 `pkg.meta`, but it does not stop a deliberate forgery: two files that differ by
 `+1` in one byte and `-31` in the next have the *same* `sum=`.
-`make test-sxpkg-crypto` builds exactly that collision -- `give` changed to
+`./sx target test-sxpkg-crypto` builds exactly that collision -- `give` changed to
 `hJve` in the seeded `math/main.sa` keeps `sum=718013937` -- and requires
 `verify` to refuse it, which it can only do through `sha256=`. The current
 sums are hello `522968026`, math `718013937` and strings `120085778`.
@@ -163,7 +162,7 @@ prints one line per package:
 `SAYANOX_REQUIRE_SIGNED=1` turns "cannot check" into a failure, for a project
 that wants every package authenticated or none installed. Over a registry
 with no signatures at all, `verify`'s output is byte-identical to the
-pre-signature tool's (`make test-sxpkg-crypto` pins that with `cmp`); a signed
+pre-signature tool's (`./sx target test-sxpkg-crypto` pins that with `cmp`); a signed
 one adds `sxpkg: signature ok <name>`.
 
 **`sxpkg verify`.** For every `name=version` in `sx.lock` it checks, offline:
@@ -188,7 +187,7 @@ or `sxpkg: verify FAILED (N problem(s))` and exits non-zero otherwise. With no
 ```sh
 ./tools/sxpkg verify
 ./tools/sxpkg sum registry/math/main.sa
-make test-registry-sums   # the index, the sums and a real build per package
+./sx target test-registry-sums   # the index, the sums and a real build per package
 ```
 
 The sums are regenerated when a package changes (`sxpkg sum` on the new
@@ -312,13 +311,13 @@ brings in calc, and calc's `use ".sayanox/registry/math/main.sa"` is spliced
 along with it (paths resolve from the main program's directory). seed-min,
 gen2 and native all agree on the result.
 
-`make test-pkgs` pins all of the above, including the two `sxpkg: DEP ...`
+`./sx target test-pkgs` pins all of the above, including the two `sxpkg: DEP ...`
 errors and the "cannot write" message.
 
-**Not provided:** public-key signatures, version ranges, a real solver, or any
-fetch during resolve/verify — everything above reads local directories only.
-Signing is the symmetric kind described above: a shared secret, not a
-publisher's private key. The
+**Not provided in the offline install path:** version ranges, a general
+solver, or any fetch during local resolve/verify. Optional HMAC signing is
+symmetric; the separate Curve25519 package/index signature commands are
+documented below and require an explicit trusted-key policy. The
 http(s) halves of `sync`, `install` and `fetch` are the only commands that can
 open a socket, they need an explicit opt-in, and no bootstrap target uses
 them.
@@ -328,17 +327,17 @@ them.
 * `verify`, `install`, `install-local` and `search` exit **1** when they report
   a `FAILED`/`DEP` problem or have no index to read. An unknown command exits
   **2**. The program sets these itself; the shell that used to read its report
-  is gone. All pinned by `make test-sxpkg-polish`.
+  is gone. All pinned by `./sx target test-sxpkg-polish`.
 * `add` warns when the package has no local registry copy yet.
 * The online commands (`sync`, `install`, `fetch`, `publish`) and their
   thin-design limits are in [`SXPKG_ONLINE.md`](SXPKG_ONLINE.md). Since
   2026-10-22 `sha256=` and symmetric HMAC `sig=`/`signer=` are recorded and
-  checked (`make test-sxpkg-crypto`), and since **2026-10-24** `stdlib/pubkey.sa`
+  checked (`./sx target test-sxpkg-crypto`), and since **2026-10-24** `stdlib/pubkey.sa`
   + `tools/sxpkg.sa` add **Curve25519 Schnorr-SHA256 public-key signatures** for
   both packages (`sxpkg keygen`, `sxpkg pubsign`, `sxpkg verify-pub`, `pubsig=`)
   and registry indices (`sxpkg sign-index`, `sxpkg verify-index`, `INDEX.sig`),
   pinned against `.sayanox/trusted_keys` and enforced on `sync` and `verify`
-  under `SAYANOX_REQUIRE_PUBKEY=1` (`make test-sxpkg-pubkey`, verified with the
+  under `SAYANOX_REQUIRE_PUBKEY=1` (`./sx target test-sxpkg-pubkey`, verified with the
   publisher's `.sec` secret seed deleted from disk). Online key distribution /
   certificate authorities are still outside scope, and transfers stage via
   `.part` files.
@@ -352,7 +351,7 @@ explicit `sync`, `install` or `fetch` operations; bootstrap uses none of them.
 
 A project root that is not a directory fails the same way it did when the
 wrapper's `cd` failed: `sxpkg: could not run verify in project <path>`, exit 1.
-`make test-pkg-errors` (part of `test-pkgs`) checks both that and the absent
+`./sx target test-pkg-errors` (part of `test-pkgs`) checks both that and the absent
 index. `sum=` is still not cryptographic (`sha256=` is, and is checked
 alongside it), and none of these checks are a sandbox for untrusted package
 trees or symlinks: they say what the bytes are, not that running them is safe.

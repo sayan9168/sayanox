@@ -96,7 +96,7 @@ index out of C). `read_dir` skips `.`/`..` and names containing a newline or
 carriage return, and caps one directory at 4096 names and 4 MB; `path_kind`
 and `path_size` use `lstat`, so a symlink reports `3` and is never followed;
 `path_real` is `realpath(3)`. seed-min and the native backend refuse all four
-(`make test-path-builtins` pins both the behaviour and the refusal).
+(`./sx target test-path-builtins` pins both the behaviour and the refusal).
 
 `spawn`, `child_send`, `child_recv`, `child_line` and `child_close` are the
 process surface added on 2026-10-17 so Sayanox tools can drive another Sayanox
@@ -108,7 +108,7 @@ runtime) instead of killing the caller. `child_recv` returns text, so an
 embedded NUL byte ends the string early; use `child_line` for line protocols.
 `make_dir`, `make_link` and `remove_path` complete the filesystem surface the
 same client needs; `remove_path` falls back to `rmdir` for a directory.
-`make test-proc-builtins` pins all of it, and seed-min refuses every one of
+`./sx target test-proc-builtins` pins all of it, and seed-min refuses every one of
 these builtins the same way it refuses the directory ones.
 
 `run_command(cmd)` was added on 2026-10-21 to answer the one question `spawn`
@@ -120,7 +120,7 @@ so a recipe redirects around the Sayanox program, not inside it. It is a *driver
 build system: the quoting rules are the shell's, which is why the command lines
 it is given are built from paths this repository controls. `tools/sxdiag.sa`
 is the first consumer -- the four negative-diagnostic suites that used to be
-four `.sh` files -- and `make test-sxdiag` pins its status mapping
+four `.sh` files -- and `./sx target test-sxdiag` pins its status mapping
 (`show run_command("exit 3")` prints `3`). seed-min refuses it like every
 other late builtin; the native32 backend landed it on i386/AArch64/RV64IM on
 2026-12-08, the same day as `spawn`.
@@ -141,8 +141,8 @@ it — `tools/sxlink.sa` stopped compiling because its own zero-argument `run()`
 had been rewritten to the builtin.
 
 `write_bytes`, `bytes_f64` and the six bitwise calls are the byte-buffer
-surface added on 2026-10-18 as the first step toward rewriting
-`selfhost/native_aot.c` in Sayanox: a byte buffer is an ordinary list of
+surface added on 2026-10-18 as the first step toward rewriting the now-retired
+C native backend in Sayanox: a byte buffer is an ordinary list of
 numbers, `push` grows it, `xs[i] = v` patches it, `len` bounds it and
 `write_bytes` is what finally puts it on disk. `write_file` cannot do that
 job because it takes a C string and therefore stops at the first NUL byte;
@@ -158,7 +158,7 @@ covers every register, prefix, ModRM and displacement a code emitter needs;
 `bit_not(x)` for a small `x` is the one call whose result is never exact, so
 the idiom is `bit_and(bit_not(x), mask)`. An operand outside `0`-`2^64`, a
 shift count outside `0`-`63` or a byte outside `0`-`255` is a hard error, not
-a silent zero. `make test-native-primitives` pins all of it: it checks every
+a silent zero. `./sx target test-native-primitives` pins all of it: it checks every
 operator against a value computed in C and then runs a static x86-64 ELF
 executable that a Sayanox program wrote with nothing but `push`, the bitwise
 helpers and `write_bytes`.
@@ -172,7 +172,7 @@ that round-trips a binary file is `hold n = read_bytes(p, xs)` followed by
 `xs[i]`. It appends rather than returning a fresh list for the same reason
 `bytes_f64` appends: the codegen still has no list-typed return for a builtin.
 `-1` means it could not be read, and then nothing was appended, so a caller can
-retry into the same buffer. `make test-read-bytes` pins the round trip through
+retry into the same buffer. `./sx target test-read-bytes` pins the round trip through
 a NUL byte and a `0xFF` byte, the append-on-second-read contract, the `-1`,
 and the refusal by seed-min and by the native backend.
 
@@ -199,7 +199,7 @@ double num)`, plus a `#error sayanox-min: unknown function:` for the recursive
 ones), so it was loud at build time, but the cause was invisible in the `.sa`
 source. The pre-pass now recognises `//` and runs to the end of the line
 before it can see a quote, the same way the real lexer already did.
-`make test-comment-quotes` pins it from both ends: a fixture whose comment
+`./sx target test-comment-quotes` pins it from both ends: a fixture whose comment
 carries one quote must still compile to `double a, double b`, run, and print
 `3`; `tools/sxpkg.sa` must still compile to a typed `char *toml_field(char
 *text, char *key)` with no mangled parameter list; and seed-min, which has its
@@ -210,7 +210,7 @@ without a C helper. It flushes stdout before terminating, returns a number
 type, and follows the ordinary-expression rule above (`hold code = exit(2)`,
 `show exit(2)`); bare `exit(2)` on its own line is an `unknown statement` like
 every other bare call. seed-min, native AOT and the checked-in Stage-2 seed do
-not implement it (`make test-exit-builtin` pins both the behaviour and the
+not implement it (`./sx target test-exit-builtin` pins both the behaviour and the
 refusal).
 
 The maintained C backends accept the builtins in expressions (for example,
@@ -243,6 +243,6 @@ show gcd(48, 36)     // 12   (recursive, uses %)
 
 It is deliberately numeric-only: the native-AOT subset has no string-returning
 functions and no list/string function parameters, so every helper here runs
-unchanged on seed-min, gen2 and native (`make test-stdlib` compares their
+unchanged on seed-min, gen2 and native (`./sx target test-stdlib` compares their
 output). Use the builtins above for string and list work. This is not a full
 standard library — [`STATUS.md`](STATUS.md) records that boundary.

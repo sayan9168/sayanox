@@ -1,0 +1,5 @@
+// use "stdlib/tiny.sa"
+// An odd " quote in a comment must not change string state: use "stdlib/tiny.sa"
+hold url = "https://example.invalid//stdlib/tiny.sa"
+hold note = "prose mentions use \"stdlib/tiny.sa\" without loading it"
+show url

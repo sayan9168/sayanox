@@ -161,12 +161,10 @@ make xc_text_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable:
   }
   give 0
 }
-// A program only i386 can answer, because it needs the x87 unit: the image and
-// its header, the gen2 C lane as the oracle (clane = 1, which every program
-// here sets), and the image's own output. The refusal on the two targets
-// without an x87 unit is pinned by the refuse_no_x87 directory, which also
-// builds each program on i386. runnable is 0 only when the kernel cannot
-// execute i386.
+// The historically named refuse_no_x87 directory pins the forms still outside
+// the AArch64/RV64IM scalar runtime-FP subset (double calls, lists and indices)
+// and checks that i386 accepts each program. runnable is 0 only when the kernel
+// cannot execute i386.
 // Runtime-FP fixtures have target-specific executable/helper segments, so their
 // data bytes and ELF program-header counts are not compared to an i386 image.
 // Validate the ELF64 load layout, then require both gen2's C lane and the
@@ -700,20 +698,12 @@ make xc_containers(d: str, arch: str) -> num {
   }
 
   when string_eq(arch, "arm64") == 1 { hold unknown = xb_fail_command(xc_command("selfhost/native32_tests/expr.sa", kp_join(d, "bad.elf"), "sparc"), kp_join(d, "unknown.err"), "native32: unknown target") }
-  // fp_runtime is the run-time half of the double story. Its i386 image is the
-  // only one that carries the %g routine and its work area, so its data block
-  // cannot be compared byte-for-byte against the two folding targets the way
-  // every other fixture's can. Instead each target gets its own image, a fixed
-  // i386 size, and one output oracle that all three must meet.
-  // fp_show and fp_runtime are the two halves of the double story, and they
-  // are the only fixtures whose data block is legitimately arch-specific: on
-  // i386 a bare decimal literal is a run-time value formatted by the %g
-  // routine, so that image carries the routine's 64-byte work area, while
-  // arm64 and riscv64 have no routine and fold the same literal at compile
-  // time. Comparing their data images across ISAs would therefore assert
-  // something that is no longer true. What must hold, and is asserted below,
-  // is that all three targets PRINT the same bytes -- checked against the same
-  // oracle, from the C lane.
+  // fp_runtime is the run-time-formatting half of the double story. i386
+  // carries its x87/dtoa workspace; AArch64 and RV64IM images carry target
+  // workspaces and, when needed, a separate integer-only helper segment. Their
+  // data/ELF images are therefore not required to be byte-identical across
+  // ISAs. What must hold, and is asserted below, is deterministic encoding per
+  // target and identical output against the independent C-lane oracle.
   hold fs_image = kp_join(d, "fp_show.elf")
   hold fs_build = pg_command(xc_command("selfhost/native32_tests/fp_show.sa", fs_image, arch), "folded double encode")
   hold fs_again = pg_command(xc_command("selfhost/native32_tests/fp_show.sa", kp_join(d, "fp_show-again.elf"), arch), "deterministic folded double encode")
@@ -746,19 +736,20 @@ make xc_containers(d: str, arch: str) -> num {
     // function or parameter identified by the whole-program kind scan.
     hold fc_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_call.sa", kp_join(d, "fp_call-refused.elf"), arch), " >"), concat(kp_join(d, "fp_call-refused.log"), " 2>&1")))
     when fc_try == 0 {
-      hold fc_should_fail = gl_fail("a double parameter or result must be refused on a target with no floating-point unit")
+      hold fc_should_fail = gl_fail("a double parameter or result must be refused outside this target's supported runtime-FP subset")
     }
     hold fp_try = run_command(concat(concat(xc_command("selfhost/native32_tests/fp_call_prop.sa", kp_join(d, "fp_call_prop-refused.elf"), arch), " >"), concat(kp_join(d, "fp_call_prop-refused.log"), " 2>&1")))
     when fp_try == 0 {
-      hold fp_should_fail = gl_fail("a double flowing through a parameter must be refused on a target with no floating-point unit")
+      hold fp_should_fail = gl_fail("a double flowing through a parameter must be refused outside this target's supported runtime-FP subset")
     }
   }
   // R02 integer width: variables are runtime operands, so their product must
   // use i386 x87 instead of wrapping in a 32-bit multiply, whether shown
   // directly, used by a numeric condition, or returned from a no-call arithmetic
   // `make` whose callers use the whole result only in `show`. The literal-only
-  // product is folded on all targets. AArch64/RV64IM have no FPU and keep the
-  // documented wrap for the runtime product and integer-returning make.
+  // product is folded on all targets. AArch64/RV64IM keep all-integer
+  // expressions on the 32-bit path, hence the documented wrap for the runtime
+  // product and integer-returning make.
   hold iw_source = "selfhost/native32_tests/fp_int_width.sa"
   hold iw_image = kp_join(d, "fp_int_width.elf")
   hold iw_build = pg_command(xc_command(iw_source, iw_image, arch), "run-time integer-width encode")
@@ -971,11 +962,11 @@ make xc_containers(d: str, arch: str) -> num {
       }
     }
   }
-  // R02: what the backend accepts on i386 and still refuses by name on the two
-  // targets with no x87 unit. fp_expr.sa is floating-point arithmetic in an
-  // expression, fp_cmp.sa is comparisons, truthiness and a double index, and
-  // fp_list.sa is a list of doubles. Each `.want` comes from the C lane, which
-  // is asserted here so the oracle is not a recording of this backend.
+  // R02: broader i386 FP programs that still contain forms outside the
+  // AArch64/RV64IM scalar slice. fp_expr.sa includes double calls/lists and
+  // `%`; fp_cmp.sa includes FP logical chains and a double index; fp_list*.sa
+  // uses double lists. Each `.want` comes from the asserted C lane. These
+  // whole-program refusals do not negate the scalar runtime-FP positives above.
   hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\n"
   hold fi = 0
   while fi < len(fx_names) {
@@ -988,7 +979,7 @@ make xc_containers(d: str, arch: str) -> num {
     when string_eq(arch, "i386") == 0 {
       hold ftry = run_command(concat(concat(xc_command(fsource, kp_join(d, "fp-refused.elf"), arch), " >"), concat(kp_join(d, "fp-refused.log"), " 2>&1")))
       when ftry == 0 {
-        hold fshould_fail = gl_fail("a double expression must be refused on a target with no floating-point unit")
+        hold fshould_fail = gl_fail("a program outside this target's supported runtime-FP subset must be refused")
       }
     } otherwise {
       hold fbuild = pg_command(xc_command(fsource, fimage, arch), "double expression encode")
@@ -1223,8 +1214,8 @@ make xc_containers(d: str, arch: str) -> num {
   // all constants -- folded `show`s and constant conditions -- so every target
   // answers it and the oracle is the C lane. big_literal_runtime.sa holds the
   // literal in a variable, a list element, a parameter and a condition: i386
-  // evaluates it on the x87 unit, and the two targets without one refuse it by
-  // name.
+  // evaluates the whole program on x87; AArch64/RV64IM still refuse the
+  // combined program because it also contains double list and call forms.
   hold bl_source = "selfhost/native32_tests/big_literal.sa"
   hold bl_image = kp_join(d, "big_literal.elf")
   hold bl_build = pg_command(xc_command(bl_source, bl_image, arch), "big literal encode")

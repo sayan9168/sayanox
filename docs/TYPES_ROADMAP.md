@@ -13,7 +13,13 @@ First-use literal/type-argument agreement now also holds on gen2/gen3; see
 Dated implementation notes below are historical where they describe generic
 structs as entirely absent or describe expansion work as still pending.
 
-Status: seed hold annotations and fully typed num/str/list functions and generic function specialization implemented; **generic structs are implemented on all three backends** (2026-10-13) as one mangled concrete struct per instantiation, gated by `make test-generic-structs` with a shared parity fixture and five named refusals. What is still missing is listed under "What is still missing" below.
+Status: seed hold annotations and fully typed num/str/list functions and generic function specialization implemented; **generic structs are implemented on all three backends** (2026-10-13) as one mangled concrete struct per instantiation, gated by `./sx target test-generic-structs` with a shared parity fixture and five named refusals. What is still missing is listed under "What is still missing" below.
+
+## Historical implementation log (2026-10-13 through 2026-10-28)
+
+The dated notes and retired C file names below are preserved as history. Use the
+current contract above and [STATUS](STATUS.md) for present support.
+<!-- historical-commands:start -->
 
 The runtime kinds are double, string, double-list, and named literal-typed
 struct. Function generics specialize by kind, not arbitrary structural type.
@@ -65,8 +71,7 @@ of a safe implementation:
    three: `hold p: Pt = Pt { 1, 2 }` and `hold q: Pt = p` preserve `Pt`'s
    identity; `hold p: Pt = 5` and `hold p: Pt = Other { 1, 2 }` are errors.
    Seed-min records the declared struct index beside the annotation; native
-   records it during collection and rechecks it at emission. `make
-   test-type-refusals` pins the positive copy plus both negative cases. Calls,
+   records it during collection and rechecks it at emission. `make test-type-refusals` pins the positive copy plus both negative cases. Calls,
    returns and reassignment still cannot be checked against a struct type on
    every backend.
 5. **A finite specialization worklist** — done by construction: instantiation
@@ -143,10 +148,11 @@ is good.
   A first bad literal now produces a precise semantic `#error`, without needing
   a previous good literal. The existing two-value-kinds error remains present
   for programs that also violate that rule. See the new gate coverage below.
-* **Struct-typed calls, returns and reassignment** — concrete `hold` annotations
-  are portable now, but parameter/return annotations and reassignment of a
-  struct value remain outside the shared slice. In particular, generic-struct
-  identity in function signatures still needs a richer type representation.
+* **Uniform struct-typed functions and generic-struct signatures** — this dated
+  list predates the later concrete struct parameter/return slices on gen2/gen3
+  and x86-64 native ([SYNTAX](SYNTAX.md), [NATIVE](NATIVE.md)). A uniform
+  all-backend/native32 contract and generic-struct identity in function
+  signatures still need a richer shared type representation.
 * **Struct field annotations** — `p: Pt` inside a struct body is refused on
   all three backends since 2026-10-13 (`struct field annotations are not
   supported: write just the field name`, `test-type-refusals`). Before that
@@ -597,3 +603,5 @@ under 64 MiB (byte-identical to uncapped output), no-Make/poison-tool integratio
 release-plan validation and offline recovery all passed. Recovery parts and
 the compiler-source checksum pin were refreshed; `sx` and the native compiler
 anchor are unchanged. This does not claim a remote CI run or a published release.
+
+<!-- historical-commands:end -->

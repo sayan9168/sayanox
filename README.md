@@ -53,10 +53,11 @@ sha256sum -c bootstrap/sx.sha256
 ./sx verify-entry
 ./sx target test-ported test-ported-more test-memory
 ./sx target test-driver
-./sx migration  # 236/236 original target names implemented
+./sx migration  # 243 / 243 registered target names implemented
 ```
 
-**All 236 original target names are implemented in Sayanox.** Unknown targets
+**All 243 registered target names are implemented in Sayanox: 236 frozen
+original names plus seven added after the migration checkpoint.** Unknown targets
 fail with exit 2, with no fallback. `./sx ci` runs the complete original
 minimum-selfhost, gen3 and native acceptance chain; target registration alone
 is not proof of acceptance. See the migration ledger for measured results.
@@ -117,13 +118,14 @@ The seed kit specializes an existing code model; it does not claim trained weigh
 | [release](.github/workflows/release.yml) | Entry verification and full acceptance before packaging/publication; packaging is bound to the resolved tested commit id, an existing tag must already name it, and the published tag is re-read afterwards (`./sx release-identity` runs the check only) |
 
 ```sh
-./sx ci  # exits 1 until the entire original acceptance surface is implemented
+./sx ci  # fail-closed migration and complete acceptance chain
 ```
 
 The original hard-gate chain (`doctor`, `true-selfhost`, `gen3`, `native-test`)
-has not been replaced with just the migrated subset. Older proof references
-below and historical gate logs describe earlier runs, not a successful run of
-all those targets through the new driver. Check availability with `./sx migration`.
+has not been replaced with just the migrated subset. Historical gate logs
+below describe the dates on which they were recorded; use `./sx migration`,
+`./sx ci` and [STATUS](docs/STATUS.md) for the current registration and
+acceptance state.
 
 ---
 
@@ -158,8 +160,8 @@ The **pure-min** dialect currently supports:
 | Native AOT (x86-64 Linux, written in Sayanox) | ✅ (`selfhost/native_aot.sa`, C backend deleted) |
 | Portable IR VM (`tools/sxirexec.sa`) | ✅ executes `emit_to_ir` portable IR directly in Sayanox |
 | i386 Linux ELF, emitted by a Sayanox program | ✅ integer expressions, static string spans, `len`, byte indexing, bounded variable-to-variable `concat`, and run-time doubles with `%g` output |
-| aarch64 & riscv64 ELF64, emitted & user-mode executed in Sayanox | ✅ `tools/native32.sa` emits the same bounded integer/string subset; `tools/sxisaexec.sa` executes it with six-way parity |
-| Doubles (`fp_show`, `fp_runtime`, `fp_stored`) | ✅ `show 1.5` folds to a literal, on i386 a double computed at run time goes through an in-image `%g` formatter (6 significant digits, trailing zeros stripped), and on i386 `hold x = 1.5` stores a real 8-byte double that `show` reads back — including a copy and a frame local; a double in a **list element, argument or return** position is still refused by name |
+| aarch64 & riscv64 ELF64, emitted & user-mode executed in Sayanox | ✅ `tools/native32.sa` emits the bounded integer/string subset plus its pinned scalar run-time-FP slice; `tools/sxisaexec.sa` executes it with cross-lane oracles |
+| Doubles (`fp_show`, `fp_runtime`, `fp_stored`, `fp_runtime_smoke`) | ✅ constant folding and `%g` spelling on all native32 targets; stored/reassigned doubles and the pinned scalar arithmetic/condition/`numstr`/`concat`/`chr`/`exit` slice run on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only soft-float). i386 additionally supports double calls, lists and indices; those remain named AArch64/RV64IM refusals |
 
 See [docs/STATUS.md](docs/STATUS.md) for the full tested feature matrix and known limitations.
 
@@ -167,9 +169,10 @@ See [docs/STATUS.md](docs/STATUS.md) for the full tested feature matrix and know
 
 ## Status
 
-Two tables, nothing between them. 168 `./sx target test-*` targets back them up; the
-four hard gates above have to stay green, with gen3 and gen4 byte-identical,
-for anything to move from the second table to the first.
+Each completed row names its executable proof target. The four hard gates above
+must stay green, with gen3 and gen4 byte-identical. Open obligations live in the
+[20-item work register](docs/REMAINING_WORK.md) rather than in a second,
+duplicated status table.
 
 ### Done — and the gate that proves it
 
@@ -186,7 +189,7 @@ for anything to move from the second table to the first.
 | 9 | **Third and fourth machine targets, emitted** — `tools/native32.sa` with `arm64` emits ELF64/EM_AARCH64 and with `riscv64` emits ELF64/EM_RISCV (RV64IM); containers, goldens, three-way data-segment agreement across i386/arm64/riscv64 (now `concat` programs included: their literal pointers and heap cursor are written at run time), the string-copy, `string_eq`, `chr`, nested-`chr`, `concat`-expression, `chr`-expression, list-alias, struct-`show` and file-I/O fixtures on all six execution paths and the refusals are pinned | `./sx target test-native-arm64`, `./sx target test-native-riscv64` |
 | 10 | **Module namespacing, one layer out** — `tools/sxmod.sa` rewrites `module NAME from "path"` + `alias.member` into prefixed flat declarations. The gate first proves the flat dialect **cannot** compose two modules that both declare `add` (all three backends refuse it), then compiles the namespaced version to identical stdout, and pins 16 refusals | `./sx target test-sxmod` ([MODULES.md](docs/MODULES.md)) |
 | 11 | **Explicit native trust anchor pinned and audited** — Sayanox SHA-256/size audit, source/anchor fixed point, isolated no-C/poisoned-compiler reconstruction and real own-source emission determinism; not independent trust proof | `./sx target test-trust-anchor`, `./sx target test-native-bootstrap` |
-| 12 | **Phase D steps 1–10: the entire x86-64 native AOT backend is Sayanox (`selfhost/native_aot.c` deleted)** — `selfhost/native_aot.sa` + `tools/sx{enc,infer,data,emit,runtime,gc,link,pipeline}_lib.sa` + `tools/sxdefs.sa` + `tools/sxemit.sa` replace and delete the 4,598-line C backend cleanly as the sole producer of `./selfhost/native_aot` | `./sx target test-native-sxemit`, `./sx target test-native-emit-split`, `./sx target native-test` |
+| 12 | **Phase D steps 1–10: the entire x86-64 native AOT backend is Sayanox (retired C backend deleted)** — `selfhost/native_aot.sa` + `tools/sx{enc,infer,data,emit,runtime,gc,link,pipeline}_lib.sa` + `tools/sxdefs.sa` + `tools/sxemit.sa` replace and delete the 4,598-line C backend cleanly as the sole producer of `./selfhost/native_aot` | `./sx target test-native-sxemit`, `./sx target test-native-emit-split`, `./sx target native-test` |
 | 13 | **Stage-2 native parity** — concrete struct-typed `make` parameters & returns and `${id}` string interpolation work natively in `selfhost/native_aot.sa`, matching `gen2` byte-for-byte across 13 positive fixtures and 23 refusals | `./sx target test-native-stage2-parity` |
 | 14 | **Portable IR virtual machine (`tools/sxirexec.sa`)** — loads and executes `emit_to_ir --strict --source-offsets` portable IR directly in Sayanox (including ELF-deleted `compile-and-run` and 4-way `seed-min == gen2 == native_aot == sxirexec` parity) | `./sx target test-ir-exec` |
 | 15 | **Sayanox build/bootstrap/parity driver (`tools/sxbuild.sa`)** — `doctor`, `inventory`, `build`, `native`, `tool`, `parity`, and `bootstrap` written in Sayanox | `./sx target test-sxbuild` |
@@ -203,7 +206,7 @@ for anything to move from the second table to the first.
 | 26 | **Gregorian calendar arithmetic (`stdlib/datetime.sa`)** — Julian Day Numbers, leap years, weekday names, day-of-year, add-days, `YYYY-MM-DD` format/parse and the inverse conversion; 43 values pinned by Python `datetime`/`calendar` | `./sx target test-stdlib-next` |
 | 27 | **Checksums and Luhn digits (`stdlib/hash.sa`)** — byte sums, rolling/djb2/sdbm/poly131 hashes, RFC 1950 Adler-32 and Luhn check-digit generation/validation; 24 values pinned by `zlib` and a hand-written Luhn oracle; explicitly non-cryptographic | `./sx target test-stdlib-next` |
 | 28 | **First-use generic literal type safety** — gen2/gen3 now check the existing positional type-argument constraints before inferring a layout; 14 literal refusals plus strict O0/O2 positive parity retain seed/native agreement | `./sx target test-generic-struct-limits`, [types contract](docs/TYPES_ROADMAP.md#first-use-literal-constraints-2026-10-27) |
-| 29 | **All-source native build/bootstrap migration** — all 236 baseline targets are implemented; Makefile and frozen C seed retired, with explicit pinned native trust inputs | `./sx target all-sayanox`, [migration acceptance](docs/ALL_SAYANOX_PHASE.md) |
+| 29 | **All-source native build/bootstrap migration** — all 236 frozen original targets plus seven added targets are implemented; Makefile and frozen C seed retired, with explicit pinned native trust inputs | `./sx target all-sayanox`, [migration acceptance](docs/ALL_SAYANOX_PHASE.md) |
 | 30 | **Precise generic-head diagnostics** — gen2/gen3 report wrong counts, unsupported/unknown type arguments and bare templates; nine specific refusal checks retain fail-closed C output | `./sx target test-generic-struct-limits`, [diagnostics](docs/TYPES_ROADMAP.md#generic-head-diagnostics-2026-10-28) |
 | 31 | **Published-language v1 C-output self-host** — current published language, not just the pure-min compiler implementation subset; complete post-merge main acceptance passed | `./sx target true-selfhost-full`, [contract](docs/FULL_LANGUAGE_CONTRACT_V1.md), [checkpoint evidence](docs/gate-logs/2026-10-30-gc-full-v1.md) |
 | 32 | **GC: an empty managed heap releases the whole free-list cache** — the emitted C-output collector no longer returns before trimming when nothing is registered, and its trim keeps nothing while `sx_gcall` is null, so a program that dropped every value returns the up to 2,097,152 bytes it used to pin (two blocks per class through 64 KiB). The probe fills all fifteen classes (4,194,176 cached bytes) on an empty heap and requires every list empty and every block freed once; the previous emitter aborts it at `sx_gfree[c]==0` | `./sx target test-gc` (O0 / O2 / ASan+UBSan incl. fake-stack roots) |

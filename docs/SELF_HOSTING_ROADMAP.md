@@ -1,93 +1,118 @@
 # Sayanox self-hosting roadmap
 
-## Goal
+## Goal and current milestone
 
-Move more of the maintained Sayanox compiler and developer tooling into
-Sayanox itself while preserving a reproducible, testable bootstrap. Self-hosting
-is a progression; it does not mean deleting the first C seed before another
-trusted compiler can replace it.
+Keep the maintained compiler, runtimes, backends, bootstrap and developer
+tooling in Sayanox while preserving reproducible builds, explicit trust inputs
+and executable acceptance. That source-migration goal is implemented: the
+maintained C seed, C native backend, shell scripts and Makefile are retired.
+
+Published-language v1 **C-output self-hosting is accepted** under its normative
+[profile](FULL_LANGUAGE_PROFILE_V1.md) and [contract](FULL_LANGUAGE_CONTRACT_V1.md).
+This is not a claim that every proposed language feature, native backend target,
+or independent bootstrap-trust requirement is complete. See
+[COMPLETE](COMPLETE.md), [STATUS](STATUS.md) and
+[REMAINING_WORK](REMAINING_WORK.md) for the separate boundaries.
 
 ## Current verified architecture
 
 ```text
-C seed-min -> gen1-min (compiled from compiler_min.sa) -> gen2
-                                                    -> gen3 -> gen4
-                                                       byte-identical
+bootstrap/sxc_native.bin (pinned, explicit trust input)
+  -> source-built tools/sxc_native (three-generation anchor equality)
+  -> Sayanox C-output frontend + Sayanox seed CLI
+  -> generated C gen1_min -> gen2 -> gen3 -> gen4
+                                      gen3.c == gen4.c
 ```
 
-`selfhost/compiler_min.sa` is the Sayanox-written compiler for the documented
-pure-min subset. A host C99 compiler builds the generated C. The separate
-native-AOT path is implemented in C and emits x86-64 Linux machine code for a
-tested subset. `make true-selfhost`, `make gen3` and `make native-test` are the
-current regression entry points.
+The maintained sources are `selfhost/compiler_min.sa` and its Sayanox modules
+for C-output compilation, and `selfhost/native_aot.sa` plus the Sayanox native
+pipeline libraries for Linux x86-64 ELF output. `tools/native32.sa` separately
+emits its documented i386/AArch64/RV64IM subset. Root `sx` is built from
+`tools/sxbuild.sa`; both it and `bootstrap/sxc_native.bin` are explicit binary
+trust inputs.
 
-This path does not require Rust. Older files and documents describing a Rust
-bootstrap, Cargo CLI, or a full Stage-2 compiler are historical experiments and
-are not part of the verified current bootstrap.
+```sh
+./sx verify-entry
+./sx target test-native-bootstrap
+./sx target true-selfhost gen3 true-selfhost-full
+./sx target native native-test
+./sx ci
+```
+
+Stage-zero reconstruction needs no C compiler. The portable **user-program**
+compatibility path still emits C and uses a host C compiler. Generated C is a
+build output, not a maintained compiler implementation.
 
 ## Engineering principles
 
-1. **Keep the language source authoritative.** New shared-dialect behavior
-   should be specified in Sayanox source and covered by seed-min/gen2 tests.
-2. **Preserve backend parity.** When a feature is supported by native AOT, add
-   matching tests or a clear, intentional diagnostic for unsupported forms.
-3. **Keep bootstrap reproducible.** Every compiler change must pass the
-   fixed-point check; regenerate the packed offline fallback after changing
-   `compiler_min.sa`.
-4. **Prefer incremental slices.** Add one syntax/runtime capability with tests
-   and diagnostics at a time rather than claiming a full language from demos.
+1. **Keep Sayanox source authoritative.** Document the grammar and semantics,
+   implement them in maintained `.sa` sources, and test valid and invalid
+   programs rather than promoting isolated demos.
+2. **Keep backend claims separate.** C-output self-hosting, x86-64 native AOT,
+   the multi-ISA subset and the portable IR VM have different contracts. Add
+   independent output oracles and parity checks, or retain a named refusal.
+3. **Preserve bootstrap and driver integrity.** Keep compiler fixed points,
+   offline recovery, entry byte equality and pin manifests intact after every
+   compiler or driver change.
+4. **Keep trust claims precise.** Reproducibility and hashes detect changes;
+   they do not replace the independent reference compiler and diverse
+   double-compilation required by R03.
+5. **Use bounded slices with fresh guarded CI.** Do not close a roadmap row
+   from a local fixture alone.
 
 ## Remaining roadmap
 
-### Language and compiler
+### Language, runtimes and native backends
 
-- Grow beyond the pure-min compiler toward the full language experiments in
-  `selfhost/`, with a real parsed/checked IR pipeline.
-- Add missing control-flow and expression syntax (for example, range/for-in
-  loops and `elif`) with clear cross-backend semantics.
-- Add namespaced modules and dependency/version resolution instead of the
-  current textual `use` splice.
-- Expand the standard library and improve error/source-span reporting.
-
-### Runtime and native backend
-
-- Define a consistent ownership policy, then implement it in all maintained
-  backends before claiming automatic memory management or GC.
-- Expand native AOT coverage and add a portable backend target; current native
-  output is x86-64 Linux only.
+- **R02 — native parity:** close the remaining documented native32 and x86-64
+  differences in bounded stages. Runtime integer-width parity, the remaining
+  AArch64/RV64IM double-call/list/index forms, fixed input/list heap limits and
+  native32 GC remain explicit work; the pinned scalar run-time-FP slice on those
+  targets is landed, not blanket-open. Consult [STATUS](STATUS.md) and
+  [NATIVE32](NATIVE32.md) for the
+  exact current matrix rather than treating every gap as equally open.
+- **R04 — precise memory contracts:** existing C-output and x86-64 native lanes
+  have conservative mark-and-sweep collection. Precise root/type maps, stronger
+  alias and interior-pointer contracts, and native32 reclamation remain open.
+- **R06 — language-level modules:** textual `use` and the `sxmod` preprocessing
+  pass exist, but canonical module identity, visibility, qualified binding,
+  caching and cycle semantics still need a language design and implementation.
+- **R07 — standard-library depth:** retain the frozen independent oracles while
+  deepening data, text, decimal and systems modules. Modules without maintained
+  acceptance references are identified in [STDLIB](STDLIB.md), not counted as
+  gated coverage.
 
 ### Tools and packages
 
-- **Formatter first slice delivered:** `tools/sxfmt.sa` is now built by gen2;
-  `make test-sxfmt` verifies brace-aware two-space indentation, whitespace
-  trimming, strings/comments, final newline and idempotence. It is deliberately
-  whitespace-only, not yet parser-backed.
-- **Package tool done (2026-10-22):** `tools/sxpkg.sa` is the whole tool --
-  `init`, `add`, `list`, `remove`, `seed`, `search`, `info`, `deps`, `verify`,
-  `sum`, `publish`, `install`, `install-local`, `sync`, `fetch`, the online
-  opt-in policy and the exit statuses. `tools/sxpkg.sh` is deleted. It was the
-  `getenv` and `run_command` builtins that unblocked it, not new willingness.
-- The sed-based `tools/sayanox-lsp.sh` was deleted on 2026-10-17; the Sayanox
-  server and its Sayanox binder are the maintained path. Port the remaining
-  online package behavior only after the language/runtime can read and write
-  JSON-RPC over stdin/stdout and parse JSON safely.
-- Add reproducible package locks, dependency validation and remote publishing
-  only after the registry protocol and trust model are defined.
+- **R05 — IDE-complete LSP:** build on the existing Sayanox server and
+  incremental/multi-buffer work; complete compiler-semantic reuse, invalidation
+  and project-scale behavior with framed protocol tests and budgets.
+- **R10 — formatter:** `--syntax` token formatting and the linear render fix are
+  implemented. Parser-backed layout decisions and Unicode display-column
+  awareness remain open; malformed-source and idempotence contracts stay hard.
+- **R08 — package trust:** checksums, SHA-256, HMAC and Curve25519 package/index
+  signature mechanisms exist. Trust-root distribution, rotation/revocation,
+  hostile-input review and transport assurance still require security work.
+- **R19/R20 — debugger, profiler and ISA evidence:** extend source-level
+  debugging and per-instruction independent oracle/negative-control coverage
+  without turning emulator probes into hardware or compiler-lowering claims.
 
-### Bootstrap boundary
+### Bootstrap, platforms, adoption and release
 
-The current maintained path intentionally keeps `selfhost/seed/sxc_seed_min.c`
-as the first executable seed, uses `compiler_min.sa` for the Sayanox-owned
-compiler, and retains C for the x86-64 native backend. `Makefile` and POSIX
-shell recipes orchestrate bootstrap/tests. Porting ordinary tool and compiler
-logic to Sayanox is the goal; removing every host/bootstrap primitive in one
-step is not a realistic or safe acceptance criterion.
+- **R03:** supply and review a genuinely independent compiler/verifier and run
+  diverse double-compilation. The request and recheck harness are ready; no
+  independent reference has been accepted.
+- **R09:** validate promised operating systems and CPUs in real environments;
+  emulator coverage is not hardware certification.
+- **R11:** gather qualified independent `.sa` adoption before requesting
+  upstream Linguist recognition.
+- **R12:** publish a new gated release only from a freshly accepted commit,
+  with tested-commit identity and verified tag/assets.
 
 ## Definition of success
 
-A feature is complete when the grammar and semantics are documented, its tests
-cover valid and invalid programs, supported backends agree (or have explicit
-documented differences), the bootstrap fixed point passes, and user-facing
-docs no longer overstate support. The full Stage-2 experiments are not yet
-self-hosted; see [`STATUS.md`](STATUS.md) and [`FEATURES.md`](FEATURES.md) for
-the current verified boundary.
+An increment is complete only for its stated scope when its normative rules,
+implementation, positive and negative controls, independent expectations where
+applicable, supported-backend behavior and fresh guarded CI all agree. Update
+[STATUS](STATUS.md) and [REMAINING_WORK](REMAINING_WORK.md) with exact evidence
+and leave every unrelated open item open.

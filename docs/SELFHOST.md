@@ -55,8 +55,10 @@ bounds, `concat` data image mismatches):
 2. **Inspect Logs**: Check `/tmp/test_out*.txt` or process logs for seed
    verification and component integrity (`bootstrap/sxc_native.bin: OK`,
    `tools/sxc_native.sa: OK`, etc.).
-3. **Trace Native AOT**: Use `./sx target native --debug` (if available) or
-   inspect `selfhost/native_aot.sa` for `sx_index` or `concat` data image mismatches.
+3. **Trace Native AOT**: The driver has no `--debug` target flag. Record emitter diagnostics with
+   `SX_EMIT_LOG=/tmp/native.log ./selfhost/native_aot in.sa out` (or the
+   `SX_DEFS_DUMP`/`SX_ENCODE_LOG`/`SX_LINK_DUMP` hooks documented in
+   [NATIVE](NATIVE.md)), and run `./sx target test-native-ir-log`.
 4. **CI/CD Integration**: Documentation previews are published by the separate
    `.github/workflows/docs.yml` workflow, never from a `ci.yml` job:
    `./sx ci-guard` replaces `node`, `curl` and `npx` with failing shims for

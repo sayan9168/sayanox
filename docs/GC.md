@@ -155,17 +155,17 @@ seed/gen2 churn and native parity fixtures remain required. The optional
 `./sx target test-seed-sanitize` includes this probe as its sixth ASan/UBSan
 fixture; **leak detection remains disabled**, not a leak-free claim.
 
-Focused collector/sanitizer gates and new guarded `./sx ci` passed locally.
-Final acceptance additionally requires both new remote jobs to succeed; follow
-[PR #42 checks and completion evidence](https://github.com/sayan9168/sayanox/pull/42).
-Earlier release success is not acceptance for this change.
+At that dated checkpoint the focused collector/sanitizer gates and guarded
+`./sx ci` passed locally before the
+[PR #42 remote acceptance](https://github.com/sayan9168/sayanox/pull/42).
+Later source or claim changes still require their own fresh guarded CI.
 
 ## 1. gen2-compiled programs: conservative mark & sweep (the default)
 
 Programs compiled by `selfhost/gen2` — and by `gen1_min`, which emits the same
 prelude — link a **non-moving, conservative mark & sweep collector**. The
 collector lives in `selfhost/compiler_min.sa` as part of the emitted prelude,
-so it is exercised by every `make gen2`.
+so it is exercised by every `./sx target gen2`.
 
 ### What is managed
 
@@ -197,7 +197,7 @@ for O(1) "is this a block?" checks.
 | `gc_live()` | bytes currently held by the managed heap | `sx_gc_live` |
 | `gc_runs()` | number of collections so far | `sx_gc_count` |
 
-`make test-gc` compiles a Sayanox program that concatenates in a loop, and
+`./sx target test-gc` compiles a Sayanox program that concatenates in a loop, and
 asserts that the heap stays bounded, that a collection happened, that `gc()`
 runs, and that the surviving string is still intact.
 
@@ -220,7 +220,8 @@ collector was in place (see the table in [`STATUS.md`](STATUS.md)).
 
 ### The native collector
 
-`selfhost/native_aot.c` — the x86-64 direct backend — has a real mark & sweep
+`selfhost/native_aot.sa` and its Sayanox runtime/GC libraries — the x86-64
+direct backend — have a real mark & sweep
 collector, not a bump-only arena. It shares the design of §1 (tracing, so
 cycles are not a problem) but is precise about roots instead of fully
 conservative, because the emitter knows exactly where a heap pointer can live.
@@ -278,7 +279,7 @@ allocated since the last collection pass `max(2 * live, 64 KiB)`.
 bytes the last sweep saw alive (plus whatever has been allocated since), and
 `gc_runs()` counts the collections.
 
-`make test-native-mem` pins that contract:
+`./sx target test-native-mem` pins that contract:
 
 * a string doubled 18 times (262144 bytes, far above one 64 KiB chunk) is
   served whole and its last byte reads back correctly;
@@ -315,9 +316,15 @@ bytes the last sweep saw alive (plus whatever has been allocated since), and
   backend diagnostic rather than x86 code with guessed semantics. See the
   Stage-2 slice in [`STATUS.md`](STATUS.md).
 
-### The two seeds, measured
+### Historical seed measurements (before the 2026-10-28 profile)
 
-Both seeds are compilers that emit C with a runtime prelude. `make test-seed-gc`
+The measurements and C implementation names below predate the current seed
+list tracing and metadata compaction above. Preserve them as dated evidence,
+not as the current seed-min lifetime policy.
+
+<!-- historical-commands:start -->
+
+Both seeds are compilers that emit C with a runtime prelude. `./sx target test-seed-gc`
 measures what they actually do, under `ulimit -v` address-space caps (4 MiB is
 the floor for a dynamically linked binary: below it `libc.so.6` itself cannot
 be mapped).
@@ -401,29 +408,26 @@ different format (`8388608` where the other three backends print
 `8.38861e+06`), and a program using `%` needs `-lm` *after* the sources on the
 link line, because `sx_modv` calls `fmod`.
 
-* `selfhost/rc_runtime.h` is the standalone reference-counting experiment
-  exercised by `selfhost/rc_runtime_stress.c`. It is the historical slice that
-  `make gc-test` still checks: a managed string header with a reference count,
-  `sx_rc_retain` / `sx_rc_release`, deterministic release at zero, and no
-  background collector.
-* `selfhost/rc_runtime.h` is the standalone reference-counting experiment
-  exercised by `selfhost/rc_runtime_stress.c`. It is the historical slice that
-  `make gc-test` still checks: a managed string header with a reference count,
-  `sx_rc_retain` / `sx_rc_release`, deterministic release at zero, and no
-  background collector.
+* `selfhost/rc_runtime_stress.sa` is the maintained pure-Sayanox model of the
+  retired C reference-counting experiment. `./sx target gc-test` natively
+  compiles and runs it, checking 2,000 concatenations, deterministic slot reuse
+  and `gc-rc-ok`. The deleted `rc_runtime.h` / `rc_runtime_stress.c` pair is no
+  longer a build input, and this model is not a tracing cycle collector.
+
+<!-- historical-commands:end -->
 
 ## Stress tests
 
 ```sh
-make gc-test         # reference-counting runtime slice (2000 concats, length + ok)
-make test-gc         # gen2 mark & sweep: bounded heap, collections, gc()/gc_live()
-make test-native-mem # native mark & sweep: churn inside a 4 MiB cap, no UAF
-make test-list-struct-fields # seed/native list-field aliases + native GC root probe
-make test-seed-gc    # both seeds: builder + freeing assignment, no-op gc(),
-                     # live-object counts, and what each one does under a cap
-make test-seed-collector # seed-min/gen2/native on one fixture: 4,000,000
-                     # dropped temporaries, a borrowed read and an untouched
-                     # 512 KiB live string, all inside a 64 MiB cap
+./sx target gc-test         # Sayanox reference-counted pool model (2000 concats + reuse)
+./sx target test-gc         # gen2 mark & sweep: bounded heap, collections, gc()/gc_live()
+./sx target test-native-mem # native mark & sweep: churn inside a 4 MiB cap, no UAF
+./sx target test-list-struct-fields # seed/native list-field aliases + native GC root probe
+./sx target test-seed-gc    # seed-min collector counters/churn/caps; full-seed
+                     # no-op gc(), live-object counts and its 64 MiB cap
+./sx target test-seed-collector # 4,000,000-temporary seed/gen2/native parity
+                     # plus metadata compaction/failure probes at O0/O2 and
+                     # ASan+UBSan, with borrowed/live-string retention checks
 ```
 
 `test-seed-gc` also pins gen2's behaviour under address-space pressure: its
@@ -435,10 +439,10 @@ hash table) and `malloc` (sort array, new block); all three sites now exit 1
 with `sx: out of memory`, and the target asserts the three checks are present
 in the generated C.
 
-CI runs these as part of `make test`. Since 2026-10-22 the `.sa -> gen1`
+CI runs these as part of `./sx target test`. Since 2026-10-22 the `.sa -> gen1`
 bootstrap path *does* include a collector: `gen1_min` is a seed-emitted program
 like any other, so it collects while it compiles. The gate that keeps that
-honest is `make true-selfhost` plus `test-seed-bootstrap-budget` — the C it
+honest is `./sx target true-selfhost` plus `test-seed-bootstrap-budget` — the C it
 emits must stay byte-identical to the uncapped gen2 C.
 
 ## What is not implemented
@@ -446,19 +450,29 @@ emits must stay byte-identical to the uncapped gen2 C.
 * No concurrent or incremental collector.
 * No moving/compacting collector.
 * No finalizers or weak references.
-* No cycle problem *for the collector* (tracing reclaims cycles), but the
-  `rc_runtime.h` slice cannot reclaim cycles.
+* No cycle problem *for the tracing collectors* (tracing reclaims cycles); the
+  retired C RC experiment and the maintained `rc_runtime_stress.sa` pool model
+  are not cycle-collecting runtimes.
 * No compacting or generational collector on either backend: blocks never
   move, so a long-running program can fragment.
-* Not every C `malloc` in the compiler tooling is managed.
-* No collector in the **full** seed: its reference counts are measured not to
-  release in loops. `sxc_seed_min` does collect since 2026-10-22, but only
-  builder strings — seed lists (`sx_list` and their element buffers) are plain
-  `malloc` there and are still never freed.
+* Not every allocation made by host leaf tools or outside a generated
+  runtime's managed registry is covered by Sayanox's collector contract.
+* No collector in the compatibility **full** seed (`sxc_seed`): its reference
+  counts are measured not to release in loops. The current `sxc_seed_min`
+  profile does collect builder strings, list headers and backing buffers,
+  including transitive non-string payload edges; roots remain conservative.
 * No heap-threshold tuning knob: gen2's 8 MiB first-collection threshold is a
   constant in the emitted runtime, which is why it needs more address space
   than native for the same churn.
 
+## Historical implementation notes
+
+The dated sections below preserve earlier measurements and commands. Where
+they say a seed list is never freed, a registry never shrinks, or full-language
+self-hosting is not claimed, later sections and [STATUS](STATUS.md) supersede
+them. They are evidence for their dates, not the current boundary.
+
+<!-- historical-commands:start -->
 ### Finite no-GC bootstrap budget and repeatable sanitizers (2026-10-16)
 
 This increment deliberately keeps the seed runtime unchanged: no RC, freelist,
@@ -504,9 +518,10 @@ bounded-heap runtime on the strength of these tests.
 All four required gates passed in order (`doctor`, `true-selfhost`, `gen3`,
 `native-test`), including byte-identical gen3/gen4. Actual combined stdout/stderr:
 [`2026-10-16 seed budget logs`](gate-logs/2026-10-16-seed-budget/).
-`sanitize.log` and `bootstrap-budget.log` record the optional evidence. The new
-recipes use C, make and shell/utilities only; no interpreter was added to the
-bootstrap path. Full-language self-host is still not claimed.
+`sanitize.log` and `bootstrap-budget.log` record the optional evidence. At
+this checkpoint the recipes used generated C, the Makefile and shell utilities;
+the maintained C/Makefile implementation was retired later. Full-language
+self-hosting was not yet claimed at this date.
 
 ### A collector in the bootstrap seed (2026-10-22)
 
@@ -599,3 +614,5 @@ stored strings in heap objects would have to trace them.
 `make test-seed-gc`, `make test-seed-borrow`, `make test-seed-sanitize`,
 `make test-seed-bootstrap-budget`, and above all `make true-selfhost` and
 `make gen3`, which now run the collector inside the bootstrap itself.
+
+<!-- historical-commands:end -->

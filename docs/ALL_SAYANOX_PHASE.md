@@ -10,8 +10,9 @@ globbed `git ls-files '*.c' '*.h' '*.sh' '*.sa'`, so `tools/docsite.mjs`
 (JavaScript) and `selfhost/stdlib_library_pack_oracle.py` (Python) were invisible
 to it and the claim was narrower than it read. Both are retired: the docsite
 renderer is now `tools/docsite.sa` over `tools/sxdoc_lib.sa`, verified
-byte-for-byte against the retired Node renderer on all 48 generated files, and
-the library-pack expectations stay pinned as `.want` bytes computed outside
+byte-for-byte against the retired Node renderer on the 48 files present at
+that checkpoint (the growing site is now checked dynamically by `test-docsite`),
+and the library-pack expectations stay pinned as `.want` bytes computed outside
 Sayanox. The inventory now walks every tracked path and refuses any of ~80
 foreign implementation suffixes; `tracked non-Sayanox implementation files: 0`
 is pinned by `test-doc-claims`, and `test-docsite` holds the renderer to its

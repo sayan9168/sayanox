@@ -21,10 +21,12 @@
 // and results may be numbers or strings; numeric list literals are bounded to
 // fixed words with checked runtime indices (below), plus bounded structs with
 // numeric fields and literal/copied string fields. It has no collector; its
-// file API is the three bounded builtins read_file, write_file and http_get;
-// and floating-point values are a run-time feature of i386 only (x87), while
-// AArch64 and RV64IM fold a constant double expression and refuse the rest by
-// name. Unsupported forms are refused with a diagnostic and non-zero exit.
+// file API is the three bounded builtins read_file, write_file and http_get.
+// Run-time FP uses x87 on i386, hardware FP plus an integer-only formatter on
+// AArch64, and an integer-only binary64 helper on RV64IM. The pinned scalar
+// storage/arithmetic/condition/conversion slice runs on all three; double
+// parameters/results, double lists and double indices remain non-i386
+// refusals. Unsupported forms fail with a diagnostic and non-zero exit.
 //
 // The subset, exactly:
 //
@@ -4033,8 +4035,9 @@ make materialize_concat_number(text: str) -> num {
       give materialize_literal_pair(concat("\"", concat(numtxt, "\"")), 0)
     }
   }
-  // Anything else is the numstr site: the integer text routine on every
-  // target, the i386 dtoa path for a double (refused by name on the other two).
+  // Anything else is the numstr site: the integer text routine for a 32-bit
+  // integer, or the target's run-time double formatter (x87/dtoa on i386 and
+  // the embedded integer-only helper on AArch64/RV64IM).
   when dbl_st[2] < 0 { dbl_st[2] = 0 }
   give materialize_numstr(concat("numstr(", concat(text, ")")))
 }
@@ -5409,19 +5412,19 @@ make emit_pop_acc(xs: list, arch: num) -> list {
 //     computed as a Sayanox double, `%g` text comes from `numstr`, which the
 //     compiler's own lane implements with the same semantics as the C lanes'
 //     printf("%g"), and `show` emits that text as a string literal -- the shape
-//     the backend already has for `show "..."`. This is the only path AArch64
-//     and RV64IM have.
-//   * On i386 a double is also a run-time value: an 8-byte `(low, high)` pair
-//     in a variable slot, a parameter, a result or a list element, computed on
-//     the x87 unit, and printed by the `%g` routine emitted into the image
-//     (n32_dtoa_bytes). A double used as an integer is the truncated 32-bit
-//     word.
+//     the backend already has for `show "..."`.
+//   * A supported run-time double is an 8-byte `(low, high)` pair. i386 uses
+//     x87 and `n32_dtoa_bytes`, including parameters, results, lists and
+//     indices; AArch64 uses hardware FP plus its integer-only formatter;
+//     RV64IM uses its integer-only helper for evaluation and formatting. The
+//     non-i386 targets support the pinned scalar slice and refuse double
+//     parameters/results, lists and indices.
 //
 // A decimal literal of any length is converted to the correctly rounded double
 // (`fp_literal`, which hands anything past 15 significant digits or 22 decimal
 // places to the exact big-integer comparison in `fp_exact`). What this still
-// does NOT cover: a run-time double on AArch64 or RV64IM, which is refused by
-// name. See the limits in the gate log.
+// does NOT cover on AArch64/RV64IM: double parameters/results, double lists or
+// double indices. See the target limits in docs/NATIVE32.md.
 
 // Does this expression contain a double construct the emitter can fold?
 //
@@ -5739,8 +5742,9 @@ make text_has_any_cmp(t: str) -> num {
 // to preserve the C lanes' double value. This predicate is used for direct
 // `show`, numeric conditions and already-double slots, plus the separately
 // guarded show-only `make` return rule. It never retypes an integer slot or list
-// element, and calls are excluded. AArch64 and RV64IM have no FPU and
-// deliberately keep their 32-bit run-time arithmetic.
+// element, and calls are excluded. AArch64 and RV64IM deliberately keep
+// all-integer run-time arithmetic on their 32-bit paths; their separately
+// typed scalar double operations use hardware FP / the soft-float helper.
 make needs_fp_arith(t: str) -> num {
   when arch != 0 { give 0 }
   when text_has_logic(t) == 1 { give 0 }
@@ -9649,8 +9653,8 @@ make list_index_close(toks: str, open: num, tn: num) -> num {
   give 0 - 1
 }
 
-// The index of a list element or a string byte. A double-valued index is
-// evaluated on the x87 stack and truncated toward zero into a 32-bit word,
+// The index of a list element or a string byte. A double-valued index is an
+// i386-only form: it is evaluated on the x87 stack and truncated toward zero into a 32-bit word,
 // which is what the C lanes do (`(long)` / `(int)`) before they index; the
 // answer is left in the accumulator like any other integer expression.
 make emit_index_expression(text: str) -> num {
@@ -17925,8 +17929,8 @@ make emit_push_slot(xs: list, ar: num, slot: num) -> list {
     xs = e1(xs, 80)
     give xs
   }
-  // The other two targets never reach this path (a run-time double is refused
-  // there), but the loader keeps the function total.
+  // Kept total for every target even though current non-i386 callers use
+  // target-specific pair loads rather than this i386 push helper.
   give emit_load_var(xs, ar, slot)
 }
 
