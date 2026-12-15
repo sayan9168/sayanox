@@ -1,0 +1,104 @@
+1
+6
+Sayanox
+1
+0
+0
+
+fallback
+1
+a#b ; data
+1
+বাংলা
+name
+empty
+quoted
+hash
+single
+utf8
+name = Sayanox
+empty = ""
+quoted = "a\nb\t\"c\\d"
+hash = a#b ; data
+single = "\""
+utf8 = বাংলা
+
+--end-basic--
+empty-document
+1
+0
+
+--end--
+comments-only
+1
+0
+
+--end--
+missing-equals:1
+-1
+empty-key:1
+-1
+duplicate:1
+-1
+section:1
+-1
+empty-section:1
+-1
+bad-escape:1
+-1
+trailing-backslash:1
+-1
+inner-quote:1
+-1
+key-bracket:1
+-1
+key-equals-space-only:1
+-1
+invalid-table:0:-1
+0
+safe
+a = 1
+b = 2
+
+--original--
+a = "  spaced  "
+b = 2
+
+--replaced--
+a = "  spaced  "
+b = 2
+c = "line\n"
+
+--appended--
+a = "  spaced  "
+c = "line\n"
+
+--dropped--
+1
+1
+1
+1
+1
+1
+1
+1
+1
+0
+0
+key128-value4096:1
+4096
+1
+1
+1
+1
+0
+1
+256
+v0
+v255
+k255
+0
+1
+1
+0
+stdlib-sxcfg-ok

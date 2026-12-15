@@ -112,13 +112,20 @@ make gl_first_line_starting(s: str, pre: str) -> str {
   give ""
 }
 
-make gl_sh_quote(s: str) -> str {
+// Escape a span without its surrounding single quotes. Splitting long command
+// lines avoids quadratic per-byte concat (notably real-argv boundary gates).
+make gl_sh_quote_span(s: str, lo: num, hi: num) -> str {
+  when hi - lo > 32 {
+    hold span = hi - lo
+    hold half = (span - span % 2) / 2
+    hold mid = lo + half
+    give concat(gl_sh_quote_span(s, lo, mid), gl_sh_quote_span(s, mid, hi))
+  }
   hold sq = chr(39)
   hold esc = concat(sq, concat(chr(92), concat(sq, sq)))
-  hold out = sq
-  hold n = len(s)
-  hold i = 0
-  while i < n {
+  hold out = ""
+  hold i = lo
+  while i < hi {
     hold c = sx_index(s, i)
     when c == 39 {
       out = concat(out, esc)
@@ -127,8 +134,12 @@ make gl_sh_quote(s: str) -> str {
     }
     i = i + 1
   }
-  out = concat(out, sq)
   give out
+}
+
+make gl_sh_quote(s: str) -> str {
+  hold sq = chr(39)
+  give concat(sq, concat(gl_sh_quote_span(s, 0, len(s)), sq))
 }
 
 make gl_parent_dir(p: str) -> str {

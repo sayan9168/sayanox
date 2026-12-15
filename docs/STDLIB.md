@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **117** Sayanox files directly under `stdlib/`:
-**72 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **45 standalone/example-only modules without
+There are **118** Sayanox files directly under `stdlib/`:
+**77 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -72,6 +72,11 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/store_rel.sa` | relational algebra over `stdlib/store.sa` tables (`sr_*`): `sr_join`/`sr_left_join` on exact keys, `sr_group_count`/`sr_group_sum`/`sr_group_min`/`sr_group_max`/`sr_group_avg` (integer average with visible remainder), `sr_distinct`/`sr_distinct_rows`, and `sr_union`/`sr_intersect`/`sr_except`/`sr_same_rows`; accepts table frames and store states alike; 36 `make` definitions | `selfhost/stdlib_store_rel_test.sa` |
 | `stdlib/str_text.sa` | 22 typed byte-string helpers (`t_is_space_byte`, `t_is_digit_byte`, `t_index_of`, `t_last_index_of`, `t_slice`, `t_trim_left`, `t_trim_right`, `t_trim`, `t_cmp`, `t_is_digits`, `t_pad_left`, `t_pad_right`, `t_word_count`, `t_replace`, `t_remove`, `t_hash`, `t_parse_uint`, `t_uint_str`, `t_count_char`, `t_starts_with`, `t_ends_with`, `t_normalize_ws`) | `selfhost/stdlib_modules_test.sa` |
 | `stdlib/str_util.sa` | 14 string helpers (`s_len`, `s_at`, `s_join`, `s_prefix`, `s_suffix`, `s_reverse`, `s_repeat`, `s_count`, `s_contains`, `s_eq`, `s_upper`, `s_lower`, `s_starts`, `s_ends`) | `tools/sxstdlib_remaining_fixtures_lib.sa` |
+| `stdlib/sxbn.sa` | Bengali greeting and exact-integer cardinal words 0–99 from pinned Unicode CLDR `%spellout-cardinal`; direct reviewed table rather than mechanical tens+digit compounds | `selfhost/stdlib_sxbn_test.sa` |
+| `stdlib/sxcfg.sa` | strict flat `key=value` configuration (`sxcfg_*`) over CSV tables + INI: present-empty vs absent, persistent ordered updates, O(N log N) validation, malformed/duplicate/section refusal; 16,384 source bytes, 256 entries, 128-byte keys, 4,096-byte values, 65,536 packed bytes | `selfhost/stdlib_sxcfg_test.sa` |
+| `stdlib/sxcli.sa` | bounded real-argv helpers (`sxcli_*`) excluding argv0: exact flags, separate/`=value` options, missing/empty status, option-aware positionals, `--`, whole-command diagnostics and usage; ≤4,096 args / ≤16,384 bytes each | `selfhost/stdlib_sxcli_test.sa` |
+| `stdlib/sxlog.sa` | explicit persistent single-line logger (`SxLogger`, `SxLogEvent`) with no mutable global; levels 0–4, reversible control/backslash escaping, saturating counters; ≤16,384 message bytes / ≤65,544 record bytes | `selfhost/stdlib_sxlog_test.sa` |
+| `stdlib/sxretry.sa` | caller-driven exact-integer retry arithmetic (`sxretry_*`): linear/exponential delays, complete plans/totals, 1–50 attempts and ordinals 0–49, saturation and malformed refusal; no sleeping scheduler | `selfhost/stdlib_sxretry_test.sa` |
 | `stdlib/task_pool.sa` | bounded child-process fan-out over `spawn`/`child_*`; process concurrency, not threads | `selfhost/stdlib_vnext_io_test.sa` |
 | `stdlib/template.sa` | safe `{name}` templates (`tpl_*`) over `stdlib/map.sa`: one-pass substitution, doubled-brace escapes, strict render, fallback render, syntax validation and escaping | `selfhost/stdlib_library_pack_template_test.sa` |
 | `stdlib/text_metric.sa` | byte-string similarity (`tm_*`): Hamming, Levenshtein, LCS length, common prefix/suffix, subsequence, integer similarity percent; edit/LCS inputs bounded at 256 bytes | `selfhost/stdlib_library_pack_text_test.sa` |
@@ -141,10 +146,6 @@ guarded acceptance.
 | `stdlib/spiderx.sa` | frontier, URL/robots parsing, extraction and crawl-state helpers; not Scrapy feature parity | [`spiderx_demo.sa`](../examples/spiderx_demo.sa) |
 | `stdlib/spiderx_fetch.sa` | thin SpiderX layer over the bounded GET-only `http_get` builtin; inherits backend/URL limits | — |
 | `stdlib/supreme_real.sa` | string/list-encoded models named after ownership, pointer, object and concurrency concepts; not those languages' compiler/runtime semantics | [`supreme_real_demo.sa`](../examples/supreme_real_demo.sa) |
-| `stdlib/sxbn.sa` | Bengali greetings and number-to-words helpers for 0–99 | [`sxbn_demo.sa`](../examples/sxbn_demo.sa) |
-| `stdlib/sxcli.sa` | lightweight `arg_count`/`arg` flag, option and usage helpers | [`sxcli_demo.sa`](../examples/sxcli_demo.sa) |
-| `stdlib/sxlog.sa` | global-level text logging and simple `key=value` configuration parsing | [`sxlog_demo.sa`](../examples/sxlog_demo.sa) |
-| `stdlib/sxretry.sa` | caller-driven linear/exponential retry-delay and attempt-clamping calculations; no sleeping scheduler | [`sxretry_demo.sa`](../examples/sxretry_demo.sa) |
 | `stdlib/vector_real.sa` | numeric embeddings, cosine/L2 search, packed local persistence and GET chunk fetching; not a hosted vector database | [`vector_real_demo.sa`](../examples/vector_real_demo.sa) |
 | `stdlib/web_real.sa` | in-memory router/request/response/template/session helpers and local state; no HTTP socket server or production web-framework parity | [`web_real_demo.sa`](../examples/web_real_demo.sa) |
 
@@ -155,6 +156,38 @@ computed oracle descriptions. Dated headings record when a contract landed;
 where an old boundary was later reversed, the current table and
 [STATUS](STATUS.md) govern. For the header-based CSV toolkit, also see
 [DATA_TOOLKIT](DATA_TOOLKIT.md) and `examples/data_toolkit.sa`.
+
+## December utility modules (R07 Stage 1)
+
+The four December example-only modules were repaired and promoted together with
+the extracted `sxcfg` facade; see [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md)
+for migration notes and oracle provenance. All five fixtures execute on
+`seed-min`, `gen2`, `native_aot` and `sxc_native` through `test-stdlib-next`
+(and the focused `test-stdlib-r07` target).
+
+* `sxlog` has no process-global threshold. Pass the returned `event.logger` (or
+  the logger returned by `sxlog_write`) to the next operation; the input value
+  is persistent. Status 1 emits, 0 filters and -1 rejects. Formatting escapes
+  backslash and control bytes before adding `[LEVEL] `, so messages cannot
+  inject extra records; bytes >= 128 are preserved without a UTF-8 claim.
+* `sxcfg` imports `csv.sa`, `csv_table.sa` and `ini.sa` first. It accepts only
+  default-section members, refuses duplicate keys and sections, preserves
+  member order on set/append, and distinguishes `sxcfg_has(empty) == 1` from an
+  absent key. Its refusal string is `"!"`; `sxcfg_count` uses -1 for invalid.
+* `sxretry` never sleeps and cannot invoke callbacks. Attempt budgets are
+  integers 1..50 and delay ordinals 0..49. Invalid delays/totals return -1;
+  plans return `[0]` on failure and `[1, delay...]` on success. Products cap at
+  `max_ms` and sums at 9,007,199,254,740,991 without leaving the exact IEEE
+  integer window. `sxretry_linear` is only the legacy clamp alias.
+* `sxcli` maps user index 0 to runtime `arg(1)` because `arg_count()` includes
+  the executable. `sxcli_diagnose(flags, options)` returns `[code, index]` for
+  invalid specs, unknown options, missing values, flag `=value`, excess count
+  and overlong tokens. First option occurrence wins; inline `--key=` is a
+  present empty value, while `sxcli_opt_status` separates 0/1/2/-1. Values
+  beginning with `-` use inline form, and every token after `--` is positional.
+* `sxbn` pins all 100 spellings to Unicode CLDR `common/rbnf/bn.xml` commit
+  `3d45043d9cb2a93992c9970b38285bf6800a6e0c` (`LICENSE-UNICODE`). Only exact
+  integers 0..99 are supported; fractions and other values return `""` / 0.
 
 ## Toolbox modules
 

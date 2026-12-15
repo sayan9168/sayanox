@@ -5,6 +5,7 @@ make ep_known(name: str) -> num {
   when string_eq(name, "test-stdlib-next") == 1 || string_eq(name, "test-stdlib-csv") == 1 || string_eq(name, "test-stdlib-extended") == 1 || string_eq(name, "test-ir-exec") == 1 { give 1 }
   when string_eq(name, "test-stdlib-ini") == 1 { give 1 }
   when string_eq(name, "test-stdlib-store") == 1 { give 1 }
+  when string_eq(name, "test-stdlib-r07") == 1 { give 1 }
   give 0
 }
 
@@ -143,6 +144,98 @@ make ep_ini() -> num {
     }
     half = half + 1
   }
+  give 0
+}
+
+make ep_r07_repeat(unit: str, n: num) -> str {
+  when n == 0 {
+    give ""
+  }
+  when n % 2 == 1 {
+    give concat(unit, ep_r07_repeat(unit, n - 1))
+  }
+  hold half = ep_r07_repeat(unit, n / 2)
+  give concat(half, half)
+}
+
+make ep_r07_cli_matrix(bin: str, long_arg: str, many_args: str) -> str {
+  hold q = gl_sh_quote(bin)
+  hold cmd = q
+  cmd = concat(cmd, concat(" && ", concat(q, " 'alpha' '--verbose' '--host' 'example.com' '-o' '8080' 'beta' '--' '--verbose' '--host' 'after'")))
+  cmd = concat(cmd, concat(" && ", concat(q, " '--host=' '--token=--abc' '--num=-1' '' '-' '--host' 'second'")))
+  cmd = concat(cmd, concat(" && ", concat(q, " '--host' '--verbose' 'rest'")))
+  cmd = concat(cmd, concat(" && ", concat(q, " '--verbose=yes'")))
+  cmd = concat(cmd, concat(" && ", concat(q, " 'one' '--bogus' 'value' '--' '-x'")))
+  cmd = concat(cmd, concat(" && ", concat(q, " '--host' 'first' '--host=second'")))
+  hold quoted = gl_sh_quote("it's")
+  cmd = concat(cmd, concat(" && ", concat(q, concat(" '-o=file' '-o' 'second' ", concat(quoted, " '--num' '-1'")))))
+  cmd = concat(cmd, concat(" && ", concat(q, " 'বাংলা' '-v' '-'")))
+  cmd = concat(cmd, concat(" && ", concat(q, concat(" ", gl_sh_quote(long_arg)))))
+  cmd = concat(cmd, concat(" && ", concat(q, many_args)))
+  cmd = concat(cmd, concat(" && ", concat(q, " '--'")))
+  cmd = concat(cmd, concat(" && ", concat(q, " '--' '--host' 'x'")))
+  cmd = concat(cmd, concat(" && ", concat(q, " ''")))
+  give cmd
+}
+
+// R07 stage 1: the December standalone modules and the extracted flat config
+// facade. Every oracle was computed outside Sayanox (CLDR for Bengali, explicit
+// integer/state/argv models for the others), includes malformed/boundary cases,
+// and runs on seed-min, gen2, native_aot and sxc_native. CLI executes the same
+// real OS argv matrix on every backend, including over-cap token/count cases.
+make ep_r07_stage1() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_r07"
+  hold created = gl_clean_dir(dir)
+  hold index = 0
+  while index < 5 {
+    hold module = "sxlog"
+    when index == 1 { module = "sxcfg" }
+    when index == 2 { module = "sxretry" }
+    when index == 3 { module = "sxbn" }
+    when index == 4 { module = "sxcli_unit" }
+    hold source = concat(concat("selfhost/stdlib_", module), "_test.sa")
+    hold oracle = concat(concat("selfhost/stdlib_", module), ".want")
+    hold present = bt_require_file(oracle)
+    hold kind = 0
+    while kind < 4 {
+      hold bin = concat(concat(concat(dir, "/"), module), concat("_", gl_istr(kind)))
+      hold c = ep_compile(kind, source, bin)
+      hold r = pg_capture(gl_sh_quote(bin), concat(bin, ".out"))
+      hold a = gl_assert_files_eq(concat(bin, ".out"), oracle, concat(module, " R07 independent four-backend oracle"))
+      when kind > 0 {
+        hold p = gl_assert_files_eq(concat(concat(dir, "/"), concat(module, "_0.out")), concat(bin, ".out"), concat(module, " R07 backend parity"))
+      }
+      kind = kind + 1
+    }
+    index = index + 1
+  }
+  hold cli_src = "selfhost/stdlib_sxcli_test.sa"
+  hold cli_want = "selfhost/stdlib_sxcli.want"
+  hold cli_present = bt_require_file(cli_want)
+  hold long_arg = ep_r07_repeat("x", 16385)
+  hold many_args = ""
+  hold ai = 0
+  while ai < 4097 {
+    many_args = concat(many_args, " 'x'")
+    ai = ai + 1
+  }
+  hold ck = 0
+  while ck < 4 {
+    hold cbin = concat(concat(dir, "/sxcli_"), gl_istr(ck))
+    hold cc = ep_compile(ck, cli_src, cbin)
+    hold command = ep_r07_cli_matrix(cbin, long_arg, many_args)
+    hold cr = pg_capture(concat("sh -c ", gl_sh_quote(command)), concat(cbin, ".out"))
+    hold ca = gl_assert_files_eq(concat(cbin, ".out"), cli_want, "sxcli real-argv independent four-backend oracle")
+    when ck > 0 {
+      hold cp = gl_assert_files_eq(concat(dir, "/sxcli_0.out"), concat(cbin, ".out"), "sxcli real-argv backend parity")
+    }
+    ck = ck + 1
+  }
+  hold coexist = ep_snippet("use \"stdlib/csv.sa\"\nuse \"stdlib/csv_table.sa\"\nuse \"stdlib/ini.sa\"\nuse \"stdlib/sxcfg.sa\"\nuse \"stdlib/sxlog.sa\"\nuse \"stdlib/sxretry.sa\"\nuse \"stdlib/sxcli.sa\"\nuse \"stdlib/sxbn.sa\"\nhold log = sxlog_default()\nhold ev = sxlog_info(log, sxbn_num_to_words(25))\nshow ev.line\nshow sxretry_backoff_ms(100, 2, 1000)\nshow sxcfg_get(sxcfg_parse(\"a=1\\n\"), \"a\")\nshow sxcli_count()\n", "[INFO] পঁচিশ\n400\n1\n0", concat(dir, "/coexist"))
+  hold done0 = ep_has_line(concat(dir, "/sxlog_0.out"), "stdlib-sxlog-ok")
+  hold done1 = ep_has_line(concat(dir, "/sxcfg_0.out"), "stdlib-sxcfg-ok")
+  hold done2 = ep_has_line(concat(dir, "/sxretry_0.out"), "stdlib-sxretry-ok")
+  hold done3 = ep_has_line(concat(dir, "/sxbn_0.out"), "stdlib-sxbn-ok")
   give 0
 }
 
@@ -615,6 +708,7 @@ make ep_next() -> num {
 
   hold snjp = ep_sniff_create()
   hold inig = ep_ini()
+  hold r07s1 = ep_r07_stage1()
 
   // Filesystem/process helpers need the fuller runtime. The bounded native_aot
   // and seed-min profiles are intentionally excluded; gen2 and the full native
@@ -790,6 +884,7 @@ make ep_run(name: str, built: list) -> num {
   when string_eq(name, "test-stdlib-ini") == 1 { give ep_ini() }
   when string_eq(name, "test-stdlib-csv") == 1 { give ep_csv() }
   when string_eq(name, "test-stdlib-store") == 1 { give ep_store() }
+  when string_eq(name, "test-stdlib-r07") == 1 { give ep_r07_stage1() }
   hold ir = target_native_tool("sxirexec")
   hold emitter = target_native_tool("emit_to_ir")
   when string_eq(name, "test-stdlib-extended") == 1 { give ep_extended() }

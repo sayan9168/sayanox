@@ -1,63 +1,75 @@
-// sxretry.sa — Simple retry helpers for Sayanox
-// Prefix: sxretry_
-// Pure-min + typed friendly. No external deps.
+// stdlib/sxretry.sa -- deterministic caller-driven retry arithmetic.
+//
+// Portable pure-min Sayanox (prefix sxretry_). There is no sleeping scheduler,
+// timer read, callback invocation or hidden mutable state: Sayanox has no
+// first-class function values, so callers own their attempt loop and clock.
+//
+// A budget is an integer 1..50 attempts, and a zero-based retry ordinal is an
+// integer 0..49. Delays are integer milliseconds in 0..2^53-1 with
+// 0 <= base_ms <= max_ms. All arithmetic checks its domain before multiplying
+// or adding; delays saturate at max_ms and totals at 2^53-1. No IEEE-double
+// rounding or Infinity is allowed to escape the exact-integer window.
+//
+// Direct delay/total functions and next_attempt return -1 on malformed input;
+// 0 is therefore unambiguously a valid zero delay. clamp_attempts returns 0
+// for a non-integer, clamps integers below 1 to 1 and above 50 to 50.
+// sxretry_linear is retained only as a compatibility alias for
+// clamp_attempts; use sxretry_linear_ms for linear delay calculation.
+// sxretry_plan returns [1, delay...] for a whole valid budget (attempts - 1
+// delays), or [0] on invalid input.
 
-// Linear retry: try up to max_attempts times.
-// Returns 1 on first success (when action returns non-zero), else 0.
-// action is expected to be a function that returns num (0 = fail, non-zero = success).
-// Note: caller must pass a pre-bound function; this is a helper pattern.
-
-make sxretry_linear(max_attempts: num) -> num {
-  when max_attempts < 1 {
-    give 0
-  }
-  when max_attempts > 100 {
-    give 0
-  }
-  // This is a skeleton helper. Real usage wraps the call site.
-  // Example pattern (in user code):
-  // hold tries = 0
-  // while tries < max_attempts {
-  //   when do_work() != 0 { give 1 }
-  //   hold tries = tries + 1
-  // }
-  give max_attempts
+make sxretry_max_attempts() -> num {
+  give 50
 }
 
-// Calculate next delay for exponential backoff (milliseconds as number).
-// base_ms * 2^attempt, capped at max_ms.
-make sxretry_backoff_ms(base_ms: num, attempt: num, max_ms: num) -> num {
-  when base_ms <= 0 {
-    give 0
-  }
-  when attempt < 0 {
-    give base_ms
-  }
-  hold delay = base_ms
-  hold i = 0
-  while i < attempt {
-    hold delay = delay * 2
-    when delay > max_ms {
-      give max_ms
+make sxretry_max_ordinal() -> num {
+  give 49
+}
+
+make sxretry_max_ms() -> num {
+  give 9007199254740991
+}
+
+make sxretry_int(v: num) -> num {
+  when v >= 0 - 9007199254740991 and v <= 9007199254740991 {
+    when v % 9007199254740992 == v {
+      give 1
     }
-    hold i = i + 1
   }
-  when delay > max_ms {
-    give max_ms
-  }
-  give delay
+  give 0
 }
 
-// Simple success check helper (returns 1 if value is non-zero)
-make sxretry_ok(value: num) -> num {
-  when value == 0 {
+make sxretry_attempts_ok(n: num) -> num {
+  when sxretry_int(n) == 1 and n >= 1 and n <= 50 {
+    give 1
+  }
+  give 0
+}
+
+make sxretry_ordinal_ok(attempt: num) -> num {
+  when sxretry_int(attempt) == 1 and attempt >= 0 and attempt <= 49 {
+    give 1
+  }
+  give 0
+}
+
+make sxretry_domain_ok(base_ms: num, attempt: num, max_ms: num) -> num {
+  when sxretry_ordinal_ok(attempt) == 0 {
+    give 0
+  }
+  when sxretry_int(base_ms) == 0 or sxretry_int(max_ms) == 0 {
+    give 0
+  }
+  when base_ms < 0 or max_ms < base_ms or max_ms > 9007199254740991 {
     give 0
   }
   give 1
 }
 
-// Clamp attempts to safe range
 make sxretry_clamp_attempts(n: num) -> num {
+  when sxretry_int(n) == 0 {
+    give 0
+  }
   when n < 1 {
     give 1
   }
@@ -65,4 +77,159 @@ make sxretry_clamp_attempts(n: num) -> num {
     give 50
   }
   give n
+}
+
+make sxretry_linear(max_attempts: num) -> num {
+  give sxretry_clamp_attempts(max_attempts)
+}
+
+make sxretry_ok(value: num) -> num {
+  when value == 0 {
+    give 0
+  }
+  give 1
+}
+
+make sxretry_linear_ms(base_ms: num, attempt: num, max_ms: num) -> num {
+  when sxretry_domain_ok(base_ms, attempt, max_ms) == 0 {
+    give 0 - 1
+  }
+  hold factor = attempt + 1
+  when base_ms > max_ms / factor {
+    give max_ms
+  }
+  give base_ms * factor
+}
+
+make sxretry_backoff_ms(base_ms: num, attempt: num, max_ms: num) -> num {
+  when sxretry_domain_ok(base_ms, attempt, max_ms) == 0 {
+    give 0 - 1
+  }
+  when base_ms == 0 {
+    give 0
+  }
+  hold delay = base_ms
+  hold i = 0
+  while i < attempt {
+    when delay > max_ms / 2 {
+      give max_ms
+    }
+    delay = delay * 2
+    i = i + 1
+  }
+  when delay > max_ms {
+    give max_ms
+  }
+  give delay
+}
+
+make sxretry_delay_ms(kind: num, base_ms: num, attempt: num, max_ms: num) -> num {
+  when kind == 1 and sxretry_int(kind) == 1 {
+    give sxretry_linear_ms(base_ms, attempt, max_ms)
+  }
+  when kind == 2 and sxretry_int(kind) == 1 {
+    give sxretry_backoff_ms(base_ms, attempt, max_ms)
+  }
+  give 0 - 1
+}
+
+make sxretry_next_attempt(attempt: num, max_attempts: num) -> num {
+  when sxretry_ordinal_ok(attempt) == 0 or sxretry_attempts_ok(max_attempts) == 0 {
+    give 0 - 1
+  }
+  when attempt + 1 < max_attempts {
+    give attempt + 1
+  }
+  give 0 - 1
+}
+
+make sxretry_should_retry(value: num, attempt: num, max_attempts: num) -> num {
+  when sxretry_ok(value) == 1 {
+    give 0
+  }
+  when sxretry_next_attempt(attempt, max_attempts) >= 0 {
+    give 1
+  }
+  give 0
+}
+
+make sxretry_saturating_add(a: num, b: num) -> num {
+  when a > 9007199254740991 - b {
+    give 9007199254740991
+  }
+  give a + b
+}
+
+make sxretry_plan(kind: num, base_ms: num, attempts: num, max_ms: num) -> list {
+  when sxretry_attempts_ok(attempts) == 0 {
+    give [0]
+  }
+  when sxretry_int(kind) == 0 or kind < 1 or kind > 2 {
+    give [0]
+  }
+  when sxretry_domain_ok(base_ms, 0, max_ms) == 0 {
+    give [0]
+  }
+  hold out = [1]
+  hold i = 0
+  while i + 1 < attempts {
+    hold delay = sxretry_delay_ms(kind, base_ms, i, max_ms)
+    when delay < 0 {
+      give [0]
+    }
+    out = push(out, delay)
+    i = i + 1
+  }
+  give out
+}
+
+make sxretry_plan_ok(plan: list) -> num {
+  when len(plan) < 1 or len(plan) > 50 {
+    give 0
+  }
+  when plan[0] != 1 {
+    give 0
+  }
+  hold i = 1
+  while i < len(plan) {
+    when sxretry_int(plan[i]) == 0 or plan[i] < 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxretry_plan_count(plan: list) -> num {
+  when sxretry_plan_ok(plan) == 0 {
+    give 0 - 1
+  }
+  give len(plan) - 1
+}
+
+make sxretry_plan_at(plan: list, index: num) -> num {
+  when sxretry_plan_ok(plan) == 0 or sxretry_int(index) == 0 {
+    give 0 - 1
+  }
+  when (index < 0) or (index >= len(plan) - 1) {
+    give 0 - 1
+  }
+  give plan[index + 1]
+}
+
+make sxretry_total_plan_ms(plan: list) -> num {
+  when sxretry_plan_ok(plan) == 0 {
+    give 0 - 1
+  }
+  hold total = 0
+  hold i = 1
+  while i < len(plan) {
+    total = sxretry_saturating_add(total, plan[i])
+    i = i + 1
+  }
+  give total
+}
+
+make sxretry_total_ms(kind: num, base_ms: num, attempts: num, max_ms: num) -> num {
+  give sxretry_total_plan_ms(sxretry_plan(kind, base_ms, attempts, max_ms))
 }

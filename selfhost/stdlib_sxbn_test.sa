@@ -1,0 +1,81 @@
+// Four-backend contract fixture for stdlib/sxbn.sa.
+// Expected text comes independently from Unicode CLDR common/rbnf/bn.xml at
+// commit 3d45043d9cb2a93992c9970b38285bf6800a6e0c (%spellout-cardinal).
+use "stdlib/sxbn.sa"
+make r07_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    sign = "-"
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+make bn_repeated(n: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < n {
+    out = concat(out, "x")
+    i = i + 1
+  }
+  give out
+}
+
+make bn_show_invalid(n: num) -> num {
+  show concat(r07_istr(sxbn_supported(n)), concat(":", r07_istr(len(sxbn_word(n)))))
+  give 0
+}
+
+make main_bn() -> num {
+  show sxbn_hello()
+  hold i = 0
+  while i < 100 {
+    show concat(r07_istr(i), concat(":", sxbn_word(i)))
+    i = i + 1
+  }
+  show sxbn_digit_word(0)
+  show sxbn_digit_word(9)
+  show sxbn_teen_word(10)
+  show sxbn_teen_word(16)
+  show sxbn_teen_word(17)
+  show sxbn_teen_word(18)
+  show sxbn_teen_word(19)
+  show sxbn_tens_word(2)
+  show sxbn_tens_word(3)
+  show sxbn_tens_word(7)
+  show sxbn_tens_word(8)
+  show sxbn_tens_word(9)
+  show r07_istr(len(sxbn_digit_word(-1)))
+  show r07_istr(len(sxbn_digit_word(10)))
+  show r07_istr(len(sxbn_digit_word(1.5)))
+  show r07_istr(len(sxbn_teen_word(9)))
+  show r07_istr(len(sxbn_teen_word(20)))
+  show r07_istr(len(sxbn_teen_word(12.5)))
+  show r07_istr(len(sxbn_tens_word(1)))
+  show r07_istr(len(sxbn_tens_word(10)))
+  show r07_istr(len(sxbn_tens_word(2.5)))
+  hold bad = [-1, 100, 2.5, 99.5, 9007199254740992]
+  hold j = 0
+  while j < len(bad) {
+    hold ignored = bn_show_invalid(bad[j])
+    j = j + 1
+  }
+  show sxbn_greet("অর্জুন")
+  show r07_istr(len(sxbn_greet("")))
+  show r07_istr(len(sxbn_greet(concat("a", chr(10)))))
+  show r07_istr(len(sxbn_greet(bn_repeated(256))))
+  show r07_istr(len(sxbn_greet(bn_repeated(257))))
+  show "stdlib-sxbn-ok"
+  give 0
+}
+hold run_bn = main_bn()

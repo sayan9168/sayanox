@@ -1,90 +1,383 @@
-// sxbn.sa — Bengali helpers for Sayanox
-// Prefix: sxbn_
-// Number to Bengali words (0-99) + basic utilities. Pure Sayanox.
+// stdlib/sxbn.sa -- Bengali greeting and cardinal numbers 0..99 (prefix sxbn_).
+//
+// Portable pure-min Sayanox. All numeric inputs must be exact IEEE-double
+// integers in the stated range; negative zero is accepted as zero, while
+// fractions, out-of-range values and non-finite values are refused with ""
+// (or 0 from sxbn_supported). There is no locale-global state.
+//
+// The 100 cardinal spellings are literal data from Unicode CLDR
+// common/rbnf/bn.xml, %spellout-cardinal, pinned at commit 3d45043d9cb2a93992c9970b38285bf6800a6e0c.
+// Copyright © 2004-2026 Unicode, Inc.; SPDX-License-Identifier: Unicode-3.0.
+// In particular, Bengali cardinals are not tens + " " + digit: 25 is পঁচিশ,
+// 42 is বিয়াল্লিশ and 99 is নিরানব্বই. The digit/teen/tens helpers expose the
+// corresponding CLDR base entries; sxbn_num_to_words dispatches the complete
+// reviewed 0..99 table directly. selfhost/stdlib_sxbn_test.sa checks every
+// entry against an independently extracted .want file plus malformed controls.
+
+make sxbn_int(v: num) -> num {
+  when v >= 0 - 9007199254740991 and v <= 9007199254740991 {
+    when v % 9007199254740992 == v {
+      give 1
+    }
+  }
+  give 0
+}
+
+make sxbn_supported(n: num) -> num {
+  when sxbn_int(n) == 1 and n >= 0 and n <= 99 {
+    give 1
+  }
+  give 0
+}
+
+make sxbn_word(n: num) -> str {
+  when sxbn_supported(n) == 0 {
+    give ""
+  }
+  when n == 0 {
+    give "শূন্য"
+  }
+  when n == 1 {
+    give "এক"
+  }
+  when n == 2 {
+    give "দুই"
+  }
+  when n == 3 {
+    give "তিন"
+  }
+  when n == 4 {
+    give "চার"
+  }
+  when n == 5 {
+    give "পাঁচ"
+  }
+  when n == 6 {
+    give "ছয়"
+  }
+  when n == 7 {
+    give "সাত"
+  }
+  when n == 8 {
+    give "আট"
+  }
+  when n == 9 {
+    give "নয়"
+  }
+  when n == 10 {
+    give "দশ"
+  }
+  when n == 11 {
+    give "এগারো"
+  }
+  when n == 12 {
+    give "বারো"
+  }
+  when n == 13 {
+    give "তেরো"
+  }
+  when n == 14 {
+    give "চৌদ্দ"
+  }
+  when n == 15 {
+    give "পনেরো"
+  }
+  when n == 16 {
+    give "ষোলো"
+  }
+  when n == 17 {
+    give "সতেরো"
+  }
+  when n == 18 {
+    give "আঠারো"
+  }
+  when n == 19 {
+    give "উনিশ"
+  }
+  when n == 20 {
+    give "কুড়ি"
+  }
+  when n == 21 {
+    give "একুশ"
+  }
+  when n == 22 {
+    give "বাইশ"
+  }
+  when n == 23 {
+    give "তেইশ"
+  }
+  when n == 24 {
+    give "চব্বিশ"
+  }
+  when n == 25 {
+    give "পঁচিশ"
+  }
+  when n == 26 {
+    give "ছাব্বিশ"
+  }
+  when n == 27 {
+    give "সাতাশ"
+  }
+  when n == 28 {
+    give "আঠাশ"
+  }
+  when n == 29 {
+    give "উনত্রিশ"
+  }
+  when n == 30 {
+    give "ত্রিশ"
+  }
+  when n == 31 {
+    give "একত্রিশ"
+  }
+  when n == 32 {
+    give "বত্রিশ"
+  }
+  when n == 33 {
+    give "তেত্রিশ"
+  }
+  when n == 34 {
+    give "চৌত্রিশ"
+  }
+  when n == 35 {
+    give "পঁয়ত্রিশ"
+  }
+  when n == 36 {
+    give "ছত্রিশ"
+  }
+  when n == 37 {
+    give "সাঁইত্রিশ"
+  }
+  when n == 38 {
+    give "আটত্রিশ"
+  }
+  when n == 39 {
+    give "উনচল্লিশ"
+  }
+  when n == 40 {
+    give "চল্লিশ"
+  }
+  when n == 41 {
+    give "একচল্লিশ"
+  }
+  when n == 42 {
+    give "বিয়াল্লিশ"
+  }
+  when n == 43 {
+    give "তেতাল্লিশ"
+  }
+  when n == 44 {
+    give "চুয়াল্লিশ"
+  }
+  when n == 45 {
+    give "পঁয়তাল্লিশ"
+  }
+  when n == 46 {
+    give "ছেচল্লিশ"
+  }
+  when n == 47 {
+    give "সাতচল্লিশ"
+  }
+  when n == 48 {
+    give "আটচল্লিশ"
+  }
+  when n == 49 {
+    give "উনপঞ্চাশ"
+  }
+  when n == 50 {
+    give "পঞ্চাশ"
+  }
+  when n == 51 {
+    give "একান্ন"
+  }
+  when n == 52 {
+    give "বায়ান্ন"
+  }
+  when n == 53 {
+    give "তিপান্ন"
+  }
+  when n == 54 {
+    give "চুয়ান্ন"
+  }
+  when n == 55 {
+    give "পঞ্চান্ন"
+  }
+  when n == 56 {
+    give "ছাপান্ন"
+  }
+  when n == 57 {
+    give "সাতান্ন"
+  }
+  when n == 58 {
+    give "আটান্ন"
+  }
+  when n == 59 {
+    give "উনষাট"
+  }
+  when n == 60 {
+    give "ষাট"
+  }
+  when n == 61 {
+    give "একষট্টি"
+  }
+  when n == 62 {
+    give "বাষট্টি"
+  }
+  when n == 63 {
+    give "তেষট্টি"
+  }
+  when n == 64 {
+    give "চৌষট্টি"
+  }
+  when n == 65 {
+    give "পঁয়ষট্টি"
+  }
+  when n == 66 {
+    give "ছেষট্টি"
+  }
+  when n == 67 {
+    give "সাতষট্টি"
+  }
+  when n == 68 {
+    give "আটষট্টি"
+  }
+  when n == 69 {
+    give "উনসত্তর"
+  }
+  when n == 70 {
+    give "সত্তর"
+  }
+  when n == 71 {
+    give "একাত্তর"
+  }
+  when n == 72 {
+    give "বাহাত্তর"
+  }
+  when n == 73 {
+    give "তিয়াত্তর"
+  }
+  when n == 74 {
+    give "চুয়াত্তর"
+  }
+  when n == 75 {
+    give "পঁচাত্তর"
+  }
+  when n == 76 {
+    give "ছিয়াত্তর"
+  }
+  when n == 77 {
+    give "সাতাত্তর"
+  }
+  when n == 78 {
+    give "আটাত্তর"
+  }
+  when n == 79 {
+    give "উনআশি"
+  }
+  when n == 80 {
+    give "আশি"
+  }
+  when n == 81 {
+    give "একাশি"
+  }
+  when n == 82 {
+    give "বিরাশি"
+  }
+  when n == 83 {
+    give "তিরাশি"
+  }
+  when n == 84 {
+    give "চুরাশি"
+  }
+  when n == 85 {
+    give "পঁচাশি"
+  }
+  when n == 86 {
+    give "ছিয়াশি"
+  }
+  when n == 87 {
+    give "সাতাশি"
+  }
+  when n == 88 {
+    give "অষ্টআশি"
+  }
+  when n == 89 {
+    give "উননব্বই"
+  }
+  when n == 90 {
+    give "নব্বই"
+  }
+  when n == 91 {
+    give "একানব্বই"
+  }
+  when n == 92 {
+    give "বিরানব্বই"
+  }
+  when n == 93 {
+    give "তিরানব্বই"
+  }
+  when n == 94 {
+    give "চুরানব্বই"
+  }
+  when n == 95 {
+    give "পঁচানব্বই"
+  }
+  when n == 96 {
+    give "ছিয়ানব্বই"
+  }
+  when n == 97 {
+    give "সাতানব্বই"
+  }
+  when n == 98 {
+    give "আটানব্বই"
+  }
+  when n == 99 {
+    give "নিরানব্বই"
+  }
+  give ""
+}
+
+make sxbn_num_to_words(n: num) -> str {
+  give sxbn_word(n)
+}
 
 make sxbn_digit_word(d: num) -> str {
-  when d == 0 { give "শূন্য" }
-  when d == 1 { give "এক" }
-  when d == 2 { give "দুই" }
-  when d == 3 { give "তিন" }
-  when d == 4 { give "চার" }
-  when d == 5 { give "পাঁচ" }
-  when d == 6 { give "ছয়" }
-  when d == 7 { give "সাত" }
-  when d == 8 { give "আট" }
-  when d == 9 { give "নয়" }
-  give ""
+  when sxbn_int(d) == 0 or d < 0 or d > 9 {
+    give ""
+  }
+  give sxbn_word(d)
 }
 
-// 10-19 special forms
 make sxbn_teen_word(n: num) -> str {
-  when n == 10 { give "দশ" }
-  when n == 11 { give "এগারো" }
-  when n == 12 { give "বারো" }
-  when n == 13 { give "তেরো" }
-  when n == 14 { give "চৌদ্দ" }
-  when n == 15 { give "পনেরো" }
-  when n == 16 { give "ষোল" }
-  when n == 17 { give "সতের" }
-  when n == 18 { give "আটার" }
-  when n == 19 { give "উনিশ" }
-  give ""
+  when sxbn_int(n) == 0 or n < 10 or n > 19 {
+    give ""
+  }
+  give sxbn_word(n)
 }
 
-// Tens (20,30,...,90)
+// t is the tens digit 2..9, preserving the original helper's domain.
 make sxbn_tens_word(t: num) -> str {
-  when t == 2 { give "বিশ" }
-  when t == 3 { give "তিরিশ" }
-  when t == 4 { give "চল্লিশ" }
-  when t == 5 { give "পঞ্চাশ" }
-  when t == 6 { give "ষাট" }
-  when t == 7 { give "সাতাত্তর" }
-  when t == 8 { give "আটাশি" }
-  when t == 9 { give "উননবব্বই" }
-  give ""
-}
-
-// Convert 0..99 to Bengali words
-make sxbn_num_to_words(n: num) -> str {
-  when n < 0 {
+  when sxbn_int(t) == 0 or t < 2 or t > 9 {
     give ""
   }
-  when n > 99 {
-    give ""
-  }
-  when n < 10 {
-    give sxbn_digit_word(n)
-  }
-  when n < 20 {
-    give sxbn_teen_word(n)
-  }
-  hold tens = 0
-  hold units = n
-  // simple integer division simulation for tens
-  hold t = 0
-  while t * 10 <= n {
-    hold tens = t
-    hold t = t + 1
-  }
-  hold units = n - (tens * 10)
-  when units == 0 {
-    give sxbn_tens_word(tens)
-  }
-  give concat(sxbn_tens_word(tens), concat(" ", sxbn_digit_word(units)))
+  give sxbn_word(t * 10)
 }
 
-// Simple greeting helper
 make sxbn_hello() -> str {
   give "নমস্কার"
 }
 
-// Returns 1 if the number is in supported range (0-99)
-make sxbn_supported(n: num) -> num {
-  when n < 0 {
-    give 0
+make sxbn_greet(name: str) -> str {
+  when len(name) == 0 or len(name) > 256 {
+    give ""
   }
-  when n > 99 {
-    give 0
+  hold i = 0
+  while i < len(name) {
+    hold b = sx_index(name, i)
+    when b < 32 or b == 127 {
+      give ""
+    }
+    i = i + 1
   }
-  give 1
+  give concat("নমস্কার, ", concat(name, "!"))
 }

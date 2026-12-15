@@ -1,0 +1,70 @@
+// Real-argv matrix. The gate runs each backend binary over identical argv
+// vectors and compares all output with an independent Python argv model.
+use "stdlib/sxcli.sa"
+make r07_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    sign = "-"
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+make cli_show_opt(key: str) -> num {
+  hold found = sxcli_opt_find(key)
+  show key
+  show r07_istr(found[0])
+  show r07_istr(found[1])
+  show r07_istr(found[2])
+  show r07_istr(found[3])
+  show sxcli_get_opt(key)
+  give 0
+}
+make cli_show_pos(options: str, wanted: num) -> num {
+  hold at = sxcli_pos_index(options, wanted)
+  show r07_istr(at)
+  show sxcli_get(at)
+  give 0
+}
+make main_cli_matrix() -> num {
+  hold n = sxcli_count()
+  show r07_istr(n)
+  show r07_istr(sxcli_has_args())
+  show r07_istr(sxcli_args_ok())
+  show r07_istr(sxcli_end_index())
+  show r07_istr(sxcli_has_flag("--verbose"))
+  show r07_istr(sxcli_has_flag("-v"))
+  hold o0 = cli_show_opt("--host")
+  hold o1 = cli_show_opt("--token")
+  hold o2 = cli_show_opt("--num")
+  hold o3 = cli_show_opt("-o")
+  hold o4 = cli_show_opt("--verbose")
+  hold o5 = cli_show_opt("--bogus")
+  hold diag = sxcli_diagnose("--verbose,-v", "--host,--token,--num,-o")
+  show r07_istr(diag[0])
+  show r07_istr(diag[1])
+  hold options = "--host,--token,--num,-o"
+  hold pc = sxcli_pos_count(options)
+  show r07_istr(pc)
+  hold p0 = cli_show_pos(options, 0)
+  hold p1 = cli_show_pos(options, 1)
+  hold pl = cli_show_pos(options, pc - 1)
+  show sxcli_get(-1)
+  show sxcli_get(0)
+  show sxcli_get(n - 1)
+  show sxcli_get(n)
+  show sxcli_get(1.5)
+  show "stdlib-sxcli-case-ok"
+  give 0
+}
+hold run_cli_matrix = main_cli_matrix()

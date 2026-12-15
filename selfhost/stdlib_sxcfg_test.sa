@@ -1,0 +1,185 @@
+// Four-backend strict-flat configuration fixture. The frozen expectations
+// come from a separate Python parser/writer implementing the public rules.
+use "stdlib/csv.sa"
+use "stdlib/csv_table.sa"
+use "stdlib/ini.sa"
+use "stdlib/sxcfg.sa"
+
+make r07_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    sign = "-"
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+make cfg_repeat(unit: str, n: num) -> str {
+  when n == 0 {
+    give ""
+  }
+  when n % 2 == 1 {
+    give concat(unit, cfg_repeat(unit, n - 1))
+  }
+  hold half = cfg_repeat(unit, n / 2)
+  give concat(half, half)
+}
+
+make cfg_case(label: str, text: str) -> num {
+  hold cfg = sxcfg_parse(text)
+  show label
+  show r07_istr(sxcfg_valid(cfg))
+  show r07_istr(sxcfg_count(cfg))
+  show sxcfg_write(cfg)
+  show "--end--"
+  give 0
+}
+
+make cfg_bad(label: str, text: str) -> num {
+  hold cfg = sxcfg_parse(text)
+  show concat(label, concat(":", r07_istr(string_eq(cfg, "!"))))
+  show r07_istr(sxcfg_count(cfg))
+  give 0
+}
+
+make cfg_basic() -> num {
+  hold doc = "  # comment\r\n; other\r\n name = Sayanox \r\nempty=\r\nquoted = \"a\\nb\\t\\\"c\\\\d\"\r\nhash = a#b ; data\r\nsingle = \"\r\nutf8 = বাংলা\r\n"
+  hold cfg = sxcfg_parse(doc)
+  show r07_istr(sxcfg_valid(cfg))
+  show r07_istr(sxcfg_count(cfg))
+  show sxcfg_get(cfg, "name")
+  show r07_istr(sxcfg_has(cfg, "empty"))
+  show r07_istr(len(sxcfg_get(cfg, "empty")))
+  show r07_istr(sxcfg_has(cfg, "absent"))
+  show sxcfg_get_or(cfg, "empty", "fallback")
+  show sxcfg_get_or(cfg, "absent", "fallback")
+  show r07_istr(string_eq(sxcfg_get(cfg, "quoted"), concat(concat("a", chr(10)), concat(concat("b", chr(9)), "\"c\\d"))))
+  show sxcfg_get(cfg, "hash")
+  show r07_istr(len(sxcfg_get(cfg, "single")))
+  show sxcfg_get(cfg, "utf8")
+  hold i = 0
+  while i < sxcfg_count(cfg) {
+    show sxcfg_key_at(cfg, i)
+    i = i + 1
+  }
+  show sxcfg_write(cfg)
+  show "--end-basic--"
+  hold empty0 = cfg_case("empty-document", "")
+  hold comments0 = cfg_case("comments-only", " # x\n\t; y\r\n\n")
+  give 0
+}
+
+make cfg_malformed() -> num {
+  hold b0 = cfg_bad("missing-equals", "a = 1\nbroken\n")
+  hold b1 = cfg_bad("empty-key", " = value\n")
+  hold b2 = cfg_bad("duplicate", "a=1\na=2\n")
+  hold b3 = cfg_bad("section", "[db]\na=1\n")
+  hold b4 = cfg_bad("empty-section", "[]\na=1\n")
+  hold b5 = cfg_bad("bad-escape", "a=\"x\\q\"\n")
+  hold b6 = cfg_bad("trailing-backslash", "a=\"x\\\"\n")
+  hold b7 = cfg_bad("inner-quote", "a=\"x\"y\"\n")
+  hold b8 = cfg_bad("key-bracket", "a[b=1\n")
+  hold b9 = cfg_bad("key-equals-space-only", " \t =1\n")
+  show concat("invalid-table:", concat(r07_istr(sxcfg_valid("!")), concat(":", r07_istr(sxcfg_count("!")))))
+  show r07_istr(sxcfg_has("!", "a"))
+  show sxcfg_get_or("!", "a", "safe")
+  give 0
+}
+
+make cfg_mutation() -> num {
+  hold original = sxcfg_parse("a=1\nb=2\n")
+  hold replaced = sxcfg_set(original, "a", "  spaced  ")
+  hold appended = sxcfg_set(replaced, "c", concat("line", chr(10)))
+  hold dropped = sxcfg_drop(appended, "b")
+  hold unchanged = sxcfg_drop(dropped, "absent")
+  show sxcfg_write(original)
+  show "--original--"
+  show sxcfg_write(replaced)
+  show "--replaced--"
+  show sxcfg_write(appended)
+  show "--appended--"
+  show sxcfg_write(dropped)
+  show "--dropped--"
+  show r07_istr(string_eq(sxcfg_write(unchanged), sxcfg_write(dropped)))
+  hold roundtrip = sxcfg_parse(sxcfg_write(appended))
+  show r07_istr(string_eq(sxcfg_write(roundtrip), sxcfg_write(appended)))
+  show r07_istr(string_eq(sxcfg_set(original, "", "x"), "!"))
+  show r07_istr(string_eq(sxcfg_set(original, "a=b", "x"), "!"))
+  show r07_istr(string_eq(sxcfg_drop(original, ""), "!"))
+  show r07_istr(string_eq(sxcfg_set("!", "a", "x"), "!"))
+  show r07_istr(string_eq(sxcfg_key_at(original, -1), ""))
+  show r07_istr(string_eq(sxcfg_key_at(original, 2), ""))
+  show r07_istr(string_eq(sxcfg_key_at(original, 0.5), ""))
+  // Forged tables: valid CSV framing is not enough; section and duplicates fail.
+  hold row_a = csv_push(csv_push(csv_push("", ""), "a"), "1")
+  hold forged_dup = ct_append(ct_append(sxcfg_new(), row_a), row_a)
+  hold row_sec = csv_push(csv_push(csv_push("", "db"), "a"), "1")
+  hold forged_sec = ct_append(sxcfg_new(), row_sec)
+  show r07_istr(sxcfg_valid(forged_dup))
+  show r07_istr(sxcfg_valid(forged_sec))
+  give 0
+}
+
+make cfg_limits() -> num {
+  hold key128 = cfg_repeat("k", 128)
+  hold key129 = cfg_repeat("k", 129)
+  hold val4096 = cfg_repeat("v", 4096)
+  hold val4097 = cfg_repeat("v", 4097)
+  hold base = sxcfg_new()
+  hold key_ok = sxcfg_set(base, key128, val4096)
+  show concat("key128-value4096:", r07_istr(sxcfg_count(key_ok)))
+  show r07_istr(len(sxcfg_get(key_ok, key128)))
+  show r07_istr(string_eq(sxcfg_set(base, key129, "x"), "!"))
+  show r07_istr(string_eq(sxcfg_set(base, "x", val4097), "!"))
+  hold text_ok = cfg_repeat("x", 16384)
+  hold text_over = cfg_repeat("x", 16385)
+  show r07_istr(string_eq(sxcfg_parse(text_ok), "!"))
+  show r07_istr(string_eq(sxcfg_parse(text_over), "!"))
+  // A 16,384-byte comment reaches the source cap and is valid; one more refuses.
+  hold comment_ok = concat("#", cfg_repeat("x", 16383))
+  hold comment_over = concat("#", text_ok)
+  show r07_istr(sxcfg_count(sxcfg_parse(comment_ok)))
+  show r07_istr(string_eq(sxcfg_parse(comment_over), "!"))
+
+  hold scale_text = ""
+  hold i = 0
+  while i < 256 {
+    scale_text = concat(scale_text, concat("k", concat(r07_istr(i), concat("=v", concat(r07_istr(i), chr(10))))))
+    i = i + 1
+  }
+  hold scale = sxcfg_parse(scale_text)
+  show r07_istr(sxcfg_count(scale))
+  show sxcfg_get(scale, "k0")
+  show sxcfg_get(scale, "k255")
+  show sxcfg_key_at(scale, 255)
+  show r07_istr(sxcfg_has(scale, "k256"))
+  hold over_entries = sxcfg_parse(concat(scale_text, "k256=v256\n"))
+  show r07_istr(string_eq(over_entries, "!"))
+  // Forge a packed table over 65,536 bytes using valid INI rows.
+  hold large = sxcfg_new()
+  hold val300 = cfg_repeat("v", 300)
+  hold j = 0
+  while j < 256 {
+    hold forged_row = csv_push(csv_push(csv_push("", ""), concat("k", r07_istr(j))), val300)
+    large = csv_push(large, forged_row)
+    j = j + 1
+  }
+  show r07_istr(len(large) > 65536)
+  show r07_istr(sxcfg_valid(large))
+  show "stdlib-sxcfg-ok"
+  give 0
+}
+hold cfg_r0 = cfg_basic()
+hold cfg_r1 = cfg_malformed()
+hold cfg_r2 = cfg_mutation()
+hold cfg_r3 = cfg_limits()

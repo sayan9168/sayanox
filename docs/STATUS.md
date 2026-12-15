@@ -1,20 +1,34 @@
 # Status
 
+**R07 Stage 1 — December utility promotion (current increment; R07 remains open).**
+
+Five modules now have maintained four-backend frozen acceptance: repaired
+`sxbn`, `sxlog`, `sxretry`, `sxcli`, and extracted `sxcfg`. Focused
+`./tools/sxbuild target test-stdlib-r07` passed in **36 s** (and `ep_next` calls
+the same acceptance unconditionally). Fixtures cover 100 pinned CLDR Bengali
+cardinals, 155 logger expectations, 72 exact-integer retry expectations,
+733-byte bounded config output, 54 CLI unit expectations and 14 real-argv
+process invocations (2,590 bytes), each byte-identical on `seed-min`, `gen2`,
+`native_aot` and `sxc_native`. The live inventory is **118 = 77 maintained +
+41 standalone**; the staged source census is **1,036 `.sa` / 7,368,955 bytes**.
+The expanded R07 plan and remaining 41 dispositions are in
+[R07_CLOSURE](R07_CLOSURE.md): stages 2–7 are not claimed complete.
+
 **2026-12-14: R01 current-documentation reconciliation and PR #151/#152 integration.**
 
 This increment reconciles the active guides with the current native-anchor /
 Sayanox-source architecture rather than rewriting history into present tense.
 Paired `historical-commands` blocks and narrowly scoped inline exemptions retain
 authentic retired commands and dated measurements. The expanded native
-`test-doc-claims` now checks README plus all 51 top-level `docs/*.md` guides
-(52 active guides total), marker structure and 42 negative stale-claim controls.
+`test-doc-claims` now checks README plus all 52 top-level `docs/*.md` guides
+(53 active guides total), marker structure and 42 negative stale-claim controls.
 It is a regression oracle for named claims and shapes, not a theorem about every
 sentence.
 
 * **Driver instructions:** fenced and inline `./sx` commands, plus example-source
   header commands, are collected and checked against the driver's own target
   registry. A trailing unknown sentinel makes `sxbuild` reject the complete argv
-  before executing any target; **150 unique documented targets/tools** passed
+  before executing any target; **151 unique documented targets/tools** passed
   that non-executing preflight through the root `./sx` entry. A scratch-output
   `./sx tool sxpkg` build and an unknown-tool exit-2 control additionally verify
   the root tool-wrapper mapping rather than inferring it from target names. This covers `test-sxpkg`,
@@ -24,11 +38,11 @@ sentence.
   flag and five example headers that used the nonexistent `run` subcommand;
   those examples now use `./sx native <in.sa> <out>`.
 * **Standard library:** [STDLIB](STDLIB.md) once again has detailed contracts,
-  but separates **72 maintained-referenced** modules from **45
-  standalone/example-only** modules (117 total). A literal reference is not a
-  claim that every helper or backend is tested; the four December additions in
-  [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) remain unwired pending R07
-  fixtures. The gate recomputes that classification (excluding the auditor
+  but separates **77 maintained-referenced** modules from **41
+  standalone/example-only** modules (118 total). A literal reference is not a
+  claim that every helper or backend is tested; the four repaired December
+  additions plus extracted `sxcfg` in [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md)
+  now carry four-backend frozen fixtures through `test-stdlib-next`. The gate recomputes that classification (excluding the auditor
   itself), validates every maintained/example path, checks eight advertised
   definition counts, 15 Unicode/CSV expectation rows and six group totals, and
   derives the JSON/INI/store/shared-oracle counts and backend labels from live
@@ -59,7 +73,7 @@ sentence.
   multiply/high-multiply decoding is no longer listed as missing.
 * **Docsite, REPL and seed-collector boundaries:** [CI](CI.md) and
   [ALL_SAYANOX_PHASE](ALL_SAYANOX_PHASE.md) now distinguish the live three-lane
-  docsite oracle and 51-document deterministic render gate from the dated
+  docsite oracle and 52-document deterministic render gate from the dated
   48-file Node-renderer comparison. Direct compilation and `sxdiag` probes
   established that `native_aot` builds `sxrepl` and `sxbench` today: REPL parity
   is four lanes (`calc-backend: 4`), while `sxbench` intentionally defaults to
@@ -77,8 +91,8 @@ sentence.
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
   `.sa` mapping. Local preparation is not upstream eligibility. The live census
-  is **1,028 tracked `.sa` files / 7,305,545 bytes** after integrating the
-  PR #151 fixtures (the pre-#151 R01 baseline was 1,024 / 7,162,733; see
+  is **1,036 tracked `.sa` files / 7,368,955 bytes** after the R07 Stage 1
+  promotions (the integrated R01 baseline was 1,028 / 7,305,545; see
   [LINGUIST](LINGUIST.md)), **555** generated-attribute paths and **151**
   compiler bundle chunks; R11 still requires independent
   adoption, a separately licensed grammar and validated disambiguation/samples.
