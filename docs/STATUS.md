@@ -22,7 +22,7 @@ checkpoint `3b017b5`, cold guarded `./sx ci` completed in **101m17.102s** with
 **594 `[OK]` / 0 `[FAIL]`** in the CI stream; separate guard arming and
 `./sx ci-guard-check` also passed with zero forbidden invocations.
 The live inventory is **122 = 81 maintained + 41 standalone**; the staged
-source census is **1,051 `.sa` / 8,025,488 bytes**. See
+source census is **1,051 `.sa` / 8,024,710 bytes**. See
 [STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and
 [R07_CLOSURE](R07_CLOSURE.md): stages 3–7 are not claimed complete.
 
@@ -116,7 +116,7 @@ sentence.
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
   `.sa` mapping. Local preparation is not upstream eligibility. The live census
-  is **1,051 tracked `.sa` files / 8,025,488 bytes** after the R07 Stage 2
+  is **1,051 tracked `.sa` files / 8,024,710 bytes** after the R07 Stage 2
   Unicode modules (the Stage 1 checkpoint was 1,036 / 7,368,955 and the
   integrated R01 baseline was 1,028 / 7,305,545; see
   [LINGUIST](LINGUIST.md)), **556** generated-attribute paths and **152**

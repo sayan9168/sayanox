@@ -11,7 +11,7 @@ merged into `github-linguist/linguist`.
 - GitHub's `GET /repos/sayan9168/sayanox/languages` returned `{}` on 2026-12-12.
   The bar is empty—not a current C / Makefile / Shell distribution. Those
   maintained sources have been retired.
-- The current R07 Stage 2 tree has **1,051 tracked `.sa` files** totalling **8,025,488 bytes**
+- The current R07 Stage 2 tree has **1,051 tracked `.sa` files** totalling **8,024,710 bytes**
   (including tests/fixtures; regenerate this at submission
   time—it is not a Linguist-classified byte total). The R07 Stage 1 checkpoint
   was 1,036 files / 7,368,955 bytes, and the pre-#151 R01 baseline
