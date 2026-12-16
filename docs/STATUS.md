@@ -1,18 +1,40 @@
 # Status
 
-**R07 Stage 1 — December utility promotion (current increment; R07 remains open).**
+**R07 Stage 2 — Unicode boundaries, bidi and DUCET (current increment; R07 remains open).**
 
-Five modules now have maintained four-backend frozen acceptance: repaired
-`sxbn`, `sxlog`, `sxretry`, `sxcli`, and extracted `sxcfg`. Focused
-`./tools/sxbuild target test-stdlib-r07` passed in **36 s** (and `ep_next` calls
-the same acceptance unconditionally). Fixtures cover 100 pinned CLDR Bengali
-cardinals, 155 logger expectations, 72 exact-integer retry expectations,
-733-byte bounded config output, 54 CLI unit expectations and 14 real-argv
-process invocations (2,590 bytes), each byte-identical on `seed-min`, `gen2`,
-`native_aot` and `sxc_native`. The live inventory is **118 = 77 maintained +
-41 standalone**; the staged source census is **1,036 `.sa` / 7,368,955 bytes**.
-The expanded R07 plan and remaining 41 dispositions are in
-[R07_CLOSURE](R07_CLOSURE.md): stages 2–7 are not claimed complete.
+Four maintained Unicode 17.0.0 modules now cover default sentence boundaries
+(`usentence`, UAX #29 rev 47), line breaking (`uline`, UAX #14 rev 55),
+bidirectional text (`ubidi`, UAX #9 rev 51) and untailored DUCET collation
+(`uca`, UTS #10 rev 53). All 512 sentence rows, 19,338 line rows, 91,707
+`BidiCharacterTest` rows plus 770,241 `BidiTest` invocations, and complete
+208,070-row NON_IGNORABLE / 229,860-row SHIFTED UCA corpora pass with zero
+conformance failures. Raw-UCD/DUCET table, sweep and normalization/implicit
+weight depth fixtures pass on `seed-min`, `gen2` and `sxc_native`; compact
+differential companions pass on all four backends. The compact focused gate
+passed in **3m42.128s**, the full `test-stdlib-r07-unicode` aggregate passed in
+**132m18.394s**, and `ep_r07_stage2()` is unconditionally wired into
+`test-stdlib-next`. Seventeen payload identities and digests are pinned in
+`selfhost/stdlib_r07_unicode_provenance.tsv`. Generation-tagged C string-length
+caching for immutable strings—with collection-generation and explicit-release
+invalidation—plus its ABA regressions also passed the Sayanox-only
+`gen3.c == gen4.c` bootstrap fixed point in **3m46.284s**.
+The live inventory is **122 = 81 maintained + 41 standalone**; the staged
+source census is **1,051 `.sa` / 8,025,849 bytes**. See
+[STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and
+[R07_CLOSURE](R07_CLOSURE.md): stages 3–7 are not claimed complete.
+
+**R07 Stage 1 — December utility promotion (completed increment).**
+
+Five modules have maintained four-backend frozen acceptance: repaired `sxbn`,
+`sxlog`, `sxretry`, `sxcli`, and extracted `sxcfg`. Focused
+`./tools/sxbuild target test-stdlib-r07` passed in **36 s**. Fixtures cover 100
+pinned CLDR Bengali cardinals, 155 logger expectations, 72 exact-integer retry
+expectations, 733-byte bounded config output, 54 CLI unit expectations and 14
+real-argv process invocations (2,590 bytes), each byte-identical on `seed-min`,
+`gen2`, `native_aot` and `sxc_native`. At that checkpoint the inventory was
+**118 = 77 maintained + 41 standalone** and the source census was **1,036 `.sa`
+/ 7,368,955 bytes**. Cold guarded CI on `389ca92b` finished with **598 `[OK]` /
+0 `[FAIL]`**.
 
 **2026-12-14: R01 current-documentation reconciliation and PR #151/#152 integration.**
 
@@ -91,9 +113,10 @@ sentence.
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
   `.sa` mapping. Local preparation is not upstream eligibility. The live census
-  is **1,036 tracked `.sa` files / 7,368,955 bytes** after the R07 Stage 1
-  promotions (the integrated R01 baseline was 1,028 / 7,305,545; see
-  [LINGUIST](LINGUIST.md)), **555** generated-attribute paths and **151**
+  is **1,051 tracked `.sa` files / 8,025,849 bytes** after the R07 Stage 2
+  Unicode modules (the Stage 1 checkpoint was 1,036 / 7,368,955 and the
+  integrated R01 baseline was 1,028 / 7,305,545; see
+  [LINGUIST](LINGUIST.md)), **556** generated-attribute paths and **152**
   compiler bundle chunks; R11 still requires independent
   adoption, a separately licensed grammar and validated disambiguation/samples.
   Registration remains **243/243**, with **66 entry**, **300 contract** and one

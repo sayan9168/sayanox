@@ -40,17 +40,17 @@ two files above went unnoticed: they were never in its field of view.
   the language; neither mislabels anything today.
 - Marked generated artifacts as `linguist-generated`. Generated-C rules remain
   as guards for future artifacts, but no generated or hand-written C is tracked.
-  Hand-written READMEs beside generated chunks stay visible. The dated attribute
+  Hand-written READMEs beside generated chunks stay visible. The live attribute
   census below is checked against `git check-attr` by `test-doc-claims`:
 
-  | Generated class | Tracked paths on 2026-12-12 |
+  | Generated class | Tracked paths |
   | --- | ---: |
   | `.log` | 306 |
-  | `.b64` | 152 |
-  | `selfhost/compiler_min_gz/*.b64` | 151 |
+  | `.b64` | 153 |
+  | `selfhost/compiler_min_gz/*.b64` | 152 |
   | `.elf` | 96 |
   | `/sx` | 1 |
-  | **Total** | **555** |
+  | **Total** | **556** |
 
   The other `.b64` file is `selfhost/modules/compiler_text.sa.gz.b64`, a package
   fixture, not a second bootstrap bundle.

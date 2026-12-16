@@ -6,6 +6,8 @@ make ep_known(name: str) -> num {
   when string_eq(name, "test-stdlib-ini") == 1 { give 1 }
   when string_eq(name, "test-stdlib-store") == 1 { give 1 }
   when string_eq(name, "test-stdlib-r07") == 1 { give 1 }
+  when string_eq(name, "test-stdlib-r07-unicode-compact") == 1 { give 1 }
+  when string_eq(name, "test-stdlib-r07-unicode") == 1 { give 1 }
   give 0
 }
 
@@ -236,6 +238,138 @@ make ep_r07_stage1() -> num {
   hold done1 = ep_has_line(concat(dir, "/sxcfg_0.out"), "stdlib-sxcfg-ok")
   hold done2 = ep_has_line(concat(dir, "/sxretry_0.out"), "stdlib-sxretry-ok")
   hold done3 = ep_has_line(concat(dir, "/sxbn_0.out"), "stdlib-sxbn-ok")
+  give 0
+}
+
+// R07 stage 2 inputs are pinned first-party Unicode payloads. Require them
+// explicitly so a focused gate reports a missing corpus/property file before
+// any of the four compiler lanes starts.
+make ep_r07_unicode_inputs() -> num {
+  hold i = 0
+  while i < 17 {
+    hold path = "selfhost/stdlib_usentence_cases.txt"
+    when i == 1 { path = "selfhost/stdlib_usentence_props.txt" }
+    when i == 2 { path = "selfhost/stdlib_uline_cases.txt" }
+    when i == 3 { path = "selfhost/stdlib_uline_derived.txt" }
+    when i == 4 { path = "selfhost/stdlib_uline_eaw.txt" }
+    when i == 5 { path = "selfhost/stdlib_uline_gc.txt" }
+    when i == 6 { path = "selfhost/stdlib_uword_emoji.txt" }
+    when i == 7 { path = "selfhost/stdlib_ubidi_character_test.txt" }
+    when i == 8 { path = "selfhost/stdlib_ubidi_test.txt" }
+    when i == 9 { path = "selfhost/stdlib_ubidi_props.txt" }
+    when i == 10 { path = "selfhost/stdlib_ubidi_brackets.txt" }
+    when i == 11 { path = "selfhost/stdlib_ubidi_mirror.txt" }
+    when i == 12 { path = "selfhost/stdlib_ubidi_unicodedata.txt" }
+    when i == 13 { path = "selfhost/stdlib_uca_non_ignorable.txt" }
+    when i == 14 { path = "selfhost/stdlib_uca_shifted.txt" }
+    when i == 15 { path = "selfhost/allkeys.txt" }
+    when i == 16 { path = "selfhost/stdlib_uca_proplist.txt" }
+    hold present = bt_require_file(path)
+    i = i + 1
+  }
+  give 0
+}
+
+make ep_r07_unicode_compact_run(dir: str) -> num {
+  hold inputs = ep_r07_unicode_inputs()
+  hold index = 0
+  while index < 4 {
+    hold module = "usentence"
+    hold oracle = "selfhost/stdlib_usentence_compact.want"
+    when index == 1 {
+      module = "uline"
+      oracle = "selfhost/stdlib_uline_compact.want"
+    }
+    when index == 2 {
+      module = "ubidi"
+      oracle = "selfhost/stdlib_ubidi_compact.want"
+    }
+    when index == 3 {
+      module = "uca"
+      oracle = "selfhost/stdlib_uca_compact_test.want"
+    }
+    hold source = concat(concat("selfhost/stdlib_", module), "_compact_test.sa")
+    hold present = bt_require_file(oracle)
+    hold kind = 0
+    while kind < 4 {
+      hold bin = concat(concat(concat(dir, "/"), module), concat("_compact_", gl_istr(kind)))
+      hold c = ep_compile(kind, source, bin)
+      hold r = pg_capture(gl_sh_quote(bin), concat(bin, ".out"))
+      hold a = gl_assert_files_eq(concat(bin, ".out"), oracle, concat(module, " R07 Unicode compact four-backend oracle"))
+      when kind > 0 {
+        hold ref = concat(concat(concat(dir, "/"), module), "_compact_0.out")
+        hold p = gl_assert_files_eq(ref, concat(bin, ".out"), concat(module, " R07 Unicode compact backend parity"))
+      }
+      kind = kind + 1
+    }
+    index = index + 1
+  }
+  hold coexist_src = "use \"stdlib/utf8.sa\"\nuse \"stdlib/usentence.sa\"\nuse \"stdlib/uline.sa\"\nuse \"stdlib/ubidi.sa\"\nuse \"stdlib/uca.sa\"\nhold sb = usb_breaks(\"Hi. There.\")\nhold lb = ulb_breaks(\"a b\")\nhold bd = ubd_resolve(\"abc\", 0)\nshow len(sb)\nshow len(lb)\nshow bd.base\nshow uca_compare(\"é\", \"é\", 0, 5)\nshow uca_compare(\"a-b\", \"ab\", 1, 3)\nshow \"r07-unicode-coexist-ok\"\n"
+  hold coexist = ep_snippet(coexist_src, "3\n3\n0\n0\n0\nr07-unicode-coexist-ok", concat(dir, "/coexist"))
+  give 0
+}
+
+make ep_r07_unicode_compact() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_r07_unicode_compact"
+  hold created = gl_clean_dir(dir)
+  give ep_r07_unicode_compact_run(dir)
+}
+
+// Full Unicode conformance runs on the unbounded C-output profiles and the
+// full native compiler. Bounded native_aot is covered by every compact module
+// above, including all UCA strengths/alternate modes and malformed controls.
+make ep_r07_stage2() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_r07_unicode"
+  hold created = gl_clean_dir(dir)
+  hold compact = ep_r07_unicode_compact_run(dir)
+  hold index = 0
+  while index < 6 {
+    hold stem = "usentence_test"
+    hold oracle = "selfhost/stdlib_usentence.want"
+    hold label = "UAX #29 sentence official/table oracle"
+    when index == 1 {
+      stem = "uline_test"
+      oracle = "selfhost/stdlib_uline.want"
+      label = "UAX #14 line official/table oracle"
+    }
+    when index == 2 {
+      stem = "ubidi_test"
+      oracle = "selfhost/stdlib_ubidi_test.want"
+      label = "UAX #9 bidi official oracle"
+    }
+    when index == 3 {
+      stem = "ubidi_depth_test"
+      oracle = "selfhost/stdlib_ubidi_depth.want"
+      label = "UAX #9 bidi raw-UCD/depth oracle"
+    }
+    when index == 4 {
+      stem = "uca_test"
+      oracle = "selfhost/stdlib_uca_test.want"
+      label = "UTS #10 UCA official SHORT corpora oracle"
+    }
+    when index == 5 {
+      stem = "uca_depth_test"
+      oracle = "selfhost/stdlib_uca_depth_test.want"
+      label = "UTS #10 raw-DUCET/UCD and NFD depth oracle"
+    }
+    hold source = concat(concat("selfhost/stdlib_", stem), ".sa")
+    hold present = bt_require_file(oracle)
+    hold kind = 0
+    while kind < 4 {
+      when kind != 2 {
+        hold bin = concat(concat(concat(dir, "/"), stem), concat("_", gl_istr(kind)))
+        hold c = ep_compile(kind, source, bin)
+        hold r = pg_capture(gl_sh_quote(bin), concat(bin, ".out"))
+        hold a = gl_assert_files_eq(concat(bin, ".out"), oracle, label)
+        when kind > 0 {
+          hold ref = concat(concat(concat(dir, "/"), stem), "_0.out")
+          hold p = gl_assert_files_eq(ref, concat(bin, ".out"), concat(label, " backend parity"))
+        }
+      }
+      kind = kind + 1
+    }
+    index = index + 1
+  }
   give 0
 }
 
@@ -709,6 +843,7 @@ make ep_next() -> num {
   hold snjp = ep_sniff_create()
   hold inig = ep_ini()
   hold r07s1 = ep_r07_stage1()
+  hold r07s2 = ep_r07_stage2()
 
   // Filesystem/process helpers need the fuller runtime. The bounded native_aot
   // and seed-min profiles are intentionally excluded; gen2 and the full native
@@ -885,6 +1020,8 @@ make ep_run(name: str, built: list) -> num {
   when string_eq(name, "test-stdlib-csv") == 1 { give ep_csv() }
   when string_eq(name, "test-stdlib-store") == 1 { give ep_store() }
   when string_eq(name, "test-stdlib-r07") == 1 { give ep_r07_stage1() }
+  when string_eq(name, "test-stdlib-r07-unicode-compact") == 1 { give ep_r07_unicode_compact() }
+  when string_eq(name, "test-stdlib-r07-unicode") == 1 { give ep_r07_stage2() }
   hold ir = target_native_tool("sxirexec")
   hold emitter = target_native_tool("emit_to_ir")
   when string_eq(name, "test-stdlib-extended") == 1 { give ep_extended() }

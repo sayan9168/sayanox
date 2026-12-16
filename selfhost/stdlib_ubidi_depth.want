@@ -1,0 +1,24 @@
+target cases 47
+target failures 0
+target string cases 46
+target string failures 0
+target struct failures 0
+target parse errors 0
+l4 failures 0
+l4 checks 5
+document failures 0
+document paragraphs 10
+wrapped failures 0
+wrapped lines 7
+raw parse errors 0
+global missing directives 1
+table mismatches 0
+table elements 6912
+class sweep mismatches 0
+class sweep points 4328
+edge mismatches 0
+edge points 8657
+property cross errors 0
+malformed failures 0
+malformed checks 67
+ubidi-depth-ok

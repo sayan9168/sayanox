@@ -1,0 +1,1082 @@
+// stdlib/uline.sa -- Unicode line-break opportunities (UAX #14, `ulb_`).
+//
+// Dependency: import stdlib/utf8.sa BEFORE this module. This module names its
+// functions without importing it because the bootstrap loader does not dedupe
+// a diamond import.
+//
+// Default Unicode 17.0.0 line breaking, rules LB1-LB31 of UAX #14 revision 55.
+// LB1 resolves AI/SG/XX to AL, CJ to NS, and SA to CM only for Mn/Mc (otherwise
+// AL). Unresolved CB breaks on both sides. $EastAsian is EAW F, W or H (not A),
+// including the UCD @missing Wide defaults. No locale or dictionary tailoring
+// is guessed. Breaks after hard newlines include the newline in the prior slice.
+//
+// Data provenance: DerivedLineBreak.txt, DerivedEastAsianWidth.txt,
+// DerivedGeneralCategory.txt and emoji-data.txt from Unicode 17.0.0. Git blob
+// identities agree across unicode-org/unicodetools commit
+// ecd26be2e82be37609090942c14e518e57e905d8 and the pinned UCD mirror commit
+// 2c268d8a2f669207374dfa5834c1de19efdc22df; emoji-data is also the existing
+// selfhost/stdlib_uword_emoji.txt payload. Unicode License V3 applies; see
+// LICENSE-UNICODE and each data file's notice. The depth fixture independently
+// parses those files, intersects/sorts/merges their ranges, compares every
+// table element and replays all 19338 official LineBreakTest.txt rows.
+//
+// Boundary lists contain code-point indices for ulb_breaks_cp and byte offsets
+// for ulb_breaks, including 0 as a slicing origin and (for nonempty input) the
+// end. LB2 means 0 is not itself a break opportunity. Empty input gives [0]
+// and zero lines. Invalid scalars/UTF-8 or over 4096 code points return [] /
+// -1 / "". U+0000 is valid only in the list API.
+//
+// LB9/LB10 build a significant-scalar projection while retaining raw pairs for
+// LB4-LB8a. Previous/next significant indices and RI run lengths make context
+// linear; space and numeric chains are each consumed only at their end. All
+// arrays are push-only and there is no mutable module state.
+
+make ulb_cls_xx() -> num {
+  give 0
+}
+
+make ulb_cls_bk() -> num {
+  give 1
+}
+
+make ulb_cls_cr() -> num {
+  give 2
+}
+
+make ulb_cls_lf() -> num {
+  give 3
+}
+
+make ulb_cls_nl() -> num {
+  give 4
+}
+
+make ulb_cls_sp() -> num {
+  give 5
+}
+
+make ulb_cls_zw() -> num {
+  give 6
+}
+
+make ulb_cls_zwj() -> num {
+  give 7
+}
+
+make ulb_cls_cm() -> num {
+  give 8
+}
+
+make ulb_cls_wj() -> num {
+  give 9
+}
+
+make ulb_cls_gl() -> num {
+  give 10
+}
+
+make ulb_cls_ai() -> num {
+  give 11
+}
+
+make ulb_cls_ak() -> num {
+  give 12
+}
+
+make ulb_cls_al() -> num {
+  give 13
+}
+
+make ulb_cls_ap() -> num {
+  give 14
+}
+
+make ulb_cls_as() -> num {
+  give 15
+}
+
+make ulb_cls_b2() -> num {
+  give 16
+}
+
+make ulb_cls_ba() -> num {
+  give 17
+}
+
+make ulb_cls_bb() -> num {
+  give 18
+}
+
+make ulb_cls_cb() -> num {
+  give 19
+}
+
+make ulb_cls_cj() -> num {
+  give 20
+}
+
+make ulb_cls_cl() -> num {
+  give 21
+}
+
+make ulb_cls_cp() -> num {
+  give 22
+}
+
+make ulb_cls_eb() -> num {
+  give 23
+}
+
+make ulb_cls_em() -> num {
+  give 24
+}
+
+make ulb_cls_ex() -> num {
+  give 25
+}
+
+make ulb_cls_h2() -> num {
+  give 26
+}
+
+make ulb_cls_h3() -> num {
+  give 27
+}
+
+make ulb_cls_hh() -> num {
+  give 28
+}
+
+make ulb_cls_hl() -> num {
+  give 29
+}
+
+make ulb_cls_hy() -> num {
+  give 30
+}
+
+make ulb_cls_id() -> num {
+  give 31
+}
+
+make ulb_cls_in() -> num {
+  give 32
+}
+
+make ulb_cls_is() -> num {
+  give 33
+}
+
+make ulb_cls_jl() -> num {
+  give 34
+}
+
+make ulb_cls_jt() -> num {
+  give 35
+}
+
+make ulb_cls_jv() -> num {
+  give 36
+}
+
+make ulb_cls_ns() -> num {
+  give 37
+}
+
+make ulb_cls_nu() -> num {
+  give 38
+}
+
+make ulb_cls_op() -> num {
+  give 39
+}
+
+make ulb_cls_po() -> num {
+  give 40
+}
+
+make ulb_cls_pr() -> num {
+  give 41
+}
+
+make ulb_cls_qu() -> num {
+  give 42
+}
+
+make ulb_cls_ri() -> num {
+  give 43
+}
+
+make ulb_cls_sa() -> num {
+  give 44
+}
+
+make ulb_cls_sg() -> num {
+  give 45
+}
+
+make ulb_cls_sy() -> num {
+  give 46
+}
+
+make ulb_cls_vf() -> num {
+  give 47
+}
+
+make ulb_cls_vi() -> num {
+  give 48
+}
+make ulb_class_count() -> num {
+  give 49
+}
+make ulb_max_cps() -> num {
+  give 4096
+}
+
+// >>> GENERATED TABLES BEGIN (Unicode 17.0.0 UCD; see header)
+// Each row is 8 base-64 bytes (alphabet ASCII 48..112 excluding 63 (?)), encoding a 48-bit
+// (lo << 27) | (hi << 6) | class tuple exactly. Pair tables use class 0.
+// 2945 merged explicit [lo, hi, class] triples.
+make ulb_lb_ranges_packed() -> str {
+  give "000000880018009B001A00:3001I00<1001Y00=2001a00P8004000Q5004800RJ004A00S[004I00T=004Q00UZ004Y00VY004a00W=004i00X[005000YX005800ZG005A00[=005I00\\Z005Q00]R005Y00^O005a00_R005i00`_006000jW007A00lR007Q00o=007i00pJ008001K=00;I01LX00;Q01MZ00;Y01NG00;a01k=00@I01lX00@Q01mB00@Y01nF00@a01o=00@i024800AY025400Aa02P800E002Q:00E802RX00EA02SY00EI02VZ00Ea02W=00Ei02Y;00F802Z=00FA02[;00FI02\\[00FQ02]=00FY02^B00Fa02`=00G002aY00G802bZ00GA02d;00GQ02eC00GY02f=00Ga02k;00HI02l[00HQ02o;00Hi02pX00I003G=00Ki03H;00L003g=00Oi03h;00P00;6=01Ii0;7;01J00;8C01J80;;;01JQ0;<C01JY0;=;01Ja0;@=01K00;A;01K80;H=01L00;L;01LQ0;M=01LY0;N;01La0;O=01Li0;PC01M00;p=01Q00=L801\\Q0=S:01]I0=`801_00=h=01`A0=n=01`a0=oR01`i0=p=01aQ0>:=01bQ0><=01ba0>R=01eI0C2=02AI0C9802BA0E`=02W80FG=02\\80G8=02b80G9R02bA0G:M02bY0G>=02bi0G@Z02c80Gn802ha0GoM02hi0Gp802i00H0=02i80H2802iI0H3=02iQ0H5802ia0H6J02ii0H7802k00H[N02ni0HcN02oI0He=03000I5W030a0I8=03180I;Y031Q0I=R031a0I@=03200IK8033I0ILJ033Q0IM8033Y0IPJ03400J:=039I0JP803<00JZW03=A0J[Y03=I0J]W03=Y0J`=03>00Ja803>80LD=03KQ0LEJ03KY0LF=03Ka0LM803LY0LNW03La0LO=03Li0LU803MY0LW=03Mi0LY803N80LZ=03NA0L^803Na0L`=03O00LjW03PA0M==03Ri0MA=03S80MB803SA0M`=03W00N:803ZY0OV=03ea0Oa803g80Ob=03i00P9W03jA0P[=03nI0Pd803oQ0Ph=03p00PiR03p80PjJ03pA0Pk=03pY0Pn803pa0PpZ04000QF=042a0QJ8043A0QK=043I0QT8044Q0QU=044Y0QX804500QY=04580Q^804600Qo=04800RI=04;80RL804;a0RO=04<00R[=04>00S@=04C00SBW04Ci0SP804E00T9=04JA0TR804MA0TSW04MI0U3804QQ0Uj=04XA0Um804XY0Un=04Xa0V@804[00VA=04[80VH804\\00VR=04]A0VT804]Q0VVB04]a0V`W04_00W0=04a80W3804aY0W<=04bi0WA=04cI0WY=04fA0Wa=04gA0Wc=04ga0Wj=04hQ0Wm804hY0Wn=04ha0X4804ii0X8804jI0X=804ja0X>=04ki0XH804lQ0XN=04li0XR=04mA0XT804ma0X`W04o00Xb=04oA0XdY04oQ0Xi=04p80XjY04pA0Xk=04pI0XlZ04pQ0Xn=04pa0Xo805080Y38050Y0Y:=051i0YA=052I0YY=055A0Ya=056A0Yd=056Y0Yg=05700Yj=057Q0Ym8057a0Z28058i0Z88059I0Z=805:80ZB805;80ZM=05;a0ZO=05<a0Z`W05>00Zb805>A0Ze=05>Y0Zf805>a0Zg=05A80[3805AY0[==05Bi0[B=05CI0[Y=05FA0[a=05GA0[d=05GY0[j=05HQ0[m805HY0[n=05Ha0\\5805Ii0\\9805JI0\\=805K00\\A=05M00\\R=05MA0\\T805Ma0\\`W05O00\\a=05O80\\bZ05P80\\j=05PA0\\p805Q80]3805QY0]<=05Ri0]A=05SI0]Y=05VA0]a=05WA0]d=05WY0]j=05XQ0]m805XY0]n=05Xa0^4805Yi0^8805ZI0^=805[Y0^H805\\Q0^N=05\\i0^R=05]A0^T805]a0^`W05_00^h=05aA0_2805aI0_3=05aY0_:=05ba0_A=05cA0_F=05d80_K=05dQ0_M=05da0_P=05eI0_U=05f00_[=05fa0_j=05ha0`2805ia0`8805jA0`=805k00`A=05ki0`H805ma0``W05o00`i=05p80`jZ05pA0`k=06000a48060Y0a<=061a0aA=062A0aY=065A0aj=067Q0am8067Y0an=067a0b48068a0b88069A0b=806:Y0bG806;00bK=06;Q0bN=06<00bR=06<A0bT806<a0b`W06>i0bhC06@00c0=06A80c3806AQ0c4C06AY0c<=06Ba0cA=06CA0cY=06FA0cd=06GY0cj=06HQ0cm806HY0cn=06Ha0d4806Ia0d8806JA0d=806KY0dG806LQ0dO=06M00dR=06MA0dT806Ma0d`W06O80dc=06OI0dd806Q00e3806QQ0e<=06Ra0eA=06SA0ek=06XI0em806XY0en=06Xa0f4806Ya0f8806ZA0f=806Za0f@=06[Q0fG=06[i0fH806\\00fR=06]A0fT806]a0f`W06_00fi=06`80fjY06`A0fp=06a80g3806aY0gG=06dA0gb=06gI0gl=06hY0gn=06i00h6=06jA0h:806ji0hE806ka0hG806l00hP806ma0h`W06oA0hd806oQ0he=07080ik]077i0ipZ07800j>]079i0j@=07:00jJW07;A0jLB07A80k2]07AQ0k4]07Aa0k:]07BQ0kT]07EY0kV]07Ei0kn]07I00l4]07Ia0l6]07J00l>]07K00lJW07LQ0lP]07Q00m0=07Q80m4C07QY0m5=07Qa0m7C07R00m8:07R80m:C07RI0m;B07RQ0m<:07RY0mBJ07SA0mC:07SI0mD=07SQ0mEJ07SY0mH=07T00mJ807TA0mP=07U00mZW07VA0md=07WQ0meB07WY0mf807Wa0mg=07Wi0mh807X00mi=07X80mj807XA0mkX07XI0mlF07XQ0mmX07XY0mnF07Xa0mp807Y00n7=07Z80n]=07_80no807`i0npB07a00o4807aY0o5B07aa0o7807b00o<=07bY0oH807d80om807ha0opB07i00p5=07ia0p6807ii0p<=07ja0p@=07k00pBC07kA0pCB07kI0pDC07kQ0pI=07l80pK:080010p]0880119W089A11;B089Q11@=08:012@]08C012JW08DA12P]08E0135=08Ii137=08JY13==08K013p=08Q015PS08]016XU08f017pT0900198=099A19==09:019G=09;019I=09;A19N=09<01:8=09BA1:==09C01:a=09GA1:f=09H01:o=09I01;0=09IA1;5=09J01;G=09L01<A=09SA1<F=09T01=K=09\\Y1=P809]01=Q=09]81=RB09]A1=m=09a01>J=09e01@f=09p01@n=0:001A0M0:081Jp=0;A01K0B0;A81KK=0;DI1KLX0;DQ1KMF0;E01L[=0;NI1L^B0;Na1Li=0;Q01MB=0;SA1MF80;Ti1Mb=0;WA1Me80;WY1MgB0;Y01NB=0;[A1ND80;]01N]=0;^a1Na=0;_A1Nd80;a01PD]0;kQ1PFB0;ka1PGV0;ki1PH]0;l01PIB0;l81PJ=0;lA1PKB0;lI1PLZ0;lQ1PN]0;m01PZW0;o01Pj=0<001Q1=0<0A1Q3J0<0Q1Q5B0<0a1Q6C0<0i1Q7=0<101Q9J0<1A1Q:=0<1I1Q=80<1a1Q>:0<1i1Q@80<201QJW0<401Ri=0<A01S4=0<AY1S680<Ai1SY=0<F81SZ80<FA1S[=0<G01Tf=0<Q01UO=0<U01U\\80<W01Ul80<Y01V0=0<YQ1V5J0<Ya1V@W0<[01V^]0<_01Ve]0<a01W\\]0<g01X9]0<k01XKW0<la1XP]0<m01YG=0=2i1YL80=3a1YP=0=401ZO]0=<01Zm]0=@i1Zp80=A01[9W0=C01[JW0=E01[^]0=G01\\N80=M01\\[80=NI1\\\\:0=Q01]480=QY1]d<0=WQ1^380=YQ1^4a0=YY1^<<0=Za1^@B0=[01^J@0=\\A1^LB0=\\Q1^MP0=\\Y1^QB0=]81^[P0=^I1^d80=_Q1^mP0=`Y1^pB0=a01_280=aI1_Q=0=e81_^80=fa1_`=0=g01_jW0=hA1_p=0=i01`V@0=ma1`b80=oA1`d`0=pQ1aT=0>4Q1ah80>7I1apB0>801b9W0>9Y1b@=0>:01bJW0>;A1bn=0>@a1bpB0>A01c:=0>C01ck=0>HY1d7=0>K01dC80>KI1dD=0>KQ1dY80>N81d]=0>NY1d^80>Na1dd=0>OQ1de80>OY1dg=0>Oi1dj80>PA1dk=0>Q01gp=0>i01h<80>jY1h=:0>ja1hl80>pQ1hm:0>pY1hp80@001mF=0@T01mN=0@U01n5=0@Z01n==0@[01nH=0@\\81nJ=0@\\I1nL=0@\\Y1nN=0@\\i1nn=0@a01oe=0@ga1p4=0@ia1pD=0@ka1pL=0@lY1p`=0@oA1pe=0@oa1pm=0@pY1pnC0@pa1po=0A00206B0A0i207:0A1020:B0A1I20;60A1Q20<80A1Y20=70A1a20@80A2020AM0A2820B:0A2A20DM0A2Q20EA0A2Y20G;0A2i20H=0A3020J[0A3A20KX0A3I20N[0A3a20OX0A3i20P[0A4020R;0A4A20T=0A4Q20WQ0A4i20XB0A5020Z10A5A20_80A5i20`:0A6020hY0A7020i=0A7820k[0A7I20l;0A7Q20nV0A7a213=0A8Q214R0A8Y215X0A8a216F0A8i219V0A9A21F=0A:a21GB0A:i21HY0A;021LB0A;Q21M=0A;Y21PB0A<021Q90A<821U=0A<a21`80A>021b=0A>Q21e;0A>Y21m=0A@Y21nX0A@a21oF0A@i21p;0AA0220=0AA8224;0AAY22<=0ABY22=X0ABa22>F0AC022M=0AE022WZ0AEi22XY0AF022fZ0AGa22gY0AGi22kZ0AHI22lY0AHQ22nZ0AHa22oY0AHi22pZ0AI0230Y0AI8231Z0AK023a80AQ0242=0AQI243Y0AQQ244=0AQY245;0AQa248=0AR8249Y0ARA24C=0ASI24D;0ASQ24F=0ASa24GZ0ASi24Q=0AU824S;0AUI24[=0AVI24\\;0AVQ25@=0A[025O;0A\\i25P=0A]025\\;0A^Q25`=0A_025j;0A`A268=0Ab8269;0AbA26;=0Ac026J;0AdA27B=0AkA27C;0AkI27D=0AkQ27E;0AkY27p=0B00280;0B08281=0B0A283;0B0Q286=0B0i288;0B1828:=0B1I28;;0B1Q28>=0B1i28@;0B2028A=0B2828B;0B2A28DZ0B2Q28E=0B2Y28F;0B2a28J=0B3A28K;0B3I28M=0B3Y28Q;0B4828S=0B4I28T;0B4Q28U=0B4Y28V;0B4a28W=0B4i28];0B5Y28^=0B5a28_;0B5i28d=0B6Q28h;0B7028l=0B7Q28n;0B7a297=0B90298;0B9829;=0B9Q29<;0B9Y29B=0B:A29C;0B:I29P=0B<029R;0B<A29T=0B<Q29X;0B=029Z=0B=A29\\;0B=Q29^=0B=a29`;0B>02:1=0BAA2:3;0BAQ2:5=0BAa2:7;0BB02:E=0BCY2:F;0BCa2:I=0BD82:J;0BDA2:U=0BEY2:V;0BEa2:o=0BHi2:p;0BI02;_=0BNi2;`Q0BO02<7=0BR02<8X0BR82<9F0BRA2<:X0BRI2<;F0BRQ2<B=0BSA2<C;0BSI2<J=0BTA2<LP0BTQ2<Y=0BV82<ZX0BVA2<[F0BVI2@`=0Bo02@dP0BoQ2AZ=0C802B:=0C<02Do;0CPi2Dp=0CQ02F;;0CZQ2F@=0C[02Fe;0C_Y2Fp=0Ca02G@;0Cc02GB=0CcA2GF;0Cca2GP=0Ce02GR;0CeA2GS=0CeI2GZ;0CfA2Gb=0CgA2Gd;0CgQ2Gf=0Cga2Gh;0Ch02Gl=0ChQ2Gn;0Cha2Gp=0Ci02H1;0CiA2H5=0Cia2H8;0Cj82H:=0CjI2H;;0CjQ2H==0Cja2HB;0CkA2HR=0CmA2HV;0Cma2H_=0Cni2H`;0Co02Hp=0D002I3P0D0Q2I4=0D0Y2I6;0D0i2I8=0D182I9;0D1A2I==0D1a2I@;0D202ID=0D2Q2IFP0D2a2IH;0D302IIP0D382IJ=0D3A2IMP0D3Y2INH0D3a2IPP0D402Ii=0D782IlP0D7Q2Ip=0D802J0;0D882J1=0D8A2J2;0D8I2JP=0D<02JR;0D<A2JS=0D<I2JV;0D<a2JW=0D<i2JX;0D=02JYP0D=82J[;0D=I2J\\=0D=Q2J^;0D=a2J_=0D=i2J`;0D>02Jo=0D@i2JpP0DA02KN=0DDa2KP;0DE02Km=0DHY2L8P0DJ82L<;0DJY2L=P0DJa2L>=0DJi2LBP0DKA2LC;0DKI2LEP0DKY2LH;0DL02LJP0DLA2LL;0DLQ2LMP0DLY2LO;0DLi2LRP0DMA2LS=0DMI2LT;0DMQ2LX=0DN02LZ;0DNA2L[P0DNI2La;0DO82LfP0DOa2Lg;0DOi2LiP0DP82LjH0DPA2LkP0DPI2Lm;0DPY2M4P0DQY2M7=0DR02M9P0DRA2M=H0DRa2NG=0D[i2NH;0D\\02NK=0D\\I2NQ[0D]82NR=0D]A2NTJ0D]Q2NUP0D]Y2NX=0D^02NYX0D^82NZF0D^A2N[X0D^I2N\\F0D^Q2N]X0D^Y2N^F0D^a2N_X0D^i2N`F0D_02NaX0D_82NbF0D_A2NcX0D_I2NdF0D_Q2NeX0D_Y2NfF0D_a2OD;0DcQ2P4=0DiY2P5X0Dia2P6F0Dii2PV=0Dma2PWX0Dmi2PXF0Dn02PYX0Dn82PZF0DnA2P[X0DnI2P\\F0DnQ2P]X0DnY2P^F0Dna2P_X0Dni2P`F0Do02Pp=0E002Q0B0E082W2=0EaI2W3X0EaQ2W4F0EaY2W5X0Eaa2W6F0Eai2W7X0Eb02W8F0Eb82W9X0EbA2W:F0EbI2W;X0EbQ2W<F0EbY2W=X0Eba2W>F0Ebi2W@X0Ec02WAF0Ec82WBX0EcA2WCF0EcI2WDX0EcQ2WEF0EcY2WFX0Eca2WGF0Eci2WHX0Ed02WIF0Ed82XH=0El02XIX0El82XJF0ElA2XKX0ElI2XLF0ElQ2Xl=0EpQ2XmX0EpY2XnF0Epa2^E=0F[Y2^J;0F\\A2^d=0F_a2d_=0GNi2db80GOA2dd=0GP82djJ0GPA2dmB0GPY2dn=0GPa2doJ0GPi2dpB0GQ02eV=0GUi2eX=0GVY2e^=0GW02fX=0G^i2f`=0G_02faB0G`i2fp80Ga02gG=0Ge02gW=0Gf02g_=0Gg02gg=0Gh02go=0Gi02h6=0Gj02h>=0Gk02hG=0Gl02hO=0Gm02hp80H002i=[0H1a2iFB0H2a2iG=0H2i2iHM0H302iIX0H382iJB0H3A2iL=0H3Q2iN[0H3a2iP=0H402iR[0H4A2iSX0H4I2iTF0H4Q2iUX0H4Y2iVF0H4a2iWX0H4i2iXF0H502iYX0H582iZF0H5A2i^B0H5a2i_J0H5i2i`=0H602ibB0H6A2ic=0H6I2ieB0H6Y2ij=0H7A2ilA0H7Q2ioB0H7i2ip=0H802j0M0H882j1B0H8A2j2X0H8I2j:B0H9I2j;=0H9Q2j<B0H9Y2j==0H9a2j@B0H:02jC=0H:I2jEJ0H:Y2jFX0H:a2jGG0H:i2jHX0H;02jIG0H;82jJX0H;A2jKG0H;I2jLX0H;Q2jMG0H;Y2jNM0HA02kJP0HDI2ldP0HQ02pFP0Ho02ppP0I00300B0I08302F0I0I304P0I0Y305V0I0a307P0I10308X0I18309F0I1A30:X0I1I30;F0I1Q30<X0I1Y30=F0I1a30>X0I1i30@F0I2030AX0I2830BF0I2A30DP0I2Q30EX0I2Y30FF0I2a30GX0I2i30HF0I3030IX0I3830JF0I3A30KX0I3I30LF0I3Q30MV0I3Y30NX0I3a30PF0I4030ZP0I5A30`80I6030eP0I6Y30f80I6a30kP0I7I30mV0I7Y30pP0I88311E0I8A312P0I8I313E0I8Q314P0I8Y315E0I8a316P0I8i317E0I90318P0I98319E0I9A31SP0I<I31TE0I<Q322P0IAI323E0IAQ324P0IAY325E0IAa326P0IAi327E0IB032=P0IBa32>E0IBi32EP0ICY32GE0ID832K80IDI32OV0IDi32PP0IE032QV0IE832RE0IEA32SP0IEI32TE0IEQ32UP0IEY32VE0IEa32WP0IEi32XE0IF032YP0IF832ZE0IFA332P0III333E0IIQ33SP0IMI33TE0IMQ33UP0IMY33VE0IMa33WP0IMi33XE0IN033^P0INa33_E0INi33eP0IOY33gE0IOi33kP0IPI33lV0IPQ33mE0IPY33oV0IPi33pP0IQY34`P0IW836>P0Ic037VP0Ini37`P0Io037pE0J0038OP0J40397P0J9039@;0J:04gpP0Wi04hp=0X00:0EP1A2Y:0FV1A2a:C<P1CC0:D6P1CK0:Dn=1CPa:DpB1CQ0:I<=1D1Y:I=B1D1a:I>J1D1i:I@B1D20:IP=1D40:IZW1D5A:I\\=1D80:J_=1D=i:Jc81D>I:Jd=1D>Q:Jn81D@a:KN=1DDa:KP81DE0:L`=1DO0:Lb81DOA:Lc=1DOI:LhB1DQ0:PM=1Do8:Q1=1E0A:Q281E0I:Q5=1E0a:Q681E0i:Q:=1E1I:Q;81E1Q:QS=1E4I:QX81E50:Q\\=1E5Q:Q]81E60:Qh=1E70:QiY1E78:Qj=1E80:Rd=1E>Q:RfC1E>a:RhJ1EA0:S181EAA:Sd=1EGQ:T581EJa:T@B1EK0:TJW1EM0:Tb81EOA:Tl=1EPQ:TmC1EPY:To=1EPi:Tp81EQ0:U9W1ERA:UV=1EUa:U^81EVa:U`B1EW0:V6=1EYi:VD81E\\i:VP=1E]0:VmS1Ea0:W381EaQ:Wc<1EgI:Wp81Ei0:X0a1Ei8:X6P1Eii:X9B1EjA:X=P1Eji:X@B1Ek0:XJ@1Ela:XPP1Em0:X`]1Eo0:XjW1EpA:Xo]1F00:YY@1F58:Yg81F80:Z2B1F8I:Z381F8Q:Z;B1F9Q:Z=81F:0:ZJ@1F;Q:ZMP1F;Y:ZPB1F<0:\\2]1FLI:\\P]1FM0:\\[=1FNI:\\`81FO0:\\bB1FOA:\\e=1FOY:\\g81FQ8:]6=1FR8:]>=1FS8:]G=1FU0:]W=1FV0:]_=1FW0:^\\=1F_0:`S=1FmI:`[81FnI:`\\B1FnQ:`^81Fo0:`jW1G00:a0K1G08:aLL1G3Q:aMK1G3Y:ahL1G70:aiK1G78:bDL1G:Q:bEK1G:Y:b`L1G>0:baK1G>8:c;L1GBQ:c<K1GBY:cXL1GF0:cYK1GF8:d3L1GIQ:d4K1GIY:dPL1GM0:dQK1GM8:dlL1GPQ:dmK1GPY:eHL1GT0:eIK1GT8:edL1GWQ:eeK1GWY:f@L1G[0:fAK1G[8:f\\L1G^Q:f]K1G^Y:g7L1Gb0:g8K1Gb8:gTL1GeQ:gUK1GeY:gpL1Gi0:h0K1Gi8:hLL1GlQ:hMK1GlY:hhL1Gp0:hiK1Gp8:iDL1H2Q:iEK1H2Y:i`L1H60:iaK1H68:j;L1H9Q:j<K1H9Y:jXL1H=0:jYK1H=8:k3L1HAQ:k4K1HAY:kPL1HE0:kQK1HE8:klL1HHQ:kmK1HHY:lHL1HL0:lIK1HL8:ldL1HOQ:leK1HOY:m@L1HS0:mAK1HS8:m\\L1HVQ:m]K1HVY:n7L1HZ0:n8K1HZ8:nTL1H]Q:nUK1H]Y:npL1Ha0:o0K1Ha8:oLL1HdQ:oMK1HdY:ohL1Hh0:oiK1Hh8:pDL1HkQ:pEK1HkY:p`L1Ho0:paK1Ho8;0;L1I1Q;0<K1I1Y;0XL1I50;0YK1I58;13L1I8Q;14K1I8Y;1PL1I<0;1QK1I<8;1lL1I@Q;1mK1I@Y;2HL1ID0;2IK1ID8;2dL1IGQ;2eK1IGY;3@L1IK0;3AK1IK8;3\\L1INQ;3]K1INY;47L1IR0;48K1IR8;4TL1IUQ;4UK1IUY;4pL1IY0;50K1IY8;5LL1I\\Q;5MK1I\\Y;5hL1I`0;5iK1I`8;6DL1IcQ;6EK1IcY;6`L1Ig0;6aK1Ig8;7;L1IjQ;7<K1IjY;7XL1In0;7YK1In8;83L1J0Q;84K1J0Y;8PL1J40;8QK1J48;8lL1J7Q;8mK1J7Y;9HL1J;0;9IK1J;8;9dL1J>Q;9eK1J>Y;:@L1JC0;:AK1JC8;:\\L1JFQ;:]K1JFY;;7L1JJ0;;8K1JJ8;;TL1JMQ;;UK1JMY;;pL1JQ0;<0K1JQ8;<LL1JTQ;<MK1JTY;<hL1JX0;<iK1JX8;=DL1J[Q;=EK1J[Y;=`L1J_0;=aK1J_8;>;L1JbQ;><K1JbY;>XL1Jf0;>YK1Jf8;@3L1JiQ;@4K1JiY;@PL1Jm0;@QK1Jm8;@lL1JpQ;@mK1JpY;AHL1K30;AIK1K38;AdL1K6Q;AeK1K6Y;B@L1K:0;BAK1K:8;B\\L1K=Q;B]K1K=Y;C7L1KB0;C8K1KB8;CTL1KEQ;CUK1KEY;CpL1KI0;D0K1KI8;DLL1KLQ;DMK1KLY;DhL1KP0;DiK1KP8;EDL1KSQ;EEK1KSY;E`L1KW0;EaK1KW8;F;L1KZQ;F<K1KZY;FXL1K^0;FYK1K^8;G3L1KaQ;G4K1KaY;GPL1Ke0;GQK1Ke8;GlL1KhQ;GmK1KhY;HHL1Kl0;HIK1Kl8;HdL1KoQ;HeK1KoY;I@L1L20;IAK1L28;I\\L1L5Q;I]K1L5Y;J7L1L90;J8K1L98;JTL1L<Q;JUK1L<Y;JpL1LA0;K0K1LA8;KLL1LDQ;KMK1LDY;KhL1LH0;KiK1LH8;LDL1LKQ;LEK1LKY;L`L1LO0;LaK1LO8;M;L1LRQ;M<K1LRY;MXL1LV0;MYK1LV8;N3L1LYQ;N4K1LYY;NPL1L]0;NQK1L]8;NlL1L`Q;NmK1L`Y;OHL1Ld0;OIK1Ld8;OdL1LgQ;OeK1LgY;P@L1Lk0;PAK1Lk8;P\\L1LnQ;P]K1LnY;Q7L1M10;Q8K1M18;QTL1M4Q;QUK1M4Y;QpL1M80;R0K1M88;RLL1M;Q;RMK1M;Y;RhL1M@0;RiK1M@8;SDL1MCQ;SEK1MCY;S`L1MG0;SaK1MG8;T;L1MJQ;T<K1MJY;TXL1MN0;TYK1MN8;U3L1MQQ;U4K1MQY;UPL1MU0;UQK1MU8;UlL1MXQ;UmK1MXY;VHL1M\\0;VIK1M\\8;VdL1M_Q;VeK1M_Y;W@L1Mc0;WAK1Mc8;W\\L1MfQ;W]K1MfY;X7L1Mj0;X8K1Mj8;XTL1MmQ;XUK1MmY;XpL1N00;Y0K1N08;YLL1N3Q;YMK1N3Y;YhL1N70;YiK1N78;ZDL1N:Q;ZEK1N:Y;Z`L1N>0;ZaK1N>8;[;L1NBQ;[<K1NBY;[XL1NF0;[YK1NF8;\\3L1NIQ;\\4K1NIY;\\PL1NM0;\\QK1NM8;\\lL1NPQ;\\mK1NPY;]HL1NT0;]IK1NT8;]dL1NWQ;]eK1NWY;^@L1N[0;^AK1N[8;^\\L1N^Q;^]K1N^Y;_7L1Nb0;_8K1Nb8;_TL1NeQ;_UK1NeY;_pL1Ni0;`0K1Ni8;`LL1NlQ;`MK1NlY;`hL1Np0;`iK1Np8;aDL1O2Q;aEK1O2Y;a`L1O60;aaK1O68;b;L1O9Q;b<K1O9Y;bXL1O=0;bYK1O=8;c3L1OAQ;c4K1OAY;cPL1OE0;cQK1OE8;clL1OHQ;cmK1OHY;dHL1OL0;dIK1OL8;ddL1OOQ;deK1OOY;e@L1OS0;eAK1OS8;e\\L1OVQ;e]K1OVY;f7L1OZ0;f8K1OZ8;fTL1O]Q;fUK1O]Y;fpL1Oa0;g0K1Oa8;gLL1OdQ;gMK1OdY;ghL1Oh0;giK1Oh8;hDL1OkQ;hEK1OkY;h`L1Oo0;haK1Oo8;i;L1P1Q;i<K1P1Y;iXL1P50;iYK1P58;j3L1P8Q;j4K1P8Y;jPL1P<0;jQK1P<8;jlL1P@Q;jmK1P@Y;kHL1PD0;kIK1PD8;kdL1PGQ;keK1PGY;l@L1PK0;lAK1PK8;l\\L1PNQ;l]K1PNY;m7L1PR0;m8K1PR8;mTL1PUQ;mUK1PUY;mpL1PY0;n0K1PY8;nLL1P\\Q;nMK1P\\Y;nhL1P`0;niK1P`8;oDL1PcQ;oEK1PcY;o`L1Pg0;oaK1Pg8;p;L1PjQ;p<K1PjY;pXL1Pn0;pYK1Pn8<03L1Q0Q<04K1Q0Y<0PL1Q40<0QK1Q48<0lL1Q7Q<0mK1Q7Y<1HL1Q;0<1IK1Q;8<1dL1Q>Q<1eK1Q>Y<2@L1QC0<2AK1QC8<2\\L1QFQ<2]K1QFY<37L1QJ0<38K1QJ8<3TL1QMQ<3UK1QMY<3pL1QQ0<40K1QQ8<4LL1QTQ<4MK1QTY<4hL1QX0<4iK1QX8<5DL1Q[Q<5EK1Q[Y<5`L1Q_0<5aK1Q_8<6;L1QbQ<6<K1QbY<6XL1Qf0<6YK1Qf8<73L1QiQ<74K1QiY<7PL1Qm0<7QK1Qm8<7lL1QpQ<7mK1QpY<8HL1R30<8IK1R38<8dL1R6Q<8eK1R6Y<9@L1R:0<9AK1R:8<9\\L1R=Q<9]K1R=Y<:7L1RB0<:8K1RB8<:TL1REQ<:UK1REY<:pL1RI0<;0K1RI8<;LL1RLQ<;MK1RLY<;hL1RP0<;iK1RP8<<DL1RSQ<<EK1RSY<<`L1RW0<<aK1RW8<=;L1RZQ<=<K1RZY<=XL1R^0<=YK1R^8<>3L1RaQ<>4K1RaY<>PL1Re0<>QK1Re8<>lL1RhQ<>mK1RhY<@HL1Rl0<@IK1Rl8<@dL1RoQ<@eK1RoY<A@L1S20<AAK1S28<A\\L1S5Q<A]K1S5Y<B7L1S90<B8K1S98<BTL1S<Q<BUK1S<Y<BpL1SA0<C0K1SA8<CLL1SDQ<CMK1SDY<ChL1SH0<CiK1SH8<DDL1SKQ<DEK1SKY<D`L1SO0<DaK1SO8<E;L1SRQ<E<K1SRY<EXL1SV0<EYK1SV8<F3L1SYQ<F4K1SYY<FPL1S]0<FQK1S]8<FlL1S`Q<FmK1S`Y<GHL1Sd0<GIK1Sd8<GdL1SgQ<GeK1SgY<H@L1Sk0<HAK1Sk8<H\\L1SnQ<H]K1SnY<I7L1T10<I8K1T18<ITL1T4Q<IUK1T4Y<IpL1T80<J0K1T88<JLL1T;Q<JMK1T;Y<JhL1T@0<JiK1T@8<KDL1TCQ<KEK1TCY<K`L1TG0<KaK1TG8<L;L1TJQ<L<K1TJY<LXL1TN0<LYK1TN8<M3L1TQQ<M4K1TQY<MPL1TU0<MQK1TU8<MlL1TXQ<MmK1TXY<NHL1T\\0<NIK1T\\8<NdL1T_Q<NeK1T_Y<O@L1Tc0<OAK1Tc8<O\\L1TfQ<O]K1TfY<P7L1Tj0<P8K1Tj8<PTL1TmQ<PUK1TmY<PpL1U00<Q0K1U08<QLL1U3Q<QMK1U3Y<QhL1U70<QiK1U78<RDL1U:Q<REK1U:Y<R`L1U>0<RaK1U>8<S;L1UBQ<S<K1UBY<SXL1UF0<SYK1UF8<T3L1UIQ<T4K1UIY<TPL1UM0<TQK1UM8<TlL1UPQ<TmK1UPY<UHL1UT0<UIK1UT8<UdL1UWQ<UeK1UWY<V@L1U[0<VAK1U[8<V\\L1U^Q<V]K1U^Y<W7L1Ub0<W8K1Ub8<WTL1UeQ<WUK1UeY<WpL1Ui0<X0K1Ui8<XLL1UlQ<XMK1UlY<XhL1Up0<XiK1Up8<YDL1V2Q<YEK1V2Y<Y`L1V60<YaK1V68<Z;L1V9Q<Z<K1V9Y<ZXL1V=0<ZYK1V=8<[3L1VAQ<[4K1VAY<[PL1VE0<[QK1VE8<[lL1VHQ<[mK1VHY<\\HL1VL0<\\IK1VL8<\\dL1VOQ<\\eK1VOY<]@L1VS0<]AK1VS8<]\\L1VVQ<]]K1VVY<^7L1VZ0<^8K1VZ8<^TL1V]Q<^UK1V]Y<^pL1Va0<_0K1Va8<_LL1VdQ<_MK1VdY<_hL1Vh0<_iK1Vh8<`DL1VkQ<`EK1VkY<``L1Vo0<`aK1Vo8<a;L1W1Q<a<K1W1Y<aXL1W50<aYK1W58<b3L1W8Q<b4K1W8Y<bPL1W<0<bQK1W<8<blL1W@Q<bmK1W@Y<cHL1WD0<cIK1WD8<cdL1WGQ<ceK1WGY<d@L1WK0<dAK1WK8<d\\L1WNQ<d]K1WNY<e7L1WR0<e8K1WR8<eTL1WUQ<eUK1WUY<epL1WY0<f0K1WY8<fLL1W\\Q<fMK1W\\Y<fhL1W`0<fiK1W`8<gDL1WcQ<gEK1WcY<g`L1Wg0<gaK1Wg8<h;L1WjQ<h<K1WjY<hXL1Wn0<hYK1Wn8<i3L1X0Q<i4K1X0Y<iPL1X40<iQK1X48<ilL1X7Q<imK1X7Y<jHL1X;0<jIK1X;8<jdL1X>Q<jeK1X>Y<k@L1XC0<kAK1XC8<k\\L1XFQ<k]K1XFY<l7L1XJ0<l8K1XJ8<lTL1XMQ<lUK1XMY<lpL1XQ0<m0K1XQ8<mLL1XTQ<mMK1XTY<mhL1XX0<miK1XX8<nDL1X[Q<nEK1X[Y<n`L1X_0<naK1X_8<o;L1XbQ<o<K1XbY<oXL1Xf0<oYK1Xf8<p3L1XiQ<p4K1XiY<pPL1Xm0<pQK1Xm8<plL1XpQ<pmK1XpY=0HL1Y30=0IK1Y38=0dL1Y6Q=0eK1Y6Y=1@L1Y:0=1AK1Y:8=1\\L1Y=Q=1]K1Y=Y=27L1YB0=28K1YB8=2TL1YEQ=2UK1YEY=2pL1YI0=30K1YI8=3LL1YLQ=3MK1YLY=3hL1YP0=3iK1YP8=4DL1YSQ=4EK1YSY=4`L1YW0=4aK1YW8=5;L1YZQ=5<K1YZY=5XL1Y^0=5YK1Y^8=63L1YaQ=64K1YaY=6PL1Ye0=6QK1Ye8=6lL1YhQ=6mK1YhY=7HL1Yl0=7IK1Yl8=7dL1YoQ=7eK1YoY=8@L1Z20=8AK1Z28=8\\L1Z5Q=8]K1Z5Y=97L1Z90=98K1Z98=9TL1Z<Q=9UK1Z<Y=9pL1ZA0=:0K1ZA8=:LL1ZDQ=:MK1ZDY=:hL1ZH0=:iK1ZH8=;DL1ZKQ=;EK1ZKY=;`L1ZO0=;aK1ZO8=<;L1ZRQ=<<K1ZRY=<XL1ZV0=<YK1ZV8==3L1ZYQ==4K1ZYY==PL1Z]0==QK1Z]8==lL1Z`Q==mK1Z`Y=>HL1Zd0=>IK1Zd8=>dL1ZgQ=>eK1ZgY=@@L1Zk0=@AK1Zk8=@\\L1ZnQ=@]K1ZnY=A7L1[10=A8K1[18=ATL1[4Q=AUK1[4Y=ApL1[80=B0K1[88=BLL1[;Q=BMK1[;Y=BhL1[@0=BiK1[@8=CDL1[CQ=CEK1[CY=C`L1[G0=CaK1[G8=D;L1[JQ=D<K1[JY=DXL1[N0=DYK1[N8=E3L1[QQ=E4K1[QY=EPL1[U0=EQK1[U8=ElL1[XQ=EmK1[XY=FHL1[\\0=FIK1[\\8=FdL1[_Q=FeK1[_Y=G@L1[c0=GAK1[c8=G\\L1[fQ=G]K1[fY=H7L1[j0=H8K1[j8=HTL1[mQ=HUK1[mY=HpL1\\00=I0K1\\08=ILL1\\3Q=IMK1\\3Y=IhL1\\70=IiK1\\78=JDL1\\:Q=JEK1\\:Y=J`L1\\>0=JaK1\\>8=K;L1\\BQ=K<K1\\BY=KXL1\\F0=KYK1\\F8=L3L1\\IQ=L4K1\\IY=LPL1\\M0=LQK1\\M8=LlL1\\PQ=LmK1\\PY=MHL1\\T0=MIK1\\T8=MdL1\\WQ=MeK1\\WY=N@L1\\[0=NAK1\\[8=N\\L1\\^Q=N]K1\\^Y=O7L1\\b0=O8K1\\b8=OTL1\\g0=P6U1\\jI=PlT1]00=pp^1a00@Tp01mQ0@Z^P1n>0@\\JP1nQ0@]6=1nSI@]H=1nTY@]NN1nTa@]O81nTi@]YN1nV8@]Z=1nVA@]gN1nX0@]mN1nXa@]oN1nY0@^1N1nYI@^4N1nYa@^@N1n[0@en=1oXa@eoF1oXi@epX1oY0@h@=1oo0@hl=1opQ@hmY1opY@hp=1p00@i@81p20@iCF1p2I@iEV1p2Y@iGJ1p2i@iHX1p30@iIF1p38@iJQ1p40@iQ:1p48@iR81p4A@iS:1p4I@iT81p4Q@iU:1p4Y@iV81p4a@iX:1p50@iY81p58@iZ:1p5A@i[81p5I@i\\:1p5Q@i]81p5Y@i_:1p5i@i`81p60@ieP1p6Y@ifX1p6a@igF1p6i@ihX1p70@iiF1p78@ijX1p7A@ikF1p7I@ilX1p7Q@imF1p7Y@inX1p7a@ioF1p7i@ipX1p80@j0F1p88@j1X1p8A@j2F1p8I@j3X1p8Q@j4F1p8Y@j6P1p8i@j7X1p90@j8F1p98@j@P1p:0@jAF1p:8@jBP1p:A@jCF1p:Q@jFV1p:a@jHJ1p;0@jIP1p;8@jJX1p;A@jKF1p;I@jLX1p;Q@jMF1p;Y@jNX1p;a@jOF1p;i@jWP1p=0@jYP1p=8@jZZ1p=A@j[Y1p=I@j\\P1p>0@je=1p>a@lm=1pPi@lp91pQ8@m1J1pQA@m3P1pQQ@m4Z1pQY@m5Y1pQa@m7P1pR0@m8X1pR8@m9F1pRA@m;P1pRQ@m<F1pRY@m=P1pRa@m>F1pRi@mJP1pTA@mLV1pTQ@mOP1pTi@mPJ1pU0@mkP1pXI@mlX1pXQ@mmP1pXY@mnF1pXa@nKP1p\\I@nLX1p\\Q@nMP1p\\Y@nNF1p\\a@nOP1p\\i@nPX1p]0@nRF1p]A@nSX1p]I@nUF1p]Y@nVV1p]a@nWP1p]i@naE1p_8@oNP1pda@oPV1pe0@ooP1piA@p7P1pjA@p@P1pkA@pHP1plA@pMP1pm0@pQY1pm8@pRZ1pmA@pUP1pmY@pWZ1pn0@p_=1pp8@pl81ppQ@pmD1ppY@pn;2000A0;=201YA0W=2050A0k=207QA0n=207iA1==20:0A1N=20A0A3k=20Q0A42B20QiA4d=20WiA6>=20c0A6M=20e0A6Q=20k0A7m=20pYA7n821A0A:M=21E0A;A=21M0A;Q821M8A;l=21Q0A<T=21VYA=:=21[0A=f=21_aA=k821a0A>N=21diA>PB21e0A@3=21j0A@@=21k0A@AB21k8A@F=2200ACN=22E0ACZW22G0ADD=22L0ADl=22Q0AEX=22W0AFT=22^iAFk=22`QAG:=22bQAGC=22cQAGF=22ciAGR=22eIAGb=22gIAGj=22hIAGm=22i0AHd=2300AMg=23Y0ANF=23]0ANX=23a0AO5=23aiAOa=23gAAOk=2400AQ5=2410AQ8=241AAQf=246iAQi=247QAQm=247iARF=24:iARHB24;0ASO=24EiAS`=24M0ATc=24OQATf=24PIAUL=24TiAUPB24U0AUj=24XiAVJ=24a0AWh=24hQAX@=24kAAY0=2508AY38250YAY68251QAY@82520AYD=252YAYH=2538AYf=2570AYk8257iAYp82580AZ8=25:0AZHB25;0AZI=25<0A[P=25I0A\\U=25MYA\\W825NIA\\`=25O0A\\fB25OaA\\gQ25Q0A]f=25X8A]pB25Y0A^F=25\\0A^c=25`0A_B=25d8A_M=25f8A_`=2600Ab8=26A0Acc=26I0Adc=26PAAeT=26UQAeX826W0AejW26Y0Af9W26ZAAfV=26^8Af^826^aAf_M26^iAg5=26baAg@=27<0Ajo=27A0AkZ=27FIAk]827FYAk^M27G0Akb=27IAAl7=27K0AlAB27K8AlI=27PAAlp827Q0AmX=27W0An5=27YaAnA827[8AnJ=27_0Ao1=27aAAo5827aaAo9=27g0Ap;=27m0Apg=2800B028280IB04>280YB0h<2870B158288aB16a288iB18B2898B1=P28:AB1VP28<aB1`@28>0B1a828>8B1c<28>IB1e828>YB1f<28@iB1p:28A0B22828AIB2`=28G0B2k828HIB2m=28HYB2nW28HaB31B28IAB32828JYB3=W28K0B3Y=28O0B3jW28Q0B42828QIB4W=28UiB4e828WaB4pW28Y0B53B28YQB54=28YYB56828YiB57=28[0B5c=28_IB5d828_QB5e=28_YB5fC28_aB5g=28a0B62828aIB6c=28gIB70828i8B74=28iYB76B28iiB77=28j0B78B28j8B7<828jYB7==28jaB7@828k0B7JW28lAB7K=28lIB7LC28lQB7M=28lYB7PB28m8B7e=2900B8B=292IB8\\=295QB8h82970B8jB297AB8k=297IB8mB297YB8n=297aB8o8297iB90=2988B91829A0B:6=29B0B:8=29BAB:==29BiB:N=29DiB:Y=29F8B:ZB29G0B;O=29LiB;[829O0B;jW29Q0B<3829QYB<<<29RiB<A<29SIB<Y<29VAB<a<29WAB<d<29WYB<j<29XIB<m829XYB<nB29XaB=4829YiB=8829ZIB=<829ZYB==a29[0B=A@29[iB=H829\\YB=NB29\\aB=P@29]0B=R<29]AB=T829]aB=]829_0B=e829a0B>9@29bIB>;@29baB>>@29c0B>B@29cAB>f<29giB>hP29h0B@0829iAB@2829iYB@5829iiB@:829jQB@@829k0B@Aa29k8B@B>29kAB@C829kIB@FP29kiB@IP29m8B@S82:00BAe=2:6YBB682:8iBB:=2:9IBB>B2:9iBB@=2::0BBJW2:;ABBLB2:;YBBN=2:;aBBO82:;iBBR=2:A0BC`=2:G0BD382:IQBD7=2:K0BDJW2:a0BG_=2:fiBGf82:h0BH082:i8BH1C2:iABH3B2:iQBH5J2:iaBH8=2:j8BHHB2:l0BHL=2:lQBHN82;00BI`=2;60BJ082;88BJ2B2;8IBJ4=2;:0BJJW2;<0BJ]C2;A0BK[=2;FIBKh82;H0BKj=2;I0BL9W2;K0BLTW2;Q0BMK]2;TYBM\\]2;W0BMjW2;XABMl]2;XQBMoB2;XiBN6]2<00BQ\\=2<5QBQk82<7IBQl=2<E0BTP=2<M0BTZW2<NABTc=2<PiBTp=2<Q0BU6<2<R8BU9<2<RQBUD<2<SYBUG<2<T0BU`<2<W0BUf82<WiBUi82<XIBUn82<XaBUoa2<XiBUp>2<Y0BV082<Y8BV1>2<YABV382<YQBV6B2<[0BVJ@2<e0BWX=2<fABXA=2<k8BXH82<lABXQ82<m8BXR=2<mABXSC2<mIBXT=2<mQBXU82=00BY0=2=08BY:82=1IBYc=2=6IBYj82=7ABYk=2=7IBYo82=7iBYpC2=80BZ0=2=88BZ4B2=8YBZ5C2=8aBZ6=2=8iBZ782=:0BZA=2=:8BZL82=;QB[9=2=BAB[J82=DAB[MB2=DYB[N=2=DaB[QC2=E8B[SB2=G0B\\i=2=Q0B]9C2=]0B^X82=i0B`R=2=o0B`jW2>00Ba8=2>1ABa_=2>5iBag82>70Bap82>80Bb0=2>88Bb5B2>:0BbJW2>;ABb]=2>>0BbaC2>>8BbbJ2>>ABc@=2>CABcX82>F8Bcg82>Q0Be6=2>R0Be9=2>RIBea=2>W8Beg82>XABek82>XQBen82>XiBf582>YaBf6=2>YiBf782>[0BfJW2>]0BfV=2>]iBfY=2>^ABg9=2>bABg>82>c0BgB82>cIBgH82>d0BgI=2>e0BgZW2>g0BhL=2>m0BhZW2@M0Blb@2@OABlcB2@OIBlg82@OiBliB2@Q0Bm182@QABm2>2@QIBm382@QQBmA<2@SABmd<2@WQBmk82@XaBn182@YABn2a2@YIBn4B2@YYBn@P2@[0BnJ@2@\\ABnK82@g0Boa=2@i0BpM=2@lYBpQY2@m8Bpb=2@piBppB2A00C>J=2C00CB_=2C>0CBeB2CA0CF3=2Hc0Cpc=2I00D9H=2J;0D9KX2J;ID9NF2J;aD:1=2JAAD:2F2JAID:5=2JAaD:6X2JAiD:7F2JB0D:8X2JB8D:9F2JBAD=i=2J`8D=jX2J`AD=lF2J`QDA_=2K5iDA`X2K60DAg:2K6iDAhX2K70DAiF2K78DAl:2K7QDAmX2K7YDAnF2K7aDAoX2K7iDApF2K80DB082K88DB6=2K8iDBF82K<0E@k=2S00EH==2SjaEH>X2SjiEH@F2Sk0EJ6=2aQ0G4N@2aTaG4`82aW0G4j@2e00GYi=2f80GZO=2f<0GZZW2f=aGZ`B2f>0G[o=2fI0G\\9W2fK0G\\^=2fO0G\\e82fOYG\\fB2fQ0G]`=2fW0G]g82fWiG]jB2fXAG^3=2fYQG^4B2fYYG^5=2f[0G^JW2f\\IG^R=2f]IG^h=2f`YG_@=2gY0Gf^=2g^aGf`B2g_0GfjW2h80GkG=2hCiGkIB2hD8GkK=2hE0Gki=2hHIGlD=2hQ0Gn:=2hZiGn@82h[0GnA=2h[8Go782hbiGoC82hcIGoP=2hm0GpTV2hmQGpU:2ho0Gpb82hoAGpdV2hoQGpgP2i00I\\pP35Q0IdF=36PiIdp=36Q0IeOP36a0IhcP3Ho0Kpd=3HoYKpl=3HpYKpo=3I00L4SP3IWAL4cE3I[0L5CE3I[YL5FE3I]QL5XE3I_0L;lP3O00Lb[=3O>0Lbm=3OA0Lc8=3OC0LcJ=3ODQLcM=3ODYLcO83ODiLcPB3OE0LcT83W00Md`=3WO0MdjW3WPAMdm=3WQ0Mkd=3XHAMlA=3XM0Mla=3XQ0Mm^83XW0Mn683X[0Mp3=3Y00N3f=3YQ0N4W=3YV8N5U=3Y]YN5Z83Y^AN5]=3Y^YN6283YaIN64=3YaYN6;83YbQN6Z=3YfAN6^83YfaN7[=3Z00N91=3Z8AN9483Z8YN95=3ZI0N;D=3ZM0N;d=3ZQ0N=G=3Z]0N=i=3[00NBE=3[:aNCM=3[DaNCP=3[EANCS=3[EYNCW=3[F8NC]=3[FaNCj=3[HINCl=3[HYND3=3[IYNE5=3[QiNE:=3[RYNEE=3[SaNEM=3[TaNEj=3[XINEo=3[Y0NF4=3[YaNF6=3[ZANFA=3[[ANKV=3\\F0NP;=3\\jaNPpW3]00NXp=3^00NYg83^6iNYk=3^7INZ]83^=YNZe=3^>YNZf83^>aN[3=3^AQN[483^AYN[6=3^AiN[:B3^BIN[;=3^DIN[P83^E8N[`83`Q0NmO=3`UYNm[=3a00O0683a10O0I83a3IO0R83a4IO0U83a4aO0[83a60O1^=3aBiO2@83aQ0O4]=3aW0O4g83aWiO4n=3aY0O59W3aZaO5@=3bC0O:^=3bFaO:_83bI0O;\\=3bNQO;`83bO0O;jW3bPiO;pZ3cK0OD\\=3cNQOD`83cO0ODjW3ck0OH^=3cnaOH`83co0OHa=3co8OHkW3cpiOHp=3dI0OLO=3dM0OLS=3dMIOLT83dMQOLV=3dMaOLW83dMiOL^=3dNaOL`83dO0OLe=3dOYOLf83dPaOLp=3dm0OPW=3dn0OP\\=3dnYOP_=3do0OPo=3e00OT4=3eIiOT@=3eK0OTG83eQ0OV3=3eYQOV:83eZIOV;=3e[0OVJW3e\\aOVPX3g>8Oc\\=3gFQOc]Y3gFYOc`=3gG0OcaY3gG8Oce=3gQ8Oen=3h00Oi3=3h0YOiP=3h48OiS=3h4QOiU=3h4iOiX=3h58Oic=3h6QOih=3h78Oij=3h7IOil=3h8AOj2=3h8iOj7=3h98Oj9=3h9IOj;=3h9YOj@=3h:8OjC=3h:QOjE=3h:iOjH=3h;8OjJ=3h;IOjL=3h;YOjN=3h;iOjP=3h<8OjS=3h<QOjU=3h<iOj[=3h=QOjc=3h>QOjh=3h@8Ojm=3h@aOjo=3hA0Ok9=3hBIOkL=3hE8OkT=3hEYOkZ=3hFIOkl=3hO0Olb=3i00P0\\P3i60P2DP3iE0P2_P3iG8P2pP3iI8P3@P3iK8P3fP3iQ0P4<;3iRYP4@=3iS0P4^;3iVaP4`=3iW0P5Z;3i^AP5`=3i_0P6];3ifYP6^=3imaP7p\\3j00P82P3j20P8lP3j80P98P3j:0P9BP3j<0P9VP3jQ0P>4P3jaYP>5H3jaaP>LP3jdQP>N=3jdaP>eP3jgYP>g=3jgiP>lP3jhQP>m=3jhYP@1P3jiAP@4H3jiYP@6P3jiiP@7H3jj0P@9P3jjAP@<H3jjYP@kP3jpIP@pI3k00PB1P3k8APB3H3k8QPB5P3k8aPBAH3k:8PBVP3k<aPBiH3k@8PBlP3k@QPBmH3k@YPC0P3kA8PC3H3kAQPC4P3kAYPC7H3kB0PC>P3kBiPC@H3kC0PCAP3kC8PCBH3kCAPCPP3kE0PCQ=3kE8PCRP3kEAPCS=3kEIPCTP3kEQPCU=3kEYPCZP3kFAPC[H3kFIPC_P3kFiPC`=3kG0PCaP3kG8PCc=3kGIPDpP3kQ0PE6=3kQiPEGP3kSiPEU=3kUYPEbP3kWAPF9=3kZAPFdP3k_QPFfH3k_aPFjP3k`APFkH3k`IPG@P3kc0PGAH3kc8PGEP3kcYPGGH3kciPHDP3kkQPHL=3klQPHdP3koQPHj=3kpAPJ4P3l8YPJ7H3l90PJ:P3l9IPJ@H3l:0PJf=3l>aPJi[3l@8PJlV3l@QPJp=3lA0PKSP3lEIPKTH3lEQPKdP3lGQPKgH3lGiPKpP3lI0PL0H3lI8PL;P3lJQPL<H3lJYPLIP3lLQPL]P3lO0PLmP3lQ0PNd=3l_QPNgP3l_iPNk=3l`IPNpP3la0PPE=3lkYPPJP3lm0PP\\P3lo0PPaP3m00PQ;=3m20PR7=3m:0PRJ=3m<0PS7=3mC0PS^=3mG0PSl=3mI0PT1=3mK0PTI=3mQ0PU;=3mRQPU<H3mRYPU>P3mRiPU@H3mS0PUHP3mT0PUPH3mU0PUVP3mUaPUWH3mUiPU`P3mW0PUjH3mXAPUlP3mXQPUoH3mXiPVgP3m_iPVhH3m`0PWeP3mgYPWgH3mgiPWhP3mh0PWjH3mhAPWkP3mhIPWlH3mhQPX<P3mjYPX@H3mk0PXAP3mk8PXNH3mlaPXpP3n00PZH=3n<0PZ^P3n>0PZmP3nA0P[:P3nBaP\\2P3nIIP\\5H3nIaP\\6P3nJ0P\\8P3nJYP\\MP3nLiP\\[P3nNiP\\`P3nO0P\\iH3nQ0P_C=3ncQP``=3no0P`jW3npAP`k=4000[LPP5DQ0\\QNP5M40]k^P5XG0_`QP5fo0_jNP5m00`YNP6000b=:P69[0dBjPM00;Q018M043Q1p8M0Q3Q7`8O003ppn0Q004@pn0"
+}
+make ulb_lb_ranges() -> list {
+  hold out = ulb_unpack3(ulb_lb_ranges_packed())
+  give out
+}
+// 9 non-global @missing [lo, hi, class] triples.
+make ulb_lb_missing_ranges_packed() -> str {
+  give "0AE023@Z0K004gpP0X009ppP1mQ0@\\pP3i00PPpP3mQ0P\\pP3o00PpnP4000`pnP6000ppnP"
+}
+make ulb_lb_missing_ranges() -> list {
+  hold out = ulb_unpack3(ulb_lb_missing_ranges_packed())
+  give out
+}
+// 27 merged [lo, hi] pairs: SA intersect General_Category Mn/Mc.
+make ulb_sa_cm_ranges_packed() -> str {
+  give "07680ib0076Q0ik0078i0j>007G80kb007GQ0km007J00l>0085I10o008:a11J008;a11Q008<A11U008<i11^008>811e008AA12=008Bi12@008DA12N00;gQ1PD00;lY1PN00=:Y1ZO00=<01Zm01EmY:XV01F@I:Zn01FG0:[a01FGA:[e01FGi:[i01FHa:[p01FI8:\\102;TYBM\\0"
+}
+make ulb_sa_cm_ranges() -> list {
+  hold out = ulb_unpack2(ulb_sa_cm_ranges_packed())
+  give out
+}
+// 11 merged [lo, hi] pairs: General_Category Pi.
+make ulb_pi_ranges_packed() -> str {
+  give "00FI02\\00A3020I00A3I20M00A3i20P00A7820j00H0A2i200H0Q2i400H182i900H1Q2i<00H3Q2iM00H402iQ0"
+}
+make ulb_pi_ranges() -> list {
+  hold out = ulb_unpack2(ulb_pi_ranges_packed())
+  give out
+}
+// 10 merged [lo, hi] pairs: General_Category Pf.
+make ulb_pf_ranges_packed() -> str {
+  give "00HI02l00A3820J00A3Y20N00A7A20k00H0I2i300H0Y2i500H1A2i:00H1Y2i=00H3Y2iN00H482iR0"
+}
+make ulb_pf_ranges() -> list {
+  hold out = ulb_unpack2(ulb_pf_ranges_packed())
+  give out
+}
+// 36 merged [lo, hi] pairs: Extended_Pictographic intersect General_Category Cn.
+make ulb_cn_ep_ranges_packed() -> str {
+  give "3i5QP0`03iCQP2P03iFiP2a03iI0P3003iK0P3A03iOaP3p03ifaP7V03j0IP8@03j7QP8p03j98P9@03j:AP9P03j<aP;p03lL8PLL03lNYPL`03lPYPLp03llAPPP03lnQPP`03lo8PPp03m1QPQ@03m90PR@03m;APRP03mB0PS@03mFaPS`03mHQPSp03mIAPT@03mL8PTp03n;0PZP03n=aPZ`03n@YPZp03nBIP[=03nIiP\\703nJ8P\\<03nLYP\\O03nNIP\\_03nP8P\\p03o00Ppn0"
+}
+make ulb_cn_ep_ranges() -> list {
+  hold out = ulb_unpack2(ulb_cn_ep_ranges_packed())
+  give out
+}
+// 129 merged [lo, hi] pairs: East_Asian_Width F/W/H including @missing Wide.
+make ulb_ea_ranges_packed() -> str {
+  give "08Q015P00AF822Z00BTA2<L00BV82<[00Bn82@]00Bo02@a00BoI2@d00CpY2Ho00D2Q2IF00D602Ih00D902JD00D@i2Jp00DBA2K@00DCI2KD00DE82KR00DFA2K\\00DHY2Ko00DIQ2L500DJa2L>00DKQ2LE00DNA2L[00DOA2Ld00DOY2Lf00DPA2Lk00DPY2Ln00DQY2M500DRA2M;00DV02MY00DZQ2N<00DZa2N>00D[I2NF00D[i2NH00DcY2OH00Dg02Oa00Dhi2Op00FTI2]M00F[02^A00F[Y2^F00HA02kJ00HDI2ld00HQ02pF00Ho030o00I8832G00ID833p00IQY34`00IW836>00Ic037V00Ini38O00J4039700J:0:C<01CC0:D601E]0:Vm01G00=OT01mQ0@\\p01p20@iJ01p60@jC01p:Q@jW01p=0@j\\01pQ8@oo01piA@p701pjA@p@01pkA@pH01plA@pM01pm0@pW01pn0@p_02hm0GpU02ho0Gpg02i00IdF036PiIeO036a0Ihc03Ho0Kpd03HoYKpl03HpYKpo03I00L4S03IWAL4c03I[0L5C03I[YL5F03I]QL5X03I_0L;l03ZQ0N=G03Z]0N=g03i0QP0403iJiP3@03ibaP6>03ic8P6K03j00P8203j20P8l03j80P9803j:0P9B03j<0P9V03jQ0P<Q03jVYP<f03jWiP=m03j`aP>D03je0P@:03jjiP@D03jm0P@a03joQP@e03jp0PAo03k80PB003k8APDm03kPiPEn03kZIPF>03k[0PFX03k`APFk03kcYPGG03keQPGU03kpIPJ@03lA0PL503lJQPL<03lK0PLC03lKYPLI03lLQPLP03lNIPL]03lOQPLm03lm0PP\\03lo0PPa03mRQPUk03mXQPV503mYiPXp03n>0PZm03nA0P[:03nBaP\\603nJ0P\\803nJYP\\M03nLiP\\[03nNiP\\i04000`pn06000ppn0"
+}
+make ulb_ea_ranges() -> list {
+  hold out = ulb_unpack2(ulb_ea_ranges_packed())
+  give out
+}
+// <<< GENERATED TABLES END
+
+make ulb_unpack3(s: str) -> list {
+  hold out = []
+  hold rows = u8_div(len(s), 8)
+  hold row = 0
+  while row < rows {
+    hold at = row * 8
+    hold v = 0
+    hold k = 0
+    while k < 8 {
+      hold digit = sx_index(s, at + k) - 48
+      when digit > 15 {
+        digit = digit - 1
+      }
+      v = (v * 64) + digit
+      k = k + 1
+    }
+    hold rem = v % 134217728
+    out = push(out, u8_div(v, 134217728))
+    out = push(out, u8_div(rem, 64))
+    out = push(out, rem % 64)
+    row = row + 1
+  }
+  give out
+}
+
+make ulb_unpack2(s: str) -> list {
+  hold triples = ulb_unpack3(s)
+  hold out = []
+  hold i = 0
+  while i < len(triples) {
+    out = push(out, triples[i])
+    out = push(out, triples[i + 1])
+    i = i + 3
+  }
+  give out
+}
+
+make ulb_lookup3(tbl: str, cp: num, fallback: num) -> num {
+  hold lo = 0
+  hold hi = u8_div(len(tbl), 8) - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = mid * 8
+    hold v = 0
+    hold k = 0
+    while k < 8 {
+      hold digit = sx_index(tbl, at + k) - 48
+      when digit > 15 {
+        digit = digit - 1
+      }
+      v = (v * 64) + digit
+      k = k + 1
+    }
+    hold rem = v % 134217728
+    hold a = u8_div(v, 134217728)
+    hold b = u8_div(rem, 64)
+    when cp < a {
+      hi = mid - 1
+    } otherwise {
+      when cp > b {
+        lo = mid + 1
+      } otherwise {
+        give rem % 64
+      }
+    }
+  }
+  give fallback
+}
+
+make ulb_in_ranges(tbl: str, cp: num) -> num {
+  hold lo = 0
+  hold hi = u8_div(len(tbl), 8) - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = mid * 8
+    hold v = 0
+    hold k = 0
+    while k < 8 {
+      hold digit = sx_index(tbl, at + k) - 48
+      when digit > 15 {
+        digit = digit - 1
+      }
+      v = (v * 64) + digit
+      k = k + 1
+    }
+    hold rem = v % 134217728
+    hold a = u8_div(v, 134217728)
+    hold b = u8_div(rem, 64)
+    when cp < a {
+      hi = mid - 1
+    } otherwise {
+      when cp > b {
+        lo = mid + 1
+      } otherwise {
+        give 1
+      }
+    }
+  }
+  give 0
+}
+
+make ulb_raw_from(lb: str, missing: str, cp: num) -> num {
+  hold v = ulb_lookup3(lb, cp, 0 - 1)
+  when v >= 0 {
+    give v
+  }
+  give ulb_lookup3(missing, cp, 0)
+}
+
+make ulb_raw_class(cp: num) -> num {
+  when u8_cp_valid(cp) == 0 {
+    give 0 - 1
+  }
+  give ulb_raw_from(ulb_lb_ranges_packed(), ulb_lb_missing_ranges_packed(), cp)
+}
+
+make ulb_resolve(raw: num, cp: num, sacm: str) -> num {
+  // LB1: AI, SG and XX become AL; CJ becomes NS.
+  when ((raw == 11) or (raw == 45)) or (raw == 0) {
+    give 13
+  }
+  when raw == 20 {
+    give 37
+  }
+  when raw == 44 {
+    when ulb_in_ranges(sacm, cp) == 1 {
+      give 8
+    }
+    give 13
+  }
+  give raw
+}
+
+make ulb_class(cp: num) -> num {
+  when u8_cp_valid(cp) == 0 {
+    give 0 - 1
+  }
+  hold raw = ulb_raw_from(ulb_lb_ranges_packed(), ulb_lb_missing_ranges_packed(), cp)
+  give ulb_resolve(raw, cp, ulb_sa_cm_ranges_packed())
+}
+
+// Raw East_Asian_Width F/W/H query, including DerivedEastAsianWidth @missing
+// Wide ranges. Inside the algorithm LB10 instead gives remaining CM/ZWJ EAW=Na.
+make ulb_east_asian(cp: num) -> num {
+  when u8_cp_valid(cp) == 0 {
+    give 0 - 1
+  }
+  give ulb_in_ranges(ulb_ea_ranges_packed(), cp)
+}
+
+make ulb_ea_at(cps: list, raws: list, i: num, ea: str) -> num {
+  when (raws[i] == 8) or (raws[i] == 7) {
+    give 0
+  }
+  give ulb_in_ranges(ea, cps[i])
+}
+
+make ulb_lb9_blocked(c: num) -> num {
+  when (((((c == 1) or (c == 2)) or (c == 3)) or (c == 4)) or (c == 5)) or (c == 6) {
+    give 1
+  }
+  give 0
+}
+
+make ulb_before_sp(prev: list, kinds: list, i: num) -> num {
+  hold p = prev[i]
+  while p >= 0 {
+    when kinds[p] != 5 {
+      give p
+    }
+    p = prev[p]
+  }
+  give 0 - 1
+}
+
+make ulb_back_number(prev: list, kinds: list, p0: num) -> num {
+  hold p = p0
+  while p >= 0 {
+    when (kinds[p] != 46) and (kinds[p] != 33) {
+      when kinds[p] == 38 {
+        give 1
+      }
+      give 0
+    }
+    p = prev[p]
+  }
+  give 0
+}
+
+make ulb_is_a(cps: list, kinds: list, i: num) -> num {
+  when ((kinds[i] == 12) or (kinds[i] == 15)) or (cps[i] == 9676) {
+    give 1
+  }
+  give 0
+}
+
+make ulb_pi_left(c: num) -> num {
+  when ((((((((c == 1) or (c == 2)) or (c == 3)) or (c == 4)) or (c == 39)) or (c == 42)) or (c == 10)) or (c == 5)) or (c == 6) {
+    give 1
+  }
+  give 0
+}
+
+make ulb_pf_right(c: num) -> num {
+  when ((c == 5) or (c == 10) or (c == 9) or (c == 21) or (c == 42) or (c == 22) or (c == 25) or (c == 33) or (c == 46) or (c == 1) or (c == 2) or (c == 3) or (c == 4) or (c == 6)) {
+    give 1
+  }
+  give 0
+}
+
+make ulb_breaks_cp(cps: list) -> list {
+  hold n = len(cps)
+  when n == 0 {
+    give [0]
+  }
+  when n > 4096 {
+    give []
+  }
+  hold i = 0
+  while i < n {
+    when u8_cp_valid(cps[i]) == 0 {
+      give []
+    }
+    i = i + 1
+  }
+
+  // Materialize each generated table once per call, not once per scalar.
+  hold lb = ulb_lb_ranges_packed()
+  hold missing = ulb_lb_missing_ranges_packed()
+  hold sacm = ulb_sa_cm_ranges_packed()
+  hold ea = ulb_ea_ranges_packed()
+  hold pi = ulb_pi_ranges_packed()
+  hold pf = ulb_pf_ranges_packed()
+  hold cnep = ulb_cn_ep_ranges_packed()
+
+  hold raws = []
+  hold kinds = []
+  hold ignored = []
+  hold prev = []
+  hold riruns = []
+  hold prev_sig = 0 - 1
+  hold last_eff = 0
+  i = 0
+  while i < n {
+    hold cp = cps[i]
+    hold raw = ulb_raw_from(lb, missing, cp)
+    hold c = ulb_resolve(raw, cp, sacm)
+    hold absorb = 0
+    when ((c == 8) or (c == 7)) and (i > 0) {
+      when ulb_lb9_blocked(last_eff) == 0 {
+        absorb = 1
+      }
+    }
+    when absorb == 0 {
+      // LB10 assigns AL, gc=Lu, EAW=Na and Extended_Pictographic=N.
+      when (c == 8) or (c == 7) {
+        c = 13
+      }
+    }
+    raws = push(raws, raw)
+    kinds = push(kinds, c)
+    ignored = push(ignored, absorb)
+    prev = push(prev, prev_sig)
+    hold run = 0
+    when absorb == 0 {
+      when c == 43 {
+        run = 1
+        when prev_sig >= 0 {
+          when kinds[prev_sig] == 43 {
+            run = riruns[prev_sig] + 1
+          }
+        }
+      }
+      prev_sig = i
+    }
+    riruns = push(riruns, run)
+    last_eff = c
+    i = i + 1
+  }
+
+  // Reverse construction keeps every list append push-only. nexts[i] is the
+  // first significant scalar strictly after i, or n when there is none.
+  hold back = []
+  hold following = n
+  i = n - 1
+  while i >= 0 {
+    back = push(back, following)
+    when ignored[i] == 0 {
+      following = i
+    }
+    i = i - 1
+  }
+  hold nexts = []
+  i = n - 1
+  while i >= 0 {
+    nexts = push(nexts, back[i])
+    i = i - 1
+  }
+
+  hold out = [0]
+  i = 1
+  while i < n {
+    hold lp = raws[i - 1]
+    hold lr = raws[i]
+    hold lc = kinds[i]
+    hold brk = 1
+    hold done = 0
+    hold ps = 0 - 1
+
+    // LB4-LB9 and LB10 use raw neighbours before the significant projection.
+    when done == 0 {
+      when lp == 1 {
+        brk = 1
+        done = 1
+      }
+    }
+    when done == 0 {
+      when (lp == 2) and (lr == 3) {
+        brk = 0
+        done = 1
+      }
+    }
+    when done == 0 {
+      when ((lp == 2) or (lp == 3)) or (lp == 4) {
+        brk = 1
+        done = 1
+      }
+    }
+    when done == 0 {
+      when (((lr == 1) or (lr == 2)) or (lr == 3)) or (lr == 4) {
+        brk = 0
+        done = 1
+      }
+    }
+    when done == 0 {
+      when (lr == 5) or (lr == 6) {
+        brk = 0
+        done = 1
+      }
+    }
+    when done == 0 {
+      ps = ulb_before_sp(prev, kinds, i)
+      // LB8: ZW SP* break.
+      when (ps >= 0) and (kinds[ps] == 6) {
+        brk = 1
+        done = 1
+      }
+    }
+    when done == 0 {
+      when lp == 7 {
+        brk = 0
+        done = 1
+      }
+    }
+    when done == 0 {
+      when ignored[i] == 1 {
+        brk = 0
+        done = 1
+      }
+    }
+    when done == 0 {
+      hold p = prev[i]
+      hold ep = kinds[p]
+      hold q = nexts[i]
+      hold nq = 0 - 1
+      when q < n {
+        nq = kinds[q]
+      }
+      hold pp = 0 - 1
+      when ps >= 0 {
+        pp = prev[ps]
+      }
+      when done == 0 {
+        when (lc == 9) or (ep == 9) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ep == 10 {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (lc == 10) and ((((ep != 5) and (ep != 17)) and (ep != 30)) and (ep != 28)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (((lc == 21) or (lc == 22)) or (lc == 25)) or (lc == 46) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ps >= 0) and (kinds[ps] == 39) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ps >= 0) and (kinds[ps] == 42) {
+          when ulb_in_ranges(pi, cps[ps]) == 1 {
+            when (pp < 0) or (ulb_pi_left(kinds[pp]) == 1) {
+              brk = 0
+              done = 1
+            }
+          }
+        }
+      }
+      when done == 0 {
+        when (lc == 42) and (ulb_in_ranges(pf, cps[i]) == 1) and ((q == n) or (ulb_pf_right(nq) == 1)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (((lp == 5) and (lc == 33)) and (q < n)) and (nq == 38) {
+          brk = 1
+          done = 1
+        }
+      }
+      when done == 0 {
+        when lc == 33 {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (lc == 37) and (ps >= 0) and ((kinds[ps] == 21) or (kinds[ps] == 22)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((lc == 16) and (ps >= 0)) and (kinds[ps] == 16) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when lp == 5 {
+          brk = 1
+          done = 1
+        }
+      }
+      when done == 0 {
+        when lc == 42 {
+          done = 1
+          brk = 0
+          when ulb_in_ranges(pi, cps[i]) == 1 {
+            when ((ulb_ea_at(cps, raws, p, ea) == 1) and (q < n)) and (ulb_ea_at(cps, raws, q, ea) == 1) {
+              brk = 1
+            }
+          }
+        }
+      }
+      when done == 0 {
+        when ep == 42 {
+          done = 1
+          brk = 0
+          when ulb_in_ranges(pf, cps[p]) == 1 {
+            hold ql = prev[p]
+            when ql >= 0 {
+              when (ulb_ea_at(cps, raws, ql, ea) == 1) and (ulb_ea_at(cps, raws, i, ea) == 1) {
+                brk = 1
+              }
+            }
+          }
+        }
+      }
+      when done == 0 {
+        when (lc == 19) or (ep == 19) {
+          brk = 1
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (((ep == 30) or (ep == 28)) and ((lc == 13) or (lc == 29))) and ((prev[p] < 0) or ((((((((kinds[prev[p]] == 1) or (kinds[prev[p]] == 2)) or (kinds[prev[p]] == 3)) or (kinds[prev[p]] == 4)) or (kinds[prev[p]] == 5)) or (kinds[prev[p]] == 6)) or (kinds[prev[p]] == 19)) or (kinds[prev[p]] == 10))) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((((lc == 17) or (lc == 28)) or (lc == 30)) or (lc == 37)) or (ep == 18) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (((prev[p] >= 0) and (kinds[prev[p]] == 29)) and ((ep == 30) or (ep == 28))) and (lc != 29) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ep == 46) and (lc == 29) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when lc == 32 {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((ep == 13) or (ep == 29)) and (lc == 38) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ep == 38) and ((lc == 13) or (lc == 29)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ep == 41) and (((lc == 31) or (lc == 23)) or (lc == 24)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (((ep == 31) or (ep == 23)) or (ep == 24)) and (lc == 40) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((ep == 41) or (ep == 40)) and ((lc == 13) or (lc == 29)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((ep == 13) or (ep == 29)) and ((lc == 41) or (lc == 40)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((lc == 40) or (lc == 41)) and ((ulb_back_number(prev, kinds, p) == 1) or (((ep == 21) or (ep == 22)) and (ulb_back_number(prev, kinds, prev[p]) == 1))) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((ep == 40) or (ep == 41)) and (lc == 39) {
+          hold r = 0 - 1
+          when q < n {
+            r = nexts[q]
+          }
+          when (q < n) and ((nq == 38) or ((nq == 33) and (r < n) and (kinds[r] == 38))) {
+            brk = 0
+            done = 1
+          }
+        }
+      }
+      when done == 0 {
+        when (lc == 38) and (((((ep == 40) or (ep == 41)) or (ep == 30)) or (ep == 33)) or (ulb_back_number(prev, kinds, p) == 1)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ep == 34) and ((((lc == 34) or (lc == 36)) or (lc == 26)) or (lc == 27)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((ep == 36) or (ep == 26)) and ((lc == 36) or (lc == 35)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((ep == 35) or (ep == 27)) and (lc == 35) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((((((ep == 34) or (ep == 36)) or (ep == 35)) or (ep == 26)) or (ep == 27)) and (lc == 40)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ep == 41) and (((((lc == 34) or (lc == 36)) or (lc == 35)) or (lc == 26)) or (lc == 27)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((ep == 13) or (ep == 29)) and ((lc == 13) or (lc == 29)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ep == 14) and (ulb_is_a(cps, kinds, i) == 1) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ulb_is_a(cps, kinds, p) == 1) and ((lc == 47) or (lc == 48)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((((ep == 48) and (prev[p] >= 0)) and (ulb_is_a(cps, kinds, prev[p]) == 1)) and ((lc == 12) or (cps[i] == 9676))) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (((ulb_is_a(cps, kinds, p) == 1) and (ulb_is_a(cps, kinds, i) == 1)) and (q < n)) and (nq == 47) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (ep == 33) and ((lc == 13) or (lc == 29)) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when ((((ep == 13) or (ep == 29)) or (ep == 38)) and (lc == 39)) and (ulb_in_ranges(ea, cps[i]) == 0) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (((ep == 22) and (ulb_in_ranges(ea, cps[p]) == 0)) and (((lc == 13) or (lc == 29)) or (lc == 38))) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (lc == 43) and ((riruns[p] % 2) == 1) {
+          brk = 0
+          done = 1
+        }
+      }
+      when done == 0 {
+        when (lc == 24) and ((ep == 23) or (ulb_in_ranges(cnep, cps[p]) == 1)) {
+          brk = 0
+          done = 1
+        }
+      }
+    }
+    when brk == 1 {
+      out = push(out, i)
+    }
+    i = i + 1
+  }
+  out = push(out, n)
+  give out
+}
+
+make ulb_count_cp(cps: list) -> num {
+  hold b = ulb_breaks_cp(cps)
+  when len(b) == 0 {
+    give 0 - 1
+  }
+  give len(b) - 1
+}
+
+make ulb_offsets(s: str) -> list {
+  hold out = [0]
+  hold at = 0
+  while at < len(s) {
+    hold span = u8_span(s, at)
+    when span < 1 {
+      give []
+    }
+    at = at + span
+    out = push(out, at)
+  }
+  give out
+}
+
+make ulb_breaks(s: str) -> list {
+  when u8_len(s) < 0 {
+    give []
+  }
+  when len(s) == 0 {
+    give [0]
+  }
+  hold cps = u8_to_list(s)
+  when len(cps) == 0 {
+    give []
+  }
+  hold marks = ulb_breaks_cp(cps)
+  when len(marks) == 0 {
+    give []
+  }
+  hold offs = ulb_offsets(s)
+  when len(offs) == 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(marks) {
+    out = push(out, offs[marks[i]])
+    i = i + 1
+  }
+  give out
+}
+
+make ulb_count(s: str) -> num {
+  hold b = ulb_breaks(s)
+  when len(b) == 0 {
+    give 0 - 1
+  }
+  give len(b) - 1
+}
+
+make ulb_line_start(s: str, k: num) -> num {
+  hold b = ulb_breaks(s)
+  when (k < 0) or (k >= len(b) - 1) {
+    give 0 - 1
+  }
+  give b[k]
+}
+make ulb_line_end(s: str, k: num) -> num {
+  hold b = ulb_breaks(s)
+  when (k < 0) or (k >= len(b) - 1) {
+    give 0 - 1
+  }
+  give b[k + 1]
+}
+make ulb_slice(s: str, start: num, end: num) -> str {
+  when (start < 0) or (end < start) or (end > len(s)) {
+    give ""
+  }
+  hold out = ""
+  hold i = start
+  while i < end {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+make ulb_at(s: str, k: num) -> str {
+  hold b = ulb_breaks(s)
+  when (k < 0) or (k >= len(b) - 1) {
+    give ""
+  }
+  give ulb_slice(s, b[k], b[k + 1])
+}
+make ulb_take(s: str, n: num) -> str {
+  hold b = ulb_breaks(s)
+  when len(b) == 0 {
+    give ""
+  }
+  when n <= 0 {
+    give ""
+  }
+  when n >= len(b) - 1 {
+    give s
+  }
+  give ulb_slice(s, 0, b[n])
+}
+make ulb_drop(s: str, n: num) -> str {
+  hold b = ulb_breaks(s)
+  when len(b) == 0 {
+    give ""
+  }
+  when n <= 0 {
+    give s
+  }
+  when n >= len(b) - 1 {
+    give ""
+  }
+  give ulb_slice(s, b[n], len(s))
+}

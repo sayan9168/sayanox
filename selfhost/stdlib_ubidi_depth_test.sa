@@ -1,0 +1,1281 @@
+// Frozen independent expectations; do not edit by hand.
+// Unicode 17.0.0 UAX #9 rev51 targeted, raw-UCD, document and line oracle.
+use "stdlib/utf8.sa"
+use "stdlib/ubidi.sa"
+
+make bt_i(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold x = v
+  when x < 0 {
+    neg = 1
+    x = 0 - x
+  }
+  hold out = ""
+  while x > 0 {
+    hold d = x % 10
+    out = concat(chr(48 + d), out)
+    x = u8_div(x - d, 10)
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+make bt_num(tag: str, v: num) -> num {
+  show concat(tag, bt_i(v))
+  give 0
+}
+
+make bt_space(b: num) -> num {
+  when ((((b == 32)) or ((b == 9)) or ((b == 13)))) {
+    give 1
+  }
+  give 0
+}
+
+make bt_skip(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((((i < stop)) and ((bt_space(sx_index(text, i)) == 1)))) {
+    i = i + 1
+  }
+  give i
+}
+
+make bt_trim_end(text: str, at: num, stop: num) -> num {
+  hold i = stop
+  while ((((i > at)) and ((bt_space(sx_index(text, i - 1)) == 1)))) {
+    i = i - 1
+  }
+  give i
+}
+
+make bt_slice(text: str, start: num, stop: num) -> str {
+  hold out = ""
+  hold i = start
+  while i < stop {
+    out = concat(out, chr(sx_index(text, i)))
+    i = i + 1
+  }
+  give out
+}
+
+make bt_hex(b: num) -> num {
+  when ((((b >= 48)) and ((b <= 57)))) {
+    give b - 48
+  }
+  when ((((b >= 65)) and ((b <= 70)))) {
+    give b - 55
+  }
+  when ((((b >= 97)) and ((b <= 102)))) {
+    give b - 87
+  }
+  give 0 - 1
+}
+
+make bt_hex_valid(text: str, start: num, stop: num) -> num {
+  when start >= stop {
+    give 0
+  }
+  hold i = start
+  while i < stop {
+    when bt_hex(sx_index(text, i)) < 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make bt_hex_num(text: str, start: num, stop: num) -> num {
+  hold v = 0
+  hold i = start
+  while i < stop {
+    v = v * 16 + bt_hex(sx_index(text, i))
+    i = i + 1
+  }
+  give v
+}
+
+make bt_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make bt_starts(text: str, at: num, stop: num, token: str) -> num {
+  hold k = len(token)
+  when at + k > stop {
+    give 0
+  }
+  hold i = 0
+  while i < k {
+    when sx_index(text, at + i) != sx_index(token, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make bt_class_id(name: str) -> num {
+  when string_eq(name, "L") == 1 {
+    give 0
+  }
+  when string_eq(name, "R") == 1 {
+    give 1
+  }
+  when string_eq(name, "AL") == 1 {
+    give 2
+  }
+  when string_eq(name, "EN") == 1 {
+    give 3
+  }
+  when string_eq(name, "ES") == 1 {
+    give 4
+  }
+  when string_eq(name, "ET") == 1 {
+    give 5
+  }
+  when string_eq(name, "AN") == 1 {
+    give 6
+  }
+  when string_eq(name, "CS") == 1 {
+    give 7
+  }
+  when string_eq(name, "NSM") == 1 {
+    give 8
+  }
+  when string_eq(name, "BN") == 1 {
+    give 9
+  }
+  when string_eq(name, "B") == 1 {
+    give 10
+  }
+  when string_eq(name, "S") == 1 {
+    give 11
+  }
+  when string_eq(name, "WS") == 1 {
+    give 12
+  }
+  when string_eq(name, "ON") == 1 {
+    give 13
+  }
+  when string_eq(name, "LRE") == 1 {
+    give 14
+  }
+  when string_eq(name, "RLE") == 1 {
+    give 15
+  }
+  when string_eq(name, "LRO") == 1 {
+    give 16
+  }
+  when string_eq(name, "RLO") == 1 {
+    give 17
+  }
+  when string_eq(name, "PDF") == 1 {
+    give 18
+  }
+  when string_eq(name, "LRI") == 1 {
+    give 19
+  }
+  when string_eq(name, "RLI") == 1 {
+    give 20
+  }
+  when string_eq(name, "FSI") == 1 {
+    give 21
+  }
+  when string_eq(name, "PDI") == 1 {
+    give 22
+  }
+  give 0 - 1
+}
+
+make bt_utf8(cps: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(cps) {
+    hold cp = cps[i]
+    when cp < 128 {
+      out = concat(out, chr(cp))
+    } otherwise {
+      when cp < 2048 {
+        out = concat(out, chr(192 + u8_div(cp, 64)))
+        out = concat(out, chr(128 + cp % 64))
+      } otherwise {
+        when cp < 65536 {
+          out = concat(out, chr(224 + u8_div(cp, 4096)))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        } otherwise {
+          out = concat(out, chr(240 + u8_div(cp, 262144)))
+          out = concat(out, chr(128 + (u8_div(cp, 4096)) % 64))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        }
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make bt_find_semicolon(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((((i < stop)) and ((sx_index(text, i) != 59)))) {
+    i = i + 1
+  }
+  give i
+}
+
+make bt_effective_end(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((((i < stop)) and ((sx_index(text, i) != 35)))) {
+    i = i + 1
+  }
+  give i
+}
+
+make bt_has_zero(cps: list) -> num {
+  hold i = 0
+  while i < len(cps) {
+    when cps[i] == 0 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+make bt_sort(tbl: list) -> list {
+  hold rows = tbl[0]
+  hold src = tbl
+  hold errs = tbl[1]
+  hold dst = [rows, errs]
+  hold z = 0
+  while z < rows * 3 {
+    dst = push(dst, 0)
+    z = z + 1
+  }
+  hold width = 1
+  while width < rows {
+    hold start = 0
+    while start < rows {
+      hold mid = start + width
+      when mid > rows {
+        mid = rows
+      }
+      hold stop = start + width * 2
+      when stop > rows {
+        stop = rows
+      }
+      hold i = start
+      hold j = mid
+      hold k = start
+      while k < stop {
+        hold take_left = 0
+        when i < mid {
+          when j >= stop {
+            take_left = 1
+          } otherwise {
+            when src[2 + i * 3] <= src[2 + j * 3] {
+              take_left = 1
+            }
+          }
+        }
+        hold from = j
+        when take_left == 1 {
+          from = i
+          i = i + 1
+        } otherwise {
+          j = j + 1
+        }
+        dst[2 + k * 3] = src[2 + from * 3]
+        dst[3 + k * 3] = src[3 + from * 3]
+        dst[4 + k * 3] = src[4 + from * 3]
+        k = k + 1
+      }
+      start = stop
+    }
+    hold swap = src
+    src = dst
+    dst = swap
+    width = width * 2
+  }
+  give src
+}
+
+make bt_prefix_at(text: str, at: num, token: str) -> num {
+  hold n = len(token)
+  when at + n > len(text) {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    when sx_index(text, at + i) != sx_index(token, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make bt_count_token(text: str, token: str) -> num {
+  hold count = 0
+  hold i = 0
+  while i + len(token) <= len(text) {
+    when bt_prefix_at(text, i, token) == 1 {
+      count = count + 1
+      i = i + len(token)
+    } otherwise {
+      i = i + 1
+    }
+  }
+  give count
+}
+
+// Parse one UCD file directly. mode: 0 Line_Break, 1 East_Asian_Width F/W/H,
+// 2 General_Category, 3 Extended_Pictographic. missing=1 reads only the
+// non-global "# @missing:" directives; the global default is checked separately.
+// Result is [rows, parse errors, lo, hi, value, ...].
+
+make bt_merge(tbl: list) -> list {
+  hold rows = tbl[0]
+  hold out = [0]
+  hold i = 0
+  while i < rows {
+    hold lo = tbl[2 + i * 3]
+    hold hi = tbl[3 + i * 3]
+    hold val = tbl[4 + i * 3]
+    hold done = 0
+    hold k = out[0]
+    when k > 0 {
+      hold back = 1 + (k - 1) * 3
+      when (((out[back + 2] == val)) and ((lo <= out[back + 1] + 1))) {
+        when hi > out[back + 1] {
+          out[back + 1] = hi
+        }
+        done = 1
+      }
+    }
+    when done == 0 {
+      out = push(out, lo)
+      out = push(out, hi)
+      out = push(out, val)
+      out[0] = k + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make bt_plain(tbl: list) -> list {
+  hold rows = tbl[0]
+  hold out = [rows]
+  hold i = 0
+  while i < rows * 3 {
+    out = push(out, tbl[2 + i])
+    i = i + 1
+  }
+  give out
+}
+
+make bt_lookup3(tbl: list, cp: num, fallback: num) -> num {
+  hold lo = 0
+  hold hi = tbl[0] - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = 1 + mid * 3
+    when cp < tbl[at] {
+      hi = mid - 1
+    } otherwise {
+      when cp > tbl[at + 1] {
+        lo = mid + 1
+      } otherwise {
+        give tbl[at + 2]
+      }
+    }
+  }
+  give fallback
+}
+
+make bt_table_cmp(tbl: list, mod: list, width: num) -> list {
+  hold bad = 0
+  hold n = tbl[0] * width
+  when len(mod) != n {
+    bad = bad + 1
+    hold size = concat("table size ", concat(bt_i(len(mod)), concat(" vs ", bt_i(n))))
+    show size
+  }
+  hold i = 0
+  while ((i < n) and (i < len(mod))) {
+    when tbl[1 + i] != mod[i] {
+      bad = bad + 1
+      when bad <= 3 {
+        hold line = concat("table mismatch at ", bt_i(i))
+        show line
+      }
+    }
+    i = i + 1
+  }
+  give [bad, n]
+}
+
+make bt_pair_cmp(want: list, got: list) -> list {
+  hold bad = 0
+  when len(want) != len(got) {
+    bad = bad + 1
+  }
+  hold i = 0
+  while (((i < len(want))) and ((i < len(got)))) {
+    when want[i] != got[i] {
+      bad = bad + 1
+    }
+    i = i + 1
+  }
+  hold count = len(want)
+  give [bad, count]
+}
+
+
+
+
+make bt_check(stats: list, condition: num) -> list {
+  stats[1] = stats[1] + 1
+  when condition != 1 {
+    stats[0] = stats[0] + 1
+  }
+  give stats
+}
+
+make bt_sublist(xs: list, start: num, stop: num) -> list {
+  hold out = []
+  hold i = start
+  while i < stop {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Packed cases: -1 mode base cps... -2 levels... -3 order... -4.
+// Expectations come from bidi_model.py, never from Sayanox output.
+make bt_run_cases(seq: list) -> list {
+  hold stats = [0, 0, 0, 0, 0, 0]
+  hold i = 0
+  while i < len(seq) {
+    when seq[i] != 0 - 1 {
+      stats[5] = stats[5] + 1
+      give stats
+    }
+    hold mode = seq[i + 1]
+    hold want_base = seq[i + 2]
+    i = i + 3
+    hold cps = []
+    while ((((i < len(seq))) and ((seq[i] != 0 - 2)))) {
+      cps = push(cps, seq[i])
+      i = i + 1
+    }
+    i = i + 1
+    hold want_levels = []
+    while ((((i < len(seq))) and ((seq[i] != 0 - 3)))) {
+      want_levels = push(want_levels, seq[i])
+      i = i + 1
+    }
+    i = i + 1
+    hold want_order = []
+    while ((((i < len(seq))) and ((seq[i] != 0 - 4)))) {
+      want_order = push(want_order, seq[i])
+      i = i + 1
+    }
+    i = i + 1
+    stats[0] = stats[0] + 1
+    hold got = ubd_resolve_cp(cps, mode)
+    when (((((got.ok != 1)) or ((got.base != want_base)))) or ((((bt_same(got.levels, want_levels) == 0)) or ((bt_same(got.order, want_order) == 0))))) {
+      stats[1] = stats[1] + 1
+    }
+    when bt_has_zero(cps) == 0 {
+      stats[2] = stats[2] + 1
+      hold text = bt_utf8(cps)
+      hold sgot = ubd_resolve(text, mode)
+      when (((((sgot.ok != 1)) or ((sgot.base != want_base)))) or ((((bt_same(sgot.levels, want_levels) == 0)) or ((bt_same(sgot.order, want_order) == 0))))) {
+        stats[3] = stats[3] + 1
+      }
+      hold paragraph = ubd_paragraph(text, mode)
+      when (((((paragraph.ok != 1)) or ((paragraph.base != want_base)))) or ((((bt_same(paragraph.line_levels, want_levels) == 0)) or ((bt_same(paragraph.order, want_order) == 0))))) {
+        stats[4] = stats[4] + 1
+      }
+      when bt_same(paragraph.cps, cps) == 0 {
+        stats[4] = stats[4] + 1
+      }
+    }
+  }
+  give stats
+}
+
+make bt_count_line_token(path: str, token: str) -> num {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold pos = 0
+  hold count = 0
+  while pos < n {
+    hold end = pos
+    while ((((end < n)) and ((sx_index(text, end) != 10)))) {
+      end = end + 1
+    }
+    hold start = bt_skip(text, pos, end)
+    hold stop = bt_trim_end(text, start, end)
+    when ((((stop - start) == len(token))) and ((bt_starts(text, start, stop, token) == 1))) {
+      count = count + 1
+    }
+    pos = end + 1
+  }
+  give count
+}
+
+make bt_alias_id(name: str) -> num {
+  when string_eq(name, "Arabic_Letter") == 1 {
+    give 2
+  }
+  when string_eq(name, "Arabic_Number") == 1 {
+    give 6
+  }
+  when string_eq(name, "Boundary_Neutral") == 1 {
+    give 9
+  }
+  when string_eq(name, "Common_Separator") == 1 {
+    give 7
+  }
+  when string_eq(name, "European_Number") == 1 {
+    give 3
+  }
+  when string_eq(name, "European_Separator") == 1 {
+    give 4
+  }
+  when string_eq(name, "European_Terminator") == 1 {
+    give 5
+  }
+  when string_eq(name, "First_Strong_Isolate") == 1 {
+    give 21
+  }
+  when string_eq(name, "Left_To_Right") == 1 {
+    give 0
+  }
+  when string_eq(name, "Left_To_Right_Embedding") == 1 {
+    give 14
+  }
+  when string_eq(name, "Left_To_Right_Isolate") == 1 {
+    give 19
+  }
+  when string_eq(name, "Left_To_Right_Override") == 1 {
+    give 16
+  }
+  when string_eq(name, "Nonspacing_Mark") == 1 {
+    give 8
+  }
+  when string_eq(name, "Other_Neutral") == 1 {
+    give 13
+  }
+  when string_eq(name, "Paragraph_Separator") == 1 {
+    give 10
+  }
+  when string_eq(name, "Pop_Directional_Format") == 1 {
+    give 18
+  }
+  when string_eq(name, "Pop_Directional_Isolate") == 1 {
+    give 22
+  }
+  when string_eq(name, "Right_To_Left") == 1 {
+    give 1
+  }
+  when string_eq(name, "Right_To_Left_Embedding") == 1 {
+    give 15
+  }
+  when string_eq(name, "Right_To_Left_Isolate") == 1 {
+    give 20
+  }
+  when string_eq(name, "Right_To_Left_Override") == 1 {
+    give 17
+  }
+  when string_eq(name, "Segment_Separator") == 1 {
+    give 11
+  }
+  when string_eq(name, "White_Space") == 1 {
+    give 12
+  }
+
+  give 0 - 1
+}
+
+// Reconstruct explicit or non-global @missing DerivedBidiClass triples.
+// Result layout is [rows, parse errors, lo, hi, class, ...].
+make bt_raw_ranges(path: str, missing: num) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold out = [0, 0]
+  hold pos = 0
+  while pos < n {
+    hold end = pos
+    while ((((end < n)) and ((sx_index(text, end) != 10)))) {
+      end = end + 1
+    }
+    hold effective = bt_effective_end(text, pos, end)
+    hold start = bt_skip(text, pos, effective)
+    when missing == 1 {
+      effective = end
+      start = bt_skip(text, pos, effective)
+      when bt_starts(text, start, effective, "# @missing: ") == 1 {
+        start = start + 12
+      } otherwise {
+        start = effective
+      }
+    }
+    hold semi = bt_find_semicolon(text, start, effective)
+    when semi < effective {
+      hold range_end = bt_trim_end(text, start, semi)
+      hold at = start
+      while ((((at < range_end)) and ((bt_hex(sx_index(text, at)) >= 0)))) {
+        at = at + 1
+      }
+      hold lo = bt_hex_num(text, start, at)
+      hold hi = lo
+      hold valid = bt_hex_valid(text, start, at)
+      when at < range_end {
+        when (((((at + 2 <= range_end)) and ((sx_index(text, at) == 46)))) and ((sx_index(text, at + 1) == 46))) {
+          hold h0 = bt_skip(text, at + 2, range_end)
+          hold h1 = h0
+          while ((((h1 < range_end)) and ((bt_hex(sx_index(text, h1)) >= 0)))) {
+            h1 = h1 + 1
+          }
+          hi = bt_hex_num(text, h0, h1)
+          when ((((bt_hex_valid(text, h0, h1) == 0)) or ((bt_skip(text, h1, range_end) != range_end)))) {
+            valid = 0
+          }
+        } otherwise {
+          valid = 0
+        }
+      }
+      hold p0 = bt_skip(text, semi + 1, effective)
+      hold p1 = p0
+      while (((((p1 < effective)) and ((bt_space(sx_index(text, p1)) == 0)))) and ((sx_index(text, p1) != 59))) {
+        p1 = p1 + 1
+      }
+      hold name = bt_slice(text, p0, p1)
+      hold value = bt_class_id(name)
+      when value < 0 {
+        value = bt_alias_id(name)
+      }
+      when bt_skip(text, p1, effective) != effective {
+        valid = 0
+      }
+      hold global = 0
+      when ((((lo == 0)) and ((hi == 1114111)))) {
+        global = 1
+      }
+      when (((((valid == 0)) or ((lo > hi)))) or ((((hi > 1114111)) or ((value < 0))))) {
+        out[1] = out[1] + 1
+      } otherwise {
+        when ((((missing == 0)) or ((global == 0)))) {
+          out = push(out, lo)
+          out = push(out, hi)
+          out = push(out, value)
+          out[0] = out[0] + 1
+        }
+      }
+    }
+    pos = end + 1
+  }
+  give out
+}
+
+// BidiBrackets (mode 0) and BidiMirroring (mode 1) point mappings.
+make bt_raw_points(path: str, mode: num) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold out = [0, 0]
+  hold pos = 0
+  while pos < n {
+    hold end = pos
+    while ((((end < n)) and ((sx_index(text, end) != 10)))) {
+      end = end + 1
+    }
+    hold effective = bt_effective_end(text, pos, end)
+    hold start = bt_skip(text, pos, effective)
+    hold semi = bt_find_semicolon(text, start, effective)
+    when semi < effective {
+      hold b0 = bt_trim_end(text, start, semi)
+      hold a1 = bt_skip(text, semi + 1, effective)
+      hold semi2 = bt_find_semicolon(text, a1, effective)
+      hold b1 = a1
+      hold value = 0
+      hold valid = 1
+      when mode == 0 {
+        when semi2 >= effective {
+          valid = 0
+        } otherwise {
+          b1 = bt_trim_end(text, a1, semi2)
+          hold k0 = bt_skip(text, semi2 + 1, effective)
+          hold k1 = bt_trim_end(text, k0, effective)
+          when ((k1 - k0) != 1) {
+            valid = 0
+          } otherwise {
+            when sx_index(text, k0) == 111 {
+              value = 1
+            } otherwise {
+              when sx_index(text, k0) == 99 {
+                value = 2
+              } otherwise {
+                valid = 0
+              }
+            }
+          }
+        }
+      } otherwise {
+        b1 = bt_trim_end(text, a1, effective)
+        when semi2 < effective {
+          valid = 0
+        }
+      }
+      when (((((valid == 0)) or ((bt_hex_valid(text, start, b0) == 0)))) or ((bt_hex_valid(text, a1, b1) == 0))) {
+        out[1] = out[1] + 1
+      } otherwise {
+        hold cp = bt_hex_num(text, start, b0)
+        hold mate = bt_hex_num(text, a1, b1)
+        when ((((cp > 1114111)) or ((mate > 1114111)))) {
+          out[1] = out[1] + 1
+        } otherwise {
+          out = push(out, cp)
+          out = push(out, mate)
+          out = push(out, value)
+          out[0] = out[0] + 1
+        }
+      }
+    }
+    pos = end + 1
+  }
+  give out
+}
+
+// Normative Bidi_Mirrored is UnicodeData.txt field 9, not BidiMirroring.txt.
+make bt_raw_mirrored(path: str) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold out = [0, 0]
+  hold pos = 0
+  while pos < n {
+    hold end = pos
+    while ((((end < n)) and ((sx_index(text, end) != 10)))) {
+      end = end + 1
+    }
+    when end > pos {
+      hold semi = bt_find_semicolon(text, pos, end)
+      hold cp_end = bt_trim_end(text, pos, semi)
+      hold valid = bt_hex_valid(text, pos, cp_end)
+      hold field = 0
+      hold at = pos
+      hold semis = 0
+      while at < end {
+        when sx_index(text, at) == 59 {
+          semis = semis + 1
+          when field < 9 {
+            field = field + 1
+            when field == 9 {
+              semi = at
+            }
+          }
+        }
+        at = at + 1
+      }
+      when ((((semis != 14)) or ((field != 9)))) {
+        valid = 0
+      }
+      hold f0 = bt_skip(text, semi + 1, end)
+      hold f1 = bt_find_semicolon(text, f0, end)
+      hold flag = bt_trim_end(text, f0, f1)
+      when valid == 0 {
+        out[1] = out[1] + 1
+      } otherwise {
+        when ((((flag - f0) == 1)) and ((sx_index(text, f0) == 89))) {
+          hold cp = bt_hex_num(text, pos, cp_end)
+          out = push(out, cp)
+          out = push(out, cp)
+          out = push(out, 1)
+          out[0] = out[0] + 1
+        } otherwise {
+          when ((((flag - f0) != 1)) or ((sx_index(text, f0) != 78))) {
+            out[1] = out[1] + 1
+          }
+        }
+      }
+    }
+    pos = end + 1
+  }
+  give out
+}
+
+make bt_lookup_point(tbl: list, cp: num, part: num, fallback: num) -> num {
+  hold lo = 0
+  hold hi = tbl[0] - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = 2 + mid * 3
+    when cp < tbl[at] {
+      hi = mid - 1
+    } otherwise {
+      when cp > tbl[at] {
+        lo = mid + 1
+      } otherwise {
+        give tbl[at + part]
+      }
+    }
+  }
+  give fallback
+}
+
+make bt_raw_class(explicit: list, missing: list, cp: num) -> num {
+  hold got = bt_lookup3(explicit, cp, 0 - 1)
+  when got >= 0 {
+    give got
+  }
+  give bt_lookup3(missing, cp, 0)
+}
+
+make bt_probe(cp: num, explicit: list, missing: list, brackets: list, mirrored: list, mirrors: list, stats: list) -> list {
+  when (((((cp >= 0)) and ((cp <= 1114111)))) and ((((cp < 55296)) or ((cp > 57343))))) {
+    hold raw = bt_raw_class(explicit, missing, cp)
+    when ubd_class(cp) != raw {
+      stats[0] = stats[0] + 1
+    }
+    hold btype = bt_lookup_point(brackets, cp, 2, 0)
+    when ubd_bracket_type(cp) != btype {
+      stats[0] = stats[0] + 1
+    }
+    hold mate = 0 - 1
+    when btype > 0 {
+      mate = bt_lookup_point(brackets, cp, 1, 0 - 1)
+    }
+    when ubd_bracket_mate(cp) != mate {
+      stats[0] = stats[0] + 1
+    }
+    hold norm = bt_lookup3(mirrored, cp, 0)
+    when ubd_is_mirrored(cp) != norm {
+      stats[0] = stats[0] + 1
+    }
+    hold glyph = bt_lookup_point(mirrors, cp, 1, 0 - 1)
+    when ubd_mirror(cp) != glyph {
+      stats[0] = stats[0] + 1
+    }
+    when ((((((btype > 0)) or ((glyph >= 0)))) and ((norm != 1)))) {
+      stats[2] = stats[2] + 1
+    }
+    stats[1] = stats[1] + 1
+  }
+  give stats
+}
+
+make bt_sweep(explicit: list, missing: list, brackets: list, mirrored: list, mirrors: list) -> list {
+  hold stats = [0, 0, 0]
+  hold cp = 0
+  while cp <= 1114111 {
+    stats = bt_probe(cp, explicit, missing, brackets, mirrored, mirrors, stats)
+    cp = cp + 257
+  }
+  give stats
+}
+
+make bt_range_edges(tbl: list, explicit: list, missing: list, brackets: list, mirrored: list, mirrors: list, stats: list) -> list {
+  hold i = 0
+  while i < tbl[0] {
+    hold lo = tbl[1 + i * 3]
+    hold hi = tbl[2 + i * 3]
+    stats = bt_probe(lo - 1, explicit, missing, brackets, mirrored, mirrors, stats)
+    stats = bt_probe(lo, explicit, missing, brackets, mirrored, mirrors, stats)
+    stats = bt_probe(hi, explicit, missing, brackets, mirrored, mirrors, stats)
+    stats = bt_probe(hi + 1, explicit, missing, brackets, mirrored, mirrors, stats)
+    i = i + 1
+  }
+  give stats
+}
+
+make bt_point_edges(tbl: list, explicit: list, missing: list, brackets: list, mirrored: list, mirrors: list, stats: list) -> list {
+  hold i = 0
+  while i < tbl[0] {
+    hold cp = tbl[2 + i * 3]
+    stats = bt_probe(cp - 1, explicit, missing, brackets, mirrored, mirrors, stats)
+    stats = bt_probe(cp, explicit, missing, brackets, mirrored, mirrors, stats)
+    stats = bt_probe(cp + 1, explicit, missing, brackets, mirrored, mirrors, stats)
+    i = i + 1
+  }
+  give stats
+}
+
+make bt_doc_audit(doc: SxBidiDocument, cps: list, offsets: list, bases: list, pre: list, post: list) -> num {
+  hold bad = 0
+  when (((((doc.ok != 1)) or ((doc.count != len(bases))))) or ((((bt_same(doc.offsets, offsets) == 0)) or ((bt_same(doc.bases, bases) == 0))))) {
+    bad = bad + 1
+  }
+  when ((((bt_same(doc.cps, cps) == 0)) or ((bt_same(doc.levels, pre) == 0)))) {
+    bad = bad + 1
+  }
+  hold i = 0
+  while i < len(bases) {
+    hold p = ubd_doc_paragraph(doc, i)
+    hold start = offsets[i]
+    hold stop = offsets[i + 1]
+    when (((((p.ok != 1)) or ((p.base != bases[i])))) or ((bt_same(p.cps, bt_sublist(cps, start, stop)) == 0))) {
+      bad = bad + 1
+    }
+    when ((((bt_same(p.levels, bt_sublist(pre, start, stop)) == 0)) or ((bt_same(p.line_levels, bt_sublist(post, start, stop)) == 0)))) {
+      bad = bad + 1
+    }
+    i = i + 1
+  }
+  give bad
+}
+
+make bt_line_audit(p: SxBidiParagraph, cps: list, breaks: list, pre: list, post: list, orders: list, order_offsets: list) -> num {
+  hold bad = 0
+  when (((((p.ok != 1)) or ((bt_same(p.levels, pre) == 0)))) or ((bt_same(p.cps, cps) == 0))) {
+    bad = bad + 1
+  }
+  when ubd_breaks_valid(p, breaks) != 1 {
+    bad = bad + 1
+  }
+  hold spans = ubd_line_spans(p, breaks)
+  when len(spans) != (len(breaks) - 1) * 2 {
+    bad = bad + 1
+  }
+  hold i = 0
+  while i + 1 < len(spans) {
+    hold line = ubd_line(p, spans[i], spans[i + 1])
+    hold start = spans[i]
+    hold stop = spans[i + 1]
+    hold which = u8_div(i, 2)
+    when (((((line.start != start)) or ((line.stop != stop)))) or ((bt_same(line.levels, bt_sublist(post, start, stop)) == 0))) {
+      bad = bad + 1
+    }
+    when bt_same(line.order, bt_sublist(orders, order_offsets[which], order_offsets[which + 1])) == 0 {
+      bad = bad + 1
+    }
+    when (((((len(line.inverse) != stop - start)) or ((len(line.mirrored) != len(line.order))))) or ((len(line.glyphs) != len(line.order)))) {
+      bad = bad + 1
+    }
+    hold v = 0
+    while v < len(line.order) {
+      hold logical = line.order[v]
+      when line.inverse[logical] != v {
+        bad = bad + 1
+      }
+      v = v + 1
+    }
+    i = i + 2
+  }
+  give bad
+}
+
+make bt_repeat(cp: num, n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, cp)
+    i = i + 1
+  }
+  give out
+}
+
+make bt_malformed() -> list {
+  hold st = [0, 0]
+  hold condition = 0
+  hold r0 = ubd_resolve_cp([0 - 1], 0)
+  condition = r0.ok == 0
+  st = bt_check(st, condition)
+  hold r1 = ubd_resolve_cp([55296], 0)
+  condition = r1.ok == 0
+  st = bt_check(st, condition)
+  hold r2 = ubd_resolve_cp([1114112], 0)
+  condition = r2.ok == 0
+  st = bt_check(st, condition)
+  hold r3 = ubd_resolve_cp([1.5], 0)
+  condition = r3.ok == 0
+  st = bt_check(st, condition)
+  hold r4 = ubd_resolve_types([0 - 1], 0)
+  condition = r4.ok == 0
+  st = bt_check(st, condition)
+  hold r5 = ubd_resolve_types([23], 0)
+  condition = r5.ok == 0
+  st = bt_check(st, condition)
+  hold r6 = ubd_resolve_types([1.5], 0)
+  condition = r6.ok == 0
+  st = bt_check(st, condition)
+  hold r7 = ubd_resolve_cp([97], 0 - 1)
+  condition = r7.ok == 0
+  st = bt_check(st, condition)
+  hold r8 = ubd_resolve_cp([97], 3)
+  condition = r8.ok == 0
+  st = bt_check(st, condition)
+  hold r9 = ubd_resolve_cp([97], 0.5)
+  condition = r9.ok == 0
+  st = bt_check(st, condition)
+  hold rb = ubd_resolve_types([0, 10, 0], 0)
+  condition = rb.ok == 0
+  st = bt_check(st, condition)
+  hold rt = ubd_resolve_types([1, 12, 10], 2)
+  condition = ((rt.ok == 1) and (rt.base == 1)) and (bt_same(rt.levels, [1, 1, 1]) == 1)
+  st = bt_check(st, condition)
+  hold cap = bt_repeat(97, 4096)
+  hold rcap = ubd_resolve_cp(cap, 0)
+  condition = ((rcap.ok == 1) and (len(rcap.order) == 4096))
+  st = bt_check(st, condition)
+  hold over = bt_repeat(97, 4097)
+  hold rover = ubd_resolve_cp(over, 0)
+  condition = rover.ok == 0
+  st = bt_check(st, condition)
+  hold cover = ubd_resolve_types(over, 0)
+  condition = cover.ok == 0
+  st = bt_check(st, condition)
+  hold sover = ubd_resolve(bt_utf8(over), 0)
+  condition = sover.ok == 0
+  st = bt_check(st, condition)
+  hold wide = bt_repeat(65536, 4097)
+  hold wover = ubd_paragraph(bt_utf8(wide), 0)
+  condition = wover.ok == 0
+  st = bt_check(st, condition)
+  hold u0 = ubd_resolve(chr(255), 0)
+  condition = u0.ok == 0
+  st = bt_check(st, condition)
+  hold u1 = ubd_resolve(concat(chr(192), chr(175)), 0)
+  condition = u1.ok == 0
+  st = bt_check(st, condition)
+  hold u2 = ubd_paragraph(concat(chr(226), chr(130)), 0)
+  condition = u2.ok == 0
+  st = bt_check(st, condition)
+  hold u3 = ubd_paragraphs(concat(concat(chr(237), chr(160)), chr(128)), 0)
+  condition = u3.ok == 0
+  st = bt_check(st, condition)
+  hold u4 = ubd_resolve(concat(concat(chr(244), chr(144)), concat(chr(128), chr(128))), 0)
+  condition = u4.ok == 0
+  st = bt_check(st, condition)
+  hold empty_doc = ubd_paragraphs_cp([], 2)
+  condition = ((empty_doc.ok == 1) and (empty_doc.count == 0)) and (bt_same(empty_doc.offsets, [0]) == 1)
+  st = bt_check(st, condition)
+  hold empty_p = ubd_paragraph_cp([], 2)
+  condition = ((empty_p.ok == 1) and (len(empty_p.order) == 0)) and (len(ubd_line_spans(empty_p, [0])) == 0)
+  st = bt_check(st, condition)
+  hold p = ubd_paragraph_cp([1488, 32, 97], 2)
+  hold l0 = ubd_line(p, 0 - 1, 2)
+  condition = l0.start == 0 - 1
+  st = bt_check(st, condition)
+  hold l1 = ubd_line(p, 1, 1)
+  condition = l1.start == 0 - 1
+  st = bt_check(st, condition)
+  hold l2 = ubd_line(p, 0, 4)
+  condition = l2.start == 0 - 1
+  st = bt_check(st, condition)
+  hold l3 = ubd_line(p, 0.5, 2)
+  condition = l3.start == 0 - 1
+  st = bt_check(st, condition)
+  condition = ubd_breaks_valid(p, [1, 3]) == 0
+  st = bt_check(st, condition)
+  condition = ubd_breaks_valid(p, [0, 2, 2, 3]) == 0
+  st = bt_check(st, condition)
+  condition = ubd_breaks_valid(p, [0, 2.5, 3]) == 0
+  st = bt_check(st, condition)
+  condition = ubd_breaks_valid(p, [0, 3]) == 1
+  st = bt_check(st, condition)
+  hold doc = ubd_paragraphs_cp([97, 10, 1488], 2)
+  hold dp = ubd_doc_paragraph(doc, 2)
+  condition = dp.ok == 0
+  st = bt_check(st, condition)
+  hold dn = ubd_doc_paragraph(doc, 0.5)
+  condition = dn.ok == 0
+  st = bt_check(st, condition)
+  condition = ubd_class(0 - 1) == 0 - 1
+  st = bt_check(st, condition)
+  condition = ubd_class(55296) == 0 - 1
+  st = bt_check(st, condition)
+  condition = ubd_class(1114112) == 0 - 1
+  st = bt_check(st, condition)
+  condition = ubd_class(1.5) == 0 - 1
+  st = bt_check(st, condition)
+  condition = ubd_mirror(55296) == 0 - 1
+  st = bt_check(st, condition)
+  condition = ubd_is_mirrored(1114112) == 0
+  st = bt_check(st, condition)
+  condition = ubd_bracket_type(97) == 0
+  st = bt_check(st, condition)
+  condition = ubd_bracket_mate(97) == 0 - 1
+  st = bt_check(st, condition)
+  hold i = 0
+  while i < ubd_class_count() {
+    condition = ubd_class_id(ubd_class_name(i)) == i
+    st = bt_check(st, condition)
+    i = i + 1
+  }
+  condition = ubd_class_id("not-a-class") == 0 - 1
+  st = bt_check(st, condition)
+  condition = string_eq(ubd_class_name(23), "") == 1
+  st = bt_check(st, condition)
+  give st
+}
+
+make bt_l4() -> list {
+  hold st = [0, 0]
+  hold condition = 0
+  hold even = ubd_paragraph_cp([40], 0)
+  condition = ((even.mirrored[0] == 0) and (even.glyphs[0] == 40)) and (ubd_mirror(40) == 41)
+  st = bt_check(st, condition)
+  hold odd = ubd_paragraph_cp([40], 1)
+  condition = ((odd.mirrored[0] == 1) and (odd.glyphs[0] == 41)) and (string_eq(ubd_visual("(", 1), ")") == 1)
+  st = bt_check(st, condition)
+  hold sum = ubd_paragraph_cp([8512], 1)
+  condition = ((sum.mirrored[0] == 1) and (sum.glyphs[0] == 8512)) and (ubd_mirror(8512) == 0 - 1)
+  st = bt_check(st, condition)
+  hold complement = ubd_paragraph_cp([8705], 1)
+  condition = ((complement.mirrored[0] == 1) and (complement.glyphs[0] == 8705)) and (ubd_mirror(8705) == 0 - 1)
+  st = bt_check(st, condition)
+  condition = ((ubd_is_mirrored(40) == 1) and (ubd_is_mirrored(8512) == 1)) and (ubd_is_mirrored(97) == 0)
+  st = bt_check(st, condition)
+  give st
+}
+
+hold seq = [-1, 0, 0, 1488, 1489, 40, 1490, 1491, 91, 38, 101, 102, 93, 46, 41, 103, 104, -2, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 1, 0, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, -4, -1, 1, 1, 1488, 1489, 40, 1490, 1491, 91, 38, 101, 102, 93, 46, 41, 103, 104, -2, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 2, 2, -3, 12, 13, 11, 10, 9, 7, 8, 6, 5, 4, 3, 2, 1, 0, -4, -1, 0, 0, 97, 98, 99, 32, 40, 100, 101, 102, 32, 1575, 1576, 1580, 41, 32, 1488, 1489, 1490, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, -3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 10, 9, 12, 13, 16, 15, 14, -4, -1, 1, 1, 97, 98, 99, 32, 40, 100, 101, 102, 32, 1575, 1576, 1580, 41, 32, 1488, 1489, 1490, -2, 2, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, -3, 16, 15, 14, 13, 12, 11, 10, 9, 8, 5, 6, 7, 4, 3, 0, 1, 2, -4, -1, 0, 0, 1488, 1489, 1490, 32, 40, 100, 101, 102, 32, 1575, 1576, 1580, 41, 32, 97, 98, 99, -2, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, -3, 2, 1, 0, 3, 4, 5, 6, 7, 8, 11, 10, 9, 12, 13, 14, 15, 16, -4, -1, 1, 1, 1488, 1489, 1490, 32, 40, 100, 101, 102, 32, 1575, 1576, 1580, 41, 32, 97, 98, 99, -2, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, -3, 14, 15, 16, 13, 12, 11, 10, 9, 8, 5, 6, 7, 4, 3, 2, 1, 0, -4, -1, 0, 0, 97, 98, 99, 32, 40, 1575, 1576, 1580, 32, 100, 101, 102, 41, 32, 1488, 1489, 1490, -2, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, -3, 0, 1, 2, 3, 4, 7, 6, 5, 8, 9, 10, 11, 12, 13, 16, 15, 14, -4, -1, 1, 1, 97, 98, 99, 32, 40, 1575, 1576, 1580, 32, 100, 101, 102, 41, 32, 1488, 1489, 1490, -2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, -3, 16, 15, 14, 13, 12, 9, 10, 11, 8, 7, 6, 5, 4, 3, 0, 1, 2, -4, -1, 0, 0, 1488, 1489, 1490, 32, 40, 1575, 1576, 1580, 32, 100, 101, 102, 41, 32, 97, 98, 99, -2, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 2, 1, 0, 3, 4, 7, 6, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, -4, -1, 1, 1, 1488, 1489, 1490, 32, 40, 1575, 1576, 1580, 32, 100, 101, 102, 41, 32, 97, 98, 99, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 2, 2, 2, -3, 14, 15, 16, 13, 12, 9, 10, 11, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 0, 0, 1575, 1576, 1580, 32, 98, 111, 111, 107, 40, 115, 41, -2, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, -3, 2, 1, 0, 3, 4, 5, 6, 7, 8, 9, 10, -4, -1, 1, 1, 1575, 1576, 1580, 32, 98, 111, 111, 107, 40, 115, 41, -2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, -3, 4, 5, 6, 7, 8, 9, 10, 3, 2, 1, 0, -4, -1, 2, 0, 8238, 97, 8234, 98, 8236, 8294, 99, 8297, 8234, 100, 8236, 101, 8236, -2, -1, 1, -1, 2, -1, 1, 2, 1, -1, 2, -1, 1, -1, -3, 11, 9, 7, 6, 5, 3, 1, -4, -1, 1, 1, 8238, 97, 8234, 98, 8236, 8294, 99, 8297, 8234, 100, 8236, 101, 8236, -2, -1, 3, -1, 4, -1, 3, 4, 3, -1, 4, -1, 3, -1, -3, 11, 9, 7, 6, 5, 3, 1, -4, -1, 2, 1, 8237, 1488, 8235, 1489, 8236, 8296, 1490, 8297, 8235, 1491, 8236, 1492, 8236, -2, -1, 2, -1, 3, -1, 2, 3, 2, -1, 3, -1, 2, -1, -3, 1, 3, 5, 6, 7, 9, 11, -4, -1, 0, 0, 8237, 1633, 8235, 1634, 8236, 8296, 1635, 8297, 8235, 1636, 8236, 1637, 8236, -2, -1, 2, -1, 4, -1, 2, 6, 2, -1, 4, -1, 2, -1, -3, 1, 3, 5, 6, 7, 9, 11, -4, -1, 1, 1, 40, 41, 9856, 40, 41, 9857, -2, 1, 1, 1, 1, 1, 1, -3, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 40, 97, 1488, 41, 40, 41, 9856, 1489, -2, 1, 2, 1, 1, 1, 1, 1, 1, -3, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 97, 9856, 40, 98, 40, 41, 99, 41, -2, 2, 2, 2, 2, 2, 2, 2, 2, -3, 0, 1, 2, 3, 4, 5, 6, 7, -4, -1, 1, 1, 40, 91, 93, 1488, 9856, 1489, 41, -2, 1, 1, 1, 1, 1, 1, 1, -3, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 40, 91, 1488, 97, 41, 9856, 93, 98, -2, 1, 1, 1, 2, 1, 1, 1, 2, -3, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 40, 91, 97, 1488, 98, 9856, 41, -2, 1, 1, 2, 1, 2, 1, 1, -3, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 93, 40, 1488, 9856, 97, 41, 98, -2, 1, 1, 1, 1, 2, 1, 2, -3, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 9856, 40, 1488, 40, 41, 40, 9857, 41, 1489, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1, -3, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 40, 9856, 40, 9857, 91, 9858, 1488, 93, 41, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1, -3, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 9856, 40, 9857, 40, 97, 91, 41, 93, -2, 1, 1, 1, 1, 2, 1, 1, 1, -3, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 40, 1488, 40, 97, 9856, 91, 41, 98, 93, -2, 1, 1, 1, 2, 1, 1, 1, 2, 1, -3, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 1, 1, 40, 40, 1488, 91, 1489, 41, 1490, 93, 1491, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1, -3, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 2, 0, -2, -3, -4, -1, 2, 0, 97, 0, 98, -2, 0, -1, 0, -3, 0, 2, -4, -1, 2, 0, 8234, 8236, 173, -2, -1, -1, -1, -3, -4, -1, 2, 1, 1488, 32, 9, 10, -2, 1, 1, 1, 1, -3, 3, 2, 1, 0, -4, -1, 2, 1, 1488, 9001, 1489, 12297, 1490, -2, 1, 1, 1, 1, 1, -3, 4, 3, 2, 1, 0, -4, -1, 2, 1, 1488, 12296, 1489, 9002, 1490, -2, 1, 1, 1, 1, 1, -3, 4, 3, 2, 1, 0, -4, -1, 2, 1, 1488, 9001, 97, 12297, 1490, -2, 1, 1, 2, 1, 1, -3, 4, 3, 2, 1, 0, -4, -1, 2, 1, 1488, 40, 91, 1489, 93, 123, 1490, 125, 41, 1491, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -3, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 2, 1, 1488, 40, 769, 1489, 41, 769, 1490, -2, 1, 1, 1, 1, 1, 1, 1, -3, 6, 5, 4, 3, 2, 1, 0, -4, -1, 2, 1, 1488, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 1489, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 1490, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -3, 128, 127, 126, 125, 124, 123, 122, 121, 120, 119, 118, 117, 116, 115, 114, 113, 112, 111, 110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100, 99, 98, 97, 96, 95, 94, 93, 92, 91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75, 74, 73, 72, 71, 70, 69, 68, 67, 66, 65, 64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 2, 1, 1488, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 1489, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 1490, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -3, 130, 129, 128, 127, 126, 125, 124, 123, 122, 121, 120, 119, 118, 117, 116, 115, 114, 113, 112, 111, 110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100, 99, 98, 97, 96, 95, 94, 93, 92, 91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75, 74, 73, 72, 71, 70, 69, 68, 67, 66, 65, 64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -4, -1, 0, 0, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 97, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 1488, -2, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 126, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1, -3, 127, 63, -4, -1, 0, 0, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 8235, 97, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 8236, 1488, -2, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 126, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1, -3, 141, 70, -4, -1, 0, 0, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 8295, 97, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 8297, 1488, -2, 0, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63, 65, 67, 69, 71, 73, 75, 77, 79, 81, 83, 85, 87, 89, 91, 93, 95, 97, 99, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123, 125, 125, 125, 125, 125, 125, 125, 126, 125, 125, 125, 125, 125, 125, 125, 123, 121, 119, 117, 115, 113, 111, 109, 107, 105, 103, 101, 99, 97, 95, 93, 91, 89, 87, 85, 83, 81, 79, 77, 75, 73, 71, 69, 67, 65, 63, 61, 59, 57, 55, 53, 51, 49, 47, 45, 43, 41, 39, 37, 35, 33, 31, 29, 27, 25, 23, 21, 19, 17, 15, 13, 11, 9, 7, 5, 3, 1, 0, 1, -3, 0, 139, 138, 137, 136, 135, 134, 133, 132, 131, 130, 129, 128, 127, 126, 125, 124, 123, 122, 121, 120, 119, 118, 117, 116, 115, 114, 113, 112, 111, 110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100, 99, 98, 97, 96, 95, 94, 93, 92, 91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75, 74, 73, 72, 71, 70, 69, 68, 67, 66, 65, 64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 140, 141, -4, -1, 2, 1, 8238, 40, 1488, 41, 8236, 97, -2, -1, 3, 3, 3, -1, 2, -3, 3, 2, 1, 5, -4, -1, 2, 0, 8294, 1488, 8297, 8235, 97, 8294, 1488, 8297, 8236, -2, 0, 3, 0, -1, 2, 1, 3, 0, -1, -3, 0, 1, 2, 6, 5, 4, 7, -4, -1, 1, 1, 8512, -2, 1, -3, 0, -4, -1, 1, 1, 8705, -2, 1, -3, 0, -4, -1, 2, 0, 8296, 1488, 8297, 8296, 97, 8297, -2, 0, 1, 0, 0, 2, 0, -3, 0, 1, 2, 3, 4, 5, -4]
+hold rc = bt_run_cases(seq)
+hold r0 = bt_num("target cases ", rc[0])
+hold r1 = bt_num("target failures ", rc[1])
+hold r2 = bt_num("target string cases ", rc[2])
+hold r3 = bt_num("target string failures ", rc[3])
+hold r4 = bt_num("target struct failures ", rc[4])
+hold r5 = bt_num("target parse errors ", rc[5])
+hold l4 = bt_l4()
+hold l40 = bt_num("l4 failures ", l4[0])
+hold l41 = bt_num("l4 checks ", l4[1])
+hold dcps0 = [97, 98, 10, 1488, 1489, 10, 49, 50]
+hold d_cp0 = ubd_paragraphs_cp(dcps0, 2)
+hold d_text0 = ubd_paragraphs(bt_utf8(dcps0), 2)
+hold db0 = bt_doc_audit(d_cp0, dcps0, [0, 3, 6, 8], [0, 1, 0], [0, 0, 0, 1, 1, 1, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0])
+db0 = db0 + bt_doc_audit(d_text0, dcps0, [0, 3, 6, 8], [0, 1, 0], [0, 0, 0, 1, 1, 1, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0])
+hold dp0_0 = ubd_doc_paragraph(d_cp0, 0)
+when bt_same(dp0_0.order, [0, 1, 2]) == 0 {
+  db0 = db0 + 1
+}
+hold dp0_1 = ubd_doc_paragraph(d_cp0, 1)
+when bt_same(dp0_1.order, [2, 1, 0]) == 0 {
+  db0 = db0 + 1
+}
+hold dp0_2 = ubd_doc_paragraph(d_cp0, 2)
+when bt_same(dp0_2.order, [0, 1]) == 0 {
+  db0 = db0 + 1
+}
+hold dcps1 = [1488, 10, 10, 97, 8294, 1489, 8297, 10]
+hold d_cp1 = ubd_paragraphs_cp(dcps1, 2)
+hold d_text1 = ubd_paragraphs(bt_utf8(dcps1), 2)
+hold db1 = bt_doc_audit(d_cp1, dcps1, [0, 2, 3, 8], [1, 0, 0], [1, 1, 0, 0, 0, 3, 0, 0], [1, 1, 0, 0, 0, 3, 0, 0])
+db1 = db1 + bt_doc_audit(d_text1, dcps1, [0, 2, 3, 8], [1, 0, 0], [1, 1, 0, 0, 0, 3, 0, 0], [1, 1, 0, 0, 0, 3, 0, 0])
+hold dp1_0 = ubd_doc_paragraph(d_cp1, 0)
+when bt_same(dp1_0.order, [1, 0]) == 0 {
+  db1 = db1 + 1
+}
+hold dp1_1 = ubd_doc_paragraph(d_cp1, 1)
+when bt_same(dp1_1.order, [0]) == 0 {
+  db1 = db1 + 1
+}
+hold dp1_2 = ubd_doc_paragraph(d_cp1, 2)
+when bt_same(dp1_2.order, [0, 1, 2, 3, 4]) == 0 {
+  db1 = db1 + 1
+}
+hold dcps2 = [8294, 1488, 8297, 10, 8296, 97, 8297, 1489]
+hold d_cp2 = ubd_paragraphs_cp(dcps2, 2)
+hold d_text2 = ubd_paragraphs(bt_utf8(dcps2), 2)
+hold db2 = bt_doc_audit(d_cp2, dcps2, [0, 4, 8], [0, 1], [0, 3, 0, 0, 1, 2, 1, 1], [0, 3, 0, 0, 1, 2, 1, 1])
+db2 = db2 + bt_doc_audit(d_text2, dcps2, [0, 4, 8], [0, 1], [0, 3, 0, 0, 1, 2, 1, 1], [0, 3, 0, 0, 1, 2, 1, 1])
+hold dp2_0 = ubd_doc_paragraph(d_cp2, 0)
+when bt_same(dp2_0.order, [0, 1, 2, 3]) == 0 {
+  db2 = db2 + 1
+}
+hold dp2_1 = ubd_doc_paragraph(d_cp2, 1)
+when bt_same(dp2_1.order, [3, 2, 1, 0]) == 0 {
+  db2 = db2 + 1
+}
+hold dcps3 = [97, 10, 1488]
+hold d_cp3 = ubd_paragraphs_cp(dcps3, 1)
+hold d_text3 = ubd_paragraphs(bt_utf8(dcps3), 1)
+hold db3 = bt_doc_audit(d_cp3, dcps3, [0, 2, 3], [1, 1], [2, 1, 1], [2, 1, 1])
+db3 = db3 + bt_doc_audit(d_text3, dcps3, [0, 2, 3], [1, 1], [2, 1, 1], [2, 1, 1])
+hold dp3_0 = ubd_doc_paragraph(d_cp3, 0)
+when bt_same(dp3_0.order, [1, 0]) == 0 {
+  db3 = db3 + 1
+}
+hold dp3_1 = ubd_doc_paragraph(d_cp3, 1)
+when bt_same(dp3_1.order, [0]) == 0 {
+  db3 = db3 + 1
+}
+hold wcps0 = [1488, 8294, 97, 8297, 32, 1489, 32, 32]
+hold wp_cp0 = ubd_paragraph_cp(wcps0, 2)
+hold wp_text0 = ubd_paragraph(bt_utf8(wcps0), 2)
+hold wb0 = bt_line_audit(wp_cp0, wcps0, [0, 5, 8], [1, 1, 2, 1, 1, 1, 1, 1], [1, 1, 2, 1, 1, 1, 1, 1], [4, 3, 2, 1, 0, 2, 1, 0], [0, 5, 8])
+wb0 = wb0 + bt_line_audit(wp_text0, wcps0, [0, 5, 8], [1, 1, 2, 1, 1, 1, 1, 1], [1, 1, 2, 1, 1, 1, 1, 1], [4, 3, 2, 1, 0, 2, 1, 0], [0, 5, 8])
+hold wcps1 = [1488, 1489, 9, 32, 98, 8238, 99, 8236, 32, 1490, 32, 10]
+hold wp_cp1 = ubd_paragraph_cp(wcps1, 2)
+hold wp_text1 = ubd_paragraph(bt_utf8(wcps1), 2)
+hold wb1 = bt_line_audit(wp_cp1, wcps1, [0, 4, 9, 12], [1, 1, 1, 1, 2, -1, 3, -1, 1, 1, 1, 1], [1, 1, 1, 1, 2, -1, 3, -1, 1, 1, 1, 1], [3, 2, 1, 0, 4, 0, 2, 2, 1, 0], [0, 4, 7, 10])
+wb1 = wb1 + bt_line_audit(wp_text1, wcps1, [0, 4, 9, 12], [1, 1, 1, 1, 2, -1, 3, -1, 1, 1, 1, 1], [1, 1, 1, 1, 2, -1, 3, -1, 1, 1, 1, 1], [3, 2, 1, 0, 4, 0, 2, 2, 1, 0], [0, 4, 7, 10])
+hold wcps2 = [97, 8295, 1488, 8297, 32, 1489, 768, 32]
+hold wp_cp2 = ubd_paragraph_cp(wcps2, 2)
+hold wp_text2 = ubd_paragraph(bt_utf8(wcps2), 2)
+hold wb2 = bt_line_audit(wp_cp2, wcps2, [0, 5, 8], [0, 0, 1, 0, 0, 1, 1, 0], [0, 0, 1, 0, 0, 1, 1, 0], [0, 1, 2, 3, 4, 1, 0, 2], [0, 5, 8])
+wb2 = wb2 + bt_line_audit(wp_text2, wcps2, [0, 5, 8], [0, 0, 1, 0, 0, 1, 1, 0], [0, 0, 1, 0, 0, 1, 1, 0], [0, 1, 2, 3, 4, 1, 0, 2], [0, 5, 8])
+
+hold props_explicit_raw = bt_raw_ranges("selfhost/stdlib_ubidi_props.txt", 0)
+hold props_missing_raw = bt_raw_ranges("selfhost/stdlib_ubidi_props.txt", 1)
+hold props_explicit = bt_merge(bt_sort(props_explicit_raw))
+hold props_missing = bt_merge(bt_sort(props_missing_raw))
+hold brackets_sorted = bt_sort(bt_raw_points("selfhost/stdlib_ubidi_brackets.txt", 0))
+hold mirrors_sorted = bt_sort(bt_raw_points("selfhost/stdlib_ubidi_mirror.txt", 1))
+hold mirrored_raw = bt_raw_mirrored("selfhost/stdlib_ubidi_unicodedata.txt")
+hold mirrored_merged = bt_merge(bt_sort(mirrored_raw))
+hold ce = bt_table_cmp(props_explicit, ubd_bc_ranges(), 3)
+hold cm = bt_table_cmp(props_missing, ubd_bc_missing_ranges(), 3)
+hold cb = bt_table_cmp(bt_plain(brackets_sorted), ubd_bracket_pairs(), 3)
+hold cn = bt_table_cmp(mirrored_merged, ubd_mirrored_ranges(), 3)
+hold cg = bt_table_cmp(bt_plain(mirrors_sorted), ubd_mirror_mappings(), 3)
+hold raw_errors = props_explicit_raw[1] + props_missing_raw[1] + brackets_sorted[1] + mirrors_sorted[1] + mirrored_raw[1]
+hold global_missing = bt_count_line_token("selfhost/stdlib_ubidi_props.txt", "# @missing: 0000..10FFFF; Left_To_Right")
+hold table_bad = ce[0] + cm[0] + cb[0] + cn[0] + cg[0]
+hold table_elements = ce[1] + cm[1] + cb[1] + cn[1] + cg[1]
+hold sw = bt_sweep(props_explicit, props_missing, brackets_sorted, mirrored_merged, mirrors_sorted)
+hold edge_stats = [0, 0, 0]
+edge_stats = bt_range_edges(props_explicit, props_explicit, props_missing, brackets_sorted, mirrored_merged, mirrors_sorted, edge_stats)
+edge_stats = bt_range_edges(props_missing, props_explicit, props_missing, brackets_sorted, mirrored_merged, mirrors_sorted, edge_stats)
+edge_stats = bt_range_edges(mirrored_merged, props_explicit, props_missing, brackets_sorted, mirrored_merged, mirrors_sorted, edge_stats)
+edge_stats = bt_point_edges(brackets_sorted, props_explicit, props_missing, brackets_sorted, mirrored_merged, mirrors_sorted, edge_stats)
+edge_stats = bt_point_edges(mirrors_sorted, props_explicit, props_missing, brackets_sorted, mirrored_merged, mirrors_sorted, edge_stats)
+hold malformed = bt_malformed()
+hold document_bad = db0 + db1 + db2 + db3
+hold wrapped_bad = wb0 + wb1 + wb2
+hold s0 = bt_num("document failures ", document_bad)
+hold s1 = bt_num("document paragraphs ", 10)
+hold s2 = bt_num("wrapped failures ", wrapped_bad)
+hold s3 = bt_num("wrapped lines ", 7)
+hold s4 = bt_num("raw parse errors ", raw_errors)
+hold s5 = bt_num("global missing directives ", global_missing)
+hold s6 = bt_num("table mismatches ", table_bad)
+hold s7 = bt_num("table elements ", table_elements)
+hold s8 = bt_num("class sweep mismatches ", sw[0])
+hold s9 = bt_num("class sweep points ", sw[1])
+hold s10 = bt_num("edge mismatches ", edge_stats[0])
+hold s11 = bt_num("edge points ", edge_stats[1])
+hold s12 = bt_num("property cross errors ", sw[2] + edge_stats[2])
+hold s13 = bt_num("malformed failures ", malformed[0])
+hold s14 = bt_num("malformed checks ", malformed[1])
+show "ubidi-depth-ok"

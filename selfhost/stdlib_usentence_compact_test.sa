@@ -1,0 +1,193 @@
+// Frozen independent expectations; do not edit by hand.
+// Bounded-backend companion for usentence. Every packed case is verbatim from
+// official Unicode 17.0.0 SentenceBreakTest.txt and exercises SB3, SB4, SB5
+// (leading/interleaved/trailing Extend/Format and ZWJ), SB6-SB11 and SB998.
+// Both scalar offsets and UTF-8 byte offsets are checked on all four backends.
+// The 64-global / 64-local native_aot profile is respected.
+
+use "stdlib/utf8.sa"
+use "stdlib/usentence.sa"
+
+make fx_i(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold x = v
+  when x < 0 {
+    neg = 1
+    x = 0 - x
+  }
+  hold out = ""
+  while x > 0 {
+    hold d = x % 10
+    hold digit = chr(48 + d)
+    out = concat(digit, out)
+    x = u8_div(x - d, 10)
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+make fx_num(tag: str, v: num) -> num {
+  show concat(tag, fx_i(v))
+  give 0
+}
+
+make fx_text(tag: str, v: str) -> num {
+  show concat(tag, v)
+  give 0
+}
+
+make fx_list(xs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(xs) {
+    out = concat(out, fx_i(xs[i]))
+    out = concat(out, " ")
+    i = i + 1
+  }
+  give out
+}
+
+make fx_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// chr() is one byte, so UTF-8 is spelled out here rather than assumed.
+make fx_utf8(cps: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(cps) {
+    hold cp = cps[i]
+    when cp < 128 {
+      out = concat(out, chr(cp))
+    } otherwise {
+      when cp < 2048 {
+        out = concat(out, chr(192 + u8_div(cp, 64)))
+        out = concat(out, chr(128 + cp % 64))
+      } otherwise {
+        when cp < 65536 {
+          out = concat(out, chr(224 + u8_div(cp, 4096)))
+          out = concat(out, chr(128 + u8_div(cp, 64) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        } otherwise {
+          out = concat(out, chr(240 + u8_div(cp, 262144)))
+          out = concat(out, chr(128 + u8_div(cp, 4096) % 64))
+          out = concat(out, chr(128 + u8_div(cp, 64) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        }
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make fx_utf8_len(cp: num) -> num {
+  when cp < 128 {
+    give 1
+  }
+  when cp < 2048 {
+    give 2
+  }
+  when cp < 65536 {
+    give 3
+  }
+  give 4
+}
+
+// Official code-point offsets as byte offsets; independent of usb_offsets.
+make fx_bytes(cps: list, marks: list) -> list {
+  hold offs = []
+  hold at = 0
+  hold i = 0
+  while i < len(cps) {
+    offs = push(offs, at)
+    at = at + fx_utf8_len(cps[i])
+    i = i + 1
+  }
+  offs = push(offs, at)
+  hold out = []
+  i = 0
+  while i < len(marks) {
+    out = push(out, offs[marks[i]])
+    i = i + 1
+  }
+  give out
+}
+
+// Text one code point over usb_max_cps(), for the over-long refusal.
+make fx_long() -> list {
+  hold out = []
+  hold i = 0
+  while i < 4097 {
+    out = push(out, 97)
+    i = i + 1
+  }
+  give out
+}
+
+// [cases, code-point failures, string failures]
+make fx_run(seq: list) -> list {
+  hold i = 0
+  hold cases = 0
+  hold fails = 0
+  hold sfails = 0
+  while i < len(seq) {
+    i = i + 1
+    hold cps = []
+    while seq[i] != 0 - 2 {
+      cps = push(cps, seq[i])
+      i = i + 1
+    }
+    i = i + 1
+    hold want = []
+    while seq[i] != 0 - 3 {
+      want = push(want, seq[i])
+      i = i + 1
+    }
+    i = i + 1
+    cases = cases + 1
+    hold got = usb_breaks_cp(cps)
+    when fx_same(got, want) == 0 {
+      fails = fails + 1
+      show concat(concat("mismatch cps ", fx_list(cps)), concat(" got ", fx_list(got)))
+    }
+    hold s = fx_utf8(cps)
+    hold swant = fx_bytes(cps, want)
+    when fx_same(usb_breaks(s), swant) == 0 {
+      sfails = sfails + 1
+      show concat(concat("string mismatch ", fx_list(cps)), concat(" got ", fx_list(usb_breaks(s))))
+    }
+  }
+  give [cases, fails, sfails]
+}
+
+// Official cases packed as -1, scalars, -2, expected indices, -3.
+hold seq = [-1, 13, 10, -2, 0, 2, -3, -1, 13, 776, 10, -2, 0, 1, 3, -3, -1, 13, 776, 768, -2, 0, 1, 3, -3, -1, 13, 10, 97, 10, 776, -2, 0, 2, 4, 5, -3, -1, 32, 8205, 1606, -2, 0, 3, -3, -1, 51, 46, 52, -2, 0, 3, -3, -1, 99, 46, 68, -2, 0, 3, -3, -1, 46, 97, -2, 0, 2, -3, -1, 46, 65, -2, 0, 1, 2, -3, -1, 46, 46, -2, 0, 2, -3, -1, 46, 44, -2, 0, 2, -3, -1, 46, 34, -2, 0, 2, -3, -1, 46, 9, -2, 0, 2, -3, -1, 46, 13, -2, 0, 2, -3, -1, 33, 32, 32, -2, 0, 3, -3, -1, 8288, 33, 8288, 32, 8288, 32, 8288, 8288, -2, 0, 8, -3, -1, 101, 116, 99, 46, 41, 8217, 160, 116, 104, 101, -2, 0, 10, -3, -1, 101, 116, 99, 46, 41, 8217, 160, 84, 104, 101, -2, 0, 7, 10, -3, -1, 8288, 85, 8288, 46, 8288, 83, 8288, 46, 8288, 65, 8288, 768, 46, 8288, 32, 8288, 105, 8288, 115, 8288, 8288, -2, 0, 21, -3, -1, 8288, 40, 8288, 34, 8288, 71, 8288, 111, 8288, 46, 8288, 34, 8288, 41, 8288, 32, 8288, 40, 8288, 72, 8288, 101, 8288, 32, 8288, 100, 8288, 105, 8288, 100, 8288, 46, 8288, 41, 8288, 8288, -2, 0, 17, 36, -3]
+hold rc = fx_run(seq)
+hold r1 = fx_num("cases ", rc[0])
+hold r2 = fx_num("failures ", rc[1])
+hold r3 = fx_num("string failures ", rc[2])
+hold c1 = fx_num("class count ", usb_class_count())
+hold c2 = fx_num("class aterm ", usb_class(46))
+hold c3 = fx_num("class format ", usb_class(8288))
+hold c4 = fx_num("class bad ", usb_class(55296))
+hold f1 = fx_num("bad text ", usb_count(chr(255)))
+hold f2 = fx_num("over cap ", usb_count_cp(fx_long()))
+hold a1 = fx_num("text count ", usb_count("One. Two! Three?"))
+hold a2 = fx_text("text second ", usb_at("One. Two! Three?", 1))
+show "usentence-compact-ok"

@@ -1,4 +1,6 @@
-# December 2026 stdlib additions — R07 Stage 1
+# stdlib additions — R07 Stages 1 and 2
+
+## Stage 1 — December 2026 utility modules
 
 The four December additions are now **maintained modules**, not example-only
 files. Their broken example contracts were repaired before promotion, and the
@@ -61,3 +63,65 @@ Run the focused gate after building the Sayanox target tool:
 normal `./sx ci` aggregate cannot bypass it. Every fixture is compiled and
 executed on `seed-min`, `gen2`, `native_aot` and `sxc_native`, with byte-for-byte
 oracle and cross-backend comparisons.
+
+## Stage 2 — Unicode boundaries, bidi and DUCET collation
+
+Four Unicode 17.0.0 modules are now maintained alongside the existing UTF-8,
+width, grapheme, word, identifier, normalization and casing layers. Each names
+`u8_*` directly to preserve the bootstrap loader's no-diamond rule, so import
+`stdlib/utf8.sa` first; none delegates segmentation or collation to a host
+library.
+
+| Module | Default standard and scope | Explicit boundary |
+| --- | --- | --- |
+| `stdlib/usentence.sa` (`usb_*`) | UAX #29 rev 47 SB1–SB11/SB998; scalar and UTF-8 boundaries, counts and slicing | No CLDR abbreviations or locale tailoring |
+| `stdlib/uline.sa` (`ulb_*`) | UAX #14 rev 55 LB1–LB31; LB/GC/EAW/emoji-driven LB1 resolution, scalar and UTF-8 boundaries and slicing | No dictionary/locale tailoring, hyphenation, rich-text runs or shaping |
+| `stdlib/ubidi.sa` (`ubd_*`) | UAX #9 rev 51 BD1–BD16/P1–P3/X1–X10/W1–W7/N0–N2/I1–I2/L1–L2; brackets, mirroring, paragraphs, lines and visual order | No HL2–HL6 overrides, locale tailoring or L3 font shaping |
+| `stdlib/uca.sa` (`uca_*`) | UTS #10 rev 53 DUCET; NFD, contractions, implicit weights, strengths 1–5, Non-ignorable/Shifted flat numeric keys | Untailored only: no CLDR/locale rules, NFKC, backwards accents, case-first, Blanked or Shift-Trimmed |
+
+All four accept at most 4,096 input scalars. Scalar-list APIs preserve U+0000;
+string APIs require well-formed NUL-free UTF-8. UCA additionally accepts the
+entire numeric `0..0x10FFFF` domain (including surrogate code points required
+by the official numeric conformance rows), caps NFD at 16,384 scalars and CEs
+at 73,728, and returns `[]` / `-2` for invalid public operations as documented
+in [STDLIB](STDLIB.md).
+
+The official payloads are pinned byte-for-byte in
+[`stdlib_r07_unicode_provenance.tsv`](../selfhost/stdlib_r07_unicode_provenance.tsv):
+local and upstream paths, `unicode-org/unicodetools` commit
+`ecd26be2e82be37609090942c14e518e57e905d8`, Git blob IDs, byte sizes and
+SHA256 digests. `LICENSE-UNICODE` covers them. Acceptance replays all 512
+sentence rows, all 19,338 line-break rows, all 91,707 `BidiCharacterTest` rows
+plus 770,241 `BidiTest` invocations, and all 208,070 NON_IGNORABLE plus
+229,860 SHIFTED UCA rows with zero conformance failures. Raw-table/UCD and
+differential depth fixtures plus compact four-backend companions are detailed
+with live expectation counts in [STDLIB](STDLIB.md).
+
+The modules coexist in one compilation unit:
+
+```sayanox
+use "stdlib/utf8.sa"
+use "stdlib/usentence.sa"
+use "stdlib/uline.sa"
+use "stdlib/ubidi.sa"
+use "stdlib/uca.sa"
+
+hold sentences = usb_breaks("Hi. There.")  // [0, 4, 10]
+hold lines = ulb_breaks("a b")             // [0, 2, 3]
+hold bidi = ubd_resolve("abc", 0)           // base level 0
+show uca_compare("é", "é", 0, 5)      // canonical-equivalent: 0
+show uca_compare("a-b", "ab", 1, 3)         // shifted at tertiary: 0
+```
+
+Run the focused gates after building the driver:
+
+```sh
+./sx tool sxbuild
+./tools/sxbuild target test-stdlib-r07-unicode-compact
+./tools/sxbuild target test-stdlib-r07-unicode
+```
+
+`ep_r07_stage2()` is also called unconditionally by `test-stdlib-next`.
+Compact fixtures run on all four backends; official and depth corpora run on
+`seed-min`, `gen2` and `sxc_native`, intentionally excluding bounded
+`native_aot` for those large generated sources and run-time corpora.
