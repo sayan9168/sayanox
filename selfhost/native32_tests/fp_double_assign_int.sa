@@ -1,0 +1,9 @@
+// A double result is assigned to an existing numeric slot. The whole-program
+// kind scan widens the slot from its declaration, so every target prints the
+// same value as the C lanes.
+make f(x: num) -> num {
+  give x
+}
+hold n = 1
+n = f(1.5)
+show n

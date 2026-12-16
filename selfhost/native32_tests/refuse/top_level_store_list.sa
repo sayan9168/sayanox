@@ -1,0 +1,6 @@
+make store_square(n: num) -> num {
+  give n * n
+}
+hold values = [1]
+values = store_square(46341)
+show values[0]

@@ -1,0 +1,38 @@
+// R02: scalar holds of no-call run-time arithmetic keep the C lanes' double
+// result on all three targets, including a caller-stored result from a make
+// whose no-call arithmetic give uses the double ABI. Literal-only expressions
+// are covered by fp_int_width.sa; call-mixed expressions and integer list
+// elements remain on their existing 32-bit path.
+hold a = 46341
+hold b = 46341
+hold product = a * b
+show product
+product = product + a
+show product
+
+// A make-local slot follows the same whole-scope kind inference. The result is
+// consumed as a whole-call show, so its guarded double return ABI is valid on
+// all three targets.
+make local_square(n: num) -> num {
+  hold squared = n * n
+  give squared
+}
+show local_square(46341)
+
+// A direct caller store is also safe: the compiler widens the function's result
+// only because every use of the whole call is a scalar hold, then stores the
+// returned pair in the caller's double slot. Mixed-call returns stay integer.
+make stored_square(n: num) -> num {
+  give n * n
+}
+hold saved = stored_square(46341)
+show saved
+
+// Assigning a whole arithmetic-return call to an existing top-level scalar
+// also widens that slot after the whole-program kind scan.
+make assigned_square(n: num) -> num {
+  give n * n
+}
+hold reassigned = 0
+reassigned = assigned_square(46341)
+show reassigned

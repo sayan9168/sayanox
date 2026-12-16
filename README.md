@@ -160,8 +160,8 @@ The **pure-min** dialect currently supports:
 | Native AOT (x86-64 Linux, written in Sayanox) | ✅ (`selfhost/native_aot.sa`, C backend deleted) |
 | Portable IR VM (`tools/sxirexec.sa`) | ✅ executes `emit_to_ir` portable IR directly in Sayanox |
 | i386 Linux ELF, emitted by a Sayanox program | ✅ integer expressions, static string spans, `len`, byte indexing, bounded variable-to-variable `concat`, and run-time doubles with `%g` output |
-| aarch64 & riscv64 ELF64, emitted & user-mode executed in Sayanox | ✅ `tools/native32.sa` emits the bounded integer/string subset plus its pinned scalar run-time-FP slice; `tools/sxisaexec.sa` executes it with cross-lane oracles |
-| Doubles (`fp_show`, `fp_runtime`, `fp_stored`, `fp_runtime_smoke`) | ✅ constant folding and `%g` spelling on all native32 targets; stored/reassigned doubles and the pinned scalar arithmetic/condition/`numstr`/`concat`/`chr`/`exit` slice run on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only soft-float). i386 additionally supports double calls, lists and indices; those remain named AArch64/RV64IM refusals |
+| aarch64 & riscv64 ELF64, emitted & user-mode executed in Sayanox | ✅ `tools/native32.sa` emits the bounded integer/string subset plus pinned scalar runtime-FP and scalar integer-width contexts; `tools/sxisaexec.sa` executes compiler-emitted images against cross-lane oracles |
+| Doubles and runtime integer width | ✅ constant folding and a bounded scalar runtime-FP slice on all native32 targets: i386 uses x87, AArch64 hardware FP and RV64IM an integer-only helper. The 14 positive runtime-FP fixtures plus separate stored/reassigned oracles cover arithmetic, conditions, selected double call shapes, `chr`, `exit`, `numstr` and the second `concat` operand. No-call scalar integer arithmetic, holds/reassignment and eligible `make` returns/stores also preserve the C-lane double result on all three targets. Broader `fp_expr`/`fp_cmp` composites, double-valued indices and double-element lists remain named AArch64/RV64IM refusals; R02 remains open |
 
 See [docs/STATUS.md](docs/STATUS.md) for the full tested feature matrix and known limitations.
 
