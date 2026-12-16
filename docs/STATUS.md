@@ -17,7 +17,10 @@ passed in **3m42.128s**, the full `test-stdlib-r07-unicode` aggregate passed in
 `selfhost/stdlib_r07_unicode_provenance.tsv`. Generation-tagged C string-length
 caching for immutable strings—with collection-generation and explicit-release
 invalidation—plus its ABA regressions also passed the Sayanox-only
-`gen3.c == gen4.c` bootstrap fixed point in **3m46.284s**.
+`gen3.c == gen4.c` bootstrap fixed point in **3m46.284s**. At Stage 2 code
+checkpoint `3b017b5`, cold guarded `./sx ci` completed in **101m17.102s** with
+**594 `[OK]` / 0 `[FAIL]`** in the CI stream; separate guard arming and
+`./sx ci-guard-check` also passed with zero forbidden invocations.
 The live inventory is **122 = 81 maintained + 41 standalone**; the staged
 source census is **1,051 `.sa` / 8,025,849 bytes**. See
 [STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and

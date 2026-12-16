@@ -16,7 +16,7 @@ files / 7,305,545 bytes, and bootstrap pins 300 / 66 / 1.
 | Stage | Scope and objective closure evidence | State |
 | --- | --- | --- |
 | 1 | Promote `sxlog`, `sxretry`, `sxcli`, `sxbn`; extract the flat `sxcfg` facade so logging does not require configuration dependencies. Repair argv0/indexing, integer domains, persistent logger state, genuine Bengali cardinals and malformed-input behavior. Freeze independent `.want` files, run seed-min, gen2, native_aot and sxc_native, and wire the guarded aggregate. | Complete at `389ca92b`; focused/demo/doc gates and cold guarded CI 598/0 green |
-| 2 | Unicode depth: official UAX #9 bidi, UAX #14 line-break, UAX #29 sentence-break and UCA/DUCET collation payloads; generated bounded tables, explicit normalization/casing/tailoring decisions, full conformance on full backends plus compact four-backend companions. | Implemented; compact, full aggregate and individual full-backend lanes green; final cold guarded CI pending |
+| 2 | Unicode depth: official UAX #9 bidi, UAX #14 line-break, UAX #29 sentence-break and UCA/DUCET collation payloads; generated bounded tables, explicit normalization/casing/tailoring decisions, full conformance on full backends plus compact four-backend companions. | Complete at code checkpoint `3b017b5`; compact, full aggregate and cold guarded CI 594/0 green |
 | 3 | Durable store: crash/restart persistence, atomic replacement/recovery, explicit transactions/rollback, bounded SQL parser/executor, negative controls and gen2 + full-native filesystem acceptance. | Pending |
 | 4 | Real sockets: public Sayanox socket API backed by genuine kernel operations (not the fixed `sxnet_io_lib` HTTP fixture), explicit platform/refusal matrix, bounded IPv4 loopback stream/datagram acceptance and hostile-I/O controls. | Pending |
 | 5 | Advanced regex and TOML: documented syntax/feature closure, bounded execution, independent cross-implementation oracles, malformed/catastrophic-input controls and four-backend compact coverage. | Pending |
@@ -80,7 +80,11 @@ five-import coexistence probe. The full `test-stdlib-r07-unicode` aggregate
 completed in **132m18.394s** with every compact, official and depth oracle and
 backend parity check green. Direct source recomputation confirmed that each UCA
 corpus's **35** UTF-8 skips are exactly **30 surrogate rows + 5 NUL rows**, with
-no overlap. Final cold guarded CI remains a separate required run.
+no overlap. At code checkpoint `3b017b5`, cold guarded `./sx ci` (which invokes
+the full aggregate through `test-stdlib-next`) completed in **101m17.102s** with
+**594 `[OK]` / 0 `[FAIL]`** in the CI stream. Separate guard arming and
+`./sx ci-guard-check` passed with zero forbidden invocations (596 `[OK]` lines
+including those two wrapper steps).
 
 Large generated Unicode lookups exposed repeated C `strlen` scans. The gen2 and
 seed C runtimes now use two generation-tagged, size-class string-length cache
@@ -96,9 +100,10 @@ either slot's generation check makes that probe fail at both O0 and O2. The
 final Stage 2 Sayanox-only bootstrap reached `gen3.c == gen4.c` with native
 anchor/source-entry verification in **3m46.284s**.
 
-The staged Stage 2 inventory is **122 = 81 maintained + 41 standalone**, and
-the source census is **1,051 `.sa` / 8,025,849 bytes**. Stage 2 does not close
-stages 3–7.
+The regenerated compiler recovery archive has **152** byte-verified chunks;
+the live Linguist audit counts **556** generated paths. The Stage 2 inventory
+is **122 = 81 maintained + 41 standalone**, and the source census is
+**1,051 `.sa` / 8,025,849 bytes**. Stage 2 does not close stages 3–7.
 
 ## Standalone-module disposition audit
 
