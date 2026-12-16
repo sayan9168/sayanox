@@ -79,6 +79,11 @@ All three native target gates passed on the final feature source state:
 * `./sx target test-native-riscv64` — exit 0; includes `sxisaexec` execution.
 * `./sx target test-doc-claims` — exit 0; current-guide consistency and
   negative controls.
+* `./sx target test-fn-budget` — exit 0 after updating the cross-ISA budget
+  check: the four width fixtures now carry architecture-specific runtime-FP
+  work areas, so ELF64 helper-load headers are validated instead of comparing
+  incompatible data tails; the i386 output and independent budget-model checks
+  remain pinned.
 * `sha256sum --check docs/full-language-v1.sha256` and
   `sha256sum --check bootstrap/sx.sha256` both exited 0 with every listed entry
   verified after the current-main reconciliation and manifest refresh.
