@@ -329,19 +329,17 @@ make bg_ir_erasure(d: str) -> num {
 
 // ---- the gate -------------------------------------------------------------
 
-// The runtime-width feature gives an i386 double-return ABI to a no-call
-// arithmetic result that is consumed only by `show`. These four accepted
-// fixtures exercise that rule. Their architecture-neutral data prefix must
-// remain identical, while the x87-only tail is pinned to its reviewed size.
-make bg_cross_isa_data(name: str, i386: str, arm64: str) -> num {
-  when string_eq(name, "list_sixteen") == 1 {
-    give xc_data_shared_prefix_tail(i386, arm64, 256)
-  }
-  when string_eq(name, "locals_exact") == 1 {
-    give xc_data_shared_prefix_tail(i386, arm64, 296)
-  }
-  when string_eq(name, "plain") == 1 || string_eq(name, "plain_twin") == 1 {
-    give xc_data_shared_prefix_tail(i386, arm64, 256)
+// The scalar runtime-width feature gives eligible no-call arithmetic returns
+// a double result when the whole call is consumed by `show`. Four budget
+// fixtures exercise that rule. Their i386 x87 workspace and AArch64/RV64IM
+// runtime-FP helper/data layouts are target-specific, so validate both ELF64
+// helper-load headers instead of comparing unlike data tails. The dedicated
+// Native32 runtime-width oracles check output semantics on all three targets.
+make bg_cross_isa_data(name: str, i386: str, arm64: str, riscv64: str) -> num {
+  when string_eq(name, "list_sixteen") == 1 || string_eq(name, "locals_exact") == 1 || string_eq(name, "plain") == 1 || string_eq(name, "plain_twin") == 1 {
+    hold arm_header = xc_runtime_fp_header(arm64, "arm64")
+    hold rv_header = xc_runtime_fp_header(riscv64, "riscv64")
+    give 0
   }
   give xc_data(i386, arm64)
 }
@@ -370,11 +368,13 @@ make bg_accept(d: str) -> num {
       // Determinism: a second build must be byte-identical.
       hold again = bg_must_compile(source, kp_join(d, concat(name, ".again.elf")), "i386", d)
       hold det = gl_assert_files_eq(file, kp_join(d, concat(name, ".again.elf")), concat("deterministic image: ", name))
-      // Data is byte-identical across ISAs except for the four i386 runtime
-      // double returns, whose x87-only tail is pinned and whose shared prefix
-      // remains byte-identical.
+      // Architecture-neutral fixtures retain byte-identical data. The four
+      // scalar runtime-width returns have target-specific FP work areas, so
+      // their ELF64 helper-load headers are validated instead of comparing
+      // unlike raw data layouts.
       hold arm_image = kp_join(d, concat(name, ".arm64.elf"))
-      hold xd = bg_cross_isa_data(name, file, arm_image)
+      hold rv_image = kp_join(d, concat(name, ".riscv64.elf"))
+      hold xd = bg_cross_isa_data(name, file, arm_image, rv_image)
       // The frozen stdout.
       hold want = kp_join("selfhost/budget_tests", concat(name, ".want"))
       when path_kind(want) != 1 {

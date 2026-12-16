@@ -1,0 +1,6 @@
+// A double-returning call is an operand of a run-time arithmetic expression.
+// Every target evaluates the result through its native32 FP lowering.
+make f(x: num) -> num {
+  give x
+}
+show f(1.5) + 1

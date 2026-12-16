@@ -2,30 +2,31 @@
 
 ## What landed
 
-* On i386, a no-call run-time integer arithmetic expression used directly by
-  `show` or a numeric `when`/`while` condition uses the x87 path, preserving the
-  C lanes' double result instead of wrapping a 32-bit word. With `a` and `b`
-  holding 46341, `show a * b` prints `2.14749e+09`, and `when a * b > 0`
-  enters its body.
-* A no-call, non-comparison arithmetic `give` in an otherwise-integer `make -> num` can also
-  use the double result ABI on i386, but only when the function has no
-  call-bearing `give` and every caller consumes the whole call directly in
-  `show`. `square(46341)` therefore prints `2.14749e+09` on i386, matching the
-  C lane. AArch64/RV64IM keep the integer-returning 32-bit path and print
-  `-2.14748e+09`.
-* The scope remains intentionally narrow: ordinary integer slots, integer-list
-  elements, call results saved by the caller, and arithmetic mixed with a call
-  stay 32-bit. A make result used anywhere other than a whole-call `show` also
-  keeps its integer ABI. Return promotion is limited to arithmetic-only gives;
-  comparison-valued returns remain integers. Nested/multiple comparisons, logic
-  chains, strings and calls are not routed through the new no-call x87 arithmetic
-  path. Already-double slots and the existing double-function ABI are unchanged.
+* No-call run-time integer arithmetic preserves the C lanes' double result in
+  the gated scalar contexts on all three native32 targets: i386 uses x87,
+  AArch64 uses hardware FP, and RV64IM uses an integer-only software-FP helper.
+  This covers direct `show`, numeric `when`/`while` conditions, scalar `hold`
+  initialization and reassignment, plus eligible arithmetic-only `give`
+  results. Literal-only expressions continue to fold on every target.
+* An otherwise-integer `make` may use the double result ABI only when every
+  call site consumes the whole result in `show` or stores/assigns it directly
+  to a top-level scalar slot, and no return path mixes the arithmetic with a
+  call. Other call-site shapes keep the integer ABI. A make-local scalar
+  initialized by no-call arithmetic can be returned through the eligible
+  whole-call path.
+* The widening is deliberately not a general integer retype. Integer-list
+  elements, call-mixed arithmetic and results from call-mixed or otherwise
+  ineligible makes remain on the existing 32-bit path. Broader expression
+  contexts (including logic chains and nested/multiple comparisons) are not
+  added by this change. Existing double slots and their target-specific
+  arithmetic remain unchanged. R02 remains open.
 
 ## Regression and pins
 
-* `selfhost/native32_tests/fp_int_width.sa` covers direct display, the numeric
-  condition, a literal-only product, `square(0)` and `square(46341)`. Its i386
-  output is:
+* `selfhost/native32_tests/fp_int_width.sa` covers direct display, a numeric
+  condition, a literal-only product, `square(0)` and `square(46341)`. The C
+  lane's five output lines are pinned by `fp_int_width.want` and match on all
+  three targets:
 
   ```text
   2.14749e+09
@@ -35,35 +36,55 @@
   2.14749e+09
   ```
 
-  The seed C lane matches all five lines. `fp_int_width.want` is the C oracle.
-  AArch64 and RV64IM intentionally retain the variable-product wrap; their
-  output is pinned by `fp_int_width_no_x87.want`.
+  Images are deterministic at 8604 bytes on i386, 14676 on AArch64 and 17064
+  on RV64IM. The i386 C-output lane is checked directly; the two ELF64 outputs
+  are executed under `sxisaexec` against the same oracle.
+* `selfhost/native32_tests/fp_int_width_store.sa` covers a stored and
+  reassigned product, a make-local product returned through a whole-call
+  `show`, a caller-held make result and assignment of a make result to an
+  existing top-level scalar. All five lines match the C-lane oracle on all
+  targets:
+
+  ```text
+  2.14749e+09
+  2.14753e+09
+  2.14749e+09
+  2.14749e+09
+  2.14749e+09
+  ```
+
+  Images are deterministic at 8668 bytes on i386, 14676 on AArch64 and 17064
+  on RV64IM. The i386 gate also builds and runs the independent C output lane;
+  AArch64/RV64IM run under `sxisaexec`.
 * `selfhost/native32_tests/fp_int_width_scope.sa` protects the unchanged
-  boundaries. It pins 32-bit results for an arithmetic value stored in a scalar,
-  an integer-list element, a `make` result saved by its caller, and a `give`
-  that mixes arithmetic with a call. These are intentionally native-only
-  expectations rather than C-lane parity claims:
+  boundaries: integer-list elements, a stored result from a call-mixed make,
+  and arithmetic mixed with a call. These native32-specific 32-bit results are
+  pinned separately from the C-lane oracle:
 
   ```text
   -2.14748e+09
-  -2.14748e+09
-  -2.14748e+09
+  -2.14743e+09
   -2.14743e+09
   ```
 
-* `fp_int_width` image sizes are 8604 bytes on i386 and 8256 bytes on both
-  AArch64 and RV64IM. The boundary fixture is 8256 bytes on all three targets.
-  The i386 pins for existing fixtures that now return arithmetic through the
-  x87 ABI were refreshed (including `list_body`, `list_neg`, `list_expr`,
-  `list_call`, `list_index`, `struct_num`, `fn`, and `string_compare_nested`).
-  Their output oracles remain checked; cross-ISA raw-data comparisons are
-  skipped only where i386-only x87 result/formatter data changes the payload.
+  Its deterministic image is 8252 bytes on each target.
 
 ## Gates
 
-All three native target gates passed on the final source state:
+All three native target gates passed on the final feature source state:
 
 * `./sx target test-native32` — exit 0; includes the C-lane oracle and i386
   execution.
 * `./sx target test-native-arm64` — exit 0; includes `sxisaexec` execution.
 * `./sx target test-native-riscv64` — exit 0; includes `sxisaexec` execution.
+* `./sx target test-doc-claims` — exit 0; current-guide consistency and
+  negative controls.
+* `./sx target test-fn-budget` — exit 0 after updating the cross-ISA budget
+  check: the four width fixtures now carry architecture-specific runtime-FP
+  work areas, so ELF64 helper-load headers are validated instead of comparing
+  incompatible data tails; the i386 output and independent budget-model checks
+  remain pinned.
+* `sha256sum --check docs/full-language-v1.sha256` and
+  `sha256sum --check bootstrap/sx.sha256` both exited 0 with every listed entry
+  verified after the current-main reconciliation and manifest refresh.
+* `git diff --check` passed on the reconciled worktree.

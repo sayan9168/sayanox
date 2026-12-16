@@ -12,28 +12,29 @@
 // independent encoder per target -- so what it proves is narrow and concrete:
 // a Sayanox program can be turned into machine code for instruction sets that
 // are not x86-64. The i386 image runs here. A Sayanox user-mode emulator
-// executes generated AArch64 and RV64 images on x86-64 too, so integer and
-// bounded string operations are checked end-to-end rather than only pinned.
+// executes generated AArch64 and RV64 images on x86-64 too, so integer,
+// bounded string, and gated scalar runtime-FP operations are checked end-to-end
+// rather than only pinned.
 //
 // What it is NOT. This is still a bounded AOT subset, not the complete
 // Sayanox runtime. It supports static strings, len, byte indexing, a bounded
 // bump-heap concat, and functions with per-depth call frames whose parameters
 // and results may be numbers or strings; numeric list literals are bounded to
 // fixed words with checked runtime indices (below), plus bounded structs with
-// numeric fields and literal/copied string fields. It has no collector; its
-// file API is the three bounded builtins read_file, write_file and http_get.
-// Run-time FP uses x87 on i386, hardware FP plus an integer-only formatter on
-// AArch64, and an integer-only binary64 helper on RV64IM. The pinned scalar
-// storage/arithmetic/condition/conversion slice runs on all three; double
-// parameters/results, double lists and double indices remain non-i386
-// refusals. Unsupported forms fail with a diagnostic and non-zero exit.
+// numeric fields and literal/copied string fields. It has no collector; file,
+// network and process-control APIs remain limited to the bounded builtins
+// implemented below. Run-time FP is a gated scalar subset on all three targets:
+// i386 uses x87, AArch64 hardware FP, and RV64IM an integer-only software-FP
+// helper. This is not general double parity: broader composites, double-valued
+// indices and double-element lists remain limited as described below.
 //
 // The subset, exactly:
 //
-//     hold NAME = <integer expression>     numeric names use 4-byte slots
+//     hold NAME = <numeric expression>     integer slots are 4 bytes; inferred
+//                                             double scalars use 8-byte pairs
 //     hold NAME = "literal"                strings use pointer + length slots
 //     NAME = <same-type value>             re-`hold` assigns the same slot
-//     show <integer expression>            the C lanes' %g form, then a newline
+//     show <numeric expression>            the C lanes' %g form, then a newline
 //     show "literal"                       the literal, then a newline
 //     show STRING_NAME                     writes the string's current span
 //     STRING_NAME[INDEX_EXPR]              byte value; negative index from end
@@ -43,11 +44,12 @@
 //     when <expression> { ... }            zero is false, anything else true
 //     } otherwise { ... }
 //     while <expression> { ... }
-//     exit(<integer expression>)         terminate the image with that status
+//     exit(<numeric expression>)         terminate; double status truncates toward zero
 //
-//     make NAME(a: num, s: str) -> num {   up to 6 parameters, each num or str
+//     make NAME(a: num, s: str) -> num {   up to 6 parameters; num kinds may
+//                                             be inferred as double pairs
 //     make NAME(s: str) -> str {           a body may return a string instead
-//       give <integer expression>          return; may also appear early, in a
+//       give <numeric expression>          return; may also appear early, in a
 //     }                                    `when` branch, for an early return
 //     give <string value>                  in a `-> str` body: a literal, a
 //                                          string name, chr(...), concat(...)
@@ -55,7 +57,7 @@
 //     NAME(<arg>, ...)                     call: as a whole value (`hold x =`,
 //                                          an assignment, `show`, a `when`/`while`
 //                                          condition, another call's argument) and
-//                                          as an operand inside an expression
+//                                          in the expression contexts accepted below
 //
 //     // comments, blank lines
 //
@@ -74,9 +76,10 @@
 //   fixed cap on every entry, and a program that recurses deeper than the cap
 //   exits 1 with no output, exactly like the concat-heap and index-bounds
 //   faults. Bounds that are checked, not assumed: at most 8 functions, at most
-//   6 parameters each, `num` parameters and `-> num` only, at most 60 frame
-//   words of locals per body, and the runtime depth cap of 64 frames. Every
-//   body must end with a top-level `give`.
+//   6 parameters each (each `num` or `str`), at most 60 frame words of locals
+//   per body, and the runtime depth cap of 64 frames. Numeric parameter/result
+//   kinds may be inferred as double pairs under the bounded FP rules below.
+//   Every body must end with a top-level `give`.
 //
 //   String parameters and results. A string is a (pointer, length) pair, so it
 //   occupies two pushed words where a num occupies one; every parameter
@@ -100,53 +103,56 @@
 //   `s = f()`, `len(f())`, a concat operand, a string argument and `give f()`
 //   are accepted, while `f() + 1` and a numeric parameter are refused.
 //
-//   The integer expression emitter is one function (emit_expression), so an
+//   The numeric expression emitter is one function (emit_expression), so an
 //   argument position can compile an expression of its own: `chr(X)` accepts a
-//   whole integer expression wherever it is accepted at all - as a `hold`,
-//   assignment or `show` value, as a `concat` operand, as a `string_eq`
-//   argument and inside `len(chr(...))`.
+//   whole numeric expression, including a supported run-time double, wherever
+//   it is accepted - as a `hold`, assignment or `show` value, as a `concat`
+//   operand, as a `string_eq` argument and inside `len(chr(...))`.
 //
-//   A concat argument is a string variable, a string literal, a chr(...) value
-//   or another concat(...) call: a nested call is emitted first into a hidden
-//   (pointer, length) slot that then stands in for the operand, up to seven
-//   levels. It is accepted as the whole value of a `hold`, an assignment or a
-//   `show`, and directly inside `len(concat(...))`; other numeric-expression
-//   positions are refused.
+//   A concat argument is a string value (including chr(...), numstr(...), or a
+//   nested concat(...) call); nested calls materialize through a hidden
+//   (pointer, length) slot, up to seven levels. The C-lane contract also accepts
+//   a number only as the second operand: literal-only text is folded and
+//   run-time numeric text uses the target formatter, including the bounded
+//   scalar-double path. A number as the first operand and unsupported value
+//   contexts remain refusals.
 //
 //   numstr(<number>) answers the `%g` spelling of a number as a string value,
 //   so it is accepted wherever a whole string value is: `show numstr(n)`,
 //   `hold s = numstr(n)`, `s = numstr(n)`, `len(numstr(n))`, either `string_eq`
 //   argument, either `concat` operand, a `str` argument, a `-> str` `give`, a
-//   string struct field and the path of a file builtin. An integer argument is
-//   formatted by a text routine the image carries; a double argument needs the
-//   x87 unit, so it is i386 only and the other two targets refuse it by name.
-//   A string argument, a second argument and any numeric position are refused
-//   by name as well.
+//   string struct field and the path of a file builtin. Integer arguments use a
+//   target text routine; double arguments use the target's runtime-FP formatter
+//   in the bounded scalar subset on all three ISAs. A string argument, a second
+//   argument and any numeric-result position are refused by name.
 //
-//   A call is also an operand: `f(1) + 1`, `f(x) * g(y)` and `2 - f(f(3))` are
-//   accepted, because a call leaves its result in the accumulator and the
-//   expression emitter pushes it like any other value. User function calls
-//   inside concat operands of len are refused while scratch pairs are shared.
+//   Integer-valued calls are operands in the normal numeric-expression paths:
+//   `f(1) + 1`, `f(x) * g(y)` and `2 - f(f(3))` are accepted. Double-valued
+//   parameters/results and a double-returning call inside arithmetic are part
+//   of the gated scalar subset, not blanket call-expression parity. User
+//   function calls inside concat operands of len remain refused while scratch
+//   pairs are shared.
 //
-//   expressions: + - * % , the six comparisons, parentheses, unary minus,
-//   decimal integer literals, numeric names and `len(STRING_NAME)` or `len("literal")`. `/` is
-//   refused on purpose: a Sayanox
-//   number is a double, `7 / 2` is 3.5, and this backend has no doubles, so
-//   accepting it would mean printing a different answer than every other
-//   backend. A literal with a `.` is refused for the same reason.
+//   Numeric expressions include + - * % and comparisons, parentheses, unary
+//   minus, decimal literals, numeric names and supported len(...) forms. `/` and
+//   fractional literals are double-valued: literal-only expressions fold on all
+//   three targets, while selected run-time scalar contexts use x87 on i386,
+//   hardware FP on AArch64 and the integer-only helper on RV64IM. This is a
+//   bounded subset, not general double-expression parity; double indices and
+//   double-element lists remain unsupported on AArch64/RV64IM.
 //
-// Machine model: values are 32-bit two's complement; the evaluation stack is
-// the machine stack. On i386 eax holds the running value and ecx the right
-// operand; on arm64 those are w0 and w1, the stack moves in 16-byte steps,
-// and an absolute address is built with movz+movk. A name is an absolute
-// address in the data segment on both (no base register, no relocations
-// beyond the absolute fixups this file applies itself).
+// Machine model: integer paths use 32-bit two's-complement words; a double in
+// the supported scalar runtime-FP paths uses an 8-byte IEEE-754 pair. The
+// evaluation stack is the machine stack. i386 uses x87 for those FP paths,
+// AArch64 uses hardware FP, and RV64IM calls its integer-only helper. Absolute
+// data addresses and stack/frame access are emitted separately for each ISA.
 //
-// Bounds that are real: |value| must stay below 2^31, `%` by zero traps on
-// i386 (SIGFPE) where the other backends give NaN -- on arm64 sdiv by zero
-// yields 0 instead, which is a documented difference, not a fix -- and the
-// code must fit in the first page (4096 - 116 bytes on i386, - 176 on
-// arm64). Each is checked or documented, never silently wrong.
+// Bounds that are real: integer values remain 32-bit except for the gated
+// scalar-width widening; list storage and code size have explicit caps. Integer
+// or double `%` by zero exits 1 with no output on every target. Generated text
+// must fit in two pages minus the per-ISA header reserve (116 bytes on i386,
+// 176 on AArch64/RV64IM). The target gates pin these boundaries instead of
+// treating emulator instruction coverage as compiler support.
 //
 // Usage:   ./tools/native32 program.sa out [i386|arm64|riscv64] (default i386)
 //          ./out                                                (i386 only)
@@ -567,8 +573,8 @@ make emit_chr_expr_slot(toks: str, from: num, upto: num) -> num {
     chr_acc_slot = len(data)
     data = put_zeros(data, 4)
   }
-  // A double-valued argument: evaluate it on the x87 stack and truncate toward
-  // zero into the scratch word. The C lanes' chr does the same conversion.
+  // A double-valued argument: use the target FP path and truncate toward zero
+  // into the scratch word. The C lanes' chr does the same conversion.
   when expr_fp_walk(text) != 0 {
     hold fpair1 = emit_fp_expression(text, 0)
     hold ftrunc1 = fp_trunc_pair_to_int(fpair1, chr_acc_slot, 0)
@@ -619,7 +625,7 @@ make arg_is_static_string(x: str) -> num {
 make chr_kind_of(arg: str, names: str, strnames: str, lineno: num) -> num {
   // A double-valued argument -- a decimal literal, a stored double, a whole
   // double-returning call or any expression over them -- is kind 2: the value
-  // is evaluated on the x87 stack, truncated toward zero into the shared
+  // is evaluated with the target FP path, truncated toward zero into the shared
   // scratch word and read back through the numeric-slot path, which is what
   // the C lanes' chr does with a double. This classifier therefore emits code;
   // every caller maps kind 2 to `chr_acc_slot`.
@@ -2874,8 +2880,8 @@ make materialize_literal_pair(text: str, pad: num) -> num {
 // buffer the caller owns, a newline follows the digits (so `show` can write
 // length + 1 bytes, as it does for every other string value), and the length
 // comes back in the accumulator with the text pointer in the second register.
-// A double argument needs the x87 unit and the dtoa routine, so it is i386 only
-// and the other two targets refuse it by name.
+// A double argument uses the target's runtime-FP formatter in the bounded
+// scalar subset on i386, AArch64 and RV64IM.
 
 // The argument text of a whole-value `numstr(...)`. Two sentinels tell the
 // caller WHY a text is not one: "!" means the text is not exactly one numstr
@@ -4853,8 +4859,8 @@ make tokenize(ex: str) -> str {
       }
       when done == 0 && len(bad) == 0 && c == 47 {
         // `/` is an operator like any other. A Sayanox number is a double, so
-        // 7 / 2 is 3.5: expr_is_fp routes every expression that contains one
-        // to the x87 evaluator, and the 32-bit integer operators never see it.
+        // 7 / 2 is 3.5: the FP classifier routes supported run-time scalar
+        // expressions to the target evaluator, not the 32-bit integer operators.
         out = add_tok(out, "o/")
         i = i + 1
         done = 1
@@ -5401,30 +5407,32 @@ make emit_pop_acc(xs: list, arch: num) -> list {
 
 // ---- doubles: design ---------------------------------------------------------
 //
-// Sayanox numbers are doubles; the C lanes print them with printf("%g"). This
-// backend's existing subset is 32-bit integer words, and it stays exactly that
-// way for every program that does not contain a double, so no existing fixture,
-// golden or pinned image moves.
+// Sayanox numbers are doubles and the C lanes print them with printf("%g").
+// The compiler preserves its 32-bit integer path where the inferred and
+// supported context is integer, and uses an 8-byte `(low, high)` pair for
+// double-valued scalar runtime-FP contexts.
 //
-// Two paths, picked by the target and by what the compiler can see:
+// Literal-only expressions are folded at compile time on all three targets;
+// `%g` text is produced with the compiler's own numstr semantics. Selected
+// run-time scalar expressions are lowered on all three ISAs: x87 on i386,
+// hardware FP on AArch64, and an integer-only software-FP helper on RV64IM.
+// The helper is a separate validated ELF load, not an expansion of the v1 text
+// budget. The end-to-end target gates execute compiler-generated images against
+// C-lane output oracles; hand-written emulator probes alone are not compiler
+// support evidence.
 //
-//   * An expression of literals alone is folded while compiling: the value is
-//     computed as a Sayanox double, `%g` text comes from `numstr`, which the
-//     compiler's own lane implements with the same semantics as the C lanes'
-//     printf("%g"), and `show` emits that text as a string literal -- the shape
-//     the backend already has for `show "..."`.
-//   * A supported run-time double is an 8-byte `(low, high)` pair. i386 uses
-//     x87 and `n32_dtoa_bytes`, including parameters, results, lists and
-//     indices; AArch64 uses hardware FP plus its integer-only formatter;
-//     RV64IM uses its integer-only helper for evaluation and formatting. The
-//     non-i386 targets support the pinned scalar slice and refuse double
-//     parameters/results, lists and indices.
+// This is a bounded subset, not general double parity. The positive fixtures
+// cover scalar arithmetic, comparisons/truth tests, stored/reassigned values,
+// selected call ABI shapes and the gated value positions. AArch64/RV64IM still
+// refuse double-valued indices and double-element lists, as well as broader
+// composite expression fixtures and other uncovered combinations. i386 retains
+// its wider double-list/index slice. `len(<double>)`,
+// `string_eq(<double>, ...)`, double struct fields and cross-kind uses remain
+// refusals.
 //
 // A decimal literal of any length is converted to the correctly rounded double
 // (`fp_literal`, which hands anything past 15 significant digits or 22 decimal
-// places to the exact big-integer comparison in `fp_exact`). What this still
-// does NOT cover on AArch64/RV64IM: double parameters/results, double lists or
-// double indices. See the target limits in docs/NATIVE32.md.
+// places to the exact big-integer comparison in `fp_exact`).
 
 // Does this expression contain a double construct the emitter can fold?
 //
@@ -5578,7 +5586,7 @@ make fp_strip_outer_parens(t: str) -> str {
 }
 
 // Is a body hiding a give that adds/multiplies a call result? Such a value
-// would need an expression result shape the static integer and x87 paths cannot
+// would need an expression result shape the static integer and runtime-FP paths cannot
 // mix safely; leave the whole function on its existing integer result shape.
 make body_has_call_give(text: str) -> num {
   hold n = len(text)
@@ -5644,7 +5652,7 @@ make text_has_arith_op(t: str) -> num {
 
 // Does this expression call a function? A name immediately followed by `(`,
 // outside a string literal. Used to keep arithmetic beside calls away from the
-// static x87 operand slots.
+// static runtime-FP operand slots.
 make text_has_call(t: str) -> num {
   hold toks = tokenize(t)
   when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
@@ -5658,8 +5666,8 @@ make text_has_call(t: str) -> num {
 }
 
 // Does this expression contain a string value? The runtime arithmetic scanner
-// must leave nested string comparisons on their existing integer path; x87 can
-// evaluate numeric comparisons, but cannot read a string pointer as a number.
+// must leave nested string comparisons on their existing integer path; the target
+// FP evaluator handles numeric values, not string pointers.
 make text_has_string_value(t: str) -> num {
   hold toks = tokenize(t)
   when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
@@ -5689,10 +5697,10 @@ make fp_fold_beyond32(t: str) -> num {
   give 0
 }
 
-// A nested or multiple comparison cannot be sent to x87 as ordinary numeric
-// arithmetic: it may compare strings, and each comparison already yields a
-// 32-bit boolean. A single outer comparison (for example `a * b > 0`) remains
-// eligible for the numeric condition/show path.
+// A nested or multiple comparison cannot be sent to the target FP evaluator
+// as ordinary numeric arithmetic: it may compare strings, and each comparison
+// already yields a 32-bit boolean. A single outer comparison (for example
+// `a * b > 0`) remains eligible for the numeric condition/show path.
 make text_has_nested_cmp(t: str) -> num {
   hold inner = fp_strip_outer_parens(t)
   hold toks = tokenize(inner)
@@ -5738,15 +5746,14 @@ make text_has_any_cmp(t: str) -> num {
   give 0
 }
 
-// A no-call run-time integer arithmetic expression needs the x87 unit on i386
-// to preserve the C lanes' double value. This predicate is used for direct
-// `show`, numeric conditions and already-double slots, plus the separately
-// guarded show-only `make` return rule. It never retypes an integer slot or list
-// element, and calls are excluded. AArch64 and RV64IM deliberately keep
-// all-integer run-time arithmetic on their 32-bit paths; their separately
-// typed scalar double operations use hardware FP / the soft-float helper.
+// A no-call run-time integer arithmetic expression must keep the C lanes'
+// double value on every target: x87 on i386, hardware FP on AArch64 and the
+// integer-only soft-float helper on RV64IM. Calls remain excluded until their
+// values can be materialized without clobbering the expression's temporaries;
+// the guarded make-return rule accepts only whole-call shows and top-level
+// scalar stores. Integer-list elements and call-mixed expressions keep their
+// separate 32-bit boundary until their own storage/call rules are widened.
 make needs_fp_arith(t: str) -> num {
-  when arch != 0 { give 0 }
   when text_has_logic(t) == 1 { give 0 }
   when text_has_string_value(t) == 1 { give 0 }
   when text_has_nested_cmp(t) == 1 { give 0 }
@@ -5895,8 +5902,8 @@ make fp_fold_atom(text: str) -> num {
 // test. -1 means "not folded here", and the caller keeps its own paths.
 //
 // The callers use this only for text that holds an integer literal of 2^31 or
-// more, so the two targets without an x87 unit answer a constant condition or
-// comparison the way they already answer a constant `show`.
+// more. Since the expression is constant, every target folds the condition or
+// comparison just as it already folds a constant `show`.
 make fp_fold_logic(text: str, need_logic: num) -> num {
   hold toks = tokenize(text)
   when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 - 1 }
@@ -8986,7 +8993,8 @@ make emit_store_indexed() -> num {
 
 // Read one element of a double list. The checked index leaves the element's
 // address in the accumulator; its two words are copied into a fresh pair.
-// i386 only, like every other double lowering.
+// Double-element lists remain an i386-only aggregate feature; scalar doubles
+// use the target-specific FP paths elsewhere.
 make emit_dbl_list_read(nm: str, idxtext: str) -> num {
   hold eslot = slot_of(names, nm)
   when eslot < 0 {
@@ -9604,7 +9612,7 @@ make emit_list_append(call: str, assigned: str) -> num {
   hold kind = 3
   when dbl_list_marked(name) == 1 {
     when arch != 0 {
-      hold nodblpush = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+      hold nodblpush = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
     }
     kind = 5
     hold pchecked = emit_checked_index(kind)
@@ -9653,14 +9661,14 @@ make list_index_close(toks: str, open: num, tn: num) -> num {
   give 0 - 1
 }
 
-// The index of a list element or a string byte. A double-valued index is an
-// i386-only form: it is evaluated on the x87 stack and truncated toward zero into a 32-bit word,
-// which is what the C lanes do (`(long)` / `(int)`) before they index; the
-// answer is left in the accumulator like any other integer expression.
+// The index of a list element or a string byte. i386 evaluates a double-valued
+// index on x87 and truncates toward zero into a 32-bit word, matching the C
+// lanes' `(long)` / `(int)` conversion. AArch64/RV64IM still refuse this index
+// context; their scalar runtime-FP support does not imply double-index support.
 make emit_index_expression(text: str) -> num {
   when expr_fp_walk(text) != 0 {
     when arch != 0 {
-      hold noidxfp = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
+      hold noidxfp = fail(1, concat(concat("line ", numstr(lineno)), ": double-valued indices are not supported on this target; native32 supports them only on i386"))
     }
     hold islot = len(data)
     data = put_zeros(data, 4)
@@ -11033,7 +11041,7 @@ make emit_list_grow_init(nm: str, slot: num) -> num {
   hold esize = 4
   when dbl_list_marked(nm) == 1 {
     when arch != 0 {
-      hold nodblgrow = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+      hold nodblgrow = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
     }
     esize = 8
   }
@@ -11112,7 +11120,7 @@ make emit_list_set(word: str, tail: str) -> num {
   when fn_active >= 0 && dynamic_len < 0 { kind = 4 }
   when dbl_list_marked(word) == 1 {
     when arch != 0 {
-      hold nodblset = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+      hold nodblset = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
     }
     kind = 5
     when fn_active >= 0 && dynamic_len < 0 { kind = 6 }
@@ -11215,10 +11223,10 @@ make emit_statements() -> num {
         extext = str_plus_rewrite_value(extext)
         extext = str_eq_rewrite(extext)
         // `hold x = 1.5` stores a real 8-byte double. The slot layout is the
-        // same (low word, high word) pair a string uses for (pointer, length),
-        // so the 8-byte memory model already exists here: only the kind marker
-        // and the reader are new. i386 only -- AArch64 and RV64IM have no x87
-        // unit, and an explicit refusal beats printing nonsense.
+        // same (low word, high word) pair a string uses for (pointer, length);
+        // the target runtime-FP path supplies the value and the reader uses the
+        // same pair representation. Unsupported aggregate/context uses still
+        // receive their own refusal rather than reinterpreting the slot.
         hold isdbl_hold = 0
         hold dblmag = extext
         when len(extext) > 1 && sx_index(extext, 0) == 45 { dblmag = sub(extext, 1, len(extext)) }
@@ -11270,7 +11278,7 @@ make emit_statements() -> num {
           extext = ""
         }
         // `hold x = <floating-point expression>`: the target is an 8-byte double
-        // slot and the x87 evaluator publishes the value in a pair.
+        // slot and the target FP path publishes the value in a pair.
         hold isfp_hold = 0
         // A list literal is not an expression here: it keeps its own path, and
         // its own diagnostic for a double element.
@@ -11488,7 +11496,7 @@ make emit_statements() -> num {
         // decided by the whole-program scan, like every other double kind.
         when act == 0 && len(extext) > 0 && sx_index(extext, 0) == 91 && dbl_list_marked(nm) == 1 {
           when arch != 0 {
-            hold nodbllist2 = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+            hold nodbllist2 = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
           }
           when sx_index(extext, len(extext) - 1) != 93 {
             hold bad_dlist_close = fail(1, concat(concat("line ", numstr(lineno)), ": a list literal must end with ']'"))
@@ -11849,10 +11857,9 @@ make emit_statements() -> num {
           // routine. This is deliberately narrow -- only a bare decimal
           // literal, which is what the tokenizer can carry -- so no expression
           // that used to fold keeps a different shape.
-          // Only i386 carries the %g routine, so only i386 takes this path.
-          // The other two targets keep folding a bare decimal literal at
-          // compile time, which is what they did before this existed and is
-          // why fp_show.sa still compiles on all three.
+          // This particular bare-literal path is retained on i386. AArch64
+          // and RV64IM fold literal-only values at compile time; their target
+          // runtime-FP evaluators handle the supported non-constant forms.
           when act == 0 && arch == 0 && is_decimal_literal(shown) == 1 {
             // Push the value's two words now, at the point in the statement
             // where the expression would have been evaluated, and let the
@@ -11889,16 +11896,14 @@ make emit_statements() -> num {
             hold shown_dbl = emit_show_double_at(shown_slot)
             act = 19
           }
-          // A no-call run-time integer arithmetic expression is evaluated on
-          // x87 when shown directly on i386; AArch64/RV64IM preserve their
-          // existing 32-bit integer width behavior. Actual floating-point
-          // expressions use the target's hardware/helper path on all targets.
+          // No-call run-time integer arithmetic preserves the C lanes' double
+          // width on every target through the same target-specific FP evaluator.
           hold show_arith = 0
           when act == 0 {
             hold sna = needs_fp_arith(shown)
             when sna == 1 { show_arith = 1 }
           }
-          when act == 0 && (expr_is_fp(shown) != 0 || (arch == 0 && show_arith == 1)) {
+          when act == 0 && (expr_is_fp(shown) != 0 || show_arith == 1) {
             hold fpp = emit_fp_expression(shown, 0)
             hold fps = emit_show_double_at(fpp)
             act = 19
@@ -12255,10 +12260,9 @@ make emit_statements() -> num {
     // value is not zero, as in the C lanes; the comparison against 0.0 is the
     // same NaN-aware one every other double comparison uses.
     // A constant condition that holds an integer literal of 2^31 or more is
-    // folded on every target, exactly as a constant `show` is: the two targets
-    // without an x87 unit have no other way to answer it. A condition with a
-    // name, a call or an index in it keeps the paths below, as does one whose
-    // operands do not all fold.
+    // folded on every target, exactly as a constant `show` is. A condition with
+    // a name, a call or an index in it keeps the runtime paths below, and only
+    // the gated scalar-FP contexts are lowered on every target.
     when (act == 7 || act == 8) && fp_has_bigint(extext) == 1 && (expr_fp_walk(extext) != 0 || text_has_logic(extext) == 1) {
       hold cfold = fp_fold_logic(extext, 0)
       when cfold >= 0 {
@@ -12266,13 +12270,13 @@ make emit_statements() -> num {
       }
     }
     hold cond_arith = 0
-    when (act == 7 || act == 8) && arch == 0 && len(extext) > 0 {
+    when (act == 7 || act == 8) && len(extext) > 0 {
       hold cna = needs_fp_arith(extext)
       when cna == 1 { cond_arith = 1 }
     }
     when (act == 7 || act == 8) && (expr_fp_walk(extext) == 1 || cond_arith == 1) {
       // A comparison is already its own truth value. Appending another
-      // comparison would ask the x87 evaluator to lower two comparisons.
+      // comparison would ask the target FP evaluator to lower two comparisons.
       hold cond_text = fp_strip_outer_parens(extext)
       hold cond_cmp = expr_has_cmp(extext)
       when cond_cmp == 0 { cond_text = concat(extext, " != 0.0") }
@@ -12281,10 +12285,10 @@ make emit_statements() -> num {
     }
     // exit(<double>): the C lanes hand `exit((int)(long)v)` the value truncated
     // toward zero, so a double status is a legal one. A literal-only status is
-    // folded here on every target, exactly as a constant `show` is; any other
-    // double is evaluated on the x87 unit, so only i386 can answer it. The
-    // status is left in the accumulator and extext is emptied, so the action
-    // below has nothing left to evaluate.
+    // folded here on every target, exactly as a constant `show` is; a run-time
+    // status uses the target's scalar-FP path. The status is left in the
+    // accumulator and extext is emptied, so the action below has nothing left
+    // to evaluate.
   when act == 32 && expr_fp_walk(extext) != 0 {
         hold exst_done = 0
       when fp_is_foldable(extext) == 1 {
@@ -12473,17 +12477,17 @@ make emit_statements() -> num {
       hold dsshow = emit_show_double_at(dbl_retpair())
     }
     // act 30: `hold x = <fp expression>` / `x = <fp expression>`: the pair the
-    // x87 evaluator published is copied into the target's 8-byte slot.
+    // target FP evaluator published is copied into the target's 8-byte slot.
     when act == 30 {
       hold fpx = emit_fp_expression(strcall_text, 0)
       hold fpc = abs_pair_to_frame(fpx, slot)
     }
     // act 31: a 32-bit integer expression stored in a variable that holds a
-    // double. The value is converted with x87 `fild` and the pair is written
-    // into the 8-byte slot.
+    // double. The target's int-to-double path produces a pair for the 8-byte
+    // slot.
     when act == 31 {
       // An integer expression stored into a slot already typed as double keeps
-      // its x87 precision when the expression itself needs a wider result.
+      // target-FP precision when the expression itself needs a wider result.
       hold wparith = needs_fp_arith(strcall_text)
       hold wp = 0
       when wparith == 1 {
@@ -18968,8 +18972,8 @@ make dbl_expr_is_double(text: str, dv: str) -> num {
   // decides the result kind.
   when text_has_dbl_name(t, dv) == 1 { isdbl = 1 }
   // Runtime integer arithmetic does not make a general expression double; a
-  // separate guarded rule handles only eligible `give` results. A foldable
-  // expression beyond a 32-bit word is known exactly, however.
+  // separate guarded rule promotes eligible scalar holds and `give` results.
+  // A foldable expression beyond a 32-bit word is known exactly, however.
   when isdbl == 0 && fp_is_foldable(t) == 1 && fp_fold_beyond32(t) == 1 { isdbl = 1 }
   when isdbl == 0 { give 0 }
   // A comparison answers 0 or 1, so its value is a 32-bit integer, and so does
@@ -19212,13 +19216,64 @@ make dbl_line_calls_function(line: str, fi: num) -> num {
   give count
 }
 
-// Only promote a run-time arithmetic return when every use of the function's
-// result is a whole-call `show`. That context consumes a double pair directly
-// and cannot reinterpret it as a 32-bit slot, list element, argument or
-// arithmetic operand. Other call-site shapes retain their historical integer
-// result kind until their whole-program contracts can be widened safely.
-make dbl_call_uses_show_only(fi: num) -> num {
-  when fi < 0 || arch != 0 { give 0 }
+// Does `name` have an explicitly declared top-level scalar slot? Follow simple
+// aliases so a string/list/struct binding cannot be mistaken for a numeric
+// destination. Calls that directly produce a string are excluded; numeric
+// scalar initializers (including decimal values and numeric calls) are allowed.
+make dbl_top_level_scalar_slot(name: str, depth: num) -> num {
+  when depth >= 16 || is_bare_name(name) == 0 { give 0 }
+  hold n = len(src)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(src, pos) != 10 {
+      raw = concat(raw, chr(sx_index(src, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "hold ") == 1 {
+      hold rest = trim(sub(line, 5, len(line)))
+      hold target = first_word(rest)
+      hold after = trim(sub(rest, len(target), len(rest)))
+      when string_eq(target, name) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+        hold init = trim(sub(after, 1, len(after)))
+        when len(init) == 0 || sx_index(init, 0) == 91 || is_text_literal(init) == 1 || sx_index(init, 0) == 34 { give 0 }
+        when fp_has_numstr(init) == 1 || str_call_index(init) >= 0 { give 0 }
+        when starts(init, "concat(") == 1 || starts(init, "chr(") == 1 || starts(init, "numstr(") == 1 || starts(init, "read_file(") == 1 || starts(init, "arg(") == 1 || starts(init, "getenv(") == 1 || starts(init, "child_recv(") == 1 || starts(init, "child_line(") == 1 || starts(init, "http_get(") == 1 { give 0 }
+        hold type_name = first_word(init)
+        hold type_tail = trim(sub(init, len(type_name), len(init)))
+        when struct_type_index(type_name) >= 0 && starts(type_tail, "{") == 1 { give 0 }
+        // is_bare_name also admits digit-only tokens, so classify numeric
+        // literals before following a name alias.
+        hold magnitude = init
+        when len(init) > 1 && sx_index(init, 0) == 45 { magnitude = sub(init, 1, len(init)) }
+        when all_digits(magnitude) == 1 || is_decimal_literal(magnitude) == 1 { give 1 }
+        // A direct alias is numeric only if its source is itself a declared
+        // scalar. The depth bound rejects cycles and malformed alias chains.
+        when is_bare_name(init) == 1 {
+          when string_eq(init, name) == 1 { give 0 }
+          give dbl_top_level_scalar_slot(init, depth + 1)
+        }
+        // A selector can name a string field; the statement emitter will give
+        // the more specific type diagnostic rather than widening its caller.
+        hold dot = find_byte(init, 46)
+        when dot > 0 && dot + 1 < len(init) && is_name_char(sx_index(init, dot - 1)) == 1 && is_name_char(sx_index(init, dot + 1)) == 1 && (sx_index(init, dot - 1) < 48 || sx_index(init, dot - 1) > 57 || sx_index(init, dot + 1) < 48 || sx_index(init, dot + 1) > 57) { give 0 }
+        give 1
+      }
+    }
+  }
+  give 0
+}
+
+// Only promote a run-time arithmetic return when every use is either a
+// whole-call `show` or a whole-call stored in a top-level scalar declaration or
+// assignment. The destination's kind is promoted by the next fixed-point scan,
+// so the caller copies the pair into an 8-byte slot instead of reinterpreting
+// it as a word. Function-local stores, list elements, call-mixed expressions
+// and other call-site shapes keep the integer result kind until widened.
+make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
+  when fi < 0 { give 0 }
   hold seen = 0
   hold scope = 0
   while scope <= fn_count {
@@ -19237,9 +19292,30 @@ make dbl_call_uses_show_only(fi: num) -> num {
       when len(line) > 0 && starts(line, "make ") == 0 && dbl_line_calls_function(line, fi) > 0 {
         hold call_count = dbl_line_calls_function(line, fi)
         seen = 1
-        when starts(line, "show ") == 0 || call_count != 1 { give 0 }
-        hold show_value = trim(sub(line, 5, len(line)))
-        when dbl_whole_call(show_value) != fi { give 0 }
+        when call_count != 1 { give 0 }
+        hold accepted = 0
+        when starts(line, "show ") == 1 {
+          hold show_value = trim(sub(line, 5, len(line)))
+          when dbl_whole_call(show_value) == fi { accepted = 1 }
+        }
+        when starts(line, "hold ") == 1 && scope == 0 {
+          hold rest = trim(sub(line, 5, len(line)))
+          hold nm = first_word(rest)
+          hold after = trim(sub(rest, len(nm), len(rest)))
+          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
+            hold assigned = trim(sub(after, 1, len(after)))
+            when dbl_whole_call(assigned) == fi { accepted = 1 }
+          }
+        }
+        when scope == 0 && starts(line, "hold ") == 0 && starts(line, "show ") == 0 {
+          hold nm = first_word(line)
+          hold after = trim(sub(line, len(nm), len(line)))
+          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
+            hold assigned = trim(sub(after, 1, len(after)))
+            when dbl_whole_call(assigned) == fi { accepted = 1 }
+          }
+        }
+        when accepted == 0 { give 0 }
       }
     }
     scope = scope + 1
@@ -19288,6 +19364,17 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
           when sx_index(ex, 0) != 91 && dbl_expr_is_double(ex, dv) == 1 && slot_of(dv, nm) < 0 {
             dv = concat(dv, concat(concat("|", nm), "=1|"))
             hold hmark = dbl_scope_mark(sidx, nm, 1)
+            changed = 1
+          }
+          // A scalar local initialized by no-call run-time arithmetic is also
+          // a double on all targets through their gated FP paths. Keep
+          // comparisons, calls and literal-only expressions on their existing
+          // paths; the latter is already folded by the constant evaluator.
+          // This promotes only the target scalar slot, never a list element or
+          // an integer-returning call result.
+          when sx_index(ex, 0) != 91 && struct_type_index(first_word(ex)) < 0 && text_has_arith_op(ex) == 1 && text_has_any_cmp(ex) == 0 && dbl_expr_is_double(ex, dv) == 0 && needs_fp_arith(ex) == 1 && slot_of(dv, nm) < 0 {
+            dv = concat(dv, concat(concat("|", nm), "=1|"))
+            hold hwmark = dbl_scope_mark(sidx, nm, 1)
             changed = 1
           }
           // A list whose elements are doubles: one double-valued literal
@@ -19378,20 +19465,20 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
       when fi >= 0 && starts(line, "give ") == 1 {
         hold gv = trim(sub(line, 5, len(line)))
         // A `give` that mixes arithmetic with a call does not retype the body.
-        // The x87 evaluator's temporary pairs are static, and one call may
-        // re-enter the body and overwrite the value computed beside it.
+        // Runtime-FP temporary pairs are static, and one call may re-enter the
+        // body and overwrite the value computed beside it.
         hold gv_mixed = 0
         when text_has_call(gv) == 1 && text_has_arith_op(gv) == 1 { gv_mixed = 1 }
         // Every return site must publish one shape. If another give mixes a
         // call with arithmetic, keep this one on the same integer path too.
         when gv_mixed == 0 && body_has_call_give(text) == 1 { gv_mixed = 1 }
         // A no-call run-time arithmetic give can use the double result ABI on
-        // i386 only when every caller consumes the whole call directly in
-        // `show`; otherwise it might be read as an integer slot/list/argument.
+        // every target only when every caller consumes the whole call in `show`
+        // or stores it in a top-level scalar slot that inference will widen.
         hold gv_double = dbl_expr_is_double(gv, dv)
         when fn_retstr[fi] == 0 && gv_mixed == 0 && gv_double == 0 && text_has_any_cmp(gv) == 0 && needs_fp_arith(gv) == 1 {
           hold give_call = body_has_any_call_give(text)
-          when give_call == 0 && dbl_call_uses_show_only(fi) == 1 { gv_double = 1 }
+          when give_call == 0 && dbl_call_uses_show_or_top_level_store(fi) == 1 { gv_double = 1 }
         }
         when fn_retstr[fi] == 0 && gv_mixed == 0 && gv_double == 1 {
           fn_retstr[fi] = 2
@@ -19423,26 +19510,11 @@ make dbl_infer() -> num {
   give 0
 }
 
-// A double parameter or result needs the i386 x87 unit and the `%g` routine;
-// the other two targets have neither, so they refuse the program by name
-// rather than emit an image that would print two raw words.
+// Double parameters/results use the same two-word custom ABI as strings. The
+// arithmetic evaluator is target-specific (x87 on i386, FP instructions on
+// AArch64, and the embedded integer-only helper on RV64IM), while the ABI
+// itself is shared by all three images.
 make dbl_check_arch() -> num {
-  when arch == 0 { give 0 }
-  hold fi = 0
-  while fi < fn_count {
-    when fn_retstr[fi] == 2 {
-      hold badret = fail(1, concat(concat("line ", numstr(fn_line[fi])), concat(concat(": '", nth_field(fn_nametbl, fi)), "' returns a double, which is not supported on this target yet; only i386 has a floating-point unit")))
-    }
-    hold row = nth_field(fn_ptypetbl, fi)
-    hold k = 0
-    while k < fn_arity[fi] {
-      when ptype_at(row, k) == 2 {
-        hold badpar = fail(1, concat(concat("line ", numstr(fn_line[fi])), concat(concat(": parameter '", ptype_name(row, k)), concat(concat("' of '", nth_field(fn_nametbl, fi)), "' is a double, which is not supported on this target yet; only i386 has a floating-point unit"))))
-      }
-      k = k + 1
-    }
-    fi = fi + 1
-  }
   give 0
 }
 
@@ -19477,7 +19549,7 @@ make emit_dbl_call(text: str) -> num {
 }
 
 // The accumulator holds a 32-bit integer: convert it to a double in a fresh
-// absolute pair with x87 `fild`/`fstp` and return that pair's offset.
+// absolute pair with the target's int-to-double path and return that offset.
 make emit_int_to_dbl_pair() -> num {
   when arch == 2 {
     hold pair = len(data)
@@ -19623,19 +19695,20 @@ make dbl_load_word(src: num) -> num {
 }
 
 
-// ---- floating-point expressions (i386) ---------------------------------------
+// ---- bounded scalar runtime-FP lowering -------------------------------------
 //
-// A Sayanox number is a double, so `a / b`, `x + 1` where `x` holds a double
-// and `1.5 * 2` are ordinary arithmetic. This backend keeps integers in 32-bit
-// words, so an expression whose VALUE is a double is evaluated on the x87 unit
-// instead: every integer operand is converted with `fild`, every double operand
-// is loaded with `fld`, and the result is published in an 8-byte pair the
-// existing readers already understand. A comparison answers 0/1 in the
-// accumulator, because a comparison's value is a number, not a double.
+// Sayanox numbers are doubles, while the established integer path uses 32-bit
+// words. When a gated scalar context needs a double result, the compiler
+// publishes an 8-byte pair; comparisons publish 0/1. The target lowering is
+// x87 on i386, hardware FP on AArch64 and an integer-only software-FP helper on
+// RV64IM. This does not make every expression shape legal: broader composite
+// fixtures, FP terms in logical chains, double-valued indices and double lists
+// remain outside the AArch64/RV64IM guarantee.
 //
-// Only i386 has an x87 unit, so the other two targets refuse these expressions
-// by name. A constant expression is still folded at compile time on every
-// target, exactly as before, so no existing image moves.
+// Literal-only expressions still fold at compile time on every target. The
+// native gates exercise compiler-emitted runtime-FP fixtures under a C-lane
+// output oracle; emulator-only instruction probes do not establish this
+// lowering.
 
 // `fld qword [x]`: push the double at absolute data offset `x`.
 make fp_fld(x: num) -> num {
@@ -19901,15 +19974,15 @@ make fp_status_word(v: num) -> num {
   give low
 }
 
-// Does this expression need the x87 evaluator? 0 = it is a 32-bit integer
-// expression, 1 = its value is a double, 2 = it is a comparison that involves a
-// double, which is evaluated on the x87 stack but answers 0/1.
+// Does this expression need the target runtime-FP evaluator? 0 = 32-bit integer
+// expression, 1 = value is a double, 2 = comparison involving a double that
+// answers 0/1. The caller still applies the bounded context/target eligibility
+// rules before using a result in a store, call, condition or index.
 //
-// The rule is by value, not by text: a decimal literal, a `/`, a name whose
-// slot holds a double and a call of a double-returning make produce doubles; an
-// integer-returning call produces an integer whatever its arguments are, an
-// index is always an integer, and an integer-only comparison stays on the
-// integer path, so no pre-existing image moves.
+// The rule is by value, not by text: a decimal literal, `/`, a double slot or a
+// double-returning call produces a double; an integer-returning call produces
+// an integer whatever its arguments are, and an integer-only comparison stays
+// on the integer path.
 make expr_is_fp(text: str) -> num {
   hold r = expr_fp_walk(text)
   when r == 0 { give 0 }
@@ -21428,9 +21501,10 @@ make run() -> num {
   src = main_only
   src = lift_structs()
   // Which `num` parameters and `-> num` results are doubles is decided by the
-  // whole program before anything is emitted, and a target without an x87 unit
-  // refuses a program that needs one. The builtins are declared after this, so
-  // the scan never sees read_file/write_file/http_get as user functions.
+  // whole program before anything is emitted. Scalar double calls use the
+  // target-specific ABI; unsupported double-list/index contexts fail at their
+  // own named checks. The builtins are declared after this, so the scan never
+  // sees read_file/write_file/http_get as user functions.
   hold dinfer = dbl_infer()
   hold darch = dbl_check_arch()
   hold ioscan = io_scan()

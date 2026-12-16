@@ -1,0 +1,9 @@
+struct Point {
+  x: num
+}
+make store_square(n: num) -> num {
+  give n * n
+}
+hold point = Point { x: 0 }
+point = store_square(46341)
+show point
