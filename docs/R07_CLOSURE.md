@@ -103,7 +103,7 @@ anchor/source-entry verification in **3m46.284s**.
 The regenerated compiler recovery archive has **152** byte-verified chunks;
 the live Linguist audit counts **556** generated paths. The Stage 2 inventory
 is **122 = 81 maintained + 41 standalone**, and the source census is
-**1,051 `.sa` / 8,025,849 bytes**. Stage 2 does not close stages 3–7.
+**1,051 `.sa` / 8,026,732 bytes**. Stage 2 does not close stages 3–7.
 
 ## Standalone-module disposition audit
 
