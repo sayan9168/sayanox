@@ -51,7 +51,9 @@ make cmd_all_sayanox() -> num {
   hold dir = gl_ensure_dir("selfhost/seed_tests")
   hold inventory = "selfhost/seed_tests/all-sayanox-tracked.out"
   // No glob: every tracked path is classified, so an added language is visible.
-  hold tracked = pg_capture("git ls-files", inventory)
+  // Resolve from the repository root even when a no-Makefile integration runs
+  // this audit in a nested workspace below the checkout.
+  hold tracked = pg_capture("git -C \"$(git rev-parse --show-toplevel)\" ls-files", inventory)
   hold names = read_file(inventory)
   hold counts = [0, 0, 0, 0, 0]
   hold foreign = ""

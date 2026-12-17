@@ -328,8 +328,8 @@ no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
 41 are retained with the source-level technical boundaries above. Retention is
 not acceptance coverage.
 
-The prospective tracked source census at this Stage 6 audit snapshot is
-**1,063 `.sa` files / 8,144,879 bytes**. The Linguist attribute audit reports **558 generated paths**, including
+The prospective tracked source census at the final R07 closure snapshot is
+**1,063 `.sa` files / 8,145,056 bytes**. The Linguist attribute audit reports **558 generated paths**, including
 152 compiler-bundle chunks; no tracked C/H or shell implementation is present.
 The only foreign-language support paths are the two test-only Python oracle
 scripts and the Linux/Python runtime socket relay listed in
