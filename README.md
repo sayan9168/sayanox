@@ -9,6 +9,7 @@
 **File extension: `.sa`** · Bootstrap written in Sayanox itself · Native AOT (x86-64 Linux)
 
 [![License: MIT OR Sayanox](https://img.shields.io/badge/License-MIT%20OR%20Sayanox-blue.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25321257.svg)](https://doi.org/10.5281/zenodo.25321257)
 [![Language](https://img.shields.io/badge/Language-Sayanox-blue)](https://github.com/sayan9168/sayanox)
 [![CI](https://github.com/sayan9168/sayanox/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sayan9168/sayanox/actions/workflows/ci.yml)
 [![full-bootstrap](https://github.com/sayan9168/sayanox/actions/workflows/full-bootstrap.yml/badge.svg?branch=main)](https://github.com/sayan9168/sayanox/actions/workflows/full-bootstrap.yml)
@@ -262,6 +263,12 @@ A change lands with the gate that proves it: add a `./sx target test-*` target, 
 the four hard gates green with gen3 == gen4, update the two status tables
 above, and leave a dated folder in `docs/gate-logs/`. If a claim cannot be
 checked by a target, it belongs in the **Remaining** table instead.
+
+---
+
+## Cite Sayanox
+
+Sayanox is archived in Zenodo. Cite the record with [DOI `10.5281/zenodo.25321257`](https://doi.org/10.5281/zenodo.25321257), or use the metadata in [`CITATION.cff`](CITATION.cff) via GitHub's **Cite this repository** feature.
 
 ---
 
