@@ -1,0 +1,118 @@
+// selfhost/runtime_strlen_cache_test.sa -- Cached string-length semantics.
+// Exercises both native/C cache thresholds (64 and 4096 bytes), replacement in
+// each slot, negative indexing, short strings and collections between hits.
+// The seed metadata C probe separately forces same-address reuse; conservative
+// stack scanning is allowed to retain dead frames in this language-level test.
+
+make slc_fail(msg: str) -> num {
+  hold w = write_file("/dev/stderr", concat("runtime_strlen_cache_test: ", concat(msg, "\n")))
+  give 0 - 1
+}
+
+make slc_repeat(byte: num, count: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < count {
+    out = concat(out, chr(byte + i % 23))
+    i = i + 1
+  }
+  give out
+}
+
+make slc_sum(s: str) -> num {
+  hold total = 0
+  hold i = 0
+  while i < len(s) {
+    total = total + sx_index(s, i)
+    i = i + 1
+  }
+  give total
+}
+
+make slc_check(byte: num, count: num) -> num {
+  hold s = slc_repeat(byte, count)
+  when len(s) != count {
+    give slc_fail("boundary length")
+  }
+  when sx_index(s, 0) != byte {
+    give slc_fail("first byte")
+  }
+  when sx_index(s, -1) != byte + (count - 1) % 23 {
+    give slc_fail("negative index")
+  }
+  hold expect = 0
+  hold i = 0
+  while i < count {
+    expect = expect + byte + i % 23
+    i = i + 1
+  }
+  when slc_sum(s) != expect {
+    give slc_fail("forward sum")
+  }
+  give expect
+}
+
+make slc_drop_and_collect(round: num) -> num {
+  // Fill slot 0, then let the caller collect before allocating a longer value.
+  hold dropped = slc_repeat(97 + round % 7, 5000)
+  hold sum = slc_sum(dropped)
+  give len(dropped)
+}
+
+hold bad = 0
+hold sizes = [63, 64, 65, 4095, 4096, 4097]
+hold i = 0
+while i < len(sizes) {
+  hold expect = slc_check(65 + i, sizes[i])
+  show sizes[i]
+  show expect
+  i = i + 1
+}
+
+// Alternate strings in each cache slot so every hit is preceded by eviction.
+hold long_a = slc_repeat(65, 5000)
+hold long_b = slc_repeat(89, 5001)
+hold short_a = slc_repeat(97, 64)
+hold short_b = slc_repeat(103, 65)
+hold round = 0
+while round < 24 {
+  when (len(long_a) != 5000) or (len(long_b) != 5001) {
+    bad = bad + 1
+  }
+  when sx_index(long_a, -1) != 65 + 4999 % 23 {
+    bad = bad + 1
+  }
+  when sx_index(long_b, -1) != 89 + 5000 % 23 {
+    bad = bad + 1
+  }
+  when (len(short_a) != 64) or (len(short_b) != 65) {
+    bad = bad + 1
+  }
+  when sx_index(short_a, 63) != 97 + 63 % 23 {
+    bad = bad + 1
+  }
+  when sx_index(short_b, -1) != 103 + 64 % 23 {
+    bad = bad + 1
+  }
+  hold dropped_len = slc_drop_and_collect(round)
+  hold reclaimed = gc()
+  hold replacement_len = 5001 + round % 3
+  hold replacement = slc_repeat(111, replacement_len)
+  when dropped_len != 5000 or len(replacement) != replacement_len {
+    bad = bad + 1
+  }
+  when sx_index(replacement, -1) != 111 + (replacement_len - 1) % 23 {
+    bad = bad + 1
+  }
+  round = round + 1
+}
+show len(long_a)
+show sx_index(long_a, -1)
+show len(long_b)
+show sx_index(long_b, -1)
+show len(short_a)
+show sx_index(short_a, -1)
+show len(short_b)
+show sx_index(short_b, -1)
+show bad
+show "runtime-strlen-cache-ok"

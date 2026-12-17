@@ -1,15 +1,14 @@
-// Demo for stdlib/sxlog.sa
+// Explicit persistent logger state; no mutable module-global threshold.
 use "stdlib/sxlog.sa"
 
-sxlog_set_level(0)   // DEBUG
+hold logger = sxlog_new(0) // DEBUG
+hold logger1 = sxlog_write(logger, 1, "Sayanox logger ready")
+hold logger2 = sxlog_write(logger1, 0, "detailed state check")
+hold logger3 = sxlog_write(logger2, 2, "something looks off")
+hold logger4 = sxlog_write(logger3, 3, concat("failed to open file", chr(10)))
 
-sxlog_info("Sayanox logger ready")
-sxlog_debug("detailed state check")
-sxlog_warn("something looks off")
-sxlog_error("failed to open file")
-
-hold cfg_text = "host=127.0.0.1\nport=8080\n# comment\ndebug=1\n"
-hold pairs = sxcfg_parse(cfg_text)
-show sxcfg_get(pairs, "host")
-show sxcfg_get(pairs, "port")
-show sxcfg_has(pairs, "debug")
+// emit performs no I/O and leaves its input logger unchanged.
+hold event = sxlog_info(logger4, "formatted without printing")
+show event.line
+show event.logger.emitted
+show logger4.emitted

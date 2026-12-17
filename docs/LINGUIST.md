@@ -11,9 +11,11 @@ merged into `github-linguist/linguist`.
 - GitHub's `GET /repos/sayan9168/sayanox/languages` returned `{}` on 2026-12-12.
   The bar is empty—not a current C / Makefile / Shell distribution. Those
   maintained sources have been retired.
-- The current reconciled tree has **1,032 tracked `.sa` files** totalling **7,314,599 bytes**
-  (including tests/fixtures; regenerate this at submission
-  time—it is not a Linguist-classified byte total). The pre-#151 R01 baseline
+- The current integrated tree has **1,055 tracked `.sa` files** totalling **8,033,764 bytes**
+  after Native32 PR #154; the R07 Stage 2 PR-head checkpoint was 1,051 files /
+  8,024,710 bytes. (These include tests/fixtures; regenerate at submission
+  time—they are not Linguist-classified byte totals.) The R07 Stage 1 checkpoint
+  was 1,036 files / 7,368,955 bytes, and the pre-#151 R01 baseline
   on 2026-12-12 was 1,024 files / 7,162,733 bytes. There are no
   tracked `.c`, `.h` or `.sh` files and no Makefile.
 - `.gitattributes` marks `.sa` detectable and pre-declares
@@ -123,7 +125,7 @@ tracked file with `git check-attr`: all 173 `.sa` files (167 existing plus the
 
 The generated-artifact rules mark the remaining tracked chunk files and cover:
 
-- `*.b64` — the 151 chunks in `selfhost/compiler_min_gz/`, the offline copy of
+- `*.b64` — the 152 chunks in `selfhost/compiler_min_gz/`, the offline copy of
   `selfhost/compiler_min.sa` that the restore path falls back to
 - `*.part`, `*.cpart` — other split fragments
 

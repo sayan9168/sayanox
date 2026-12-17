@@ -1,0 +1,1598 @@
+// stdlib/ubidi.sa -- Unicode Bidirectional Algorithm (UAX #9, `ubd_`).
+//
+// Dependency: import stdlib/utf8.sa BEFORE this module. As with the other
+// Unicode layers, this module names u8_* without a diamond import.
+//
+// Unicode 17.0.0 / UAX #9 revision 51: BD1-BD16, P1-P3, X1-X10, W1-W7,
+// N0-N2, I1-I2 and line-local L1/L2. L4 exposes normative mirroring flags and
+// informative glyph substitutions; font glyph selection and L3 shaping remain
+// renderer responsibilities. HL1 is the mode argument (0 LTR, 1 RTL, 2 auto);
+// FSI always uses P2/P3 auto direction. No HL2-HL6 or locale tailoring.
+//
+// Provenance: DerivedBidiClass.txt, BidiBrackets.txt, BidiMirroring.txt and
+// UnicodeData.txt (normative Bidi_Mirrored, field 9), all Unicode 17.0.0.
+// unicode-org/unicodetools commit ecd26be2e82be37609090942c14e518e57e905d8
+// and pinned UCD mirror 2c268d8a2f669207374dfa5834c1de19efdc22df agree by Git
+// blob identity; UnicodeData blob fca68e3e154e62e49727ecf69f1df442582bfa96.
+// Unicode License V3 applies (LICENSE-UNICODE and each payload's notice).
+//
+// Scalar-list APIs accept at most 4096 scalars, including U+0000. String APIs
+// require well-formed UTF-8 and inherit Sayanox's NUL-free string model.
+// X9-removed entries have level and inverse position -1 and are absent from
+// visual order. SxBidiLine indices and levels are relative to its start;
+// SxBidiParagraph's single-line convenience fields are relative to zero.
+// ubd_line/ubd_line_spans apply L1/L2 independently to scalar boundaries
+// (for example ulb_breaks_cp), never a paragraph-wide display reversal.
+//
+// Lightweight ubd_resolve_cp / ubd_resolve_types return SxBidiResolution and
+// share the exact core used by the rich struct API. P1 returns a flat
+// SxBidiDocument; ubd_doc_paragraph reconstructs a typed paragraph by index.
+// The types variant has no scalar identities and therefore performs no N0
+// paired-bracket processing, matching BidiTest.txt's contract. Invalid input,
+// mode, internal paragraph separators or cap overflow is explicit (ok == 0 or
+// an empty result); ubd_paragraph_cp permits one trailing B character.
+
+make ubd_unicode_version() -> str {
+  give "17.0.0"
+}
+
+make ubd_uax_revision() -> num {
+  give 51
+}
+
+make ubd_max_cps() -> num {
+  give 4096
+}
+
+make ubd_max_depth() -> num {
+  give 125
+}
+
+make ubd_max_bracket_depth() -> num {
+  give 63
+}
+
+make ubd_ltr() -> num {
+  give 0
+}
+
+make ubd_rtl() -> num {
+  give 1
+}
+
+make ubd_auto() -> num {
+  give 2
+}
+
+make ubd_class_count() -> num {
+  give 23
+}
+
+make ubd_cls_l() -> num {
+  give 0
+}
+
+make ubd_cls_r() -> num {
+  give 1
+}
+
+make ubd_cls_al() -> num {
+  give 2
+}
+
+make ubd_cls_en() -> num {
+  give 3
+}
+
+make ubd_cls_es() -> num {
+  give 4
+}
+
+make ubd_cls_et() -> num {
+  give 5
+}
+
+make ubd_cls_an() -> num {
+  give 6
+}
+
+make ubd_cls_cs() -> num {
+  give 7
+}
+
+make ubd_cls_nsm() -> num {
+  give 8
+}
+
+make ubd_cls_bn() -> num {
+  give 9
+}
+
+make ubd_cls_b() -> num {
+  give 10
+}
+
+make ubd_cls_s() -> num {
+  give 11
+}
+
+make ubd_cls_ws() -> num {
+  give 12
+}
+
+make ubd_cls_on() -> num {
+  give 13
+}
+
+make ubd_cls_lre() -> num {
+  give 14
+}
+
+make ubd_cls_rle() -> num {
+  give 15
+}
+
+make ubd_cls_lro() -> num {
+  give 16
+}
+
+make ubd_cls_rlo() -> num {
+  give 17
+}
+
+make ubd_cls_pdf() -> num {
+  give 18
+}
+
+make ubd_cls_lri() -> num {
+  give 19
+}
+
+make ubd_cls_rli() -> num {
+  give 20
+}
+
+make ubd_cls_fsi() -> num {
+  give 21
+}
+
+make ubd_cls_pdi() -> num {
+  give 22
+}
+
+// >>> GENERATED TABLES BEGIN (Unicode 17.0.0; see header)
+// Eight base-64 bytes encode an exact 48-bit (lo << 27) | (hi << 6) | value.
+// Alphabet: ASCII 48..112 except 63 (?), avoiding C trigraphs.
+// 1611 rows: merged explicit [lo, hi, Bidi_Class].
+make ubd_bc_ranges_packed() -> str {
+  give "000000890018009;001A00::001I00;;001Q00<<001Y00=:001a00L9003Q00O:003i00P;004000Q<004800S=004I00V5004a00[=005I00\\4005Q00]7005Y00^4005a00`7006000j3007A00k7007I010=008801K000;I01Q=00<801k000@I01o=00@i024900AY025:00Aa02P900E002Q700E802R=00EA02V500Ea02Z=00FA02[000FI02]=00FY02^900Fa02`=00G002b500GA02d300GQ02e=00GY02f000Ga02i=00H802j300HA02k000HI02p=00I003G000Ki03H=00L003g000Oi03h=00P00:i001H80:k=01HI0;1001IA0;@=01K00;B001KA0;P=01M00;U001MY0;^=01Na0;_001Ni0;p=01Q00=`801_00=d001_Q0=f=01_a0=h001`A0=n001`a0=o=01`i0=p001aQ0>5=01aa0>6001ai0>7=01b00>:001bQ0><001ba0>R001eI0@f001oa0@g=01oi0C2002AI0C9802BA0E`002W80FG002\\80G9002bA0G:=02bY0G>=02bi0G@502c80Gn802ha0Go102hi0Gp802i00H0102i80H2802iI0H3102iQ0H5802ia0H6102ii0H7802k00H[102ni0He103000I56030a0I7=03100I8203180I:5031I0I;2031Q0I<7031Y0I=2031a0I@=03200IK8033I0J:2039I0JP803<00JZ603=A0J[503=I0J]603=Y0J`203>00Ja803>80LF203Ka0LM803LY0LN603La0LO=03Li0LU803MY0LW203Mi0LY803N80LZ=03NA0L^803Na0L`203O00Lj303PA0M=203Ri0MA203S80MB803SA0M`203W00N:803ZY0OV203ea0Oa803g80Ob203i00P[103nI0Pd803oQ0Pf103oa0Pj=03pA0Pk103pY0Pn803pa0QF1042a0QJ8043A0QK1043I0QT8044Q0QU1044Y0QX804500QY104580Q^804600Qo104800RI104;80RL804;a0RO104<00R[204>00S@204C00SB604Ci0SP804E00T9204JA0TR804MA0TS604MI0U2804QI0Uj004XA0Uk804XI0Ul004XQ0Um804XY0V0004Y80V8804Z80V<004ZY0V=804Za0VA004[80VH804\\00VR004]A0VT804]Q0W0004a80W1804aA0W3004aY0W<004bi0WA004cI0WY004fA0Wa004gA0Wc004ga0Wj004hQ0Wm804hY0X0004i80X4804ii0X8004jI0X<004jY0X=804ja0X>004ki0XH004lQ0XN004li0XR004mA0XT804ma0Xb004oA0Xd504oQ0Xk004pI0Xl504pQ0Xn004pa0Xo805080Y28050I0Y30050Y0Y:0051i0YA0052I0YY0055A0Ya0056A0Yd0056Y0Yg005700Yj0057Q0Ym8057a0Z0005880Z28058i0Z88059I0Z=805:80ZB805;80ZM005;a0ZO005<a0Z`005>00Zb805>A0Ze005>Y0Zf805>a0Zg005A80[2805AI0[3005AY0[=005Bi0[B005CI0[Y005FA0[a005GA0[d005GY0[j005HQ0[m805HY0\\0005I80\\5805Ii0\\8805J80\\9005JI0\\<005JY0\\=805K00\\A005M00\\R005MA0\\T805Ma0\\a005O80\\b505P80\\j005PA0\\p805Q80]1805QA0]3005QY0]<005Ri0]A005SI0]Y005VA0]a005WA0]d005WY0]j005XQ0]m805XY0]o005Xi0]p805Y00^0005Y80^4805Yi0^8005ZI0^<005ZY0^=805[Y0^G805[i0^H005\\Q0^N005\\i0^R005]A0^T805]a0^h005aA0_2805aI0_3005aY0_:005ba0_A005cA0_F005d80_K005dQ0_M005da0_P005eI0_U005f00_[005fa0_j005ha0_p005i00`0805i80`2005ia0`8005jA0`<005jY0`=805k00`A005ki0`H005ma0`c005oI0`i=05p80`j505pA0`k=06000a0806080a30060Q0a48060Y0a<0061a0aA0062A0aY0065A0aj0067Q0am8067Y0an0067a0b0806880b40068a0b88069A0b=806:Y0bG806;00bK006;Q0bN006<00bR006<A0bT806<a0b`006>i0bh006@00bo=06@i0c0006A80c1806AA0c<006Ba0cA006CA0cY006FA0cd006GY0cj006HQ0cm806HY0d4006Ia0d8006JA0d;006JQ0d=806KY0dG006LQ0dO006M00dR006MA0dT806Ma0d`006O80dd006Q00e1806QA0e<006Ra0eA006SA0ek006XI0em806XY0f0006Y80f4806Ya0f8006ZA0f<006ZY0f=806Za0f@006[Q0fR006]A0fT806]a0fp006a80g1806aA0g3006aY0gG006dA0gb006gI0gl006hY0gn006i00h6006jA0h:806ji0hB006kA0hE806ka0hG806l00hP006ma0h`006oA0he007080ia007680ib8076A0id0076Q0ik8077i0ip507800j60078i0j>8079i0jL007A80k2007AQ0k4007Aa0k:007BQ0kT007EY0kV007Ei0ka007G80kb807GA0kd007GQ0km807HY0kn007I00l4007Ia0l6007J00l>807K00lJ007LQ0lP007Q00mH007T00mJ807TA0me007WY0mf807Wa0mg007Wi0mh807X00mi007X80mj807XA0mn=07Xa0n7007Z80n]007_80no807`i0np007a00o4807aY0o5007aa0o7807b00o<007bY0oH807d80om807ha0p5007ia0p6807ii0p<007ja0pK0080010]0085Y10a8086810b0086A10h8087010i0087810k8087I10m0087Y10o8087i11H008;011J808;A11N008;a11Q808<811a008>811e808>Y121008AA122808AI124008AY126808Ai12<008BY12=808Ba12M008DY12N808Da135008Ii137008JY13=008K01980099A19=009:019G009;019I009;A19N009<01:8009BA1:=009C01:a009GA1:f009H01:o009I01;0009IA1;5009J01;G009L01<A009SA1<F009T01=K009\\Y1=P809]01=m009a01>@009c01>J=09e01@f009p01@n00:001A0=0:081Jp00;A01K0<0;A81KK00;DI1KM=0;E01Li00;Q01MB00;SA1ME80;SY1MF00;Ti1Mb00;WA1Md80;WQ1Mg00;Y01NB00;[A1ND80;]01N]00;^a1Na00;_A1Nd80;a01Od00;gQ1Of80;ga1Og00;gi1On80;ha1P500;ia1P680;ii1P800;j81PD80;kQ1PK00;lI1PL50;lQ1PM00;lY1PN80;m01PZ00;o01Pj=0<001Q:=0<1I1Q=80<1a1Q>90<1i1Q@80<201QJ00<401Ri00<A01S400<AY1S680<Ai1SY00<F81SZ80<FA1S[00<G01Tf00<Q01UO00<U01US80<UI1UW00<Ui1UY80<V81U\\00<W01Ub00<WA1Uc80<WI1Ui00<X81Ul80<Y01V0=0<YQ1V5=0<Ya1V^00<_01Ve00<a01W\\00<g01X900<k01XK00<la1Xp=0=001YG00=2i1YI80=381YK00=3I1YL80=3a1ZF00=:a1ZG80=:i1ZH00=;01ZO80=<01ZQ80=<81ZR00=<A1ZS80=<I1ZU00=<Y1Z]80==Y1Zc00=>I1Zm80=@i1Zp80=A01[900=C01[J00=E01[^00=G01\\N80=M01\\\\80=Q01]380=QQ1]d00=WQ1]e80=WY1]f00=Wa1]k80=XI1]l00=XQ1]m80=XY1^100=YA1^280=YI1^<00=Za1^[00=^I1^d80=_Q1^p00=a01_180=aA1_R00=eA1_V80=ea1_X00=f01_Z80=fA1_[00=fI1_^80=fa1`V00=ma1`W80=mi1`X00=n01`Z80=nA1`]00=nY1`^80=na1`_00=ni1`b80=oA1`d00=pQ1a\\00>5Q1ad80>6Q1af00>6a1ah80>7I1b900>9Y1c:00>C01ck00>HY1d700>K01dC80>KI1dD00>KQ1dQ80>M81dR00>MA1dY80>N81d]00>NY1d^80>Na1dd00>OQ1de80>OY1dh00>P01dj80>PA1dk00>Q01gp00>i01hp80@001mF00@T01mN00@U01n500@Z01n=00@[01nH00@\\81nJ00@\\I1nL00@\\Y1nN00@\\i1nn00@a01oe00@ga1om00@hY1on=0@ha1oo00@hi1p1=0@iA1p400@ia1p<00@jY1p@=0@k01pD00@ka1pL00@lY1pP=0@m01p]00@nY1p`=0@oA1pe00@oa1pm00@pY1po=0A0020:<0A1I20=90A1a20>00A1i20@10A2020X=0A5020Y<0A5820Z:0A5A20[>0A5I20\\@0A5Q20]C0A5Y20^A0A5a20_B0A5i20`70A6020e50A6Y213=0A8Q21470A8Y21O=0A;i21P<0A<021V90A<a21WD0A<i21XE0A=021YF0A=821ZG0A=A21`90A>021a30A>821b00A>Q21j30A@A21l40A@Q21o=0A@i21p00AA022930ABA22;40ABQ22>=0AC022M00AE023150AK023a80AQ0241=0AQA24200AQI246=0AQi24700AR0249=0ARA24D00ASQ24E=0ASY24F00ASa24I=0AT824N00ATa24T=0AUQ24U00AUY24V=0AUa24W00AUi24X=0AV024Y00AV824Z=0AVA24^00AVa24_50AVi24j00AXA24l=0AXQ24p00AY0254=0AYY25900AZA25==0AZa25@00A[025P=0A]026800Ab826;=0Ac028B=0B2A28C40B2I28D50B2Q2<f=0BWa2=k00B`I2>E=0BcY2>F00Bca2AZ=0C802B:=0C<02C7=0CB02CL30CDQ2DZ00CNA2K\\=0DFQ2K]00DFY2Pp=0E002Tp00EQ02^d=0F_a2`p=0G002dU00GMY2d[=0GNI2d_00GNi2db80GOA2dd00GP82dp=0GQ02eV00GUi2eX00GVY2e^00GW02fX00G^i2fa00G`i2fp80Ga02gG00Ge02gW00Gf02g_00Gg02gg00Gh02go00Gi02h600Gj02h>00Gk02hG00Gl02hO00Gm02hp80H002jN=0HA02kJ=0HDI2ld=0HQ02pF=0Ho02pp=0I00300<0I08304=0I0Y30700I1030Q=0I4830Z00I5A30^80I5a30`00I6030a=0I6830f00I6a30h=0I7030m00I7Y30p=0I8832G00ID832K80IDI32M=0IDY32P00IE032Q=0IE833k00IPI33l=0IPQ33p00IQY34`00IW836>00Ic036p00Ii037V=0Ini37`=0Io038M00J3Y38O=0J4039@00J:039P=0J<039l00J@Q39o=0J@i3:a00JG83:p=0JI03;;00JJQ3;@=0JK03=g00J_i3=k=0J`I3@N00Jla3@P=0Jm03@o00Jpi3@p=0K004gp00Wi04hp=0X00:C<01CC0:D6=1CK0:I<01D1Y:I@=1D20:I\\01D80:J_01D=i:Jc81D>I:Jd=1D>Q:Jn81D@a:Jp=1DA0:KN01DDa:KP81DE0:L`01DO0:Lb81DOA:Lh01DQ0:MR=1DUA:O701Db0:O8=1Db8:PM01Do8:Q101E0A:Q281E0I:Q501E0a:Q681E0i:Q:01E1I:Q;81E1Q:QU01E4Y:QW81E4i:QX01E50:Q\\=1E5Q:Q]81E60:Qh01E70:Qj51E80:Rd01E>Q:Rh=1EA0:T301EIQ:T581EJa:TJ01EM0:Tb81EOA:To01EPi:Tp81EQ0:UV01EUa:U^81EVa:V601EYi:VB81E[A:VD01E\\i:Vm01Ea0:W281EaI:Wc01EgI:Wd81EgQ:Wf01Ega:Wj81EhA:Wl01EhQ:Wn81Eha:X=01Eji:XJ01Ela:XU01EmY:XV81Ema:Xo01F00:YY01F58:Y_81F5i:Ya01F68:Yc81F6I:Ye01F6Y:Yg81F80:Z201F8I:Z381F8Q:Z;01F9Q:Z<81F9Y:Z=01F:0:ZJ01F;Q:Zl01F@Q:Zm81F@Y:[`01FG0:[a81FG8:[b01FGA:[e81FGY:[g01FGi:[i81FH8:[n01FHa:[p81FI0:\\001FI8:\\181FIA:\\201FLI:\\\\01FNQ:\\^81FNa:\\f01FOa:\\g81FQ8:]601FR8:]>01FS8:]G01FU0:]W01FV0:]_01FW0:^Z01F^A:^\\=1F_0:`U01FmY:`V81Fma:`X01Fn0:`Y81Fn8:`]01FnY:`^81Fo0:`j01G00=OT01\\g0=P601\\jI=Pl01a00@Z^01n>0@\\J01nQ0@]601nSI@]H01nTY@]N11nTa@]O81nTi@]Y11nV8@]Z41nVA@]g11nX0@]m11nXa@]o11nY0@^111nYI@^411nYa@^@11n[0@`221niI@`C=1nkI@en21oXa@f@=1o[0@g@21oc0@gB=1ocA@h721oj0@h@=1ok0@h`91oo0@hm21opY@hp=1p00@i@81p20@iJ=1p40@i`81p60@j@=1p:0@jA71p:8@jB=1p:A@jC71p:Q@jE=1p:Y@jF71p:a@jO=1p;i@jP51p<0@jR=1p<A@jT41p<Q@jW=1p=0@jY=1p=8@j[51p=I@j\\=1p>0@je21p>a@lm21pPi@lp91pQ8@m2=1pQI@m551pQa@m:=1pRI@m;41pRQ@m<71pRY@m=41pRa@m@71pS0@mJ31pTA@mK71pTI@mQ=1pU8@mk01pXI@n0=1pY8@nK01p\\I@nV=1p]a@oo01piA@p701pjA@p@01pkA@pH01plA@pM01pm0@pR51pmA@pU=1pmY@pW51pn0@p_=1po0@pi91pp8@pn=1ppa@pp92000A0;0201YA0W02050A0k0207QA0n0207iA1=020:0A1N020A0A3k020Q0A40020Q8A41=20QAA42020QiA4d020WiA4p020Y0A6<=20bYA6>020c0A6M=20e0A6Q=20k0A7m020pYA7n821A0A:M021E0A;A021M0A;Q821M8A;l321Q0A<T021VYA=:021[0A=f021_aA=k821a0A>N021diA@3021j0A@F02200ACN022E0ACZ022G0ADD022L0ADl022Q0AEX022W0AFT022^iAFk022`QAG:022bQAGC022cQAGF022ciAGR022eIAGb022gIAGj022hIAGm022i0AHd02300AMg023Y0ANF023]0ANX023a0AO5023aiAOa023gAAOk02400AQ512410AQ81241AAQf1246iAQi1247QAQm1247iARF124:iASO124EiAS`124M0ATc124OQATf124PIAUL124TiAUP=24U0AUj124XiAVJ124a0AWh124hQAX@124kAAY012508AY38250YAY68251QAY@82520AYD1252YAYH12538AYf12570AYk8257iAYp82580AZ8125:0AZI125<0A[P125I0A\\U125MYA\\W825NIA\\g125Q0A]f125X8A]p=25Y0A^F125\\0A^c125`0A_B125d8A_M125f8A_`12600Ab8126A0Acc126I0Adc126PAAdp126Q0AeT226UQAeX826W0Aej626Y0Af9626ZAAfV126^8Af^826^aAf_=26^iAg5126baAg@127<0Ajo627A0AkZ127FIAk]827FYAk^127G0Akb127IAAl7227K0AlI=27PAAlp827Q0AmX127W0An5227YaAnA827[8AnJ227_0Ao1127aAAo5827aaAo9127g0Ap;127m0Apg12800B0002808B018280AB0h02870B168288iB1=028:AB1V=28<aB1`028>0B1a828>8B1c028>IB1e828>YB1f028@iB21828AAB2c028GIB2g828GiB2i028H8B2k828HIB31028IAB32828JYB3=028K0B3Y028O0B3j028Q0B42828QIB4W028UiB4\\828VQB4]028VYB4e828WaB57028[0B5c028_IB5d828_QB5g028a0B61828aAB6f028gaB6o828hiB78028j8B7<828jYB7>028jiB7@828k0B7P028m8B7e02900B8B0292IB8_0295iB8b8296AB8d0296QB8e8296YB8f0296aB8h82970B8n0297aB8o8297iB9002988B91829A0B:6029B0B:8029BAB:=029BiB:N029DiB:Z029G0B;O029LiB;P829M0B;S029MIB;[829O0B;j029Q0B<1829QAB<3029QYB<<029RiB<A029SIB<Y029VAB<a029WAB<d029WYB<j029XIB<m829XYB<p029Y0B=0829Y8B=4029YiB=8029ZIB==029[0B=A029[iB=H029\\YB=T029]aB=]829_0B=e829a0B>9029bIB>;029baB>>029c0B>f029giB>k029hIB@0829iAB@2029iYB@5029iiB@:029jQB@=029jaB@>829jiB@@029k0B@A829k8B@B029kAB@C829kIB@F029kiB@I029m8B@S82:00BAh02:70BAp82:80BB102:8ABB482:8YBB502:8aBB682:8iBBL02:;YBBN02:;aBBO82:;iBBR02:A0BCc02:GIBCi82:H8BCj02:HABCk82:HIBCo02:HiBD082:I8BD102:IABD382:IQBD702:K0BDJ02:a0BGb02:gABGf82:h0BGl02:hQBGn82:haBGo02:hiBH082:i8BHL02:lQBHN82;00BIc02;6IBIk82;7IBIm02;7YBIn82;7aBIo02;7iBJ082;88BJ402;:0BJJ02;<0BJ]=2;A0BK[02;FIBK\\82;FQBK]02;FYBK^82;FaBK`02;G0BKf82;GaBKg02;GiBKh82;H0BKj02;I0BL902;K0BLT02;Q0BMK02;TYBMN82;TaBMO02;TiBMP82;U0BMR02;UABMV82;UaBMW02;UiBM\\82;W0BN602<00BQ_02<5iBQh82<70BQi02<78BQk82<7IBQl02<E0BTc02<PiBU602<R8BU902<RQBUD02<SYBUG02<T0BUf02<WiBUi02<XIBUm82<XYBUn02<XaBUo82<XiBV202<YIBV382<YQBV602<[0BVJ02<e0BWX02<fABXD02<kQBXH82<lABXL82<lQBXP02<m0BXQ82<m8BXU02=00BY002=08BY682=0iBY802=18BY:82=1IBYc02=6IBYi82=78BYk02=7IBYo82=7iBZ602=8iBZ782=:0BZA02=:8BZG82=:iBZI02=;8BZL82=;QB[902=BAB[G82=CiB[H02=D0B[J82=DAB[S02=G0B\\i02=Q0B]902=]0B^Q82=]8B^R02=]AB^U82=]YB^V02=]aB^W82=]iB^X02=i0B`R02=o0B`j02>00Ba802>1ABa`02>60Bag82>70Ban82>7aBb502>:0Bb]02>>0Bc@02>CABcX82>F8BcZ02>FABca82>G8Bcb02>GABcd82>GQBce02>GYBcg82>Q0Be602>R0Be902>RIBea02>W8Beg82>XABek82>XQBen82>XiBf582>YaBf602>YiBf782>[0BfJ02>]0BfV02>]iBfY02>^ABg>02>c0BgB82>cIBgE02>cYBgF82>caBgG02>ciBgH82>d0BgI02>e0BgZ02>g0BhL02>m0BhZ02@M0Blc02@OIBle82@OYBli02@Q0Bm182@QABmA02@SABmf02@WaBmk82@XaBmp02@Y0Bn082@Y8Bn102@YABn282@YIBnJ02@\\ABnK82@g0Boa02@i0BpE02@kYBpM=2@lYBpQ52@m8Bpb=2@piC>J02C00CB_02C>0CBe02CA0CF302Hc0Cpc02I00DAp02K80DB082K88DB602K8iDBF82K<0E@k02S00EJ602aQ0G4N02aTaG4Z82aVAG4]02aVYG4`82aW0G4j02e00GYi02f80GZO02f<0GZZ02f=aG[o02fI0G\\902fK0G\\^02fO0G\\e82fOYG\\f02fQ0G]`02fW0G]g82fWiG^502f[0G^J02f\\IG^R02f]IG^h02f`YG_@02gY0Gfj02h80GkK02hE0Gki02hHIGlD02hQ0Gn:02hZiGn@82h[0Go702hbiGoC82hcIGoP02hm0GpR02hmAGpS=2hmIGpT02hmQGpU82ho0Gpg02i00IdF036PiIeO036a0Ihc03Ho0Kpd03HoYKpl03HpYKpo03I00L4S03IWAL4c03I[0L5C03I[YL5F03I]QL5X03I_0L;l03O00Lb[03O>0Lbm03OA0Lc803OC0LcJ03ODQLcM03ODYLcO83ODiLcP03OE0LcT93W00MdF=3WKaMd`03WO0Mdj33WPAMdm=3WQ0Mkd=3XHAMlA=3XM0Mla=3XQ0Mm^83XW0Mn683X[0Mp303Y00N3f03YQ0N4W03YV8N5W03Y]iN5Z83Y^AN5c03Y_IN5k93Y`IN6283YaIN6403YaYN6;83YbQN6Z03YfAN6^83YfaN7Y03Yn8N7[=3Z00N91=3Z8AN9483Z8YN95=3ZI0N;D03ZM0N;d03ZQ0N=G=3Z]0N=i03[00NBE03[:aNCM03[DaNCP03[EANCS03[EYNCW03[F8NC]03[FaNCj03[HINCl03[HYND303[IYNE503[QiNE:03[RYNEE03[SaNEM03[TaNEj03[XINEo03[Y0NF403[YaNF603[ZANFA03[[ANKV03\\F0NL003\\I8NL1=3\\IANLK03\\LINLL=3\\LQNLk03\\PINLl=3\\PQNME03\\SYNMF=3\\SaNMe03\\WYNMf=3\\WaNN>03\\ZiNN@=3\\[0NN_03\\^iNN`=3\\_0NO803\\b8NO9=3\\bANOY03\\f8NOZ=3\\fANP203\\iINP3=3\\iQNP;03\\jaNPp33]00NXp03^00NYg83^6iNYk03^7INZ]83^=YNZe03^>YNZf83^>aN[303^AQN[483^AYN[;03^DIN[P83^E8N[`83`Q0NmO03`UYNm[03a00O0683a10O0I83a3IO0R83a4IO0U83a4aO0[83a60O1^03aBiO2@83aQ0O4]03aW0O4g83aWiO4n03aY0O5903aZaO5@03bC0O:^03bFaO:_83bI0O;\\03bNQO;`83bO0O;j03bPiO;p53cK0OD\\03cNQOD`83cO0ODj03ck0OH^03cnaOH`83co0OHk03cpiOHp03dI0OLO03dM0OLS03dMIOLT83dMQOLV03dMaOLW83dMiOL^03dNaOL`83dO0OLe03dOYOLf83dPaOLp03dm0OPW03dn0OP\\03dnYOP_03do0OPo03e00OT413eIiOT@13eK0OTG83eQ0OV313eYQOV:83eZIOV;13e[0OVJ13e\\aOVP13g>8Oce23gQ8Oen23h00Oi323h0YOiP23h48OiS23h4QOiU23h4iOiX23h58Oic23h6QOih23h78Oij23h7IOil23h8AOj223h8iOj723h98Oj923h9IOj;23h9YOj@23h:8OjC23h:QOjE23h:iOjH23h;8OjJ23h;IOjL23h;YOjN23h;iOjP23h<8OjS23h<QOjU23h<iOj[23h=QOjc23h>QOjh23h@8Ojm23h@aOjo23hA0Ok923hBIOkL23hE8OkT23hEYOkZ23hFIOkl23hO0Olb=3i00P0\\=3i60P2D=3iE0P2_=3iG8P2p=3iI8P3@=3iK8P3f=3iQ0P4:33iRIP4@=3iS0P4_03iViP4`=3iW0P5Z03i^AP5`=3i_0P6]03ifYP6^=3imaP8203j20P8l03j80P9803j:0P9B03j<0P9V=3jQ0PLI=3lLQPL]=3lO0PLm=3lQ0PPJ=3lm0PP\\=3lo0PPa=3m00PQ;=3m20PR7=3m:0PRJ=3m<0PS7=3mC0PS^=3mG0PSl=3mI0PT1=3mK0PTI=3mQ0PZH=3n<0PZ^=3n>0PZm=3nA0P[:=3nBaP\\6=3nJ0P\\8=3nJYP\\M=3nLiP\\[=3nNiP\\i=3nQ0P_C=3ncQP``=3no0P`j33npAP`k=3ppaPpp94000[LP05DQ0\\QN05M40]k^05XG0_`Q05fo0_jN05m00`YN05ppa`pp96000b=:069[0dBj07ppappp99ppb@pp9;ppbPpp9=ppb`pp9@ppbppp9Bppc@pp9DppcPpp9Fppc`pp9Hppcppp9Jppd@pp9LppdQ3p9M0Q3Q7`8M0o3Qpp9Nppd`pp9O003ppn0Pppdppp9Q004@pn0Rppe@pp9"
+}
+make ubd_bc_ranges() -> list {
+  hold out = ubd_unpack3(ubd_bc_ranges_packed())
+  give out
+}
+// 23 rows: non-global @missing [lo, hi, Bidi_Class].
+make ubd_bc_missing_ranges_packed() -> str {
+  give "02c00Hp103000Op203i00RP104<00Tp20AE023@51nTY@^@11n[0@h@21oo0@hp21p>0@lp22400Adp126Q0Aep226Y0Akp127I0Alp227Q0Am`127W0An`227_0App13e00Ob`13g>0Ocp23gI0Odp13gQ0Of@23g[0Ohp13h00Olp23hQ0Opp1"
+}
+make ubd_bc_missing_ranges() -> list {
+  hold out = ubd_unpack3(ubd_bc_missing_ranges_packed())
+  give out
+}
+// 128 rows: [scalar, paired scalar, 1 Open / 2 Close].
+make ubd_bracket_pairs_packed() -> str {
+  give "005000Z1005800Y200;I01N100;Y01L200@I01n100@Y01l207XA0ml107XI0mk207XQ0mn107XY0mm20;DI1KM10;DQ1KL20A8Y21610A8a21520A@Y21o10A@a21n20ABY22>10ABa22=20BR02<910BR82<820BRA2<;10BRI2<:20BV82<[10BVA2<Z20D^02NZ10D^82NY20D^A2N\\10D^I2N[20D^Q2N^10D^Y2N]20D^a2N`10D^i2N_20D_02Nb10D_82Na20D_A2Nd10D_I2Nc20D_Q2Nf10D_Y2Ne20DiY2P610Dia2P520Dma2PX10Dmi2PW20Dn02PZ10Dn82PY20DnA2P\\10DnI2P[20DnQ2P^10DnY2P]20Dna2P`10Dni2P_20EaI2W410EaQ2W320EaY2W610Eaa2W520Eai2W810Eb02W720Eb82W:10EbA2W920EbI2W<10EbQ2W;20EbY2WA10Eba2W@20Ebi2W>10Ec02W=20Ec82WC10EcA2WB20EcI2WE10EcQ2WD20EcY2WG10Eca2WF20Eci2WI10Ed02WH20El02XJ10El82XI20ElA2XL10ElI2XK20EpQ2Xn10EpY2Xm20H4A2iT10H4I2iS20H4Q2iV10H4Y2iU20H4a2iX10H4i2iW20H502iZ10H582iY20H:Y2jG10H:a2jF20H:i2jI10H;02jH20H;82jK10H;A2jJ20H;I2jM10H;Q2jL20I1030910I1830820I1A30;10I1I30:20I1Q30=10I1Y30<20I1a30@10I1i30>20I2030B10I2830A20I2Q30F10I2Y30E20I2a30H10I2i30G20I3030J10I3830I20I3A30L10I3I30K21p;8@jK11p;A@jJ21p;I@jM11p;Q@jL21p;Y@jO11p;a@jN21pR0@m911pR8@m821pXI@mn11pXY@ml21p\\I@nN11p\\Y@nL21p\\i@nQ11p]0@nP21p]A@nT11p]I@nS2"
+}
+make ubd_bracket_pairs() -> list {
+  hold out = ubd_unpack3(ubd_bracket_pairs_packed())
+  give out
+}
+// 114 rows: merged normative Bidi_Mirrored=Y [lo, hi, 1].
+make ubd_mirrored_ranges_packed() -> str {
+  give "005000Z1007Q00m1007a00o100;I01L100;Y01N100@I01l100@Y01n100FI02\\100HI02l107XA0mn10;DI1KM10A7820k10A8Y21610A@Y21o10ABY22>10AY025010B0828410B1028=10B2828B10B2Y28G10B3A28N10B3i28S10B4Q28U10B4a28W10B5I28d10B7828j10B7I29<10B:A29F10B;i29Q10B<A29S10B<Q29\\10B=Y2:<10BBi2:C10BD02:I10BEA2:T10BEa2:i10BHa2:p10BJ82;=10BK02;B10BKa2;^10BO02;p10BR02<;10BU02<R10BV82<[10D^02Nf10Di02P010DiI2P610Dj02P910DjI2P=10DkI2PG10DlQ2PO10DmA2P`10EaI2WI10EdI2WQ10EeA2W`10Eh02Wi10Ei02X510Ej82X910Eja2XC10EkQ2XF10El02XM10Em82XR10EmI2XV10En02XZ10EoQ2Xj10EpQ2Xn10F1A2YM10F3a2YR10F4Q2YU10F4a2YW10F582YZ10F5I2Y_10F6Q2Yf10F7Q2Yo10F:i2ZI10F<Q2ZV10F=A2Z^10F=i2Za10F>I2Ze10F@82[T10FEa2[^10FFi2\\G10FLQ2\\M10FLa2\\O10FMA2\\W10FNQ2\\_10FOI2\\d10FOi2\\l10FPY2\\n10Fpa2`o10H0A2i510H182i:10H1Q2i=10H3Q2iN10H402iZ10H:Y2jM10I1030B10I2Q30L11p;8@jO11p<Q@jV11pR0@m911pTQ@mM11pTa@mO11pXI@ml11pXY@mn11p\\I@nL11p\\Y@nN11p\\i@nQ11p]A@nT13\\LINLL13\\SYNMF13\\ZiNN@13\\b8NO913\\iINP31"
+}
+make ubd_mirrored_ranges() -> list {
+  hold out = ubd_unpack3(ubd_mirrored_ranges_packed())
+  give out
+}
+// 428 rows: informative [scalar, mirroring glyph, 0].
+make ubd_mirror_mappings_packed() -> str {
+  give "005000Z0005800Y0007Q00o0007a00m000;I01N000;Y01L000@I01n000@Y01l000FI02l000HI02\\007XA0ml007XI0mk007XQ0mn007XY0mm00;DI1KM00;DQ1KL00A7820k00A7A20j00A8Y21600A8a21500A@Y21o00A@a21n00ABY22>00ABa22=00B1028;00B1828<00B1A28=00B1I28800B1Q28900B1Y28:00B2Y2Xf00B3i2`o00B402WT00B482WL00B4A2WQ00B4Q2\\_00B7Q28n00B7Y28m00B8I2;=00B8Y29<00B9Q29500B:A29D00B:I29C00B:Q29F00B:Y29E00B<Q29V00B<Y29U00B<a29X00B<i29W00B=029Z00B=829Y00B=A29\\00B=I29[00B=a29`00B=i29_00B>029b00B>829a00B>A29d00B>I29c00B>Q29f00B>Y29e00B>a29h00B>i29g00B@029j00B@829i00B@A29l00B@I29k00B@Q29n00B@Y29m00B@a29p00B@i29o00BA02:100BA82:000BAA2:300BAI2:200BAQ2:500BAY2:400BAa2:700BAi2:600BB02:900BB82:800BBA2:;00BBI2::00BBi2:A00BC02:@00BC82:C00BCA2:B00BD02Wi00BEA2:T00BEI2:S00BEa2\\O00BF02\\U00BF82\\T00BFI2\\V00BG02:b00BG82:a00BGA2:d00BGI2:c00BGQ2:f00BGY2:e00BGa2:h00BGi2:g00BH02PM00BJ82;:00BJA2;900BJI2;<00BJQ2;;00BJY29300BK02;B00BK82;A00BKa2;H00BKi2;G00BL02;J00BL82;I00BLA2;L00BLI2;K00BLQ2;N00BLY2;M00BLa2;P00BLi2;O00BM02;R00BM82;Q00BMA2;T00BMI2;S00BMQ2;V00BMY2;U00BMa2;X00BMi2;W00BN02;Z00BN82;Y00BNA2;\\00BNI2;[00BNQ2;^00BNY2;]00BO02;b00BO82;a00BOA2;k00BOI2;l00BOQ2;m00BOa2;n00BOi2;o00BPA2;c00BPI2;d00BPQ2;e00BPY2;g00BPa2;h00BR02<900BR82<800BRA2<;00BRI2<:00BV82<[00BVA2<Z00D^02NZ00D^82NY00D^A2N\\00D^I2N[00D^Q2N^00D^Y2N]00D^a2N`00D^i2N_00D_02Nb00D_82Na00D_A2Nd00D_I2Nc00D_Q2Nf00D_Y2Ne00DiI2P400DiQ2P300DiY2P600Dia2P500Dj02P900Dj82P800DjI2P=00DjY2P;00DkY2PG00Dka2PF00DlQ2:i00DlY2PO00Dla2PN00DmA2PT00DmI2PS00DmQ2PV00DmY2PU00Dma2PX00Dmi2PW00Dn02PZ00Dn82PY00DnA2P\\00DnI2P[00DnQ2P^00DnY2P]00Dna2P`00Dni2P_00EaI2W400EaQ2W300EaY2W600Eaa2W500Eai2W800Eb02W700Eb82W:00EbA2W900EbI2W<00EbQ2W;00EbY2WA00Eba2W@00Ebi2W>00Ec02W=00Ec82WC00EcA2WB00EcI2WE00EcQ2WD00EcY2WG00Eca2WF00Eci2WI00Ed02WH00EdI28R00Ee028S00EeI28Q00EeQ2WV00EeY2WU00Ef02WZ00Ef82WY00EfA2W\\00EfI2W[00EfQ2W^00EfY2W]00Efa2W`00Efi2W_00Eh02:I00Ei02X100Ei82X000EiQ2X500EiY2X400Eji2XA00Ek02X@00Ek82XC00EkA2XB00EkQ2XF00EkY2XE00El02XJ00El82XI00ElA2XL00ElI2XK00En02XZ00En82XY00EoY28F00Ep02Xj00Ep82Xi00EpQ2Xn00EpY2Xm00F5I2Y]00F5Q2Y\\00F5Y2Y_00F5a2Y^00F6Q2Yf00F6Y2Ye00F7Q2Yn00F7Y2Ym00F<Q2ZV00F<Y2ZU00F@82Zk00F@A2Zj00F@I2Zm00F@Q2Zl00F@Y2Zo00F@a2Zn00F@i2[000FA02Zp00FA82[200FAA2[100FAI2[400FAQ2[300FAY2[600FAa2[500FAi2[800FB02[700FB82[:00FBA2[900FBI2[<00FBQ2[;00FBY2[>00FBa2[=00FBi2[A00FC02[@00FC82[C00FCA2[B00FCI2[E00FCQ2[D00FCY2[G00FCa2[F00FCi2[I00FD02[H00FD82[K00FDA2[J00FDI2[M00FDQ2[L00FDY2[O00FDa2[N00FDi2[Q00FE02[P00FE82[S00FEA2[R00FEa2[X00FEi2[W00FF02[Z00FF82[Y00FFA2[\\00FFI2[[00FFQ2[^00FFY2[]00FFi2[a00FG02[`00FG82[c00FGA2[b00FGI2[e00FGQ2[d00FGY2[g00FGa2[f00FGi2[i00FH02[h00FH82[k00FHA2[j00FHI2[m00FHQ2[l00FHY2[o00FHa2[n00FHi2\\000FI02[p00FI82\\200FIA2\\100FII2\\400FIQ2\\300FIY2\\600FIa2\\500FIi2\\800FJ02\\700FJ82\\:00FJA2\\900FJI2\\<00FJQ2\\;00FJY2\\>00FJa2\\=00FJi2\\A00FK02\\@00FK82\\C00FKA2\\B00FKI2\\E00FKQ2\\D00FKY2\\G00FKa2\\F00FLa2:W00FMI2:Z00FMQ2:Y00FMY2:\\00FNQ2\\^00FNY2\\]00FNa28U00FOi2\\i00FP02\\h00FP82\\k00FPA2\\j00Fpa28P00H0A2i300H0I2i200H0Q2i500H0Y2i400H182i:00H1A2i900H1Q2i=00H1Y2i<00H3Q2iN00H3Y2iM00H402iR00H482iQ00H4A2iT00H4I2iS00H4Q2iV00H4Y2iU00H4a2iX00H4i2iW00H502iZ00H582iY00H:Y2jG00H:a2jF00H:i2jI00H;02jH00H;82jK00H;A2jJ00H;I2jM00H;Q2jL00I1030900I1830800I1A30;00I1I30:00I1Q30=00I1Y30<00I1a30@00I1i30>00I2030B00I2830A00I2Q30F00I2Y30E00I2a30H00I2i30G00I3030J00I3830I00I3A30L00I3I30K01p;8@jK01p;A@jJ01p;I@jM01p;Q@jL01p;Y@jO01p;a@jN01p<Q@jV01p<Y@jU01pR0@m901pR8@m801pTQ@mO01pTa@mM01pXI@mn01pXY@ml01p\\I@nN01p\\Y@nL01p\\i@nQ01p]0@nP01p]A@nT01p]I@nS0"
+}
+make ubd_mirror_mappings() -> list {
+  hold out = ubd_unpack3(ubd_mirror_mappings_packed())
+  give out
+}
+// <<< GENERATED TABLES END
+
+make ubd_unpack3(s: str) -> list {
+  hold out = []
+  hold rows = u8_div(len(s), 8)
+  hold row = 0
+  while row < rows {
+    hold at = row * 8
+    hold v = 0
+    hold k = 0
+    while k < 8 {
+      hold digit = sx_index(s, at + k) - 48
+      when digit > 15 {
+        digit = digit - 1
+      }
+      v = (v * 64) + digit
+      k = k + 1
+    }
+    hold rem = v % 134217728
+    out = push(out, u8_div(v, 134217728))
+    out = push(out, u8_div(rem, 64))
+    out = push(out, rem % 64)
+    row = row + 1
+  }
+  give out
+}
+
+// part 1 returns lo, 2 returns hi/mate, anything else returns the low value.
+make ubd_lookup_part(tbl: str, cp: num, part: num, fallback: num) -> num {
+  hold lo = 0
+  hold hi = u8_div(len(tbl), 8) - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = mid * 8
+    hold v = 0
+    hold k = 0
+    while k < 8 {
+      hold digit = sx_index(tbl, at + k) - 48
+      when digit > 15 {
+        digit = digit - 1
+      }
+      v = (v * 64) + digit
+      k = k + 1
+    }
+    hold rem = v % 134217728
+    hold a = u8_div(v, 134217728)
+    hold b = u8_div(rem, 64)
+    when cp < a {
+      hi = mid - 1
+    } otherwise {
+      when cp > b {
+        lo = mid + 1
+      } otherwise {
+        when part == 1 {
+          give a
+        }
+        when part == 2 {
+          give b
+        }
+        give rem % 64
+      }
+    }
+  }
+  give fallback
+}
+
+// Point-key tables store [key, mapped scalar, value], not lo <= hi ranges.
+make ubd_lookup_point(tbl: str, cp: num, part: num, fallback: num) -> num {
+  hold lo = 0
+  hold hi = u8_div(len(tbl), 8) - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = mid * 8
+    hold v = 0
+    hold k = 0
+    while k < 8 {
+      hold digit = sx_index(tbl, at + k) - 48
+      when digit > 15 {
+        digit = digit - 1
+      }
+      v = (v * 64) + digit
+      k = k + 1
+    }
+    hold rem = v % 134217728
+    hold key = u8_div(v, 134217728)
+    when cp < key {
+      hi = mid - 1
+    } otherwise {
+      when cp > key {
+        lo = mid + 1
+      } otherwise {
+        when part == 2 {
+          give u8_div(rem, 64)
+        }
+        give rem % 64
+      }
+    }
+  }
+  give fallback
+}
+
+make ubd_class(cp: num) -> num {
+  when ((u8_cp_valid(cp) == 0) or (cp != cp % 1000000000000000)) {
+    give 0 - 1
+  }
+  hold found = ubd_lookup_part(ubd_bc_ranges_packed(), cp, 3, 0 - 1)
+  when found >= 0 {
+    give found
+  }
+  give ubd_lookup_part(ubd_bc_missing_ranges_packed(), cp, 3, ubd_cls_l())
+}
+
+make ubd_class_name(c: num) -> str {
+  when c == 0 {
+    give "L"
+  }
+  when c == 1 {
+    give "R"
+  }
+  when c == 2 {
+    give "AL"
+  }
+  when c == 3 {
+    give "EN"
+  }
+  when c == 4 {
+    give "ES"
+  }
+  when c == 5 {
+    give "ET"
+  }
+  when c == 6 {
+    give "AN"
+  }
+  when c == 7 {
+    give "CS"
+  }
+  when c == 8 {
+    give "NSM"
+  }
+  when c == 9 {
+    give "BN"
+  }
+  when c == 10 {
+    give "B"
+  }
+  when c == 11 {
+    give "S"
+  }
+  when c == 12 {
+    give "WS"
+  }
+  when c == 13 {
+    give "ON"
+  }
+  when c == 14 {
+    give "LRE"
+  }
+  when c == 15 {
+    give "RLE"
+  }
+  when c == 16 {
+    give "LRO"
+  }
+  when c == 17 {
+    give "RLO"
+  }
+  when c == 18 {
+    give "PDF"
+  }
+  when c == 19 {
+    give "LRI"
+  }
+  when c == 20 {
+    give "RLI"
+  }
+  when c == 21 {
+    give "FSI"
+  }
+  when c == 22 {
+    give "PDI"
+  }
+  give ""
+}
+
+make ubd_class_id(name: str) -> num {
+  hold i = 0
+  while i < ubd_class_count() {
+    when string_eq(name, ubd_class_name(i)) == 1 {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make ubd_bracket_type(cp: num) -> num {
+  give ubd_lookup_point(ubd_bracket_pairs_packed(), cp, 3, 0)
+}
+
+make ubd_bracket_mate(cp: num) -> num {
+  when ubd_bracket_type(cp) == 0 {
+    give 0 - 1
+  }
+  give ubd_lookup_point(ubd_bracket_pairs_packed(), cp, 2, 0 - 1)
+}
+
+make ubd_is_mirrored(cp: num) -> num {
+  when ((u8_cp_valid(cp) == 0) or (cp != cp % 1000000000000000)) {
+    give 0
+  }
+  give ubd_lookup_part(ubd_mirrored_ranges_packed(), cp, 3, 0)
+}
+
+// Informative Bidi_Mirroring_Glyph, or -1 when the UCD supplies no substitute.
+make ubd_mirror(cp: num) -> num {
+  when ((u8_cp_valid(cp) == 0) or (cp != cp % 1000000000000000)) {
+    give 0 - 1
+  }
+  give ubd_lookup_point(ubd_mirror_mappings_packed(), cp, 2, 0 - 1)
+}
+
+struct SxBidiLine {
+  start
+  stop
+  levels
+  order
+  inverse
+  mirrored
+  glyphs
+}
+
+struct SxBidiParagraph {
+  ok
+  base
+  has_cps
+  cps
+  classes
+  levels
+  line_levels
+  order
+  inverse
+  mirrored
+  glyphs
+}
+
+struct SxBidiExplicit {
+  work
+  levels
+}
+
+struct SxBidiCore {
+  ok
+  base
+  orig
+  levels
+}
+
+struct SxBidiResolution {
+  ok
+  base
+  levels
+  order
+}
+
+struct SxBidiDocument {
+  ok
+  count
+  offsets
+  bases
+  cps
+  classes
+  levels
+}
+
+hold ubd_layout_list = [0]
+hold ubd_explicit_witness = SxBidiExplicit { work: ubd_layout_list, levels: ubd_layout_list }
+hold ubd_core_witness = SxBidiCore { ok: 0, base: 0, orig: ubd_layout_list, levels: ubd_layout_list }
+hold ubd_resolution_witness = SxBidiResolution { ok: 0, base: 0, levels: ubd_layout_list, order: ubd_layout_list }
+hold ubd_document_witness = SxBidiDocument { ok: 0, count: 0, offsets: ubd_layout_list, bases: ubd_layout_list, cps: ubd_layout_list, classes: ubd_layout_list, levels: ubd_layout_list }
+hold ubd_line_witness = SxBidiLine { start: 0, stop: 0, levels: ubd_layout_list, order: ubd_layout_list, inverse: ubd_layout_list, mirrored: ubd_layout_list, glyphs: ubd_layout_list }
+hold ubd_paragraph_witness = SxBidiParagraph { ok: 0, base: 0, has_cps: 0, cps: ubd_layout_list, classes: ubd_layout_list, levels: ubd_layout_list, line_levels: ubd_layout_list, order: ubd_layout_list, inverse: ubd_layout_list, mirrored: ubd_layout_list, glyphs: ubd_layout_list }
+
+make ubd_invalid_paragraph() -> SxBidiParagraph {
+  hold empty = []
+  hold out = SxBidiParagraph { ok: 0, base: 0 - 1, has_cps: 0, cps: empty, classes: empty, levels: empty, line_levels: empty, order: empty, inverse: empty, mirrored: empty, glyphs: empty }
+  give out
+}
+
+make ubd_invalid_core() -> SxBidiCore {
+  hold empty = []
+  hold out = SxBidiCore { ok: 0, base: 0 - 1, orig: empty, levels: empty }
+  give out
+}
+
+make ubd_invalid_resolution() -> SxBidiResolution {
+  hold empty = []
+  hold out = SxBidiResolution { ok: 0, base: 0 - 1, levels: empty, order: empty }
+  give out
+}
+
+make ubd_invalid_document() -> SxBidiDocument {
+  hold empty = []
+  hold offsets = [0]
+  hold out = SxBidiDocument { ok: 0, count: 0, offsets: offsets, bases: empty, cps: empty, classes: empty, levels: empty }
+  give out
+}
+
+make ubd_invalid_line() -> SxBidiLine {
+  hold empty = []
+  hold out = SxBidiLine { start: 0 - 1, stop: 0 - 1, levels: empty, order: empty, inverse: empty, mirrored: empty, glyphs: empty }
+  give out
+}
+
+make ubd_is_x9(c: num) -> num {
+  when ((c == 9) or (((c >= 14) and (c <= 18)))) {
+    give 1
+  }
+  give 0
+}
+
+make ubd_is_isolate(c: num) -> num {
+  when ((c >= 19) and (c <= 22)) {
+    give 1
+  }
+  give 0
+}
+
+make ubd_is_neutral(c: num) -> num {
+  when ((((c >= 10) and (c <= 13))) or (ubd_is_isolate(c) == 1)) {
+    give 1
+  }
+  give 0
+}
+
+make ubd_is_rtl_weak(c: num) -> num {
+  when ((c == 1) or (c == 3) or (c == 6)) {
+    give 1
+  }
+  give 0
+}
+
+make ubd_index_ok(v: num, limit: num) -> num {
+  when ((v < 0) or (v > limit)) {
+    give 0
+  }
+  when v != v % 1000000000000000 {
+    give 0
+  }
+  give 1
+}
+
+make ubd_mode_ok(mode: num) -> num {
+  give ubd_index_ok(mode, 2)
+}
+
+make ubd_classes_valid(classes: list) -> num {
+  hold n = len(classes)
+  when n > ubd_max_cps() {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold c = classes[i]
+    when ubd_index_ok(c, 22) == 0 {
+      give 0
+    }
+    when ((c == 10) and (i + 1 < n)) {
+      // A single-paragraph API permits B only as its final character.
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make ubd_cps_valid(cps: list) -> num {
+  hold n = len(cps)
+  when n > ubd_max_cps() {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold cp = cps[i]
+    when ((u8_cp_valid(cp) == 0) or (cp != cp % 1000000000000000)) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make ubd_matching_pdi(raw: list) -> list {
+  hold n = len(raw)
+  hold mate = []
+  hold stack = []
+  hold i = 0
+  while i < n {
+    mate = push(mate, 0 - 1)
+    stack = push(stack, 0)
+    i = i + 1
+  }
+  hold top = 0
+  i = 0
+  while i < n {
+    hold c = raw[i]
+    when ((ubd_is_isolate(c) == 1) and (c != 22)) {
+      stack[top] = i
+      top = top + 1
+    } otherwise {
+      when ((c == 22) and (top > 0)) {
+        top = top - 1
+        hold other = stack[top]
+        mate[other] = i
+        mate[i] = other
+      }
+    }
+    i = i + 1
+  }
+  give mate
+}
+
+// P2/P3 and X5c: first strong outside nested isolates; default LTR.
+make ubd_first_strong(raw: list, start: num, stop: num, mate: list) -> num {
+  hold i = start
+  while i < stop {
+    hold c = raw[i]
+    when c == 0 {
+      give 0
+    }
+    when ((c == 1) or (c == 2)) {
+      give 1
+    }
+    when ((ubd_is_isolate(c) == 1) and (c != 22)) {
+      hold other = mate[i]
+      when ((other >= 0) and (other < stop)) {
+        i = other + 1
+      } otherwise {
+        i = stop
+      }
+    } otherwise {
+      i = i + 1
+    }
+  }
+  give 0
+}
+
+make ubd_least_even(level: num) -> num {
+  when level % 2 == 0 {
+    give level + 2
+  }
+  give level + 1
+}
+
+make ubd_least_odd(level: num) -> num {
+  when level % 2 == 1 {
+    give level + 2
+  }
+  give level + 1
+}
+
+// X1-X8. Override entries are -1 neutral, 0 L, 1 R. Popping only moves top;
+// stale slots beyond top are never read. Result: [work types, explicit levels].
+// A logical stack pop changes `top`, not the backing list length.
+// Reuse the vacated slot so a later push cannot leave stale stack entries.
+make ubd_stack_put(xs: list, at: num, value: num) -> list {
+  when at < len(xs) {
+    xs[at] = value
+    give xs
+  }
+  xs = push(xs, value)
+  give xs
+}
+
+make ubd_explicit(orig: list, base: num) -> SxBidiExplicit {
+  hold n = len(orig)
+  hold work = []
+  hold levels = []
+  hold i = 0
+  while i < n {
+    work = push(work, orig[i])
+    levels = push(levels, base)
+    i = i + 1
+  }
+  hold st_level = [base]
+  hold st_override = [0 - 1]
+  hold st_isolate = [0]
+  hold top = 0
+  hold overflow_embedding = 0
+  hold overflow_isolate = 0
+  hold valid_isolates = 0
+  i = 0
+  while i < n {
+    hold c = orig[i]
+    hold level = st_level[top]
+    hold override = st_override[top]
+    levels[i] = level
+    when ((c >= 14) and (c <= 17)) {
+      hold odd = 0
+      when ((c == 15) or (c == 17)) {
+        odd = 1
+      }
+      hold new_level = ubd_least_even(level)
+      when odd == 1 {
+        new_level = ubd_least_odd(level)
+      }
+      hold new_override = 0 - 1
+      when c == 16 {
+        new_override = 0
+      }
+      when c == 17 {
+        new_override = 1
+      }
+      when ((new_level <= ubd_max_depth()) and (overflow_isolate == 0) and (overflow_embedding == 0)) {
+        st_level = ubd_stack_put(st_level, top + 1, new_level)
+        st_override = ubd_stack_put(st_override, top + 1, new_override)
+        st_isolate = ubd_stack_put(st_isolate, top + 1, 0)
+        top = top + 1
+      } otherwise {
+        when overflow_isolate == 0 {
+          overflow_embedding = overflow_embedding + 1
+        }
+      }
+    } otherwise {
+      when ((c == 19) or (c == 20)) {
+        when override >= 0 {
+          work[i] = override
+        }
+        hold new_level = ubd_least_even(level)
+        when c == 20 {
+          new_level = ubd_least_odd(level)
+        }
+        when ((new_level <= ubd_max_depth()) and (overflow_isolate == 0) and (overflow_embedding == 0)) {
+          st_level = ubd_stack_put(st_level, top + 1, new_level)
+          st_override = ubd_stack_put(st_override, top + 1, 0 - 1)
+          st_isolate = ubd_stack_put(st_isolate, top + 1, 1)
+          top = top + 1
+          valid_isolates = valid_isolates + 1
+        } otherwise {
+          overflow_isolate = overflow_isolate + 1
+        }
+      } otherwise {
+        when c == 22 {
+          when overflow_isolate > 0 {
+            overflow_isolate = overflow_isolate - 1
+          } otherwise {
+            when valid_isolates > 0 {
+              overflow_embedding = 0
+              while ((top > 0) and (st_isolate[top] == 0)) {
+                top = top - 1
+              }
+              when top > 0 {
+                top = top - 1
+              }
+              valid_isolates = valid_isolates - 1
+            }
+          }
+          levels[i] = st_level[top]
+          hold pdi_override = st_override[top]
+          when pdi_override >= 0 {
+            work[i] = pdi_override
+          }
+        } otherwise {
+          when c == 18 {
+            when overflow_isolate == 0 {
+              when overflow_embedding > 0 {
+                overflow_embedding = overflow_embedding - 1
+              } otherwise {
+                when ((top > 0) and (st_isolate[top] == 0)) {
+                  top = top - 1
+                }
+              }
+            }
+          } otherwise {
+            when c == 10 {
+              levels[i] = base
+            } otherwise {
+              when ((c != 9) and (override >= 0)) {
+                work[i] = override
+              }
+            }
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  hold out = SxBidiExplicit { work: work, levels: levels }
+  give out
+}
+
+make ubd_canonical_closing(cp: num) -> num {
+  when cp == 9002 {
+    // U+232A canonically equals U+3009 (BD16).
+    give 12297
+  }
+  give cp
+}
+
+// BD16 over one isolating run sequence. Flat [open_pos, close_pos, ...];
+// [-1] is the mandatory whole-sequence overflow refusal at stack depth 63.
+make ubd_find_brackets(inds: list, cps: list, work: list) -> list {
+  hold pairs = []
+  hold stack_mate = []
+  hold stack_pos = []
+  hold top = 0
+  hold i = 0
+  hold n = len(inds)
+  while i < n {
+    hold idx = inds[i]
+    when work[idx] == 13 {
+      hold cp = cps[idx]
+      hold kind = ubd_bracket_type(cp)
+      when kind == 1 {
+        when top == ubd_max_bracket_depth() {
+          hold overflow = [0 - 1]
+          give overflow
+        }
+        hold mate = ubd_canonical_closing(ubd_bracket_mate(cp))
+        stack_mate = ubd_stack_put(stack_mate, top, mate)
+        stack_pos = ubd_stack_put(stack_pos, top, i)
+        top = top + 1
+      } otherwise {
+        when kind == 2 {
+          hold closing = ubd_canonical_closing(cp)
+          hold q = top - 1
+          hold found = 0 - 1
+          while ((q >= 0) and (found < 0)) {
+            when stack_mate[q] == closing {
+              found = q
+            }
+            q = q - 1
+          }
+          when found >= 0 {
+            pairs = push(pairs, stack_pos[found])
+            pairs = push(pairs, i)
+            top = found
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  // BD16 requires ascending opening positions; discovery is closing-order.
+  hold at = 2
+  while at < len(pairs) {
+    hold a = pairs[at]
+    hold b = pairs[at + 1]
+    hold q = at - 2
+    while ((q >= 0) and (pairs[q] > a)) {
+      pairs[q + 2] = pairs[q]
+      pairs[q + 3] = pairs[q + 1]
+      q = q - 2
+    }
+    pairs[q + 2] = a
+    pairs[q + 3] = b
+    at = at + 2
+  }
+  give pairs
+}
+
+// W1-W7, N0-N2 and I1-I2 for one IRS. levels is mutated only at inds.
+make ubd_resolve_irs(orig: list, work: list, levels: list, inds: list, cps: list, use_cps: num, sos: num, eos: num) -> num {
+  hold n = len(inds)
+  hold t = []
+  hold i = 0
+  while i < n {
+    t = push(t, work[inds[i]])
+    i = i + 1
+  }
+  // W1: NSM takes the preceding non-X9 type, sos at the start, ON after isolates.
+  i = 0
+  while i < n {
+    when t[i] == 8 {
+      when i == 0 {
+        when sos == 0 { t[i] = 0 } otherwise { t[i] = 1 }
+      } otherwise {
+        when ubd_is_isolate(t[i - 1]) == 1 {
+          t[i] = 13
+        } otherwise {
+          t[i] = t[i - 1]
+        }
+      }
+    }
+    i = i + 1
+  }
+  // W2: EN after AL becomes AN.
+  hold strong = 0 - 1
+  i = 0
+  while i < n {
+    when ((t[i] == 0) or (t[i] == 1) or (t[i] == 2)) {
+      strong = t[i]
+    } otherwise {
+      when ((t[i] == 3) and (strong == 2)) {
+        t[i] = 6
+      }
+    }
+    i = i + 1
+  }
+  // W3.
+  i = 0
+  while i < n {
+    when t[i] == 2 { t[i] = 1 }
+    i = i + 1
+  }
+  // W4.
+  i = 1
+  while i + 1 < n {
+    when ((t[i] == 4) and (t[i - 1] == 3) and (t[i + 1] == 3)) {
+      t[i] = 3
+    } otherwise {
+      when ((t[i] == 7) and (t[i - 1] == t[i + 1])) {
+        when ((t[i - 1] == 3) or (t[i - 1] == 6)) {
+          t[i] = t[i - 1]
+        }
+      }
+    }
+    i = i + 1
+  }
+  // W5: a maximal ET run adjacent to EN becomes EN.
+  i = 0
+  while i < n {
+    when t[i] != 5 {
+      i = i + 1
+    } otherwise {
+      hold j = i + 1
+      while ((j < n) and (t[j] == 5)) {
+        j = j + 1
+      }
+      hold adjacent = 0
+      when ((i > 0) and (t[i - 1] == 3)) { adjacent = 1 }
+      when ((j < n) and (t[j] == 3)) { adjacent = 1 }
+      when adjacent == 1 {
+        hold q = i
+        while q < j {
+          t[q] = 3
+          q = q + 1
+        }
+      }
+      i = j
+    }
+  }
+  // W6.
+  i = 0
+  while i < n {
+    when ((t[i] == 4) or (t[i] == 5) or (t[i] == 7)) { t[i] = 13 }
+    i = i + 1
+  }
+  // W7.
+  when sos == 0 { strong = 0 } otherwise { strong = 1 }
+  i = 0
+  while i < n {
+    when ((t[i] == 0) or (t[i] == 1)) {
+      strong = t[i]
+    } otherwise {
+      when ((t[i] == 3) and (strong == 0)) {
+        t[i] = 0
+      }
+    }
+    i = i + 1
+  }
+  // N0: normative bracket pairs, only when scalar identities are available.
+  when use_cps == 1 {
+    hold pairs = ubd_find_brackets(inds, cps, work)
+    hold overflow = 0
+    when ((len(pairs) == 1) and (pairs[0] < 0)) { overflow = 1 }
+    hold p = 0
+    while ((p < len(pairs)) and (overflow == 0)) {
+      hold a = pairs[p]
+      hold b = pairs[p + 1]
+      hold embedding = levels[inds[a]] % 2
+      hold has_embedding = 0
+      hold has_opposite = 0
+      hold q = a + 1
+      while ((q < b) and (has_embedding == 0)) {
+        when t[q] == 0 {
+          when embedding == 0 { has_embedding = 1 } otherwise { has_opposite = 1 }
+        } otherwise {
+          when ubd_is_rtl_weak(t[q]) == 1 {
+            when embedding == 1 { has_embedding = 1 } otherwise { has_opposite = 1 }
+          }
+        }
+        q = q + 1
+      }
+      hold resolved = 0 - 1
+      when has_embedding == 1 {
+        when embedding == 0 { resolved = 0 } otherwise { resolved = 1 }
+      } otherwise {
+        when has_opposite == 1 {
+          hold previous = sos
+          q = a - 1
+          hold seeking = 1
+          while ((q >= 0) and (seeking == 1)) {
+            when t[q] == 0 {
+              previous = 0
+              seeking = 0
+            } otherwise {
+              when ubd_is_rtl_weak(t[q]) == 1 {
+                previous = 1
+                seeking = 0
+              }
+            }
+            q = q - 1
+          }
+          hold opposite = 1
+          when embedding == 1 { opposite = 0 }
+          when previous == opposite {
+            resolved = opposite
+          } otherwise {
+            resolved = embedding
+          }
+        }
+      }
+      when resolved >= 0 {
+        t[a] = resolved
+        t[b] = resolved
+        hold endpoint = a
+        hold pass = 0
+        while pass < 2 {
+          when pass == 1 { endpoint = b }
+          q = endpoint + 1
+          while ((q < n) and (orig[inds[q]] == 8)) {
+            t[q] = resolved
+            q = q + 1
+          }
+          pass = pass + 1
+        }
+      }
+      p = p + 2
+    }
+  }
+  // N1/N2: maximal neutral/isolate runs.
+  i = 0
+  while i < n {
+    when ubd_is_neutral(t[i]) == 0 {
+      i = i + 1
+    } otherwise {
+      hold j = i + 1
+      while ((j < n) and (ubd_is_neutral(t[j]) == 1)) {
+        j = j + 1
+      }
+      hold left = sos
+      when i > 0 {
+        when t[i - 1] == 0 { left = 0 } otherwise { left = 1 }
+      }
+      hold right = eos
+      when j < n {
+        when t[j] == 0 { right = 0 } otherwise { right = 1 }
+      }
+      hold resolved = levels[inds[i]] % 2
+      when ((left == 0) and (right == 0)) { resolved = 0 }
+      when ((left == 1) and (right == 1)) { resolved = 1 }
+      hold q = i
+      while q < j {
+        t[q] = resolved
+        q = q + 1
+      }
+      i = j
+    }
+  }
+  // I1/I2. Isolate controls overridden to L/R were already handled by X5/X6a.
+  i = 0
+  while i < n {
+    hold idx = inds[i]
+    hold level = levels[idx]
+    when level % 2 == 0 {
+      when t[i] == 1 { level = level + 1 }
+      when ((t[i] == 3) or (t[i] == 6)) { level = level + 2 }
+    } otherwise {
+      when ((t[i] == 0) or (t[i] == 3) or (t[i] == 6)) { level = level + 1 }
+    }
+    levels[idx] = level
+    i = i + 1
+  }
+  give 0
+}
+
+make ubd_next_kept(orig: list, at: num) -> num {
+  hold n = len(orig)
+  hold i = at
+  while ((i < n) and (ubd_is_x9(orig[i]) == 1)) {
+    i = i + 1
+  }
+  give i
+}
+
+// X9/BD13/X10: link a level run ending in an isolate initiator to the level
+// run beginning at its matching PDI. xlevels stays explicit for every sos/eos.
+make ubd_resolve_sequences(orig: list, work: list, xlevels: list, levels: list, mate: list, base: num, cps: list, use_cps: num) -> num {
+  hold n = len(orig)
+  hold done = []
+  hold k = 0
+  while k < n {
+    done = push(done, 0)
+    k = k + 1
+  }
+  hold i = ubd_next_kept(orig, 0)
+  while i < n {
+    when done[i] == 1 {
+      i = ubd_next_kept(orig, i + 1)
+    } otherwise {
+      hold inds = []
+      hold first = i
+      hold start = i
+      hold last = i
+      hold linking = 1
+      while linking == 1 {
+        hold run_level = xlevels[start]
+        hold j = start
+        hold in_run = 1
+        while ((j < n) and (in_run == 1)) {
+          when ubd_is_x9(orig[j]) == 1 {
+            j = j + 1
+          } otherwise {
+            when xlevels[j] != run_level {
+              in_run = 0
+            } otherwise {
+              inds = push(inds, j)
+              done[j] = 1
+              last = j
+              j = j + 1
+            }
+          }
+        }
+        when ((ubd_is_isolate(orig[last]) == 1) and (orig[last] != 22) and (mate[last] >= 0)) {
+          start = mate[last]
+        } otherwise {
+          linking = 0
+        }
+      }
+      hold before = first - 1
+      while ((before >= 0) and (ubd_is_x9(orig[before]) == 1)) {
+        before = before - 1
+      }
+      hold previous_level = base
+      when before >= 0 { previous_level = xlevels[before] }
+      hold first_level = xlevels[first]
+      when previous_level > first_level { first_level = previous_level }
+      hold sos = first_level % 2
+      hold next_level = base
+      when ((ubd_is_isolate(orig[last]) == 0) or (orig[last] == 22) or (mate[last] >= 0)) {
+        hold after = ubd_next_kept(orig, last + 1)
+        when after < n { next_level = xlevels[after] }
+      }
+      hold last_level = xlevels[last]
+      when next_level > last_level { last_level = next_level }
+      hold eos = last_level % 2
+      hold applied = ubd_resolve_irs(orig, work, levels, inds, cps, use_cps, sos, eos)
+      i = ubd_next_kept(orig, i + 1)
+    }
+  }
+  give 0
+}
+
+// Shared single-paragraph core with flat, GC-traceable list fields.
+make ubd_core(classes: list, cps: list, mode: num, use_cps: num) -> SxBidiCore {
+  when ((ubd_mode_ok(mode) == 0) or (ubd_classes_valid(classes) == 0)) {
+    give ubd_invalid_core()
+  }
+  hold n = len(classes)
+  when ((use_cps == 1) and (len(cps) != n)) {
+    give ubd_invalid_core()
+  }
+  hold raw = []
+  hold i = 0
+  while i < n {
+    raw = push(raw, classes[i])
+    i = i + 1
+  }
+  hold mate = ubd_matching_pdi(raw)
+  hold base = mode
+  when mode == 2 {
+    base = ubd_first_strong(raw, 0, n, mate)
+  }
+  // X5c uses P2/P3 within the isolate regardless of an HL1 paragraph override.
+  i = 0
+  while i < n {
+    when raw[i] == 21 {
+      hold stop = mate[i]
+      when stop < 0 { stop = n }
+      hold direction = ubd_first_strong(raw, i + 1, stop, mate)
+      when direction == 1 { raw[i] = 20 } otherwise { raw[i] = 19 }
+    }
+    i = i + 1
+  }
+  hold explicit = ubd_explicit(raw, base)
+  hold work = explicit.work
+  hold xlevels = explicit.levels
+  hold levels = []
+  i = 0
+  while i < n {
+    levels = push(levels, xlevels[i])
+    i = i + 1
+  }
+  hold resolved = ubd_resolve_sequences(raw, work, xlevels, levels, mate, base, cps, use_cps)
+  i = 0
+  while i < n {
+    when ubd_is_x9(raw[i]) == 1 { levels[i] = 0 - 1 }
+    i = i + 1
+  }
+  hold out = SxBidiCore { ok: 1, base: base, orig: raw, levels: levels }
+  give out
+}
+
+// L1 on one line-local slice; raw contains the original (pre-X) classes.
+make ubd_l1_local(levels: list, raw: list, base: num) -> list {
+  hold n = len(levels)
+  hold i = 0
+  while i < n {
+    when ((levels[i] >= 0) and (((raw[i] == 10) or (raw[i] == 11)))) {
+      levels[i] = base
+    }
+    i = i + 1
+  }
+  i = 0
+  while i < n {
+    when ((levels[i] >= 0) and (((raw[i] == 12) or (ubd_is_isolate(raw[i]) == 1)))) {
+      hold j = i + 1
+      hold scanning = 1
+      while ((j < n) and (scanning == 1)) {
+        when ((levels[j] < 0) or (raw[j] == 12) or (ubd_is_isolate(raw[j]) == 1)) {
+          j = j + 1
+        } otherwise {
+          scanning = 0
+        }
+      }
+      when ((j == n) or (raw[j] == 10) or (raw[j] == 11)) {
+        hold q = i
+        while q < j {
+          when levels[q] >= 0 { levels[q] = base }
+          q = q + 1
+        }
+      }
+      i = j
+    } otherwise {
+      i = i + 1
+    }
+  }
+  give levels
+}
+
+// L2: reverse maximal runs from highest level through the lowest odd level.
+make ubd_reorder_levels(levels: list) -> list {
+  hold order = []
+  hold highest = 0
+  hold lowest_odd = 1000000
+  hold i = 0
+  while i < len(levels) {
+    hold level = levels[i]
+    when level >= 0 {
+      order = push(order, i)
+      when level > highest { highest = level }
+      when ((level % 2 == 1) and (level < lowest_odd)) { lowest_odd = level }
+    }
+    i = i + 1
+  }
+  when lowest_odd == 1000000 {
+    give order
+  }
+  hold level = highest
+  while level >= lowest_odd {
+    i = 0
+    while i < len(order) {
+      when levels[order[i]] < level {
+        i = i + 1
+      } otherwise {
+        hold j = i + 1
+        while ((j < len(order)) and (levels[order[j]] >= level)) {
+          j = j + 1
+        }
+        hold left = i
+        hold right = j - 1
+        while left < right {
+          hold tmp = order[left]
+          order[left] = order[right]
+          order[right] = tmp
+          left = left + 1
+          right = right - 1
+        }
+        i = j
+      }
+    }
+    level = level - 1
+  }
+  give order
+}
+
+make ubd_make_line(cps: list, classes: list, pre_levels: list, base: num, has_cps: num, start: num, stop: num) -> SxBidiLine {
+  hold levels = []
+  hold raw = []
+  hold i = start
+  while i < stop {
+    levels = push(levels, pre_levels[i])
+    raw = push(raw, classes[i])
+    i = i + 1
+  }
+  levels = ubd_l1_local(levels, raw, base)
+  hold order = ubd_reorder_levels(levels)
+  hold inverse = []
+  i = 0
+  while i < len(levels) {
+    inverse = push(inverse, 0 - 1)
+    i = i + 1
+  }
+  hold mirrored = []
+  hold glyphs = []
+  hold visual = 0
+  while visual < len(order) {
+    hold logical = order[visual]
+    inverse[logical] = visual
+    when has_cps == 1 {
+      hold cp = cps[start + logical]
+      hold flag = 0
+      hold glyph = cp
+      when ((levels[logical] % 2 == 1) and (ubd_is_mirrored(cp) == 1)) {
+        flag = 1
+        hold substitute = ubd_mirror(cp)
+        when substitute >= 0 { glyph = substitute }
+      }
+      mirrored = push(mirrored, flag)
+      glyphs = push(glyphs, glyph)
+    }
+    visual = visual + 1
+  }
+  hold out = SxBidiLine { start: start, stop: stop, levels: levels, order: order, inverse: inverse, mirrored: mirrored, glyphs: glyphs }
+  give out
+}
+
+make ubd_line(paragraph: SxBidiParagraph, start: num, stop: num) -> SxBidiLine {
+  hold n = len(paragraph.classes)
+  when ((paragraph.ok == 0) or (ubd_index_ok(start, n) == 0) or (ubd_index_ok(stop, n) == 0) or (start >= stop)) {
+    give ubd_invalid_line()
+  }
+  give ubd_make_line(paragraph.cps, paragraph.classes, paragraph.levels, paragraph.base, paragraph.has_cps, start, stop)
+}
+
+make ubd_paragraph_from_core(cps: list, classes: list, mode: num, has_cps: num) -> SxBidiParagraph {
+  hold core = ubd_core(classes, cps, mode, has_cps)
+  when core.ok == 0 {
+    give ubd_invalid_paragraph()
+  }
+  hold base = core.base
+  hold pre_levels = core.levels
+  hold line = ubd_make_line(cps, classes, pre_levels, base, has_cps, 0, len(classes))
+  hold line_levels = line.levels
+  hold order = line.order
+  hold inverse = line.inverse
+  hold mirrored = line.mirrored
+  hold glyphs = line.glyphs
+  hold out = SxBidiParagraph { ok: 1, base: base, has_cps: has_cps, cps: cps, classes: classes, levels: pre_levels, line_levels: line_levels, order: order, inverse: inverse, mirrored: mirrored, glyphs: glyphs }
+  give out
+}
+
+make ubd_classes_for(cps: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(cps) {
+    out = push(out, ubd_class(cps[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make ubd_paragraph_cp(cps: list, mode: num) -> SxBidiParagraph {
+  when ((ubd_cps_valid(cps) == 0) or (ubd_mode_ok(mode) == 0)) {
+    give ubd_invalid_paragraph()
+  }
+  hold classes = ubd_classes_for(cps)
+  give ubd_paragraph_from_core(cps, classes, mode, 1)
+}
+
+make ubd_paragraph_types(classes: list, mode: num) -> SxBidiParagraph {
+  hold empty_cps = []
+  give ubd_paragraph_from_core(empty_cps, classes, mode, 0)
+}
+
+make ubd_text_valid(text: str) -> num {
+  when len(text) > ubd_max_cps() * 4 {
+    give 0
+  }
+  give u8_valid(text)
+}
+
+make ubd_paragraph(text: str, mode: num) -> SxBidiParagraph {
+  when ((ubd_text_valid(text) == 0) or (ubd_mode_ok(mode) == 0)) {
+    give ubd_invalid_paragraph()
+  }
+  hold cps = u8_to_list(text)
+  give ubd_paragraph_cp(cps, mode)
+}
+
+// Lightweight single-line conformance/analysis result with flat list fields.
+make ubd_resolve_cp(cps: list, mode: num) -> SxBidiResolution {
+  when ubd_cps_valid(cps) == 0 {
+    give ubd_invalid_resolution()
+  }
+  hold classes = ubd_classes_for(cps)
+  hold core = ubd_core(classes, cps, mode, 1)
+  when core.ok == 0 {
+    give ubd_invalid_resolution()
+  }
+  hold base = core.base
+  hold levels = core.levels
+  levels = ubd_l1_local(levels, classes, base)
+  hold order = ubd_reorder_levels(levels)
+  hold out = SxBidiResolution { ok: 1, base: base, levels: levels, order: order }
+  give out
+}
+
+make ubd_resolve_types(classes: list, mode: num) -> SxBidiResolution {
+  hold empty_cps = []
+  hold core = ubd_core(classes, empty_cps, mode, 0)
+  when core.ok == 0 {
+    give ubd_invalid_resolution()
+  }
+  hold base = core.base
+  hold levels = core.levels
+  levels = ubd_l1_local(levels, classes, base)
+  hold order = ubd_reorder_levels(levels)
+  hold out = SxBidiResolution { ok: 1, base: base, levels: levels, order: order }
+  give out
+}
+
+make ubd_resolve(text: str, mode: num) -> SxBidiResolution {
+  when ubd_text_valid(text) == 0 {
+    give ubd_invalid_resolution()
+  }
+  hold cps = u8_to_list(text)
+  give ubd_resolve_cp(cps, mode)
+}
+
+make ubd_slice(cps: list, start: num, stop: num) -> list {
+  hold out = []
+  hold i = start
+  while i < stop {
+    out = push(out, cps[i])
+    i = i + 1
+  }
+  give out
+}
+
+// P1 document storage is entirely flat: offsets has count+1 entries and the
+// scalar/class/pre-L1 arrays are paragraph-concatenated. No pointer is hidden
+// in a numeric backing array, so every list remains visible to the collector.
+make ubd_paragraphs_cp(cps: list, mode: num) -> SxBidiDocument {
+  when ((ubd_cps_valid(cps) == 0) or (ubd_mode_ok(mode) == 0)) {
+    give ubd_invalid_document()
+  }
+  hold offsets = [0]
+  hold bases = []
+  hold all_levels = []
+  hold n = len(cps)
+  when n == 0 {
+    hold empty_classes = []
+    hold empty = SxBidiDocument { ok: 1, count: 0, offsets: offsets, bases: bases, cps: cps, classes: empty_classes, levels: all_levels }
+    give empty
+  }
+  hold classes = ubd_classes_for(cps)
+  hold start = 0
+  hold i = 0
+  while i <= n {
+    hold split = 0
+    when i == n {
+      when start < n { split = 1 }
+    } otherwise {
+      when classes[i] == 10 { split = 1 }
+    }
+    when split == 1 {
+      hold stop = i + 1
+      when i == n { stop = n }
+      hold piece = ubd_slice(cps, start, stop)
+      hold piece_classes = ubd_slice(classes, start, stop)
+      hold core = ubd_core(piece_classes, piece, mode, 1)
+      when core.ok == 0 {
+        give ubd_invalid_document()
+      }
+      bases = push(bases, core.base)
+      offsets = push(offsets, stop)
+      hold q = 0
+      while q < len(core.levels) {
+        all_levels = push(all_levels, core.levels[q])
+        q = q + 1
+      }
+      start = stop
+    }
+    i = i + 1
+  }
+  hold count = len(bases)
+  hold out = SxBidiDocument { ok: 1, count: count, offsets: offsets, bases: bases, cps: cps, classes: classes, levels: all_levels }
+  give out
+}
+
+make ubd_paragraphs(text: str, mode: num) -> SxBidiDocument {
+  when ((ubd_text_valid(text) == 0) or (ubd_mode_ok(mode) == 0)) {
+    give ubd_invalid_document()
+  }
+  hold cps = u8_to_list(text)
+  give ubd_paragraphs_cp(cps, mode)
+}
+
+make ubd_doc_paragraph(doc: SxBidiDocument, index: num) -> SxBidiParagraph {
+  when ((doc.ok == 0) or (ubd_index_ok(index, doc.count - 1) == 0)) {
+    give ubd_invalid_paragraph()
+  }
+  hold start = doc.offsets[index]
+  hold stop = doc.offsets[index + 1]
+  hold base = doc.bases[index]
+  hold cps = ubd_slice(doc.cps, start, stop)
+  hold classes = ubd_slice(doc.classes, start, stop)
+  hold pre_levels = ubd_slice(doc.levels, start, stop)
+  hold line = ubd_make_line(cps, classes, pre_levels, base, 1, 0, stop - start)
+  hold line_levels = line.levels
+  hold order = line.order
+  hold inverse = line.inverse
+  hold mirrored = line.mirrored
+  hold glyphs = line.glyphs
+  hold out = SxBidiParagraph { ok: 1, base: base, has_cps: 1, cps: cps, classes: classes, levels: pre_levels, line_levels: line_levels, order: order, inverse: inverse, mirrored: mirrored, glyphs: glyphs }
+  give out
+}
+
+make ubd_breaks_valid(paragraph: SxBidiParagraph, breaks: list) -> num {
+  hold n = len(paragraph.classes)
+  when ((paragraph.ok == 0) or (n == 0) or (len(breaks) < 2)) {
+    give 0
+  }
+  when ((breaks[0] != 0) or (breaks[len(breaks) - 1] != n)) {
+    give 0
+  }
+  hold i = 1
+  while i < len(breaks) {
+    when ((ubd_index_ok(breaks[i], n) == 0) or (breaks[i] <= breaks[i - 1])) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Flattened line records: [start0, stop0, start1, stop1, ...]. Fetch each
+// typed line with ubd_line; this avoids an untraceable list of structs.
+make ubd_line_spans(paragraph: SxBidiParagraph, breaks: list) -> list {
+  hold out = []
+  when ((len(paragraph.classes) == 0) and (paragraph.ok == 1)) {
+    when ((len(breaks) == 1) and (breaks[0] == 0)) {
+      give out
+    }
+  }
+  when ubd_breaks_valid(paragraph, breaks) == 0 {
+    give []
+  }
+  hold i = 1
+  while i < len(breaks) {
+    out = push(out, breaks[i - 1])
+    out = push(out, breaks[i])
+    i = i + 1
+  }
+  give out
+}
+
+make ubd_base_cp(cps: list, mode: num) -> num {
+  hold paragraph = ubd_paragraph_cp(cps, mode)
+  when paragraph.ok == 0 {
+    give 0 - 1
+  }
+  give paragraph.base
+}
+
+make ubd_base(text: str, mode: num) -> num {
+  hold paragraph = ubd_paragraph(text, mode)
+  when paragraph.ok == 0 {
+    give 0 - 1
+  }
+  give paragraph.base
+}
+
+make ubd_visual_cp(cps: list, mode: num) -> list {
+  hold paragraph = ubd_paragraph_cp(cps, mode)
+  when paragraph.ok == 0 {
+    give []
+  }
+  give paragraph.glyphs
+}
+
+// Single-paragraph display scalar sequence after L1/L2 and available L4 glyph
+// substitutions. X9 controls are omitted; use struct flags for font mirroring.
+make ubd_visual(text: str, mode: num) -> str {
+  when ((ubd_text_valid(text) == 0) or (ubd_mode_ok(mode) == 0)) {
+    give ""
+  }
+  hold cps = u8_to_list(text)
+  hold glyphs = ubd_visual_cp(cps, mode)
+  give u8_from(glyphs)
+}

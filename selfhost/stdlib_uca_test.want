@@ -1,0 +1,39 @@
+non-ignorable rows 208070
+non-ignorable comparisons 208069
+non-ignorable ordering failures 0
+non-ignorable equal pairs 4346
+non-ignorable noncanonical ties 0
+non-ignorable string cases 208035
+non-ignorable string failures 0
+non-ignorable string skips 35
+non-ignorable parse errors 0
+non-ignorable hash 1 907558038
+non-ignorable hash 2 442444754
+non-ignorable hash 3 996407031
+non-ignorable hash 4 680475121
+non-ignorable hash 5 98674434
+non-ignorable elements 1 635867
+non-ignorable elements 2 1284835
+non-ignorable elements 3 1933803
+non-ignorable elements 4 2141873
+non-ignorable elements 5 2788452
+shifted rows 229860
+shifted comparisons 229859
+shifted ordering failures 0
+shifted equal pairs 4396
+shifted noncanonical ties 0
+shifted string cases 229825
+shifted string failures 0
+shifted string skips 35
+shifted parse errors 0
+shifted hash 1 292996062
+shifted hash 2 91200832
+shifted hash 3 432645784
+shifted hash 4 448217044
+shifted hash 5 966559740
+shifted elements 1 550983
+shifted elements 2 1130854
+shifted elements 3 1710725
+shifted elements 4 2429220
+shifted elements 5 3141253
+uca-official-complete

@@ -1,20 +1,59 @@
 # Status
 
+**R07 Stage 2 — Unicode boundaries, bidi and DUCET (current increment; R07 remains open).**
+
+Four maintained Unicode 17.0.0 modules now cover default sentence boundaries
+(`usentence`, UAX #29 rev 47), line breaking (`uline`, UAX #14 rev 55),
+bidirectional text (`ubidi`, UAX #9 rev 51) and untailored DUCET collation
+(`uca`, UTS #10 rev 53). All 512 sentence rows, 19,338 line rows, 91,707
+`BidiCharacterTest` rows plus 770,241 `BidiTest` invocations, and complete
+208,070-row NON_IGNORABLE / 229,860-row SHIFTED UCA corpora pass with zero
+conformance failures. Raw-UCD/DUCET table, sweep and normalization/implicit
+weight depth fixtures pass on `seed-min`, `gen2` and `sxc_native`; compact
+differential companions pass on all four backends. The compact focused gate
+passed in **3m42.128s**, the full `test-stdlib-r07-unicode` aggregate passed in
+**132m18.394s**, and `ep_r07_stage2()` is unconditionally wired into
+`test-stdlib-next`. Seventeen payload identities and digests are pinned in
+`selfhost/stdlib_r07_unicode_provenance.tsv`. Generation-tagged C string-length
+caching for immutable strings—with collection-generation and explicit-release
+invalidation—plus its ABA regressions also passed the Sayanox-only
+`gen3.c == gen4.c` bootstrap fixed point in **3m46.284s**. At Stage 2 code
+checkpoint `3b017b5`, cold guarded `./sx ci` completed in **101m17.102s** with
+**594 `[OK]` / 0 `[FAIL]`** in the CI stream; separate guard arming and
+`./sx ci-guard-check` also passed with zero forbidden invocations.
+The live inventory is **122 = 81 maintained + 41 standalone**; the staged
+source census is **1,051 `.sa` / 8,024,710 bytes**. See
+[STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and
+[R07_CLOSURE](R07_CLOSURE.md): stages 3–7 are not claimed complete.
+
+**R07 Stage 1 — December utility promotion (completed increment).**
+
+Five modules have maintained four-backend frozen acceptance: repaired `sxbn`,
+`sxlog`, `sxretry`, `sxcli`, and extracted `sxcfg`. Focused
+`./tools/sxbuild target test-stdlib-r07` passed in **36 s**. Fixtures cover 100
+pinned CLDR Bengali cardinals, 155 logger expectations, 72 exact-integer retry
+expectations, 733-byte bounded config output, 54 CLI unit expectations and 14
+real-argv process invocations (2,590 bytes), each byte-identical on `seed-min`,
+`gen2`, `native_aot` and `sxc_native`. At that checkpoint the inventory was
+**118 = 77 maintained + 41 standalone** and the source census was **1,036 `.sa`
+/ 7,368,955 bytes**. Cold guarded CI on `389ca92b` finished with **598 `[OK]` /
+0 `[FAIL]`**.
+
 **2026-12-14: R01 current-documentation reconciliation and PR #151/#152 integration.**
 
 This increment reconciles the active guides with the current native-anchor /
 Sayanox-source architecture rather than rewriting history into present tense.
 Paired `historical-commands` blocks and narrowly scoped inline exemptions retain
 authentic retired commands and dated measurements. The expanded native
-`test-doc-claims` now checks README plus all 51 top-level `docs/*.md` guides
-(52 active guides total), marker structure and 42 negative stale-claim controls.
+`test-doc-claims` now checks README plus all 52 top-level `docs/*.md` guides
+(53 active guides total), marker structure and 42 negative stale-claim controls.
 It is a regression oracle for named claims and shapes, not a theorem about every
 sentence.
 
 * **Driver instructions:** fenced and inline `./sx` commands, plus example-source
   header commands, are collected and checked against the driver's own target
   registry. A trailing unknown sentinel makes `sxbuild` reject the complete argv
-  before executing any target; **150 unique documented targets/tools** passed
+  before executing any target; **151 unique documented targets/tools** passed
   that non-executing preflight through the root `./sx` entry. A scratch-output
   `./sx tool sxpkg` build and an unknown-tool exit-2 control additionally verify
   the root tool-wrapper mapping rather than inferring it from target names. This covers `test-sxpkg`,
@@ -24,11 +63,11 @@ sentence.
   flag and five example headers that used the nonexistent `run` subcommand;
   those examples now use `./sx native <in.sa> <out>`.
 * **Standard library:** [STDLIB](STDLIB.md) once again has detailed contracts,
-  but separates **72 maintained-referenced** modules from **45
-  standalone/example-only** modules (117 total). A literal reference is not a
-  claim that every helper or backend is tested; the four December additions in
-  [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) remain unwired pending R07
-  fixtures. The gate recomputes that classification (excluding the auditor
+  but separates **77 maintained-referenced** modules from **41
+  standalone/example-only** modules (118 total). A literal reference is not a
+  claim that every helper or backend is tested; the four repaired December
+  additions plus extracted `sxcfg` in [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md)
+  now carry four-backend frozen fixtures through `test-stdlib-next`. The gate recomputes that classification (excluding the auditor
   itself), validates every maintained/example path, checks eight advertised
   definition counts, 15 Unicode/CSV expectation rows and six group totals, and
   derives the JSON/INI/store/shared-oracle counts and backend labels from live
@@ -60,7 +99,7 @@ sentence.
   multiply/high-multiply decoding is no longer listed as missing.
 * **Docsite, REPL and seed-collector boundaries:** [CI](CI.md) and
   [ALL_SAYANOX_PHASE](ALL_SAYANOX_PHASE.md) now distinguish the live three-lane
-  docsite oracle and 51-document deterministic render gate from the dated
+  docsite oracle and 52-document deterministic render gate from the dated
   48-file Node-renderer comparison. Direct compilation and `sxdiag` probes
   established that `native_aot` builds `sxrepl` and `sxbench` today: REPL parity
   is four lanes (`calc-backend: 4`), while `sxbench` intentionally defaults to
@@ -77,11 +116,12 @@ sentence.
   overlays. R05 remains open; R01 does not claim an LSP implementation fix.
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
-  `.sa` mapping. Local preparation is not upstream eligibility. The live census
-  is **1,028 tracked `.sa` files / 7,305,545 bytes** after integrating the
-  PR #151 fixtures (the pre-#151 R01 baseline was 1,024 / 7,162,733; see
-  [LINGUIST](LINGUIST.md)), **555** generated-attribute paths and **151**
-  compiler bundle chunks; R11 still requires independent
+  `.sa` mapping. Local preparation is not upstream eligibility. The R07 Stage 2
+  PR-head checkpoint was **1,051 tracked `.sa` files / 8,024,710 bytes**;
+  the current integrated tree after Native32 PR #154 is **1,055 / 8,033,764**
+  (the Stage 1 checkpoint was 1,036 / 7,368,955 and the integrated R01
+  baseline was 1,028 / 7,305,545; see [LINGUIST](LINGUIST.md)), **558**
+  generated-attribute paths and **152** compiler bundle chunks; R11 still requires independent
   adoption, a separately licensed grammar and validated disambiguation/samples.
   Registration remains **243/243**, with **66 entry**, **300 contract** and one
   native-anchor pin. `v1.0.5` remains the latest release; R12 stays open for a

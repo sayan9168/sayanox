@@ -1,0 +1,107 @@
+// Bare-argv, option-spec and usage contract; runs with no user arguments.
+use "stdlib/sxcli.sa"
+make r07_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    sign = "-"
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+make cli_repeat(unit: str, n: num) -> str {
+  when n == 0 {
+    give ""
+  }
+  when n % 2 == 1 {
+    give concat(unit, cli_repeat(unit, n - 1))
+  }
+  hold half = cli_repeat(unit, n / 2)
+  give concat(half, half)
+}
+make cli_key_case(key: str) -> num {
+  show r07_istr(sxcli_key_ok(key))
+  give 0
+}
+make cli_spec_case(spec: str) -> num {
+  show r07_istr(sxcli_spec_ok(spec))
+  give 0
+}
+make main_cli_unit() -> num {
+  show r07_istr(sxcli_count())
+  show r07_istr(sxcli_has_args())
+  show r07_istr(sxcli_args_ok())
+  show r07_istr(sxcli_end_index())
+  show r07_istr(string_eq(sxcli_program(), arg(0)))
+  show r07_istr(len(sxcli_program()) > 0)
+  show r07_istr(len(sxcli_get(0)))
+  show r07_istr(sxcli_opt_status("--host"))
+  show r07_istr(sxcli_pos_count("--host"))
+  hold diag = sxcli_diagnose("--verbose", "--host")
+  show r07_istr(diag[0])
+  hold k0 = cli_key_case("")
+  hold k1 = cli_key_case("-")
+  hold k2 = cli_key_case("--")
+  hold k3 = cli_key_case("-v")
+  hold k4 = cli_key_case("-1")
+  hold k5 = cli_key_case("--v")
+  hold k6 = cli_key_case("--verbose_name-2")
+  hold k7 = cli_key_case("--bad=key")
+  hold k8 = cli_key_case("--bad,key")
+  hold k9 = cli_key_case("--é")
+  hold k10 = cli_key_case("--a b")
+  hold k11 = cli_key_case(concat("--", cli_repeat("a", 62)))
+  hold k12 = cli_key_case(concat("--", cli_repeat("a", 63)))
+  hold s0 = cli_spec_case("")
+  hold s1 = cli_spec_case("-v,--verbose")
+  hold s2 = cli_spec_case("--host,-o")
+  hold s3 = cli_spec_case(",")
+  hold s4 = cli_spec_case("-v,")
+  hold s5 = cli_spec_case(",-v")
+  hold s6 = cli_spec_case("-v,,--x")
+  hold s7 = cli_spec_case("-v,-v")
+  hold s8 = cli_spec_case("--bad=key")
+  hold spec64 = ""
+  hold i = 0
+  while i < 64 {
+    when i > 0 {
+      spec64 = concat(spec64, ",")
+    }
+    spec64 = concat(spec64, concat("--k", r07_istr(i)))
+    i = i + 1
+  }
+  show r07_istr(sxcli_spec_ok(spec64))
+  show r07_istr(sxcli_spec_ok(concat(spec64, ",--k64")))
+  show r07_istr(sxcli_spec_ok(cli_repeat("x", 1025)))
+  show r07_istr(sxcli_spec_has("--host,-o", "-o"))
+  show r07_istr(sxcli_spec_has("--host,-o", "-"))
+  show r07_istr(sxcli_spec_has("--host,-o", "bad"))
+  show r07_istr(sxcli_specs_disjoint("-v,--verbose", "--host,-o"))
+  show r07_istr(sxcli_specs_disjoint("-v,--verbose", "--host,-v"))
+  hold overlap = sxcli_diagnose("-v", "-v")
+  show r07_istr(overlap[0])
+  show r07_istr(overlap[1])
+  show sxcli_usage("prog", "[--host HOST]")
+  show sxcli_usage("prog", "")
+  show r07_istr(len(sxcli_usage("", "x")))
+  show r07_istr(len(sxcli_usage("prog", concat("bad", chr(10)))))
+  show r07_istr(len(sxcli_usage(cli_repeat("p", 255), "")))
+  show r07_istr(len(sxcli_usage(cli_repeat("p", 256), "")))
+  show r07_istr(len(sxcli_usage("p", cli_repeat("u", 16384))))
+  show r07_istr(len(sxcli_usage("p", cli_repeat("u", 16385))))
+  show r07_istr(sxcli_print_usage("demo", "[FLAGS]"))
+  show r07_istr(sxcli_print_usage("", "bad"))
+  show "stdlib-sxcli-unit-ok"
+  give 0
+}
+hold run_cli_unit = main_cli_unit()

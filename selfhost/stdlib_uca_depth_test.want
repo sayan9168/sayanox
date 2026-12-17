@@ -1,0 +1,27 @@
+allkeys mappings 39749
+allkeys NFD-stable 37657
+allkeys canonical-equivalent 2092
+allkeys contractions 964
+allkeys CEs 45860
+allkeys map failures 0
+allkeys NI failures 0
+allkeys Shifted failures 0
+allkeys parse errors 0
+UnicodeData rows 40575
+UnicodeData range rows 40
+UnicodeData nonzero CCC 968
+UnicodeData canonical decompositions 2081
+UnicodeData compatibility decompositions 3833
+UnicodeData failures 0
+UnicodeData parse errors 0
+implicit checks 117600
+implicit failures 0
+NFD differential checks 13585
+NFD differential failures 0
+CCC differential checks 10575
+CCC differential failures 0
+Hangul syllables 11172
+Hangul failures 0
+sweep points 4336
+edge points 3343
+uca-depth-ok

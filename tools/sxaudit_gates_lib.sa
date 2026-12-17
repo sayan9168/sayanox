@@ -921,12 +921,20 @@ make xa_stdlib_expectation_controls(doc: str) -> num {
   hold normalization = xa_stdlib_expectation_group(doc, "selfhost/stdlib_unorm_test.sa|selfhost/stdlib_unorm.want\nselfhost/stdlib_unorm_compact_test.sa|selfhost/stdlib_unorm_compact.want\nselfhost/stdlib_nfkc_test.sa|selfhost/stdlib_nfkc.want\nselfhost/stdlib_nfkc_compact_test.sa|selfhost/stdlib_nfkc_compact.want\n")
   hold casing = xa_stdlib_expectation_group(doc, "selfhost/stdlib_ucase_test.sa|selfhost/stdlib_ucase.want\nselfhost/stdlib_ucase_compact_test.sa|selfhost/stdlib_ucase_compact.want\n")
   hold streaming = xa_stdlib_expectation_group(doc, "selfhost/stdlib_csv_stream_test.sa|selfhost/stdlib_csv_stream.want\nselfhost/stdlib_csv_stream_compact_test.sa|selfhost/stdlib_csv_stream_compact.want\n")
+  hold sentence = xa_stdlib_expectation_group(doc, "selfhost/stdlib_usentence_test.sa|selfhost/stdlib_usentence.want\nselfhost/stdlib_usentence_compact_test.sa|selfhost/stdlib_usentence_compact.want\n")
+  hold line_break = xa_stdlib_expectation_group(doc, "selfhost/stdlib_uline_test.sa|selfhost/stdlib_uline.want\nselfhost/stdlib_uline_compact_test.sa|selfhost/stdlib_uline_compact.want\n")
+  hold bidi = xa_stdlib_expectation_group(doc, "selfhost/stdlib_ubidi_test.sa|selfhost/stdlib_ubidi_test.want\nselfhost/stdlib_ubidi_depth_test.sa|selfhost/stdlib_ubidi_depth.want\nselfhost/stdlib_ubidi_compact_test.sa|selfhost/stdlib_ubidi_compact.want\n")
+  hold collation = xa_stdlib_expectation_group(doc, "selfhost/stdlib_uca_test.sa|selfhost/stdlib_uca_test.want\nselfhost/stdlib_uca_depth_test.sa|selfhost/stdlib_uca_depth_test.want\nselfhost/stdlib_uca_compact_test.sa|selfhost/stdlib_uca_compact_test.want\n")
   hold totals = concat(xa_grouped(width), "\n")
   totals = concat(totals, concat(xa_grouped(words), "\n"))
   totals = concat(totals, concat(xa_grouped(identifiers), "\n"))
   totals = concat(totals, concat(xa_grouped(normalization), "\n"))
   totals = concat(totals, concat(xa_grouped(casing), "\n"))
   totals = concat(totals, concat(xa_grouped(streaming), "\n"))
+  totals = concat(totals, concat(xa_grouped(sentence), "\n"))
+  totals = concat(totals, concat(xa_grouped(line_break), "\n"))
+  totals = concat(totals, concat(xa_grouped(bidi), "\n"))
+  totals = concat(totals, concat(xa_grouped(collation), "\n"))
   hold tpos = 0
   while tpos < len(totals) {
     hold tbegin = tpos
@@ -1026,6 +1034,68 @@ make xa_stdlib_oracle_controls() -> num {
   when pg_find(doc, "Writing nested JSON is still not provided") >= 0 { give gl_fail("stale nested-JSON writer non-goal remains in STDLIB") }
   give 0
 }
+make xa_tsv_field(line: str, wanted: num) -> str {
+  hold pos = 0
+  hold index = 0
+  while index < wanted {
+    while pos < len(line) && sx_index(line, pos) != 9 { pos = pos + 1 }
+    when pos >= len(line) { give "" }
+    pos = pos + 1
+    index = index + 1
+  }
+  hold start = pos
+  while pos < len(line) && sx_index(line, pos) != 9 { pos = pos + 1 }
+  give gl_slice(line, start, pos)
+}
+make xa_unicode_provenance_controls(d: str) -> num {
+  hold manifest = "selfhost/stdlib_r07_unicode_provenance.tsv"
+  hold text = read_file(manifest)
+  hold expected_names = "selfhost/stdlib_usentence_props.txt\nselfhost/stdlib_usentence_cases.txt\nselfhost/stdlib_uline_derived.txt\nselfhost/stdlib_uline_eaw.txt\nselfhost/stdlib_uline_gc.txt\nselfhost/stdlib_uline_cases.txt\nselfhost/stdlib_uword_emoji.txt\nselfhost/stdlib_ubidi_props.txt\nselfhost/stdlib_ubidi_brackets.txt\nselfhost/stdlib_ubidi_mirror.txt\nselfhost/stdlib_ubidi_unicodedata.txt\nselfhost/stdlib_ubidi_character_test.txt\nselfhost/stdlib_ubidi_test.txt\nselfhost/allkeys.txt\nselfhost/stdlib_uca_non_ignorable.txt\nselfhost/stdlib_uca_shifted.txt\nselfhost/stdlib_uca_proplist.txt\n"
+  hold names = ""
+  hold paths = ""
+  hold expected_blobs = ""
+  hold expected_sha = ""
+  hold rows = 0
+  hold pos = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold line = gl_slice(text, begin, pos)
+    pos = pos + 1
+    when len(line) > 0 && sx_index(line, 0) != 35 {
+      hold local = xa_tsv_field(line, 0)
+      hold repo = xa_tsv_field(line, 1)
+      hold commit = xa_tsv_field(line, 2)
+      hold upstream = xa_tsv_field(line, 3)
+      hold blob = xa_tsv_field(line, 4)
+      hold bytes = xa_tsv_field(line, 5)
+      hold digest = xa_tsv_field(line, 6)
+      hold extra = xa_tsv_field(line, 7)
+      when path_kind(local) != 1 { give gl_fail(concat("missing Unicode provenance payload: ", local)) }
+      when string_eq(repo, "unicode-org/unicodetools") == 0 { give gl_fail(concat("wrong Unicode provenance repository: ", local)) }
+      when string_eq(commit, "ecd26be2e82be37609090942c14e518e57e905d8") == 0 { give gl_fail(concat("wrong Unicode provenance commit: ", local)) }
+      when pg_find(upstream, "unicodetools/") != 0 || len(blob) != 40 || len(digest) != 64 || len(extra) != 0 { give gl_fail(concat("malformed Unicode provenance row: ", local)) }
+      hold actual_bytes = gl_istr(path_size(local))
+      when string_eq(actual_bytes, bytes) == 0 { give gl_fail(concat("stale Unicode provenance byte count: ", local)) }
+      names = concat(names, concat(local, "\n"))
+      paths = concat(paths, concat(" ", gl_sh_quote(local)))
+      expected_blobs = concat(expected_blobs, concat(blob, "\n"))
+      expected_sha = concat(expected_sha, concat(digest, concat("  ", concat(local, "\n"))))
+      rows = rows + 1
+    }
+  }
+  hold count = gl_assert_eq_num(rows, 17, "Unicode provenance payload count")
+  when string_eq(names, expected_names) == 0 { give gl_fail("Unicode provenance payload set/order drift") }
+  hold blob_path = kp_join(d, "unicode-provenance-blobs.txt")
+  hold blob_rc = pg_capture(concat("git hash-object --", paths), blob_path)
+  hold blob_match = gl_assert_eq_str(read_file(blob_path), expected_blobs, "Unicode payload Git blob provenance")
+  hold sha_path = kp_join(d, "unicode-provenance-sha256.txt")
+  hold sha_rc = pg_capture(concat("sha256sum --", paths), sha_path)
+  hold sha_match = gl_assert_eq_str(read_file(sha_path), expected_sha, "Unicode payload SHA256 provenance")
+  show "  Unicode provenance: 17 first-party payloads match pinned blobs, bytes and SHA256"
+  give 0
+}
+
 make xa_linguist_row(doc: str, label: str, n: num) -> num {
   hold row = concat("| `", concat(label, concat("` | ", concat(xa_grouped(n), " |"))))
   when pg_find(doc, row) < 0 { give gl_fail(concat("stale Linguist generated-attribute row: ", row)) }
@@ -1171,6 +1241,7 @@ make xa_current_docs(d: str) -> num {
   hold oracle_controls = xa_stdlib_oracle_controls()
   hold stdlib = xa_stdlib_inventory(d)
   hold command_controls = xa_command_controls(d, sx_targets)
+  hold unicode_provenance = xa_unicode_provenance_controls(d)
   hold linguist_controls = xa_linguist_controls(d)
   hold native32_boundary = xa_native32_boundary_controls()
   hold milestone = xf_pin("docs/COMPLETE.md", "Published-language v1\nC-output self-hosting\nexplicit binary trust inputs\n")
