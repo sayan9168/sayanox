@@ -1,0 +1,20 @@
+# Independently parsed by Python tomllib; comments and inline comments are dropped.
+title = "Sayanox" # outside a string
+enabled = true
+count = 42
+negative = -9
+big = 9223372036854775807
+minimum = -9223372036854775808
+literal = 'keep # and = inside'
+names = ["Ada", "Lin", 7, false,]
+escaped = "quote: \" slash \\ line\n"
+unicode = "\u00e9"
+label = "বাংলা"
+rocket = "\U0001F680"
+empty = ""
+empty_array = []
+
+[server] # one simple bare table
+host = "127.0.0.1"
+port = 8080
+tags = ["red", "blue",]

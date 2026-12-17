@@ -8,6 +8,9 @@ make ep_known(name: str) -> num {
   when string_eq(name, "test-stdlib-r07") == 1 { give 1 }
   when string_eq(name, "test-stdlib-r07-unicode-compact") == 1 { give 1 }
   when string_eq(name, "test-stdlib-r07-unicode") == 1 { give 1 }
+  when string_eq(name, "test-stdlib-r07-regex") == 1 { give 1 }
+  when string_eq(name, "test-stdlib-r07-stage5") == 1 { give 1 }
+  when string_eq(name, "test-stdlib-r07-sockets") == 1 { give 1 }
   give 0
 }
 
@@ -516,9 +519,11 @@ make ep_next() -> num {
 
   // Library pack: collections, graph, checked integer math, text metrics/wrap,
   // base32, IPv4/CIDR/hostname validation, templates and exact money helpers.
-  // The independent Python oracle is split by module group so each fixture stays
-  // inside the bounded native_aot variable/patch limits. Every group runs on the
-  // same three backends as the other portable stdlib oracles.
+  // Frozen Python-derived `.want` oracles are split by module group so each
+  // fixture stays inside the bounded native_aot variable/patch limits. They run
+  // on the three portable backends except net: its process-backed socket API is
+  // unsupported by seed-min, so its address-helper fixture runs on gen2/native_aot;
+  // the focused socket gate separately checks gen2 and full-native execution.
   hold lp_index = 0
   while lp_index < 9 {
     hold lp_name = "set"
@@ -534,6 +539,7 @@ make ep_next() -> num {
     hold lp_want = concat(concat("selfhost/stdlib_library_pack_", lp_name), ".want")
     hold lp_present = bt_require_file(lp_want)
     hold lp_kind = 0
+    when lp_name == "net" { lp_kind = 1 }
     while lp_kind < 3 {
       hold lp_bin = concat(concat(concat(concat(dir, "/library_pack_"), lp_name), "_"), gl_istr(lp_kind))
       hold lp_c = ep_compile(lp_kind, lp_src, lp_bin)
@@ -844,6 +850,15 @@ make ep_next() -> num {
   hold inig = ep_ini()
   hold r07s1 = ep_r07_stage1()
   hold r07s2 = ep_r07_stage2()
+  hold r07s3 = ep_store()
+  // `ci-guard` deliberately poisons python3. CI runs the focused socket gate
+  // before arming it, then sets this one-run flag to avoid an unguarded Python
+  // child inside the later aggregate. Standalone test-stdlib-next still runs it.
+  when string_eq(getenv("SAYANOX_SKIP_R07_SOCKETS"), "1") == 1 {
+    show "[INFO] R07 socket gate was run separately before CI guards"
+  } otherwise {
+    hold r07s4 = ep_r07_sockets()
+  }
 
   // Filesystem/process helpers need the fuller runtime. The bounded native_aot
   // and seed-min profiles are intentionally excluded; gen2 and the full native
@@ -1013,6 +1028,50 @@ make ep_ir() -> num {
   give 0
 }
 
+// R07 Stage 4: exercise the public TCP/UDP API against real IPv4 loopback
+// sockets, not the fixed HTTP fixture transport. Gen2 and full-native runtimes
+// execute exact-cutoff, NUL/newline framing, peer metadata, close-before-accept,
+// invalid-address/port and missing-helper refusal controls. The seed-min and
+// bounded native_aot profiles do not promise the child-process socket capability.
+// Python is a runtime bridge only; the .want is frozen and all assertions are
+// emitted by Sayanox. Included in test-stdlib-next by default; CI runs this
+// focused target before arming Python guards, then splits it from ./sx ci.
+make ep_r07_sockets() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_r07_sockets"
+  hold clean = gl_clean_dir(dir)
+  hold source = "selfhost/stdlib_net_socket_test.sa"
+  hold oracle = "selfhost/stdlib_net_socket.want"
+  hold refusal_oracle = "selfhost/stdlib_net_socket_refusal.want"
+  hold present = bt_require_file(oracle)
+  hold refusal_present = bt_require_file(refusal_oracle)
+  hold removed = remove_path("r07_socket_injected")
+  hold absent = gl_assert_eq_num(path_kind("r07_socket_injected"), 0, "socket injection sentinel starts absent")
+  hold index = 0
+  while index < 2 {
+    hold kind = 1
+    hold tag = "gen2"
+    when index == 1 {
+      kind = 3
+      tag = "sxc_native"
+    }
+    hold bin = concat(concat(dir, "/sockets_"), tag)
+    hold compile = ep_compile(kind, source, bin)
+    hold run = pg_capture(sh_quote(bin), concat(bin, ".out"))
+    hold expected = gl_assert_files_eq(concat(bin, ".out"), oracle, "real IPv4 TCP/UDP loopback independent fixture")
+    when index == 1 {
+      hold parity = gl_assert_files_eq(concat(dir, "/sockets_gen2.out"), concat(bin, ".out"), "gen2/full-native real socket parity")
+    }
+    hold missing_command = concat("SAYANOX_SOCKET_RELAY=/no/such/sayanox-socket-relay ", sh_quote(bin))
+    missing_command = concat(missing_command, " missing-helper")
+    hold missing_run = pg_capture(missing_command, concat(bin, ".missing.out"))
+    hold missing_check = gl_assert_files_eq(concat(bin, ".missing.out"), refusal_oracle, "missing socket-helper fail-closed control")
+    index = index + 1
+  }
+  hold sentinel_clean = gl_assert_eq_num(path_kind("r07_socket_injected"), 0, "socket host input did not execute shell syntax")
+  hold done = ep_has_line(concat(dir, "/sockets_gen2.out"), "net-socket-done")
+  give 0
+}
+
 make ep_run(name: str, built: list) -> num {
   hold baseline = rt_baseline(built)
   when string_eq(name, "test-stdlib-next") == 1 { give ep_next() }
@@ -1022,11 +1081,72 @@ make ep_run(name: str, built: list) -> num {
   when string_eq(name, "test-stdlib-r07") == 1 { give ep_r07_stage1() }
   when string_eq(name, "test-stdlib-r07-unicode-compact") == 1 { give ep_r07_unicode_compact() }
   when string_eq(name, "test-stdlib-r07-unicode") == 1 { give ep_r07_stage2() }
+  when string_eq(name, "test-stdlib-r07-regex") == 1 { give ep_r07_regex() }
+  when string_eq(name, "test-stdlib-r07-stage5") == 1 { give ep_r07_stage5() }
+  when string_eq(name, "test-stdlib-r07-sockets") == 1 { give ep_r07_sockets() }
   hold ir = target_native_tool("sxirexec")
   hold emitter = target_native_tool("emit_to_ir")
   when string_eq(name, "test-stdlib-extended") == 1 { give ep_extended() }
   when string_eq(name, "test-ir-exec") == 1 { give ep_ir() }
   give fail(2, "unknown parity gate")
+}
+
+// R07 Stage 5 regex closure: the full independent Python `re` oracle, bounded
+// pathological-input refusal and all documented parser/limit controls must
+// agree on the four maintained backend lanes.
+make ep_r07_regex() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_r07_regex"
+  hold created = gl_ensure_dir(dir)
+  hold source = "selfhost/stdlib_regex_test.sa"
+  hold oracle = "selfhost/stdlib_regex.want"
+  hold present = bt_require_file(oracle)
+  hold kind = 0
+  while kind < 4 {
+    hold bin = concat(concat(dir, "/regex_"), gl_istr(kind))
+    hold c = ep_compile(kind, source, bin)
+    hold r = pg_capture(sh_quote(bin), concat(bin, ".out"))
+    hold a = gl_assert_files_eq(concat(bin, ".out"), oracle, "advanced regex independent Python oracle")
+    when kind > 0 {
+      hold p = gl_assert_files_eq(concat(dir, "/regex_0.out"), concat(bin, ".out"), "advanced regex four-backend parity")
+    }
+    kind = kind + 1
+  }
+  hold done = ep_has_line(concat(dir, "/regex_0.out"), "regex-done")
+  give 0
+}
+
+// TOML subset closure: the fixture's positive values are parsed independently
+// by Python tomllib; malformed and unsupported forms exercise the documented
+// feature boundary, and canonical write/parse must preserve its table.
+make ep_r07_toml() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_r07_toml"
+  hold created = gl_ensure_dir(dir)
+  hold source = "selfhost/stdlib_toml_test.sa"
+  hold oracle = "selfhost/stdlib_toml.want"
+  hold present = bt_require_file(oracle)
+  hold fixture = bt_require_file("selfhost/stdlib_toml_fixture.toml")
+  hold canonical = bt_require_file("selfhost/stdlib_toml_canonical.toml")
+  hold generated = pg_capture("python3 selfhost/stdlib_toml_oracle.py --check", concat(dir, "/oracle.out"))
+  hold independent = gl_assert_files_eq(concat(dir, "/oracle.out"), oracle, "Python tomllib fixture/oracle reproducibility")
+  hold kind = 0
+  while kind < 4 {
+    hold bin = concat(concat(dir, "/toml_"), gl_istr(kind))
+    hold c = ep_compile(kind, source, bin)
+    hold r = pg_capture(sh_quote(bin), concat(bin, ".out"))
+    hold a = gl_assert_files_eq(concat(bin, ".out"), oracle, "TOML independent Python tomllib oracle")
+    when kind > 0 {
+      hold p = gl_assert_files_eq(concat(dir, "/toml_0.out"), concat(bin, ".out"), "TOML four-backend parity")
+    }
+    kind = kind + 1
+  }
+  hold done = ep_has_line(concat(dir, "/toml_0.out"), "toml-done")
+  give 0
+}
+
+make ep_r07_stage5() -> num {
+  hold regex = ep_r07_regex()
+  hold toml = ep_r07_toml()
+  give 0
 }
 
 make ep_csv() -> num {
@@ -1053,6 +1173,163 @@ make ep_csv() -> num {
 // indexes. Every backend must reproduce the independently computed oracle byte for
 // byte, and the seed, gen2 and native AOT outputs must agree with each other, so a
 // silently divergent cell or key layout cannot pass by matching only the oracle.
+make ep_store_persist_mode(bin: str, mode: str) -> num {
+  hold want_path = concat("selfhost/stdlib_store_persist_", concat(mode, ".want"))
+  hold present = bt_require_file(want_path)
+  hold output = concat(bin, concat(".", concat(mode, ".out")))
+  hold command = concat(sh_quote(bin), concat(" ", mode))
+  give gl_assert_out(command, read_file(want_path), output)
+}
+
+// The four process modes run in separate invocations, proving on-disk restart
+// and recovery rather than only a same-process frame round trip.
+make ep_store_persist() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_store_persist"
+  hold created = gl_clean_dir(dir)
+  hold old_sentinel = remove_path("r07_store_injected")
+  hold absent_sentinel = gl_assert_eq_num(path_kind("r07_store_injected"), 0, "persistence injection sentinel starts absent")
+  when path_kind(sxc_native_bin()) != 1 {
+    hold native = target_native_tool("sxc_native")
+  }
+  hold index = 0
+  while index < 2 {
+    hold kind = 1
+    hold tag = "gen2"
+    when index == 1 {
+      kind = 3
+      tag = "sxc_native"
+    }
+    hold bin = concat(concat(dir, "/persist_"), tag)
+    hold c = ep_compile(kind, "selfhost/stdlib_store_persist_test.sa", bin)
+    hold p = ep_store_persist_mode(bin, "prepare")
+    hold interrupted = ep_store_persist_mode(bin, "interrupt")
+    hold r = ep_store_persist_mode(bin, "resume")
+    hold d = ep_store_persist_mode(bin, "damage")
+    hold recovery = ep_store_persist_mode(bin, "recover")
+    hold invalid = ep_store_persist_mode(bin, "invalid")
+    hold final_sync_failure = ep_store_persist_mode(bin, "final-sync-failure")
+    hold cut_want_path = "selfhost/stdlib_store_persist_cut.want"
+    hold cut_want_present = bt_require_file(cut_want_path)
+    hold check_want_path = "selfhost/stdlib_store_persist_crash_check.want"
+    hold check_want_present = bt_require_file(check_want_path)
+    hold phase = 1
+    while phase <= 5 {
+      hold phase_text = gl_istr(phase)
+      hold prefix = concat(dir, concat("/crash_", phase_text))
+      hold cut_output = concat(prefix, ".out")
+      hold cut_inner = concat(sh_quote(bin), concat(" crash ", phase_text))
+      cut_inner = concat(cut_inner, concat(" > ", sh_quote(cut_output)))
+      hold cut_redir = concat("sh -c ", gl_sh_quote(cut_inner))
+      hold cut_status = run_command(concat("LC_ALL=C ", cut_redir))
+      when cut_status == 0 {
+        hold bad_cut = gl_fail(concat("crash writer exited normally at phase ", phase_text))
+      }
+      hold cut_result = gl_assert_files_eq(cut_output, cut_want_path, "SIGKILL crash cut output")
+      hold expected_gen = 1
+      hold expected_temp = 2
+      when phase > 3 {
+        expected_gen = 2
+        expected_temp = 0
+      }
+      hold check_command = concat(sh_quote(bin), " crash-check ")
+      check_command = concat(check_command, concat(phase_text, concat(" ", gl_istr(expected_gen))))
+      check_command = concat(check_command, concat(" ", gl_istr(expected_temp)))
+      hold check_result = gl_assert_out(check_command, read_file(check_want_path), concat(prefix, ".check.out"))
+      phase = phase + 1
+    }
+    hold lock_ready = concat(dir, "/lock_ready")
+    hold lock_release = concat(dir, "/lock_release")
+    hold holder_out = concat(dir, "/lock_holder.out")
+    hold probe_out = concat(dir, "/lock_probe.out")
+    hold remove_lock_ready = remove_path(lock_ready)
+    hold remove_lock_release = remove_path(lock_release)
+    hold holder_command = sh_quote(bin)
+    holder_command = concat(holder_command, concat(" lock-holder ", gl_sh_quote(lock_ready)))
+    holder_command = concat(holder_command, concat(" ", gl_sh_quote(lock_release)))
+    hold lock_script = concat(holder_command, concat(" > ", gl_sh_quote(holder_out)))
+    lock_script = concat(lock_script, " & lock_pid=$!; i=0; while [ ! -f ")
+    lock_script = concat(lock_script, gl_sh_quote(lock_ready))
+    lock_script = concat(lock_script, " ]; do i=$((i+1)); if [ \"$i\" -gt 500 ]; then kill \"$lock_pid\" 2>/dev/null; exit 90; fi; sleep 0.01; done; ")
+    hold probe_command = concat(sh_quote(bin), " lock-probe")
+    lock_script = concat(lock_script, concat(probe_command, concat(" > ", gl_sh_quote(probe_out))))
+    lock_script = concat(lock_script, concat("; : > ", gl_sh_quote(lock_release)))
+    lock_script = concat(lock_script, "; wait \"$lock_pid\"")
+    hold lock_launch = pg_capture(lock_script, concat(dir, "/lock_launch.out"))
+    hold lock_holder_want = "selfhost/stdlib_store_persist_lock_holder.want"
+    hold lock_holder_present = bt_require_file(lock_holder_want)
+    hold lock_probe_want = "selfhost/stdlib_store_persist_lock_probe.want"
+    hold lock_probe_present = bt_require_file(lock_probe_want)
+    hold lock_holder_check = gl_assert_files_eq(holder_out, lock_holder_want, "flock holder/release protocol")
+    hold lock_probe_check = gl_assert_files_eq(probe_out, lock_probe_want, "nonblocking concurrent writer refusal")
+    hold race_source = "selfhost/stdlib_store_persist_race_writer.sa"
+    hold race_bin = concat(dir, concat("/persist_race_", tag))
+    hold race_compile = ep_compile(kind, race_source, race_bin)
+    hold ready_a = concat(dir, "/race_ready_a")
+    hold ready_b = concat(dir, "/race_ready_b")
+    hold go_path = concat(dir, "/race_go")
+    hold out_a = concat(dir, "/race_a.out")
+    hold out_b = concat(dir, "/race_b.out")
+    hold remove_ready_a = remove_path(ready_a)
+    hold remove_ready_b = remove_path(ready_b)
+    hold remove_go = remove_path(go_path)
+    hold command_a = sh_quote(race_bin)
+    command_a = concat(command_a, concat(" ", gl_sh_quote("8,left")))
+    command_a = concat(command_a, concat(" ", gl_sh_quote(ready_a)))
+    command_a = concat(command_a, concat(" ", gl_sh_quote(go_path)))
+    hold command_b = sh_quote(race_bin)
+    command_b = concat(command_b, concat(" ", gl_sh_quote("9,right")))
+    command_b = concat(command_b, concat(" ", gl_sh_quote(ready_b)))
+    command_b = concat(command_b, concat(" ", gl_sh_quote(go_path)))
+    hold launch = concat(command_a, concat(" > ", gl_sh_quote(out_a)))
+    launch = concat(launch, " & pid_a=$!; ")
+    launch = concat(launch, concat(command_b, concat(" > ", gl_sh_quote(out_b))))
+    launch = concat(launch, " & pid_b=$!; ")
+    hold barrier = "i=0; while [ ! -f "
+    barrier = concat(barrier, gl_sh_quote(ready_a))
+    barrier = concat(barrier, " ] || [ ! -f ")
+    barrier = concat(barrier, gl_sh_quote(ready_b))
+    barrier = concat(barrier, " ]; do i=$((i+1)); if [ \"$i\" -gt 500 ]; then kill \"$pid_a\" \"$pid_b\" 2>/dev/null; exit 90; fi; sleep 0.01; done; : > ")
+    barrier = concat(barrier, gl_sh_quote(go_path))
+    barrier = concat(barrier, "; wait \"$pid_a\"; sa=$?; wait \"$pid_b\"; sb=$?; [ \"$sa\" -eq 0 ] && [ \"$sb\" -eq 0 ]")
+    launch = concat(launch, barrier)
+    hold race_launch = pg_capture(launch, concat(dir, "/race_launch.out"))
+    hold result_a = read_file(out_a)
+    hold result_b = read_file(out_b)
+    hold success_text = "race.writer.ready=1\nrace.commit.ok=1\nrace.commit.gen=3\n"
+    hold refusal_text = "race.writer.ready=1\nrace.commit.ok=0\nrace.commit.gen=0\n"
+    hold success_a = string_eq(result_a, success_text)
+    hold success_b = string_eq(result_b, success_text)
+    hold refusal_a = string_eq(result_a, refusal_text)
+    hold refusal_b = string_eq(result_b, refusal_text)
+    hold result_a_valid = gl_assert_eq_num(success_a + refusal_a, 1, "race writer A has one terminal result")
+    hold result_b_valid = gl_assert_eq_num(success_b + refusal_b, 1, "race writer B has one terminal result")
+    hold one_winner = gl_assert_eq_num(success_a + success_b, 1, "one stale concurrent transaction commits")
+    hold one_refusal = gl_assert_eq_num(refusal_a + refusal_b, 1, "one concurrent transaction refuses")
+    hold race_check_want = "selfhost/stdlib_store_persist_race_check.want"
+    hold race_check_present = bt_require_file(race_check_want)
+    hold race_check = gl_assert_out(concat(sh_quote(bin), " race-check"), read_file(race_check_want), concat(dir, "/race_check.out"))
+    index = index + 1
+  }
+  give 0
+}
+
+make ep_store_sql() -> num {
+  hold dir = "selfhost/seed_tests/stdlib_store"
+  hold source = "selfhost/stdlib_store_sql_test.sa"
+  hold want = "selfhost/stdlib_store_sql.want"
+  hold present = bt_require_file(want)
+  hold gen2 = concat(dir, "/sql_gen2")
+  hold c1 = ep_compile(1, source, gen2)
+  hold r1 = pg_capture(sh_quote(gen2), concat(gen2, ".out"))
+  hold a1 = gl_assert_files_eq(concat(gen2, ".out"), want, "bounded SQL independent oracle on gen2")
+  hold native = concat(dir, "/sql_sxc_native")
+  hold c3 = ep_compile(3, source, native)
+  hold r3 = pg_capture(sh_quote(native), concat(native, ".out"))
+  hold a3 = gl_assert_files_eq(concat(native, ".out"), want, "bounded SQL independent oracle on full native")
+  hold parity = gl_assert_files_eq(concat(gen2, ".out"), concat(native, ".out"), "bounded SQL gen2/full-native parity")
+  give 0
+}
+
 make ep_store() -> num {
   hold dir = "selfhost/seed_tests/stdlib_store"
   hold created = gl_ensure_dir(dir)
@@ -1090,5 +1367,7 @@ make ep_store() -> num {
   // The relational module needs the store, and its join/group answers must agree
   // with the single-table reads they replace.
   hold rel = ep_snippet("use \"stdlib/store.sa\"\nuse \"stdlib/store_rel.sa\"\nhold t = db_insert(db_insert(db_new(2), \"1,a\"), \"2,b\")\nhold u = db_insert(db_insert(db_new(2), \"a,x\"), \"b,y\")\nshow db_rows(sr_join(t, 1, u, 0))\nshow db_rows(sr_group_count(t, 1))\nshow db_istr(sr_same_rows(t, t))\n", "1,a,a,x\n2,b,b,y\na,1\nb,1\n1", concat(dir, "/alone_rel"))
+  hold durable = ep_store_persist()
+  hold sql = ep_store_sql()
   give 0
 }

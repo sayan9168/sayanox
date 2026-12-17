@@ -1,12 +1,16 @@
-// stdlib/net.sa -- IPv4, CIDR and hostname validation (prefix net_).
+// stdlib/net.sa -- strict IPv4/CIDR/hostname helpers plus bounded TCP/UDP API.
 //
-// This is a lexical/address-math library, not a socket API. IPv4 parsing is
-// strict dotted-quad: four decimal octets 0..255, no leading zeros, no spaces.
-// CIDR parsing is strict by default (host bits must be zero); net_cidr_parse_any
-// masks host bits. Prefixes are 0..32. Hostnames are ASCII LDH labels, 1..63
-// bytes per label, 1..253 bytes total, with an optional single trailing dot.
-// Invalid list/string results are [] / ""; numeric predicates return -1 when
-// an input is invalid and 0/1 otherwise.
+// Address parsing is lexical only: strict dotted-quad IPv4 (0..255, no leading
+// zeroes/spaces), CIDR and ASCII LDH hostnames. Socket operations are a separate
+// Linux/Python 3.9+ capability backed by the real AF_INET kernel socket API in
+// tools/sxnet_socket_relay.py and Sayanox child pipes. They accept literal IPv4
+// only (no DNS/IPv6/TLS), have a 4096-byte payload cap, synchronous blocking
+// receive, and one accepted TCP peer per listener. Set SAYANOX_SOCKET_RELAY to
+// override the executable helper path; the default is tools/sxnet_socket_relay.py.
+// Missing helper/process support refuses socket creation. See docs/STDLIB.md for
+// the exact return shapes and supported/refused boundary.
+// Invalid address list/string results are [] / ""; numeric predicates return
+// -1 when an input is invalid and 0/1 otherwise.
 
 make net_div(a: num, b: num) -> num {
   hold r = a % b
@@ -28,7 +32,7 @@ make net_istr(n: num) -> str {
 }
 
 make net_byte_ok(v: num) -> num {
-  when v >= 0 and v <= 255 {
+  when v >= 0 and v <= 255 and v % 1 == 0 {
     when v % 9007199254740992 == v {
       give 1
     }
@@ -123,7 +127,7 @@ make net_pow2(exp: num) -> num {
 }
 
 make net_ipv4_from_num(n: num) -> str {
-  when n < 0 or n > 4294967295 or n % 9007199254740992 != n {
+  when n < 0 or n > 4294967295 or n % 1 != 0 or n % 9007199254740992 != n {
     give ""
   }
   hold a = net_div(n, 16777216)
@@ -302,10 +306,10 @@ make net_cidr_valid(xs: list) -> num {
   }
   hold network = xs[0]
   hold prefix = xs[1]
-  when network < 0 or network > 4294967295 or network % 9007199254740992 != network {
+  when network < 0 or network > 4294967295 or network % 1 != 0 or network % 9007199254740992 != network {
     give 0
   }
-  when prefix < 0 or prefix > 32 or prefix % 9007199254740992 != prefix {
+  when prefix < 0 or prefix > 32 or prefix % 1 != 0 or prefix % 9007199254740992 != prefix {
     give 0
   }
   hold block = net_pow2(32 - prefix)
@@ -324,7 +328,7 @@ make net_cidr_format(xs: list) -> str {
 }
 
 make net_cidr_size(prefix: num) -> num {
-  when prefix < 0 or prefix > 32 or prefix % 9007199254740992 != prefix {
+  when prefix < 0 or prefix > 32 or prefix % 1 != 0 or prefix % 9007199254740992 != prefix {
     give 0 - 1
   }
   give net_pow2(32 - prefix)
@@ -361,7 +365,7 @@ make net_cidr_contains(xs: list, ip: str) -> num {
 }
 
 make net_port_valid(n: num) -> num {
-  when n >= 0 and n <= 65535 and n % 9007199254740992 == n {
+  when n >= 0 and n <= 65535 and n % 1 == 0 and n % 9007199254740992 == n {
     give 1
   }
   give 0
@@ -407,4 +411,389 @@ make net_hostname_valid(s: str) -> num {
     i = i + 1
   }
   give 1
+}
+
+// Socket helper protocol and public API. Handles are child-process handles
+// returned by spawn(); callers must close every successful handle. Listener and
+// bind results are numeric lists [handle, bound_port]. Receive results are
+// length-framed strings decoded by net_socket_frame_status/data; UDP source
+// metadata is read with net_udp_frame_peer/port. Status is 1=data, 0=TCP EOF,
+// and -1=error (an empty UDP datagram remains status 1).
+make net_socket_slice(s: str, first: num, last: num) -> str {
+  hold out = ""
+  hold i = first
+  while i < last {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+make net_socket_find(s: str, needle: str) -> num {
+  hold i = 0
+  while i + len(needle) <= len(s) {
+    when string_eq(net_socket_slice(s, i, i + len(needle)), needle) == 1 {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make net_socket_uint(s: str) -> num {
+  when len(s) == 0 or len(s) > 5 {
+    give 0 - 1
+  }
+  hold value = 0
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 48 or c > 57 {
+      give 0 - 1
+    }
+    value = value * 10 + c - 48
+    when value > 65535 {
+      give 0 - 1
+    }
+    i = i + 1
+  }
+  give value
+}
+
+make net_socket_helper_path() -> str {
+  hold override = getenv("SAYANOX_SOCKET_RELAY")
+  when len(override) > 0 {
+    give override
+  }
+  give "tools/sxnet_socket_relay.py"
+}
+
+make net_socket_start(mode: str, host: str, port: num) -> list {
+  when len(net_ipv4_parse(host)) != 4 or net_port_valid(port) == 0 {
+    give []
+  }
+  hold helper = net_socket_helper_path()
+  hold handle = spawn(helper)
+  when handle <= 0 {
+    give []
+  }
+  hold request = concat(mode, concat(" ", concat(host, concat(" ", concat(net_istr(port), "\n")))))
+  when child_send(handle, request) != 1 {
+    hold closed_send = child_close(handle)
+    give []
+  }
+  hold response = child_line(handle)
+  when net_socket_find(response, "READY ") != 0 {
+    hold closed_ready = child_close(handle)
+    give []
+  }
+  hold actual_port = net_socket_uint(net_socket_slice(response, 6, len(response)))
+  when actual_port < 0 or actual_port == 0 {
+    hold closed_port = child_close(handle)
+    give []
+  }
+  give [handle, actual_port]
+}
+
+// Open one IPv4 TCP connection. Port zero is invalid; failure returns 0.
+make net_tcp_connect(host: str, port: num) -> num {
+  when port == 0 or net_port_valid(port) == 0 {
+    give 0
+  }
+  hold opened = net_socket_start("tcp-connect", host, port)
+  when len(opened) != 2 {
+    give 0
+  }
+  give opened[0]
+}
+
+// Bind/listen once; port zero requests an ephemeral port. Return [handle, port]
+// or [] on failure. net_tcp_accept waits for one peer and returns 1/0.
+make net_tcp_listen(host: str, port: num) -> list {
+  give net_socket_start("tcp-listen", host, port)
+}
+
+make net_tcp_accept(handle: num) -> num {
+  when handle <= 0 {
+    give 0
+  }
+  hold event = child_line(handle)
+  when string_eq(event, "ACCEPT") == 1 {
+    give 1
+  }
+  give 0
+}
+
+// Open a connected IPv4 UDP socket, or bind a UDP receiver (port zero is
+// allowed). The bind result has the same [handle, actual_port] shape as listen.
+make net_udp_connect(host: str, port: num) -> num {
+  when port == 0 or net_port_valid(port) == 0 {
+    give 0
+  }
+  hold opened = net_socket_start("udp-connect", host, port)
+  when len(opened) != 2 {
+    give 0
+  }
+  give opened[0]
+}
+
+make net_udp_bind(host: str, port: num) -> list {
+  give net_socket_start("udp-bind", host, port)
+}
+
+// Send bytes on a connected TCP/UDP handle. Maximum payload is 4096 bytes;
+// return the sent byte count or -1. Strings are length-framed, not line-framed.
+make net_socket_send(handle: num, payload: str) -> num {
+  when handle <= 0 or len(payload) > 4096 {
+    give 0 - 1
+  }
+  hold request = concat("S ", concat(net_istr(len(payload)), concat("\n", payload)))
+  when child_send(handle, request) != 1 {
+    give 0 - 1
+  }
+  hold response = child_line(handle)
+  when net_socket_find(response, "OK ") != 0 {
+    give 0 - 1
+  }
+  hold count = net_socket_uint(net_socket_slice(response, 3, len(response)))
+  when count != len(payload) {
+    give 0 - 1
+  }
+  give count
+}
+
+// Send one IPv4 UDP datagram from a bound or connected UDP handle. Returns the
+// number of bytes sent, or -1. Destination hostnames and port zero are refused.
+make net_udp_sendto(handle: num, host: str, port: num, payload: str) -> num {
+  when handle <= 0 or len(net_ipv4_parse(host)) != 4 or len(payload) > 4096 {
+    give 0 - 1
+  }
+  when port == 0 or net_port_valid(port) == 0 {
+    give 0 - 1
+  }
+  hold request = concat("T ", concat(host, concat(" ", concat(net_istr(port), concat(" ", concat(net_istr(len(payload)), concat("\n", payload)))))))
+  when child_send(handle, request) != 1 {
+    give 0 - 1
+  }
+  hold response = child_line(handle)
+  when net_socket_find(response, "OK ") != 0 {
+    give 0 - 1
+  }
+  hold count = net_socket_uint(net_socket_slice(response, 3, len(response)))
+  when count != len(payload) {
+    give 0 - 1
+  }
+  give count
+}
+
+// Receive up to max_bytes (1..4096) from connected TCP/UDP. TCP stream reads
+// may return fewer bytes than requested; callers loop as needed. The returned
+// string is `<status> <length>\n<payload>`; use net_socket_frame_status/data.
+// Status is 1=data, 0=TCP EOF, and -1=refusal/error.
+make net_socket_recv(handle: num, max_bytes: num) -> str {
+  when handle <= 0 or max_bytes < 1 or max_bytes > 4096 {
+    give "-1 0\n"
+  }
+  hold request = concat("R ", concat(net_istr(max_bytes), "\n"))
+  when child_send(handle, request) != 1 {
+    give "-1 0\n"
+  }
+  hold response = child_line(handle)
+  when string_eq(response, "EOF") == 1 {
+    give "0 0\n"
+  }
+  when net_socket_find(response, "DATA ") != 0 {
+    give "-1 0\n"
+  }
+  hold count = net_socket_uint(net_socket_slice(response, 5, len(response)))
+  when count < 0 or count > max_bytes {
+    give "-1 0\n"
+  }
+  hold payload = ""
+  when count > 0 {
+    payload = child_recv(handle, count)
+    when len(payload) != count {
+      give "-1 0\n"
+    }
+  }
+  give concat(concat("1 ", net_istr(count)), concat("\n", payload))
+}
+
+// Receive one UDP datagram and its source address. Larger datagrams are
+// truncated to max_bytes (1..4096). The result is
+// `1 <length> <IPv4> <port>\n<payload>`; use net_socket_frame_status/data and
+// net_udp_frame_peer/port. A zero-length datagram is valid status-1 data.
+make net_udp_recvfrom(handle: num, max_bytes: num) -> str {
+  when handle <= 0 or max_bytes < 1 or max_bytes > 4096 {
+    give "-1 0 0.0.0.0 0\n"
+  }
+  hold request = concat("F ", concat(net_istr(max_bytes), "\n"))
+  when child_send(handle, request) != 1 {
+    give "-1 0 0.0.0.0 0\n"
+  }
+  hold response = child_line(handle)
+  when net_socket_find(response, "FROM ") != 0 {
+    give "-1 0 0.0.0.0 0\n"
+  }
+  hold first = net_socket_find(response, " ")
+  when first != 4 {
+    give "-1 0 0.0.0.0 0\n"
+  }
+  hold tail = net_socket_slice(response, first + 1, len(response))
+  hold second_rel = net_socket_find(tail, " ")
+  when second_rel < 0 {
+    give "-1 0 0.0.0.0 0\n"
+  }
+  hold second = first + 1 + second_rel
+  tail = net_socket_slice(response, second + 1, len(response))
+  hold third_rel = net_socket_find(tail, " ")
+  when third_rel < 0 {
+    give "-1 0 0.0.0.0 0\n"
+  }
+  hold third = second + 1 + third_rel
+  hold count = net_socket_uint(net_socket_slice(response, first + 1, second))
+  hold peer = net_socket_slice(response, second + 1, third)
+  hold peer_port = net_socket_uint(net_socket_slice(response, third + 1, len(response)))
+  when count < 0 or count > max_bytes or len(net_ipv4_parse(peer)) != 4 or peer_port < 1 {
+    give "-1 0 0.0.0.0 0\n"
+  }
+  hold payload = ""
+  when count > 0 {
+    payload = child_recv(handle, count)
+    when len(payload) != count {
+      give "-1 0 0.0.0.0 0\n"
+    }
+  }
+  hold header = concat("1 ", net_istr(count))
+  header = concat(header, " ")
+  header = concat(header, peer)
+  header = concat(header, " ")
+  header = concat(header, net_istr(peer_port))
+  give concat(concat(header, "\n"), payload)
+}
+
+make net_socket_frame_status(frame: str) -> num {
+  hold line_end = net_socket_find(frame, "\n")
+  when line_end <= 0 {
+    give 0 - 2
+  }
+  hold header = net_socket_slice(frame, 0, line_end)
+  hold split = net_socket_find(header, " ")
+  when split < 0 {
+    give 0 - 2
+  }
+  hold status = net_socket_slice(header, 0, split)
+  when string_eq(status, "1") == 1 {
+    give 1
+  }
+  when string_eq(status, "0") == 1 {
+    give 0
+  }
+  when string_eq(status, "-1") == 1 {
+    give 0 - 1
+  }
+  give 0 - 2
+}
+
+// Extract the exact length-framed payload from either receive result.
+make net_socket_frame_data(frame: str) -> str {
+  hold line_end = net_socket_find(frame, "\n")
+  when line_end < 0 {
+    give ""
+  }
+  hold header = net_socket_slice(frame, 0, line_end)
+  hold split = net_socket_find(header, " ")
+  when split < 0 {
+    give ""
+  }
+  hold tail = net_socket_slice(header, split + 1, len(header))
+  hold count_end = net_socket_find(tail, " ")
+  hold count_text = tail
+  when count_end >= 0 {
+    count_text = net_socket_slice(tail, 0, count_end)
+  }
+  hold count = net_socket_uint(count_text)
+  when count < 0 or len(frame) - line_end - 1 != count {
+    give ""
+  }
+  give net_socket_slice(frame, line_end + 1, len(frame))
+}
+
+make net_udp_frame_peer(frame: str) -> str {
+  when net_socket_frame_status(frame) != 1 {
+    give ""
+  }
+  hold line_end = net_socket_find(frame, "\n")
+  when line_end < 0 {
+    give ""
+  }
+  hold header = net_socket_slice(frame, 0, line_end)
+  hold first = net_socket_find(header, " ")
+  when first < 0 {
+    give ""
+  }
+  hold tail = net_socket_slice(header, first + 1, len(header))
+  hold second_rel = net_socket_find(tail, " ")
+  when second_rel < 0 {
+    give ""
+  }
+  hold second = first + 1 + second_rel
+  tail = net_socket_slice(header, second + 1, len(header))
+  hold third_rel = net_socket_find(tail, " ")
+  when third_rel < 0 {
+    give ""
+  }
+  hold third = second + 1 + third_rel
+  hold peer = net_socket_slice(header, second + 1, third)
+  when len(net_ipv4_parse(peer)) != 4 {
+    give ""
+  }
+  give peer
+}
+
+make net_udp_frame_port(frame: str) -> num {
+  when net_socket_frame_status(frame) != 1 {
+    give 0 - 1
+  }
+  hold line_end = net_socket_find(frame, "\n")
+  when line_end < 0 {
+    give 0 - 1
+  }
+  hold header = net_socket_slice(frame, 0, line_end)
+  hold first = net_socket_find(header, " ")
+  when first < 0 {
+    give 0 - 1
+  }
+  hold tail = net_socket_slice(header, first + 1, len(header))
+  hold second_rel = net_socket_find(tail, " ")
+  when second_rel < 0 {
+    give 0 - 1
+  }
+  hold second = first + 1 + second_rel
+  tail = net_socket_slice(header, second + 1, len(header))
+  hold third_rel = net_socket_find(tail, " ")
+  when third_rel < 0 {
+    give 0 - 1
+  }
+  hold third = second + 1 + third_rel
+  hold peer = net_socket_slice(header, second + 1, third)
+  when len(net_ipv4_parse(peer)) != 4 {
+    give 0 - 1
+  }
+  hold port = net_socket_uint(net_socket_slice(header, third + 1, len(header)))
+  when port < 1 {
+    give 0 - 1
+  }
+  give port
+}
+
+// Close releases the socket and reaps the helper; returns 1 on clean exit.
+make net_socket_close(handle: num) -> num {
+  when handle <= 0 {
+    give 0
+  }
+  when child_close(handle) == 0 {
+    give 1
+  }
+  give 0
 }

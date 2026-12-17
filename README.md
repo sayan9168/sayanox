@@ -65,9 +65,11 @@ is not proof of acceptance. See the migration ledger for measured results.
 
 `sx` is an intentionally checked-in generated executable, not a shell script.
 The generated entry and pinned native compiler anchor are explicit binary trust
-inputs. All maintained implementation source is Sayanox; the final C seed and
-Makefile are retired. Source retirement and final guarded acceptance are recorded
-separately in the migration report. Self-reproduction is not independent trust proof.
+inputs. The maintained compiler/build/runtime/library core is Sayanox, with
+three reviewed R07 Python support exceptions: two test-only oracle generators
+and one Linux IPv4 socket relay. The final C seed and Makefile are retired.
+Source retirement and guarded acceptance are recorded separately in the
+migration report. Self-reproduction is not independent trust proof.
 See [entry provenance and independent rebuild](bootstrap/README.md) and
 [migration implementation and remaining obligations](docs/MAKEFILE_MIGRATION.md).
 
@@ -194,7 +196,7 @@ duplicated status table.
 | 13 | **Stage-2 native parity** — concrete struct-typed `make` parameters & returns and `${id}` string interpolation work natively in `selfhost/native_aot.sa`, matching `gen2` byte-for-byte across 13 positive fixtures and 23 refusals | `./sx target test-native-stage2-parity` |
 | 14 | **Portable IR virtual machine (`tools/sxirexec.sa`)** — loads and executes `emit_to_ir --strict --source-offsets` portable IR directly in Sayanox (including ELF-deleted `compile-and-run` and 4-way `seed-min == gen2 == native_aot == sxirexec` parity) | `./sx target test-ir-exec` |
 | 15 | **Sayanox build/bootstrap/parity driver (`tools/sxbuild.sa`)** — `doctor`, `inventory`, `build`, `native`, `tool`, `parity`, and `bootstrap` written in Sayanox | `./sx target test-sxbuild` |
-| 16 | **No bash, awk, sed, Python, node or ruby** in any maintained build or test path; the four `sh` test drivers and the whole package tool are Sayanox programs | `./sx target test-language-deps` |
+| 16 | **Sayanox-owned core with an explicit R07 host-support boundary** — the compiler, driver, library and gate implementations are `.sa`; Stage 3/5 use two Python-only test-oracle generators and Stage 4 uses one Python 3.9+ Linux IPv4 socket relay at runtime. No shell/awk/sed/node/ruby implementation or test driver is retained | `./sx target test-language-deps`, `./sx target test-stdlib-next` |
 | 17 | **Documentation/source audits** — zero maintained C/header/scripts, explicit native trust boundary, no runnable Stage-2 placeholder and historical-doc banners | `./sx target test-doc-claims`, `./sx target all-sayanox` |
 | 18 | **C-free native compiler and Sayanox seed bootstrap** — native compiler, C-output frontend and compatibility CLI build from Sayanox; no maintained C seed remains. Generated C compatibility output and its host compiler are retained | `./sx target test-sxc-native`, `./sx target test-native-bootstrap`, `./sx target verify-seed` |
 | 19 | **Pure-Sayanox compiler suite runner (`tools/sxsuite.sa`)** — executes 6 compiler test suites (`stage2_interp`, `struct_fn`, `generic_struct_limits`, `full_lang_ready`, `compiler_features`, `ir_audit`) directly in C-free Sayanox | `./sx target test-sxsuite` |

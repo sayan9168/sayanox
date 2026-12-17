@@ -1,0 +1,7 @@
+final-sync.commit-refused=1
+final-sync.reload-valid=1
+final-sync.reload-generation=2
+final-sync.reload-row=1
+final-sync.stale-retry-refused=1
+final-sync.slot-pair-valid=1
+final-sync.temp-consumed=1

@@ -1,0 +1,6 @@
+crash.phase.valid=1
+crash.restart.valid=1
+crash.restart.generation=1
+crash.restart.payload=1
+crash.temp.generation=1
+crash.temp.behavior=1

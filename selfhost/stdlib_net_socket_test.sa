@@ -1,0 +1,216 @@
+// Real IPv4 TCP/UDP loopback acceptance for the public stdlib/net.sa API.
+// The separately launched helper process performs the kernel socket calls;
+// every assertion here goes through the same Sayanox child-pipe API as clients.
+use "stdlib/net.sa"
+
+make nt_repeat(unit: str, count: num) -> str {
+  when count <= 0 {
+    give ""
+  }
+  hold half = nt_repeat(unit, count / 2)
+  hold doubled = concat(half, half)
+  when count % 2 == 1 {
+    give concat(doubled, unit)
+  }
+  give doubled
+}
+
+hold mode = arg(1)
+when string_eq(mode, "missing-helper") == 1 {
+  hold missing = net_tcp_listen("127.0.0.1", 0)
+  show concat("missing.helper.refused=", net_istr(len(missing) == 0))
+  hold missing_connect = net_tcp_connect("127.0.0.1", 1)
+  show concat("missing.helper.connect.refused=", net_istr(missing_connect == 0))
+  show "net-socket-refusal-done"
+} otherwise {
+  // Hostname, malformed IPv4, non-integral ports, and out-of-range ports are
+  // refused before a child process is created.
+  hold invalid_host = net_tcp_listen("127.0.0.1;touch r07_socket_injected", 0)
+  hold invalid_dns = net_tcp_connect("localhost", 80)
+  hold invalid_zero = net_tcp_connect("127.0.0.1", 0)
+  hold invalid_hi = net_udp_bind("127.0.0.1", 65536)
+  hold invalid_fraction = net_udp_bind("127.0.0.1", 12.5)
+  show concat("refuse.shell-host=", net_istr(len(invalid_host) == 0))
+  show concat("refuse.dns-name=", net_istr(invalid_dns == 0))
+  show concat("refuse.zero-connect-port=", net_istr(invalid_zero == 0))
+  show concat("refuse.high-port=", net_istr(len(invalid_hi) == 0))
+  show concat("refuse.fractional-port=", net_istr(len(invalid_fraction) == 0))
+  hold invalid_handle = net_socket_send(0, "x")
+  hold invalid_frame = net_socket_recv(0, 4097)
+  hold invalid_frame_status = net_socket_frame_status(invalid_frame)
+  show concat("refuse.invalid-handle=", net_istr(invalid_handle == 0 - 1))
+  show concat("refuse.recv-bound=", net_istr(invalid_frame_status == 0 - 1))
+  show concat("injection.sentinel.absent=", net_istr(path_kind("r07_socket_injected") == 0))
+
+  // A close before accept must cancel and reap the idle listener.
+  hold idle = net_tcp_listen("127.0.0.1", 0)
+  hold idle_ok = len(idle) == 2 and idle[1] > 0
+  hold idle_port = 0
+  when idle_ok == 1 {
+    idle_port = idle[1]
+  }
+  hold idle_closed = 0
+  when idle_ok == 1 {
+    idle_closed = net_socket_close(idle[0])
+  }
+  hold refused = net_tcp_connect("127.0.0.1", idle_port)
+  show concat("tcp.idle-close=", net_istr(idle_closed == 1))
+  show concat("tcp.closed-port-refused=", net_istr(refused == 0))
+
+  // Full-duplex TCP stream. Payload contains NUL, newline, quotes, shell
+  // metacharacters and mixed binary/text bytes; the wire protocol is length based.
+  hold listener = net_tcp_listen("127.0.0.1", 0)
+  hold listen_ok = len(listener) == 2 and listener[0] > 0 and listener[1] > 0
+  hold server = 0
+  hold port = 0
+  when listen_ok == 1 {
+    server = listener[0]
+    port = listener[1]
+  }
+  hold client = 0
+  when listen_ok == 1 {
+    client = net_tcp_connect("127.0.0.1", port)
+  }
+  hold accepted = 0
+  when client > 0 {
+    accepted = net_tcp_accept(server)
+  }
+  show concat("tcp.listen=", net_istr(listen_ok))
+  show concat("tcp.connect=", net_istr(client > 0))
+  show concat("tcp.accept=", net_istr(accepted))
+
+  hold too_big = concat(nt_repeat("z", 4096), "!")
+  hold refused_send = 0
+  hold refused_recv = ""
+  when client > 0 {
+    refused_send = net_socket_send(client, too_big)
+    refused_recv = net_socket_recv(client, 4097)
+  }
+  hold refused_recv_status = net_socket_frame_status(refused_recv)
+  show concat("tcp.send-over-cap=", net_istr(refused_send == 0 - 1))
+  show concat("tcp.recv-over-cap=", net_istr(refused_recv_status == 0 - 1))
+
+  hold payload_tail = concat(chr(0), "quote' ; $(still-data)")
+  hold payload = concat("line\n", payload_tail)
+  hold sent = 0 - 1
+  when client > 0 and accepted == 1 {
+    sent = net_socket_send(client, payload)
+  }
+  hold received = "-1 0\n"
+  when server > 0 and accepted == 1 {
+    received = net_socket_recv(server, 4096)
+  }
+  hold received_status = net_socket_frame_status(received)
+  hold received_data = net_socket_frame_data(received)
+  hold received_matches = string_eq(received_data, payload)
+  show concat("tcp.send-count=", net_istr(sent == len(payload)))
+  show concat("tcp.recv-status=", net_istr(received_status))
+  show concat("tcp.binary-roundtrip=", net_istr(received_matches))
+
+  hold reply_tail = concat(chr(0), "from-server")
+  hold reply = concat("ack\n", reply_tail)
+  hold reply_sent = 0 - 1
+  when server > 0 and accepted == 1 {
+    reply_sent = net_socket_send(server, reply)
+  }
+  hold reply_received = "-1 0\n"
+  when client > 0 and accepted == 1 {
+    reply_received = net_socket_recv(client, 4096)
+  }
+  hold reply_received_data = net_socket_frame_data(reply_received)
+  hold reply_matches = string_eq(reply_received_data, reply)
+  show concat("tcp.reply-count=", net_istr(reply_sent == len(reply)))
+  show concat("tcp.reply-roundtrip=", net_istr(reply_matches))
+  hold client_closed = 0
+  hold server_closed = 0
+  when client > 0 {
+    client_closed = net_socket_close(client)
+  }
+  when server > 0 {
+    server_closed = net_socket_close(server)
+  }
+  hold tcp_closed_ok = client_closed == 1 and server_closed == 1
+  show concat("tcp.close=", net_istr(tcp_closed_ok))
+
+  // Connected UDP, bind/recvfrom/sendto, peer metadata, and the exact 4096-byte
+  // datagram boundary. The second datagram proves an oversized local refusal
+  // does not desynchronize or poison the still-live helper session.
+  hold udp_listener = net_udp_bind("127.0.0.1", 0)
+  hold udp_ok = len(udp_listener) == 2 and udp_listener[0] > 0 and udp_listener[1] > 0
+  hold udp_server = 0
+  hold udp_port = 0
+  when udp_ok == 1 {
+    udp_server = udp_listener[0]
+    udp_port = udp_listener[1]
+  }
+  hold udp_client = 0
+  when udp_ok == 1 {
+    udp_client = net_udp_connect("127.0.0.1", udp_port)
+  }
+  hold udp_payload_tail = concat(chr(0), "quote' ; $()")
+  hold udp_payload = concat("datagram\n", udp_payload_tail)
+  hold udp_sent = 0 - 1
+  when udp_client > 0 {
+    udp_sent = net_socket_send(udp_client, udp_payload)
+  }
+  hold udp_received = "-1 0 0.0.0.0 0\n"
+  when udp_server > 0 {
+    udp_received = net_udp_recvfrom(udp_server, 4096)
+  }
+  hold peer = net_udp_frame_peer(udp_received)
+  hold peer_port = net_udp_frame_port(udp_received)
+  hold udp_reply = "udp-ack"
+  hold udp_reply_sent = 0 - 1
+  when udp_server > 0 and peer_port > 0 {
+    udp_reply_sent = net_udp_sendto(udp_server, peer, peer_port, udp_reply)
+  }
+  hold udp_reply_received = "-1 0\n"
+  when udp_client > 0 {
+    udp_reply_received = net_socket_recv(udp_client, 4096)
+  }
+  hold udp_received_status = net_socket_frame_status(udp_received)
+  hold udp_received_data = net_socket_frame_data(udp_received)
+  hold udp_received_matches = string_eq(udp_received_data, udp_payload)
+  hold udp_reply_data = net_socket_frame_data(udp_reply_received)
+  hold udp_reply_matches = string_eq(udp_reply_data, udp_reply)
+  hold peer_is_loopback = string_eq(peer, "127.0.0.1")
+  show concat("udp.bind=", net_istr(udp_ok))
+  show concat("udp.connect=", net_istr(udp_client > 0))
+  show concat("udp.send-count=", net_istr(udp_sent == len(udp_payload)))
+  show concat("udp.recv-status=", net_istr(udp_received_status))
+  show concat("udp.binary-roundtrip=", net_istr(udp_received_matches))
+  show concat("udp.peer-loopback=", net_istr(peer_is_loopback))
+  show concat("udp.peer-port=", net_istr(peer_port > 0))
+  show concat("udp.reply-count=", net_istr(udp_reply_sent == len(udp_reply)))
+  show concat("udp.reply-roundtrip=", net_istr(udp_reply_matches))
+
+  hold oversize_datagram = net_udp_sendto(udp_client, "127.0.0.1", udp_port, too_big)
+  show concat("udp.over-cap-refused=", net_istr(oversize_datagram == 0 - 1))
+  hold max_payload = nt_repeat("0123456789abcdef", 256)
+  hold max_sent = 0 - 1
+  when udp_client > 0 {
+    max_sent = net_udp_sendto(udp_client, "127.0.0.1", udp_port, max_payload)
+  }
+  hold max_received = "-1 0 0.0.0.0 0\n"
+  when udp_server > 0 {
+    max_received = net_udp_recvfrom(udp_server, 4096)
+  }
+  hold max_received_data = net_socket_frame_data(max_received)
+  hold max_received_len = len(max_received_data)
+  hold max_matches = string_eq(max_received_data, max_payload)
+  hold max_roundtrip_ok = max_received_len == 4096 and max_matches
+  show concat("udp.exact-cap-send=", net_istr(max_sent == 4096))
+  show concat("udp.exact-cap-roundtrip=", net_istr(max_roundtrip_ok))
+
+  hold udp_client_closed = 0
+  hold udp_server_closed = 0
+  when udp_client > 0 {
+    udp_client_closed = net_socket_close(udp_client)
+  }
+  when udp_server > 0 {
+    udp_server_closed = net_socket_close(udp_server)
+  }
+  hold udp_closed_ok = udp_client_closed == 1 and udp_server_closed == 1
+  show concat("udp.close=", net_istr(udp_closed_ok))
+  show "net-socket-done"
+}

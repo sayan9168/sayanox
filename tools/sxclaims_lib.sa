@@ -20,10 +20,19 @@ make cmd_full_contract(built: list) -> num {
   give 0
 }
 
+// Exact external support files accepted by the R07 design: two test-only
+// independent oracle generators and the Linux/Python runtime relay for real
+// IPv4 sockets. No other foreign-language path is exempt from the whole-tree
+// inventory below; the socket relay is a documented runtime dependency, not a
+// pure-Sayanox implementation claim.
+make as_reviewed_external_support(path: str) -> num {
+  give string_eq(path, "selfhost/stdlib_store_sql_oracle.py") == 1 || string_eq(path, "selfhost/stdlib_toml_oracle.py") == 1 || string_eq(path, "tools/sxnet_socket_relay.py") == 1
+}
+
 // Every suffix that would make GitHub's language bar credit an implementation
 // language other than Sayanox. The inventory below walks *all* tracked paths, so
-// a new language cannot slip in unnoticed the way tools/docsite.mjs and the
-// library-pack Python oracle did while this audit only globbed *.c/*.h/*.sh/*.sa.
+// a new language cannot slip in unnoticed; the three R07 support files above
+// are reported separately rather than treated as core implementation sources.
 make as_foreign_suffix(path: str) -> str {
   hold suffixes = ".js\n.mjs\n.cjs\n.jsx\n.ts\n.tsx\n.py\n.pyi\n.rb\n.pl\n.pm\n.php\n.lua\n.sh\n.bash\n.zsh\n.fish\n.ps1\n.bat\n.cmd\n.c\n.h\n.cc\n.cpp\n.cxx\n.hpp\n.hh\n.m\n.mm\n.cs\n.go\n.rs\n.java\n.kt\n.kts\n.scala\n.swift\n.dart\n.vb\n.fs\n.fsx\n.ex\n.exs\n.erl\n.hrl\n.hs\n.ml\n.mli\n.clj\n.cljs\n.lisp\n.scm\n.rkt\n.r\n.R\n.jl\n.groovy\n.nim\n.zig\n.d\n.pas\n.pp\n.f\n.f90\n.asm\n.s\n.S\n.sql\n.tcl\n.awk\n.sed\n.vim\n.el\n.coffee\n.sol\n.vy\n.move\n.cairo\n.wat\n.wast\n"
   hold pos = 0
@@ -44,8 +53,9 @@ make cmd_all_sayanox() -> num {
   // No glob: every tracked path is classified, so an added language is visible.
   hold tracked = pg_capture("git ls-files", inventory)
   hold names = read_file(inventory)
-  hold counts = [0, 0, 0, 0]
+  hold counts = [0, 0, 0, 0, 0]
   hold foreign = ""
+  hold external_support = ""
   hold pos = 0
   while pos < len(names) {
     hold start = pos
@@ -58,8 +68,13 @@ make cmd_all_sayanox() -> num {
       when ends_with(path, ".sa") == 1 { counts[2] = counts[2] + 1 }
       hold suffix = as_foreign_suffix(path)
       when len(suffix) > 0 {
-        counts[3] = counts[3] + 1
-        foreign = concat(foreign, concat(path, "\n"))
+        when as_reviewed_external_support(path) == 1 {
+          counts[4] = counts[4] + 1
+          external_support = concat(external_support, concat(path, "\n"))
+        } otherwise {
+          counts[3] = counts[3] + 1
+          foreign = concat(foreign, concat(path, "\n"))
+        }
       }
     }
   }
@@ -67,7 +82,10 @@ make cmd_all_sayanox() -> num {
   show concat("  tracked shell scripts: ", istr(counts[1]))
   show concat("  tracked Sayanox sources: ", istr(counts[2]))
   show concat("  tracked non-Sayanox implementation files: ", istr(counts[3]))
+  show concat("  reviewed external support files: ", istr(counts[4]))
+  when counts[4] > 0 { show external_support }
   show concat("  build-driver entry-source lines (tools/sxbuild.sa): ", istr(count_lines_in_file("tools/sxbuild.sa")))
+  when counts[4] != 3 { give fail(1, "reviewed external support inventory differs from the three documented R07 files") }
   when counts[3] != 0 {
     show foreign
     hold rejected = fail(1, "non-Sayanox implementation source remains; refusing an all-in-Sayanox claim")
@@ -78,7 +96,8 @@ make cmd_all_sayanox() -> num {
   hold inputs = bt_verify_seed()
   hold native = bt_native_bootstrap()
   hold entry = cmd_verify_entry()
-  show "[OK] all maintained implementation source is Sayanox"
+  show "[OK] Sayanox core source has no unreviewed foreign implementation paths"
+  show "  reviewed R07 external support is limited to the two independent test oracles and one Linux/Python socket relay"
   show "  explicit trusted binary: bootstrap/sxc_native.bin; hashes and self-reproduction are not an independent trust proof"
   show "  generated C compatibility output/tests and necessary external host tools remain supported"
   show "  this inventory/bootstrap audit is not a full-language conformance claim or a replacement for CI"

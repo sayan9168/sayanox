@@ -1,8 +1,9 @@
 # Sayanox in context: an evidence-bounded review
 
 > **Short version (Bangla):** Sayanox-এর maintained compiler, runtime, backend,
-> build driver এবং tools এখন pure Sayanox source-এ লেখা। এটাই যাচাইকৃত আসল
-> পার্থক্য। “সব ভাষাকে হারায়”, “0 CVE”, “unhackable”, বা নির্দিষ্ট গুণগতি—এই
+> build driver এবং core tools Sayanox source-এ লেখা; R07-এর তিনটি সীমিত Python
+> support file আলাদাভাবে documented। এটাই যাচাইকৃত আসল পার্থক্য। “সব ভাষাকে
+> হারায়”, “0 CVE”, “unhackable”, বা নির্দিষ্ট গুণগতি—এই
 > দাবিগুলোর তুলনামূলক benchmark বা independent security evidence নেই, তাই সেগুলো
 > প্রকল্পের claim নয়।
 
@@ -16,7 +17,7 @@ backend limits, use [STATUS](STATUS.md), [FEATURES](FEATURES.md),
 
 | Area | Sayanox contract | Evidence and boundary |
 | --- | --- | --- |
-| Implementation ownership | Maintained compiler, runtimes, native backends, bootstrap/build driver, tools and tests are `.sa` | `./sx target all-sayanox`; generated C and host leaf tools remain explicit |
+| Core implementation ownership | Maintained compiler, runtimes, native backends, bootstrap/build driver and core tools are `.sa`; three reviewed R07 Python support files are explicitly scoped (two test oracles, one Linux runtime socket relay) | `./sx target all-sayanox` checks the exact allowlist; generated C and host leaf tools remain explicit |
 | Bootstrap | Pinned x86-64 native anchor reconstructs the native compiler and Sayanox C-output stages; compiler fixed points are checked | `./sx target test-native-bootstrap true-selfhost gen3`; anchor is still a trust input, not independent DDC |
 | Published language | Published-language v1 C-output self-hosting has a normative 19-clause/43-builtin contract | `./sx target true-selfhost-full`; future proposals are outside that contract |
 | Direct native output | `selfhost/native_aot.sa` emits Linux x86-64 ELF for its documented subset; `tools/native32.sa` emits bounded i386/AArch64/RV64IM images | `./sx target native-test test-native32 test-native-arm64 test-native-riscv64`; not full cross-platform parity |

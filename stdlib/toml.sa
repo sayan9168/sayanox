@@ -1,0 +1,976 @@
+// stdlib/toml.sa -- bounded TOML value tables (prefix `toml_`).
+//
+// TOML 1.0 is intentionally a large format; this module implements a documented
+// single-line configuration subset rather than pretending to accept all of it.
+// Supported: one-line bare tables and bare keys (ASCII A-Z/a-z/0-9/_/-),
+// comments, single-line basic/literal strings, standard basic-string escapes
+// including valid `\\uXXXX`/`\\UXXXXXXXX` scalar escapes, signed 64-bit decimal
+// integers, booleans, and one-dimensional arrays of those scalar types (mixed
+// arrays and a trailing comma are accepted). CRLF and LF are equivalent.
+// Duplicate keys/tables, empty named tables, invalid UTF-8 and malformed values
+// are refused. Inputs are capped at 65536 bytes, one source line at 4096 bytes,
+// 1023 keys, 1024 bytes per decoded string and 64 array elements.
+//
+// Explicitly unsupported and refused: multiline strings/arrays, dotted or
+// quoted keys/tables, arrays of tables, inline tables, floats, dates/times,
+// radix-prefixed integers, integer separators, and TOML local-time syntax. The
+// table is functional: parse returns a packed CSV table with columns
+// section/key/type/value. Scalar values are strings; `toml_array_at` and
+// `toml_array_type` access array members. `toml_write` emits canonical LF text.
+// This byte-string library is NUL-free, so TOML U+0000 escapes are refused.
+
+use "stdlib/csv.sa"
+use "stdlib/csv_table.sa"
+use "stdlib/utf8.sa"
+
+make toml_max_bytes() -> num {
+  give 65536
+}
+make toml_max_line() -> num {
+  give 4096
+}
+make toml_max_string() -> num {
+  give 1024
+}
+make toml_max_entries() -> num {
+  give 1023
+}
+make toml_max_array() -> num {
+  give 64
+}
+
+make toml_sub(s: str, a: num, b: num) -> str {
+  hold start = a
+  hold end = b
+  when start < 0 {
+    start = 0
+  }
+  when end > len(s) {
+    end = len(s)
+  }
+  when start >= end {
+    give ""
+  }
+  hold out = ""
+  hold i = start
+  while i < end {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+make toml_space(c: num) -> num {
+  when c == 32 or c == 9 {
+    give 1
+  }
+  give 0
+}
+
+make toml_trim(s: str) -> str {
+  hold a = 0
+  hold b = len(s)
+  while a < b and toml_space(sx_index(s, a)) == 1 { a = a + 1 }
+  while b > a and toml_space(sx_index(s, b - 1)) == 1 { b = b - 1 }
+  give toml_sub(s, a, b)
+}
+
+make toml_key_byte(c: num) -> num {
+  when c >= 48 and c <= 57 {
+    give 1
+  }
+  when c >= 65 and c <= 90 {
+    give 1
+  }
+  when c >= 97 and c <= 122 {
+    give 1
+  }
+  when c == 95 or c == 45 {
+    give 1
+  }
+  give 0
+}
+
+make toml_key_ok(s: str) -> num {
+  when len(s) < 1 or len(s) > 64 {
+    give 0
+  }
+  hold i = 0
+  while i < len(s) {
+    when toml_key_byte(sx_index(s, i)) == 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make toml_line_end(s: str, start: num) -> num {
+  hold i = start
+  while i < len(s) and sx_index(s, i) != 10 { i = i + 1 }
+  give i
+}
+
+// Remove a TOML comment without treating # inside single/double quotes as one.
+make toml_strip_comment(line: str) -> str {
+  hold quote = 0
+  hold escaped = 0
+  hold i = 0
+  while i < len(line) {
+    hold c = sx_index(line, i)
+    when quote == 34 {
+      when escaped == 1 {
+        escaped = 0
+      } otherwise {
+        when c == 92 {
+          escaped = 1
+        }
+        when c == 34 {
+          quote = 0
+        }
+      }
+    } otherwise {
+      when quote == 39 {
+        when c == 39 {
+          quote = 0
+        }
+      } otherwise {
+        when c == 34 or c == 39 {
+          quote = c
+        }
+        when c == 35 {
+          give toml_sub(line, 0, i)
+        }
+      }
+    }
+    i = i + 1
+  }
+  give line
+}
+
+make toml_find_equal(line: str) -> num {
+  hold i = 0
+  while i < len(line) {
+    when sx_index(line, i) == 61 {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make toml_hex(c: num) -> num {
+  when c >= 48 and c <= 57 {
+    give c - 48
+  }
+  when c >= 65 and c <= 70 {
+    give c - 55
+  }
+  when c >= 97 and c <= 102 {
+    give c - 87
+  }
+  give 0 - 1
+}
+
+make toml_pair(kind: str, value: str) -> str {
+  hold out = csv_push("", kind)
+  out = csv_push(out, value)
+  give out
+}
+
+make toml_pair_kind(pair: str) -> str {
+  give csv_at(pair, 0)
+}
+make toml_pair_value(pair: str) -> str {
+  give csv_at(pair, 1)
+}
+
+// Decode one TOML basic string, including the standard short escapes and
+// Unicode scalar escapes. The returned pair is type/value, or "!" on refusal.
+make toml_basic(raw: str) -> str {
+  when len(raw) < 2 or sx_index(raw, 0) != 34 or sx_index(raw, len(raw) - 1) != 34 {
+    give "!"
+  }
+  hold out = ""
+  hold i = 1
+  hold end = len(raw) - 1
+  while i < end {
+    hold c = sx_index(raw, i)
+    when c == 34 {
+      give "!"
+    }
+    when c < 32 and c != 9 {
+      give "!"
+    }
+    when c == 127 {
+      give "!"
+    }
+    when c != 92 {
+      out = concat(out, chr(c))
+      i = i + 1
+    } otherwise {
+      when i + 1 >= end {
+        give "!"
+      }
+      hold esc = sx_index(raw, i + 1)
+      hold handled = 0
+      when esc == 34 {
+        out = concat(out, chr(34))
+        i = i + 2
+        handled = 1
+      }
+      when esc == 92 {
+        out = concat(out, chr(92))
+        i = i + 2
+        handled = 1
+      }
+      when esc == 98 {
+        out = concat(out, chr(8))
+        i = i + 2
+        handled = 1
+      }
+      when esc == 116 {
+        out = concat(out, chr(9))
+        i = i + 2
+        handled = 1
+      }
+      when esc == 110 {
+        out = concat(out, chr(10))
+        i = i + 2
+        handled = 1
+      }
+      when esc == 102 {
+        out = concat(out, chr(12))
+        i = i + 2
+        handled = 1
+      }
+      when esc == 114 {
+        out = concat(out, chr(13))
+        i = i + 2
+        handled = 1
+      }
+      when esc == 117 or esc == 85 {
+        hold digits = 4
+        when esc == 85 {
+          digits = 8
+        }
+        when i + 2 + digits > end {
+          give "!"
+        }
+        hold cp = 0
+        hold j = 0
+        while j < digits {
+          hold digit = toml_hex(sx_index(raw, i + 2 + j))
+          when digit < 0 {
+            give "!"
+          }
+          cp = cp * 16 + digit
+          j = j + 1
+        }
+        hold encoded = u8_encode(cp)
+        when len(encoded) == 0 {
+          give "!"
+        }
+        out = concat(out, encoded)
+        i = i + 2 + digits
+        handled = 1
+      }
+      when handled == 0 {
+        give "!"
+      }
+    }
+    when len(out) > toml_max_string() {
+      give "!"
+    }
+  }
+  when u8_valid(out) == 0 {
+    give "!"
+  }
+  give toml_pair("string", out)
+}
+
+// Literal strings do not interpret backslashes or escapes.
+make toml_literal(raw: str) -> str {
+  when len(raw) < 2 or sx_index(raw, 0) != 39 or sx_index(raw, len(raw) - 1) != 39 {
+    give "!"
+  }
+  hold out = toml_sub(raw, 1, len(raw) - 1)
+  when len(out) > toml_max_string() or u8_valid(out) == 0 {
+    give "!"
+  }
+  hold i = 0
+  while i < len(out) {
+    hold c = sx_index(out, i)
+    when c == 39 or (c < 32 and c != 9) or c == 127 {
+      give "!"
+    }
+    i = i + 1
+  }
+  give toml_pair("string", out)
+}
+
+make toml_decimal_le(value: str, limit: str) -> num {
+  when len(value) < len(limit) {
+    give 1
+  }
+  when len(value) > len(limit) {
+    give 0
+  }
+  hold i = 0
+  while i < len(value) {
+    hold a = sx_index(value, i)
+    hold b = sx_index(limit, i)
+    when a < b {
+      give 1
+    }
+    when a > b {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Decimal integers only; exact signed 64-bit range, no leading zeroes or `_`.
+make toml_integer_ok(raw: str) -> num {
+  when len(raw) < 1 or len(raw) > 20 {
+    give 0
+  }
+  hold start = 0
+  hold negative = 0
+  when sx_index(raw, 0) == 45 {
+    start = 1
+    negative = 1
+  }
+  when sx_index(raw, 0) == 43 {
+    start = 1
+  }
+  when start >= len(raw) {
+    give 0
+  }
+  hold digits = toml_sub(raw, start, len(raw))
+  when len(digits) > 1 and sx_index(digits, 0) == 48 {
+    give 0
+  }
+  hold i = 0
+  while i < len(digits) {
+    hold c = sx_index(digits, i)
+    when c < 48 or c > 57 {
+      give 0
+    }
+    i = i + 1
+  }
+  when len(digits) > 19 {
+    give 0
+  }
+  when len(digits) == 19 {
+    hold limit = "9223372036854775807"
+    when negative == 1 {
+      limit = "9223372036854775808"
+    }
+    when toml_decimal_le(digits, limit) == 0 {
+      give 0
+    }
+  }
+  give 1
+}
+
+make toml_scalar(raw: str) -> str {
+  when len(raw) == 0 {
+    give "!"
+  }
+  when sx_index(raw, 0) == 34 {
+    give toml_basic(raw)
+  }
+  when sx_index(raw, 0) == 39 {
+    give toml_literal(raw)
+  }
+  when string_eq(raw, "true") == 1 or string_eq(raw, "false") == 1 {
+    give toml_pair("boolean", raw)
+  }
+  when toml_integer_ok(raw) == 1 {
+    give toml_pair("integer", raw)
+  }
+  give "!"
+}
+
+// One-line arrays of basic scalar values. Their packed contents are independent
+// CSV frames, so commas, quotes and decoded newlines in elements stay distinct.
+make toml_array(raw: str) -> str {
+  when len(raw) < 2 or sx_index(raw, 0) != 91 or sx_index(raw, len(raw) - 1) != 93 {
+    give "!"
+  }
+  hold end = len(raw) - 1
+  hold first = 1
+  while first < end and toml_space(sx_index(raw, first)) == 1 { first = first + 1 }
+  when first == end {
+    give toml_pair("array", "")
+  }
+  hold items = ""
+  hold count = 0
+  hold start = 1
+  hold quote = 0
+  hold escaped = 0
+  hold i = 1
+  while i <= end {
+    hold c = 0
+    when i < end {
+      c = sx_index(raw, i)
+    }
+    when quote == 34 {
+      when escaped == 1 {
+        escaped = 0
+      } otherwise {
+        when c == 92 {
+          escaped = 1
+        }
+        when c == 34 {
+          quote = 0
+        }
+      }
+    } otherwise {
+      when quote == 39 {
+        when c == 39 {
+          quote = 0
+        }
+      } otherwise {
+        when c == 34 or c == 39 {
+          quote = c
+        }
+        when c == 91 or c == 93 {
+          give "!"
+        }
+        when (i == end or c == 44) {
+          hold item_raw = toml_trim(toml_sub(raw, start, i))
+          when len(item_raw) == 0 {
+            when count == 0 or i != end {
+              give "!"
+            }
+          } otherwise {
+            hold item = toml_scalar(item_raw)
+            when len(item) == 0 or string_eq(item, "!") == 1 {
+              give "!"
+            }
+            items = csv_push(items, item)
+            count = count + 1
+            when count > toml_max_array() {
+              give "!"
+            }
+          }
+          start = i + 1
+        }
+      }
+    }
+    i = i + 1
+  }
+  when quote != 0 or escaped != 0 {
+    give "!"
+  }
+  give toml_pair("array", items)
+}
+
+make toml_value(raw: str) -> str {
+  hold text = toml_trim(raw)
+  when len(text) == 0 {
+    give "!"
+  }
+  when sx_index(text, 0) == 91 {
+    give toml_array(text)
+  }
+  give toml_scalar(text)
+}
+
+make toml_header_row() -> str {
+  hold row = csv_push("", "section")
+  row = csv_push(row, "key")
+  row = csv_push(row, "type")
+  row = csv_push(row, "value")
+  give row
+}
+
+make toml_new() -> str {
+  give ct_append("", toml_header_row())
+}
+
+make toml_entry_row(section: str, key: str, kind: str, value: str) -> str {
+  hold row = csv_push("", section)
+  row = csv_push(row, key)
+  row = csv_push(row, kind)
+  row = csv_push(row, value)
+  give row
+}
+
+// Safe length-prefixed field readers for nested array payloads. Unlike a plain
+// csv_count call these refuse malformed lengths instead of trusting the frame.
+make toml_frame(s: str, at: num) -> list {
+  hold bad = [0 - 1, 0 - 1]
+  when at < 0 or at >= len(s) {
+    give bad
+  }
+  hold i = at
+  hold digits = 0
+  hold size = 0
+  while i < len(s) and sx_index(s, i) != 58 {
+    hold c = sx_index(s, i)
+    when c < 48 or c > 57 {
+      give bad
+    }
+    when digits == 0 and c == 48 and i + 1 < len(s) and sx_index(s, i + 1) != 58 {
+      give bad
+    }
+    size = size * 10 + c - 48
+    digits = digits + 1
+    when digits > 6 or size > 262144 {
+      give bad
+    }
+    i = i + 1
+  }
+  when digits == 0 or i >= len(s) or sx_index(s, i) != 58 {
+    give bad
+  }
+  hold start = i + 1
+  hold finish = start + size
+  when finish > len(s) {
+    give bad
+  }
+  give [start, finish]
+}
+
+make toml_pack_count(packed: str) -> num {
+  when len(packed) == 0 {
+    give 0
+  }
+  hold pos = 0
+  hold count = 0
+  while pos < len(packed) {
+    hold frame = toml_frame(packed, pos)
+    when frame[0] < 0 {
+      give 0 - 1
+    }
+    pos = frame[1]
+    count = count + 1
+    when count > 1024 {
+      give 0 - 1
+    }
+  }
+  give count
+}
+
+make toml_pack_at(packed: str, wanted: num) -> str {
+  when wanted < 0 {
+    give ""
+  }
+  hold pos = 0
+  hold index = 0
+  while pos < len(packed) {
+    hold frame = toml_frame(packed, pos)
+    when frame[0] < 0 {
+      give ""
+    }
+    when index == wanted {
+      give toml_sub(packed, frame[0], frame[1])
+    }
+    pos = frame[1]
+    index = index + 1
+  }
+  give ""
+}
+
+make toml_seen(seen: str, value: str) -> num {
+  hold count = toml_pack_count(seen)
+  when count < 0 {
+    give 0
+  }
+  hold i = 0
+  while i < count {
+    when string_eq(toml_pack_at(seen, i), value) == 1 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+make toml_find_raw(table: str, section: str, key: str) -> num {
+  hold rows = ct_row_count(table)
+  when rows < 1 {
+    give 0 - 1
+  }
+  hold i = 1
+  while i < rows {
+    when string_eq(ct_cell(table, i, 0), section) == 1 and string_eq(ct_cell(table, i, 1), key) == 1 {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make toml_section_entries(table: str, section: str) -> num {
+  hold rows = ct_row_count(table)
+  hold count = 0
+  hold i = 1
+  while i < rows {
+    when string_eq(ct_cell(table, i, 0), section) == 1 {
+      count = count + 1
+    }
+    i = i + 1
+  }
+  give count
+}
+
+// Parse a UTF-8 TOML subset into an immutable packed table, or "!".
+make toml_parse(text: str) -> str {
+  when len(text) > toml_max_bytes() or u8_valid(text) == 0 {
+    give "!"
+  }
+  hold table = toml_new()
+  hold section = ""
+  hold seen_sections = ""
+  hold entries = 0
+  hold pos = 0
+  while pos < len(text) {
+    hold end = toml_line_end(text, pos)
+    when end - pos > toml_max_line() {
+      give "!"
+    }
+    hold line_end = end
+    when line_end > pos and sx_index(text, line_end - 1) == 13 {
+      line_end = line_end - 1
+    }
+    hold line = toml_sub(text, pos, line_end)
+    pos = end + 1
+    line = toml_trim(toml_strip_comment(line))
+    when len(line) > 0 {
+      when sx_index(line, 0) == 91 {
+        when len(line) < 3 or sx_index(line, len(line) - 1) != 93 {
+          give "!"
+        }
+        when len(section) > 0 and toml_section_entries(table, section) == 0 {
+          give "!"
+        }
+        hold next_section = toml_trim(toml_sub(line, 1, len(line) - 1))
+        when toml_key_ok(next_section) == 0 or toml_seen(seen_sections, next_section) == 1 {
+          give "!"
+        }
+        seen_sections = csv_push(seen_sections, next_section)
+        section = next_section
+      } otherwise {
+        hold eq = toml_find_equal(line)
+        when eq <= 0 {
+          give "!"
+        }
+        hold key = toml_trim(toml_sub(line, 0, eq))
+        when toml_key_ok(key) == 0 {
+          give "!"
+        }
+        when toml_find_raw(table, section, key) >= 0 {
+          give "!"
+        }
+        hold parsed = toml_value(toml_sub(line, eq + 1, len(line)))
+        when len(parsed) == 0 or string_eq(parsed, "!") == 1 {
+          give "!"
+        }
+        entries = entries + 1
+        when entries > toml_max_entries() {
+          give "!"
+        }
+        hold row = toml_entry_row(section, key, toml_pair_kind(parsed), toml_pair_value(parsed))
+        table = ct_append(table, row)
+        when string_eq(table, "!") == 1 {
+          give "!"
+        }
+      }
+    }
+  }
+  when len(section) > 0 and toml_section_entries(table, section) == 0 {
+    give "!"
+  }
+  give table
+}
+
+make toml_scalar_ok(kind: str, value: str) -> num {
+  when string_eq(kind, "string") == 1 {
+    when len(value) <= toml_max_string() and u8_valid(value) == 1 {
+      give 1
+    }
+    give 0
+  }
+  when string_eq(kind, "integer") == 1 {
+    give toml_integer_ok(value)
+  }
+  when string_eq(kind, "boolean") == 1 {
+    when string_eq(value, "true") == 1 or string_eq(value, "false") == 1 {
+      give 1
+    }
+    give 0
+  }
+  give 0
+}
+
+make toml_array_ok(packed: str) -> num {
+  hold count = toml_pack_count(packed)
+  when count < 0 or count > toml_max_array() {
+    give 0
+  }
+  hold i = 0
+  while i < count {
+    hold pair = toml_pack_at(packed, i)
+    when toml_pack_count(pair) != 2 {
+      give 0
+    }
+    when toml_scalar_ok(toml_pack_at(pair, 0), toml_pack_at(pair, 1)) == 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make toml_table_ok(table: str) -> num {
+  when ct_valid(table) == 0 {
+    give 0
+  }
+  hold rows = ct_row_count(table)
+  when rows < 1 or ct_columns(table, 0) != 4 {
+    give 0
+  }
+  when string_eq(ct_cell(table, 0, 0), "section") == 0 or string_eq(ct_cell(table, 0, 1), "key") == 0 or string_eq(ct_cell(table, 0, 2), "type") == 0 or string_eq(ct_cell(table, 0, 3), "value") == 0 {
+    give 0
+  }
+  hold i = 1
+  hold current = ""
+  hold seen_tables = ""
+  hold tables_started = 0
+  while i < rows {
+    hold section = ct_cell(table, i, 0)
+    hold key = ct_cell(table, i, 1)
+    hold kind = ct_cell(table, i, 2)
+    hold value = ct_cell(table, i, 3)
+    when len(section) > 0 and toml_key_ok(section) == 0 {
+      give 0
+    }
+    when toml_key_ok(key) == 0 {
+      give 0
+    }
+    when len(section) == 0 and tables_started == 1 {
+      give 0
+    }
+    when len(section) > 0 and string_eq(section, current) == 0 {
+      when toml_seen(seen_tables, section) == 1 {
+        give 0
+      }
+      seen_tables = csv_push(seen_tables, section)
+      current = section
+      tables_started = 1
+    }
+    when string_eq(kind, "array") == 1 {
+      when toml_array_ok(value) == 0 {
+        give 0
+      }
+    } otherwise {
+      when toml_scalar_ok(kind, value) == 0 {
+        give 0
+      }
+    }
+    hold j = 1
+    while j < i {
+      when string_eq(ct_cell(table, j, 0), section) == 1 and string_eq(ct_cell(table, j, 1), key) == 1 {
+        give 0
+      }
+      j = j + 1
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make toml_valid_text(text: str) -> num {
+  hold table = toml_parse(text)
+  when string_eq(table, "!") == 1 {
+    give 0
+  }
+  give toml_table_ok(table)
+}
+
+make toml_entry_count(table: str) -> num {
+  when toml_table_ok(table) == 0 {
+    give 0 - 1
+  }
+  give ct_row_count(table) - 1
+}
+
+make toml_find(table: str, section: str, key: str) -> num {
+  when toml_table_ok(table) == 0 or toml_key_ok(key) == 0 {
+    give 0 - 1
+  }
+  when len(section) > 0 and toml_key_ok(section) == 0 {
+    give 0 - 1
+  }
+  give toml_find_raw(table, section, key)
+}
+
+make toml_has(table: str, section: str, key: str) -> num {
+  when toml_find(table, section, key) >= 0 {
+    give 1
+  }
+  give 0
+}
+
+make toml_type(table: str, section: str, key: str) -> str {
+  hold row = toml_find(table, section, key)
+  when row < 0 {
+    give ""
+  }
+  give ct_cell(table, row, 2)
+}
+
+// For arrays this returns the nested packed array; prefer the array accessors.
+make toml_get(table: str, section: str, key: str) -> str {
+  hold row = toml_find(table, section, key)
+  when row < 0 {
+    give ""
+  }
+  give ct_cell(table, row, 3)
+}
+
+make toml_array_count(table: str, section: str, key: str) -> num {
+  when string_eq(toml_type(table, section, key), "array") == 0 {
+    give 0 - 1
+  }
+  give toml_pack_count(toml_get(table, section, key))
+}
+
+make toml_array_type(table: str, section: str, key: str, index: num) -> str {
+  hold count = toml_array_count(table, section, key)
+  when index < 0 or index >= count {
+    give ""
+  }
+  hold pair = toml_pack_at(toml_get(table, section, key), index)
+  give toml_pack_at(pair, 0)
+}
+
+make toml_array_at(table: str, section: str, key: str, index: num) -> str {
+  hold count = toml_array_count(table, section, key)
+  when index < 0 or index >= count {
+    give ""
+  }
+  hold pair = toml_pack_at(toml_get(table, section, key), index)
+  give toml_pack_at(pair, 1)
+}
+
+make toml_hex_byte(n: num) -> str {
+  hold digits = "0123456789abcdef"
+  hold hi = (n - n % 16) / 16
+  hold lo = n % 16
+  give concat(chr(sx_index(digits, hi)), chr(sx_index(digits, lo)))
+}
+
+make toml_quote(value: str) -> str {
+  when len(value) > toml_max_string() or u8_valid(value) == 0 {
+    give "!"
+  }
+  hold slash = chr(92)
+  hold out = chr(34)
+  hold i = 0
+  while i < len(value) {
+    hold c = sx_index(value, i)
+    when c == 34 {
+      out = concat(out, concat(slash, chr(34)))
+    }
+    when c == 92 {
+      out = concat(out, concat(slash, slash))
+    }
+    when c == 8 {
+      out = concat(out, concat(slash, chr(98)))
+    }
+    when c == 9 {
+      out = concat(out, concat(slash, chr(116)))
+    }
+    when c == 10 {
+      out = concat(out, concat(slash, chr(110)))
+    }
+    when c == 12 {
+      out = concat(out, concat(slash, chr(102)))
+    }
+    when c == 13 {
+      out = concat(out, concat(slash, chr(114)))
+    }
+    when (c < 32 and c != 8 and c != 9 and c != 10 and c != 12 and c != 13) or c == 127 {
+      out = concat(out, concat(slash, concat("u00", toml_hex_byte(c))))
+    }
+    when c >= 32 and c != 34 and c != 92 and c != 127 {
+      out = concat(out, chr(c))
+    }
+    i = i + 1
+  }
+  give concat(out, chr(34))
+}
+
+make toml_render_scalar(kind: str, value: str) -> str {
+  when string_eq(kind, "string") == 1 {
+    give toml_quote(value)
+  }
+  when toml_scalar_ok(kind, value) == 0 {
+    give "!"
+  }
+  give value
+}
+
+make toml_render_value(kind: str, value: str) -> str {
+  when string_eq(kind, "array") == 0 {
+    give toml_render_scalar(kind, value)
+  }
+  when toml_array_ok(value) == 0 {
+    give "!"
+  }
+  hold out = "["
+  hold count = toml_pack_count(value)
+  hold i = 0
+  while i < count {
+    when i > 0 {
+      out = concat(out, ", ")
+    }
+    hold pair = toml_pack_at(value, i)
+    hold item = toml_render_scalar(toml_pack_at(pair, 0), toml_pack_at(pair, 1))
+    when string_eq(item, "!") == 1 {
+      give "!"
+    }
+    out = concat(out, item)
+    i = i + 1
+  }
+  give concat(out, "]")
+}
+
+make toml_write(table: str) -> str {
+  when toml_table_ok(table) == 0 {
+    give "!"
+  }
+  hold out = ""
+  hold rows = ct_row_count(table)
+  hold current = ""
+  hold i = 1
+  while i < rows {
+    hold section = ct_cell(table, i, 0)
+    when string_eq(section, current) == 0 {
+      when len(section) > 0 {
+        when len(out) > 0 {
+          out = concat(out, "\n")
+        }
+        out = concat(out, concat("[", concat(section, "]\n")))
+      }
+      current = section
+    }
+    hold key = ct_cell(table, i, 1)
+    hold value = toml_render_value(ct_cell(table, i, 2), ct_cell(table, i, 3))
+    when string_eq(value, "!") == 1 {
+      give "!"
+    }
+    out = concat(out, concat(key, concat(" = ", concat(value, "\n"))))
+    when len(out) > toml_max_bytes() {
+      give "!"
+    }
+    i = i + 1
+  }
+  give out
+}

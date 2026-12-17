@@ -2,10 +2,11 @@
 
 ## Current boundary
 
-Every maintained implementation source in the repository is Sayanox (`.sa`).
-That includes the compilers, runtimes and native backends, the build/bootstrap
-and recovery driver, package manager, formatter, LSP, documentation renderer,
-CI guards, test orchestration, standard library and examples.
+The maintained compiler, runtime, build/bootstrap, library and gate core is
+Sayanox (`.sa`). R07 deliberately has three narrowly-scoped Python support
+files outside that core: two independent test-oracle generators and one runtime
+IPv4 socket relay. Their roles and minimum Python versions are explicit below;
+this is not a claim that every tracked source file is Sayanox.
 
 The following are **retired sources**, not current build inputs:
 
@@ -17,9 +18,10 @@ The following are **retired sources**, not current build inputs:
 - deleted Stage-2 placeholders and restore scripts.
 
 `./sx target all-sayanox` walks the tracked tree, checks this inventory and the
-explicit native-anchor boundary, and **succeeds** when those contracts hold.
-Source ownership alone does not prove language conformance, memory safety,
-security or independent compiler trust.
+explicit native-anchor boundary, and **succeeds** only when no unreviewed
+foreign-language source exists and the exact three R07 support paths below are
+present. Source ownership alone does not prove language conformance, memory
+safety, security or independent compiler trust.
 
 ## What is Sayanox-owned now
 
@@ -55,10 +57,17 @@ security or independent compiler trust.
    output. Git, GitHub CLI, archive/checksum utilities, a POSIX process launcher
    and optional `curl`/`wget` remain external programs. Sayanox owns the policy
    and orchestration around them, not those programs' implementations.
-3. **Generated artifacts.** Generated `.c` files, native executables, rendered
+3. **R07 Python support.** `selfhost/stdlib_store_sql_oracle.py` and
+   `selfhost/stdlib_toml_oracle.py` generate/check test expectations only; they
+   are not runtime library dependencies. `tools/sxnet_socket_relay.py` is the
+   runtime helper for the public IPv4 socket API, supported on Linux x86-64 with
+   Python 3.9+ and permitted AF_INET operations. The TOML oracle uses `tomllib`,
+   so the Stage 5/Stage 7 aggregate requires Python 3.11+. The all-sayanox audit
+   allowlists exactly these three paths and rejects every other foreign source.
+4. **Generated artifacts.** Generated `.c` files, native executables, rendered
    HTML, recovery bundles and release archives are outputs, not maintained
    implementation sources.
-4. **Emulators and fixtures.** The Sayanox ISA emulators and loopback HTTP
+5. **Emulators and fixtures.** The Sayanox ISA emulators and loopback HTTP
    fixtures are test infrastructure. They are not real ARM/RV hardware, a
    production TLS stack or evidence that every CPU instruction is implemented.
 
@@ -73,9 +82,10 @@ security or independent compiler trust.
 ./sx ci
 ```
 
-Published-language v1 C-output self-hosting and all-maintained-Sayanox source
+Published-language v1 C-output self-hosting and the Sayanox-core source
 migration are accepted at the exact checkpoints recorded in
-[COMPLETE](COMPLETE.md) and [STATUS](STATUS.md). Full native parity, precise GC,
+[COMPLETE](COMPLETE.md) and [STATUS](STATUS.md); the current worktree retains only
+the three explicit R07 Python support files described above. Full native parity, precise GC,
 IDE-complete LSP, language-level module identity, deeper standard-library and
 package assurance, broader hardware/OS coverage and independent bootstrap trust
 remain separate items in [REMAINING_WORK](REMAINING_WORK.md).

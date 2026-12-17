@@ -1,0 +1,135 @@
+// Compact TOML subset acceptance. Positive values are independently derived
+// from selfhost/stdlib_toml_fixture.toml by Python's tomllib.
+use "stdlib/toml.sa"
+
+make tomlt_num(value: num) -> str {
+  when value == 0 {
+    give "0"
+  }
+  hold negative = 0
+  hold number = value
+  when number < 0 {
+    negative = 1
+    number = 0 - number
+  }
+  hold output = ""
+  while number > 0 {
+    hold digit = number % 10
+    output = concat(chr(48 + digit), output)
+    number = (number - digit) / 10
+  }
+  when negative == 1 {
+    output = concat("-", output)
+  }
+  give output
+}
+
+make tomlt_repeat(text: str, count: num) -> str {
+  hold out = ""
+  hold unit = text
+  hold n = count
+  while n > 0 {
+    when n % 2 == 1 {
+      out = concat(out, unit)
+    }
+    hold half = (n - n % 2) / 2
+    n = half
+    when n > 0 {
+      unit = concat(unit, unit)
+    }
+  }
+  give out
+}
+
+hold doc = read_file("selfhost/stdlib_toml_fixture.toml")
+hold table = toml_parse(doc)
+show concat("toml.valid=", tomlt_num(toml_table_ok(table)))
+show concat("toml.entries=", tomlt_num(toml_entry_count(table)))
+show concat("toml.title.type=", toml_type(table, "", "title"))
+show concat("toml.title=", toml_get(table, "", "title"))
+show concat("toml.enabled.type=", toml_type(table, "", "enabled"))
+show concat("toml.enabled=", toml_get(table, "", "enabled"))
+show concat("toml.count.type=", toml_type(table, "", "count"))
+show concat("toml.count=", toml_get(table, "", "count"))
+show concat("toml.negative=", toml_get(table, "", "negative"))
+show concat("toml.big=", toml_get(table, "", "big"))
+show concat("toml.minimum=", toml_get(table, "", "minimum"))
+show concat("toml.literal=", toml_get(table, "", "literal"))
+show concat("toml.names.count=", tomlt_num(toml_array_count(table, "", "names")))
+hold n0t = toml_array_type(table, "", "names", 0)
+hold n0v = toml_array_at(table, "", "names", 0)
+show concat("toml.names.0=", concat(n0t, concat(":", n0v)))
+hold n2t = toml_array_type(table, "", "names", 2)
+hold n2v = toml_array_at(table, "", "names", 2)
+show concat("toml.names.2=", concat(n2t, concat(":", n2v)))
+hold n3t = toml_array_type(table, "", "names", 3)
+hold n3v = toml_array_at(table, "", "names", 3)
+show concat("toml.names.3=", concat(n3t, concat(":", n3v)))
+show concat("toml.escaped.bytes=", tomlt_num(len(toml_get(table, "", "escaped"))))
+show concat("toml.escaped=", toml_get(table, "", "escaped"))
+show concat("toml.unicode=", toml_get(table, "", "unicode"))
+show concat("toml.label=", toml_get(table, "", "label"))
+show concat("toml.rocket.bytes=", tomlt_num(len(toml_get(table, "", "rocket"))))
+show concat("toml.empty.type=", toml_type(table, "", "empty"))
+show concat("toml.empty=", toml_get(table, "", "empty"))
+show concat("toml.empty_array.type=", toml_type(table, "", "empty_array"))
+show concat("toml.empty_array.count=", tomlt_num(toml_array_count(table, "", "empty_array")))
+show concat("toml.server.host=", toml_get(table, "server", "host"))
+show concat("toml.server.port=", toml_get(table, "server", "port"))
+show concat("toml.server.tags.count=", tomlt_num(toml_array_count(table, "server", "tags")))
+show concat("toml.server.tags.1=", toml_array_at(table, "server", "tags", 1))
+
+hold written = toml_write(table)
+hold canonical = read_file("selfhost/stdlib_toml_canonical.toml")
+hold roundtrip = toml_parse(written)
+show concat("toml.write.valid=", tomlt_num(toml_valid_text(written)))
+show concat("toml.write.matches-independent=", tomlt_num(string_eq(written, canonical)))
+show concat("toml.roundtrip.entries=", tomlt_num(toml_entry_count(roundtrip)))
+show concat("toml.roundtrip.title=", toml_get(roundtrip, "", "title"))
+show concat("toml.roundtrip.escaped.bytes=", tomlt_num(len(toml_get(roundtrip, "", "escaped"))))
+show concat("toml.roundtrip.unicode=", toml_get(roundtrip, "", "unicode"))
+show concat("toml.roundtrip.empty.bytes=", tomlt_num(len(toml_get(roundtrip, "", "empty"))))
+show concat("toml.roundtrip.empty_array.count=", tomlt_num(toml_array_count(roundtrip, "", "empty_array")))
+show concat("toml.roundtrip.names.3=", toml_array_at(roundtrip, "", "names", 3))
+
+hold crlf = toml_parse("x = 1\r\n[crlf]\r\ny = true\r\n")
+hold crlf_ok = toml_table_ok(crlf)
+show concat("toml.crlf=", tomlt_num(crlf_ok))
+show concat("toml.crlf.value=", toml_get(crlf, "crlf", "y"))
+
+hold too_long_line = concat("x=", tomlt_repeat("a", 4096))
+hold too_long_doc = tomlt_repeat(" \n", 32769)
+hold exact_string_body = tomlt_repeat("a", 1024)
+hold exact_string_doc = concat("x=\"", exact_string_body)
+exact_string_doc = concat(exact_string_doc, "\"\n")
+hold over_string_body = tomlt_repeat("a", 1025)
+hold over_string_doc = concat("x=\"", over_string_body)
+over_string_doc = concat(over_string_doc, "\"\n")
+hold exact_array_body = tomlt_repeat("0,", 64)
+hold exact_array_doc = concat("x=[", exact_array_body)
+exact_array_doc = concat(exact_array_doc, "]\n")
+hold over_array_body = tomlt_repeat("0,", 65)
+hold over_array_doc = concat("x=[", over_array_body)
+over_array_doc = concat(over_array_doc, "]\n")
+show concat("toml.empty.document=", tomlt_num(toml_valid_text("")))
+show concat("toml.string.max=", tomlt_num(toml_valid_text(exact_string_doc)))
+show concat("toml.array.max=", tomlt_num(toml_array_count(toml_parse(exact_array_doc), "", "x")))
+show concat("refuse.duplicate-key=", tomlt_num(toml_valid_text("x=1\nx=2\n") == 0))
+show concat("refuse.duplicate-table=", tomlt_num(toml_valid_text("[a]\nx=1\n[a]\ny=2\n") == 0))
+show concat("refuse.empty-table=", tomlt_num(toml_valid_text("[empty]\n") == 0))
+show concat("refuse.quoted-key=", tomlt_num(toml_valid_text("\"x\"=1\n") == 0))
+show concat("refuse.dotted-key=", tomlt_num(toml_valid_text("x.y=1\n") == 0))
+show concat("refuse.array-table=", tomlt_num(toml_valid_text("[[a]]\nx=1\n") == 0))
+show concat("refuse.float=", tomlt_num(toml_valid_text("x=1.5\n") == 0))
+show concat("refuse.leading-zero=", tomlt_num(toml_valid_text("x=01\n") == 0))
+show concat("refuse.nested-array=", tomlt_num(toml_valid_text("x=[1,[2]]\n") == 0))
+show concat("refuse.unclosed-string=", tomlt_num(toml_valid_text("x=\"bad\n") == 0))
+show concat("refuse.surrogate-escape=", tomlt_num(toml_valid_text("x=\"\\uD800\"\n") == 0))
+show concat("refuse.empty-string-nul=", tomlt_num(toml_valid_text("x=\"\\u0000\"\n") == 0))
+show concat("refuse.string-limit=", tomlt_num(toml_valid_text(over_string_doc) == 0))
+show concat("refuse.array-limit=", tomlt_num(toml_valid_text(over_array_doc) == 0))
+show concat("refuse.integer-max-overflow=", tomlt_num(toml_valid_text("x=9223372036854775808\n") == 0))
+show concat("refuse.integer-min-underflow=", tomlt_num(toml_valid_text("x=-9223372036854775809\n") == 0))
+show concat("refuse.line-limit=", tomlt_num(toml_valid_text(too_long_line) == 0))
+show concat("refuse.file-limit=", tomlt_num(toml_valid_text(too_long_doc) == 0))
+show "toml-done"
