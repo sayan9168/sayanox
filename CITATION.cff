@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use Sayanox, please cite the Zenodo record linked below."
+title: "Sayanox"
+type: software
+authors:
+  - family-names: Mahata
+    given-names: Sayan
+doi: 10.5281/zenodo.25321257
+repository-code: "https://github.com/sayan9168/sayanox"
