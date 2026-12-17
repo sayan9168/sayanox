@@ -1,0 +1,71 @@
+corpus cases 19338
+corpus failures 0
+string cases 18790
+string failures 0
+string skipped 548
+target cases 57
+target failures 0
+target string failures 0
+lb directives 1
+eaw directives 1
+lb parse errors 0
+missing parse errors 0
+eaw parse errors 0
+eaw missing parse errors 0
+gc parse errors 0
+emoji parse errors 0
+lb rows 2945
+missing rows 9
+sa cm rows 27
+pi rows 11
+pf rows 10
+cn ep rows 36
+ea rows 129
+table mismatches 0
+table elements 9288
+class sweep mismatches 0
+class sweep points 4328
+table edge mismatches 0
+table edge probes 12436
+class count 49
+max cps 4096
+raw arrow gap 0
+resolved arrow gap 13
+raw plane1 id 31
+private use raw 0
+currency prefix 41
+sa mn 8
+sa letter 13
+unassigned cjk width 1
+surrogate class -1
+too big class -1
+empty cp boundaries 1
+empty cp count 0
+surrogate refusal 0
+nonscalar refusal -1
+at cap count 1
+over cap refusal -1
+bad utf8 ff -1
+bad utf8 overlong -1
+bad utf8 truncated -1
+bad utf8 surrogate -1
+bad utf8 above max -1
+empty text count 0
+breaks text 0 4 7 11 14 
+count text 4
+at 1 é 
+start 1 4
+end 1 7
+bad ordinal -1
+take 2 One é 
+drop 2 中
+Two
+take 0 
+drop 0 One é 中
+Two
+take all One é 中
+Two
+drop all 
+slice é 
+slice bad 
+uline-ok

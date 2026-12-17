@@ -1,0 +1,158 @@
+// Four-backend persistent-logger and byte-escaping fixture.
+// Expected bytes are computed by an independent Python state machine.
+use "stdlib/sxlog.sa"
+
+make r07_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    sign = "-"
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+make log_repeat(unit: str, n: num) -> str {
+  when n == 0 {
+    give ""
+  }
+  when n % 2 == 1 {
+    give concat(unit, log_repeat(unit, n - 1))
+  }
+  hold half = log_repeat(unit, n / 2)
+  give concat(half, half)
+}
+
+make log_state(label: str, logger: SxLogger) -> num {
+  show concat(label, concat(":", r07_istr(sxlog_valid(logger))))
+  show r07_istr(sxlog_get_level(logger))
+  show r07_istr(logger.emitted)
+  show r07_istr(logger.filtered)
+  show r07_istr(logger.rejected)
+  give 0
+}
+
+make log_event(label: str, event: SxLogEvent) -> num {
+  show label
+  show r07_istr(event.status)
+  show event.line
+  hold ignored = log_state("state", event.logger)
+  give 0
+}
+
+make log_summary(label: str, event: SxLogEvent) -> num {
+  show label
+  show r07_istr(event.status)
+  show r07_istr(len(event.line))
+  when event.status == 1 {
+    show sxlog_slice(event.line, 0, 12)
+    show sxlog_slice(event.line, len(event.line) - 8, len(event.line))
+  }
+  hold ignored = log_state("state", event.logger)
+  give 0
+}
+
+make main_log() -> num {
+  hold levels = [-1, 0, 1, 2, 3, 4, 5, 1.5]
+  hold li = 0
+  while li < len(levels) {
+    show sxlog_level_name(levels[li])
+    li = li + 1
+  }
+  hold constructors = [-1, 0, 1, 4, 5, 2.5]
+  hold ci = 0
+  while ci < len(constructors) {
+    hold made = sxlog_new(constructors[ci])
+    show concat(r07_istr(sxlog_valid(made)), concat(":", r07_istr(sxlog_get_level(made))))
+    ci = ci + 1
+  }
+
+  hold base = sxlog_default()
+  hold verbose = sxlog_new(0)
+  hold filtered = sxlog_debug(base, "hidden")
+  hold ignored_f = log_event("filtered", filtered)
+  hold visible = sxlog_debug(verbose, "visible")
+  hold ignored_v = log_event("visible", visible)
+  hold ignored_base = log_state("base-unchanged", base)
+  hold ignored_verbose = log_state("verbose-unchanged", verbose)
+
+  hold hostile = "path\\name"
+  hostile = concat(hostile, chr(13))
+  hostile = concat(hostile, chr(10))
+  hostile = concat(hostile, chr(9))
+  hostile = concat(hostile, chr(1))
+  hostile = concat(hostile, chr(31))
+  hostile = concat(hostile, chr(127))
+  hostile = concat(hostile, "|বাংলা|🙂")
+  hold escaped = sxlog_warn(filtered.logger, hostile)
+  hold ignored_e = log_event("escaped", escaped)
+
+  hold rejected0 = sxlog_emit(escaped.logger, 4, "off-event")
+  hold rejected1 = sxlog_emit(rejected0.logger, -1, "negative")
+  hold rejected2 = sxlog_emit(rejected1.logger, 1.5, "fraction")
+  hold rejected3 = sxlog_emit(sxlog_invalid(), 1, "invalid-logger")
+  hold ignored_r0 = log_event("reject-off-event", rejected0)
+  hold ignored_r1 = log_event("reject-negative", rejected1)
+  hold ignored_r2 = log_event("reject-fraction", rejected2)
+  hold ignored_r3 = log_event("reject-invalid-logger", rejected3)
+
+  hold debug_level = sxlog_set_level(rejected2.logger, 0)
+  hold unchanged_level = sxlog_set_level(debug_level, 2.5)
+  hold off_level = sxlog_set_level(unchanged_level, 4)
+  hold ignored_s0 = log_state("set-debug", debug_level)
+  hold ignored_s1 = log_state("set-invalid-preserves", unchanged_level)
+  hold off_event = sxlog_error(off_level, "not printed")
+  hold ignored_off = log_event("off-filters", off_event)
+  show r07_istr(sxlog_should(off_level, 3))
+  show r07_istr(sxlog_should(debug_level, 0))
+  show r07_istr(sxlog_should(debug_level, 4))
+
+  hold info_event = sxlog_info(debug_level, "i")
+  hold warn_event = sxlog_warn(debug_level, "w")
+  hold error_event = sxlog_error(debug_level, "e")
+  hold debug_event = sxlog_debug(debug_level, "d")
+  show info_event.line
+  show warn_event.line
+  show error_event.line
+  show debug_event.line
+
+  hold max_raw = log_repeat(chr(1), 16384)
+  hold max_event = sxlog_error(debug_level, max_raw)
+  hold ignored_max = log_summary("max-escaped", max_event)
+  show r07_istr(string_eq(max_event.line, concat("[ERROR] ", log_repeat("\\x01", 16384))))
+  hold over_event = sxlog_error(debug_level, concat(max_raw, chr(1)))
+  hold ignored_over = log_summary("over-message", over_event)
+  hold newline_event = sxlog_error(debug_level, log_repeat(chr(10), 16384))
+  hold ignored_nl = log_summary("max-newlines", newline_event)
+  show r07_istr(len(sxlog_clean(concat(max_raw, chr(1)))))
+
+  hold saturated = SxLogger { valid: 1, level: 0, emitted: 9007199254740991, filtered: 9007199254740991, rejected: 9007199254740991 }
+  hold sat_emit = sxlog_debug(saturated, "counter")
+  hold sat_reject = sxlog_set_level(saturated, 9)
+  hold ignored_sat0 = log_state("saturated-emit", sat_emit.logger)
+  hold ignored_sat1 = log_state("saturated-reject", sat_reject)
+  hold forged0 = SxLogger { valid: 1, level: 1.5, emitted: 0, filtered: 0, rejected: 0 }
+  hold forged1 = SxLogger { valid: 1, level: 1, emitted: -1, filtered: 0, rejected: 0 }
+  hold forged2 = SxLogger { valid: 2, level: 1, emitted: 0, filtered: 0, rejected: 0 }
+  show r07_istr(sxlog_valid(forged0))
+  show r07_istr(sxlog_valid(forged1))
+  show r07_istr(sxlog_valid(forged2))
+
+  hold writer0 = sxlog_default()
+  hold writer1 = sxlog_write(writer0, 0, "suppressed")
+  hold writer2 = sxlog_write(writer1, 1, concat("printed", chr(10)))
+  hold writer3 = sxlog_write(writer2, 8, "refused")
+  hold ignored_writer = log_state("writer", writer3)
+  show "stdlib-sxlog-ok"
+  give 0
+}
+hold run_log = main_log()

@@ -1,159 +1,310 @@
-// sxlog.sa — Lightweight structured logging + simple key=value config for Sayanox
-// Pure-min + typed friendly. Prefix: sxlog_ / sxcfg_
-// Levels: 0=DEBUG 1=INFO 2=WARN 3=ERROR 4=OFF
+// stdlib/sxlog.sa -- deterministic, single-line text logging (prefix sxlog_).
+//
+// Portable pure-min Sayanox: seed-min, gen2, native_aot and sxc_native.
+//
+// There is deliberately no mutable module-global threshold. Typed functions
+// isolate globals in the portable language, and the old example's assignment
+// only shadowed SXLOG_LEVEL. A SxLogger is therefore an explicit persistent
+// value: every setter/formatter returns the next logger and never mutates its
+// input. Construct one with sxlog_new(1) (INFO), pass it to each call, and keep
+// the logger carried by the returned SxLogEvent. This also makes independent
+// subsystems and tests unable to change one another's threshold.
+//
+// Levels are integers 0=DEBUG, 1=INFO, 2=WARN, 3=ERROR, 4=OFF. OFF is a
+// threshold, never an event level. sxlog_new rejects non-integers and values
+// outside 0..4 with an invalid logger (valid == 0). An invalid request against
+// a valid logger preserves its threshold and increments `rejected`.
+//
+// sxlog_emit formats without I/O and returns SxLogEvent:
+//   status == 1: `line` is the record and logger.emitted was incremented;
+//   status == 0: the threshold filtered it and logger.filtered was incremented;
+//   status == -1: invalid logger/event/message; logger.rejected was incremented
+//                 when the input logger itself was valid.
+// sxlog_write is the only printing operation: it writes an emitted line with
+// `show` and returns the carried logger. Counters saturate at 2^53-1.
+//
+// Input messages are capped at 16,384 bytes. Formatting is reversible and
+// line-injection safe: backslash, CR, LF, TAB, other C0 bytes and DEL become
+// \\, \r, \n, \t and lowercase \xhh respectively. Bytes >= 128 are preserved;
+// this is a byte logger, not a UTF-8 validator. The largest formatted record
+// is 65,544 bytes. Formatting uses divide-and-conquer concatenation, avoiding
+// quadratic whole-message copying.
 
-hold SXLOG_LEVEL = 1   // default INFO
+struct SxLogger {
+  valid
+  level
+  emitted
+  filtered
+  rejected
+}
 
-make sxlog_set_level(level: num) -> num {
-  when level < 0 {
-    hold SXLOG_LEVEL = 0
+struct SxLogEvent {
+  logger
+  status
+  line
+}
+
+hold sxlog_logger_witness = SxLogger { valid: 1, level: 1, emitted: 0, filtered: 0, rejected: 0 }
+hold sxlog_event_witness = SxLogEvent { logger: sxlog_logger_witness, status: 0, line: "" }
+
+make sxlog_max_safe() -> num {
+  give 9007199254740991
+}
+
+make sxlog_max_message() -> num {
+  give 16384
+}
+
+make sxlog_max_line() -> num {
+  give 65544
+}
+
+make sxlog_int(v: num) -> num {
+  when v >= 0 - 9007199254740991 and v <= 9007199254740991 {
+    when v % 9007199254740992 == v {
+      give 1
+    }
+  }
+  give 0
+}
+
+make sxlog_level_ok(level: num) -> num {
+  when sxlog_int(level) == 1 and level >= 0 and level <= 4 {
+    give 1
+  }
+  give 0
+}
+
+make sxlog_event_level_ok(level: num) -> num {
+  when sxlog_int(level) == 1 and level >= 0 and level <= 3 {
+    give 1
+  }
+  give 0
+}
+
+make sxlog_bump(n: num) -> num {
+  when n >= 0 and n < 9007199254740991 {
+    give n + 1
+  }
+  give 9007199254740991
+}
+
+make sxlog_invalid() -> SxLogger {
+  hold out = SxLogger { valid: 0, level: 4, emitted: 0, filtered: 0, rejected: 0 }
+  give out
+}
+
+make sxlog_new(level: num) -> SxLogger {
+  when sxlog_level_ok(level) == 0 {
+    give sxlog_invalid()
+  }
+  hold out = SxLogger { valid: 1, level: level, emitted: 0, filtered: 0, rejected: 0 }
+  give out
+}
+
+make sxlog_default() -> SxLogger {
+  give sxlog_new(1)
+}
+
+make sxlog_valid(logger: SxLogger) -> num {
+  when logger.valid != 1 {
     give 0
   }
-  when level > 4 {
-    hold SXLOG_LEVEL = 4
-    give 4
+  when sxlog_level_ok(logger.level) == 0 {
+    give 0
   }
-  hold SXLOG_LEVEL = level
-  give SXLOG_LEVEL
+  when sxlog_int(logger.emitted) == 0 or logger.emitted < 0 {
+    give 0
+  }
+  when sxlog_int(logger.filtered) == 0 or logger.filtered < 0 {
+    give 0
+  }
+  when sxlog_int(logger.rejected) == 0 or logger.rejected < 0 {
+    give 0
+  }
+  give 1
+}
+
+make sxlog_get_level(logger: SxLogger) -> num {
+  when sxlog_valid(logger) == 0 {
+    give 0 - 1
+  }
+  give logger.level
+}
+
+make sxlog_reject(logger: SxLogger) -> SxLogger {
+  when sxlog_valid(logger) == 0 {
+    give sxlog_invalid()
+  }
+  hold level = logger.level
+  hold emitted = logger.emitted
+  hold filtered = logger.filtered
+  hold rejected = sxlog_bump(logger.rejected)
+  hold out = SxLogger { valid: 1, level: level, emitted: emitted, filtered: filtered, rejected: rejected }
+  give out
+}
+
+make sxlog_set_level(logger: SxLogger, level: num) -> SxLogger {
+  when sxlog_valid(logger) == 0 or sxlog_level_ok(level) == 0 {
+    give sxlog_reject(logger)
+  }
+  hold emitted = logger.emitted
+  hold filtered = logger.filtered
+  hold rejected = logger.rejected
+  hold out = SxLogger { valid: 1, level: level, emitted: emitted, filtered: filtered, rejected: rejected }
+  give out
 }
 
 make sxlog_level_name(level: num) -> str {
-  when level == 0 { give "DEBUG" }
-  when level == 1 { give "INFO" }
-  when level == 2 { give "WARN" }
-  when level == 3 { give "ERROR" }
-  give "OFF"
+  when level == 0 and sxlog_int(level) == 1 {
+    give "DEBUG"
+  }
+  when level == 1 and sxlog_int(level) == 1 {
+    give "INFO"
+  }
+  when level == 2 and sxlog_int(level) == 1 {
+    give "WARN"
+  }
+  when level == 3 and sxlog_int(level) == 1 {
+    give "ERROR"
+  }
+  when level == 4 and sxlog_int(level) == 1 {
+    give "OFF"
+  }
+  give "INVALID"
 }
 
-make sxlog_should(level: num) -> num {
-  when SXLOG_LEVEL > level {
+make sxlog_should(logger: SxLogger, level: num) -> num {
+  when sxlog_valid(logger) == 0 or sxlog_event_level_ok(level) == 0 {
+    give 0
+  }
+  when logger.level == 4 or logger.level > level {
     give 0
   }
   give 1
 }
 
-make sxlog_emit(level: num, msg: str) -> num {
-  when sxlog_should(level) == 0 {
-    give 0
+make sxlog_hex_byte(v: num) -> str {
+  hold digits = "0123456789abcdef"
+  hold hi = (v - v % 16) / 16
+  hold lo = v % 16
+  give concat("\\x", concat(sxlog_slice(digits, hi, hi + 1), sxlog_slice(digits, lo, lo + 1)))
+}
+
+// Short spans are copied byte by byte; long spans are split in half so total
+// concatenation is O(N log N), not O(N^2).
+make sxlog_clean_span(msg: str, lo: num, hi: num) -> str {
+  when hi - lo > 16 {
+    hold span = hi - lo
+    hold half = (span - span % 2) / 2
+    hold mid = lo + half
+    give concat(sxlog_clean_span(msg, lo, mid), sxlog_clean_span(msg, mid, hi))
   }
-  hold name = sxlog_level_name(level)
-  show concat(concat("[", name), concat("] ", msg))
-  give 1
-}
-
-make sxlog_debug(msg: str) -> num {
-  give sxlog_emit(0, msg)
-}
-
-make sxlog_info(msg: str) -> num {
-  give sxlog_emit(1, msg)
-}
-
-make sxlog_warn(msg: str) -> num {
-  give sxlog_emit(2, msg)
-}
-
-make sxlog_error(msg: str) -> num {
-  give sxlog_emit(3, msg)
-}
-
-// Simple key=value config (one line = one pair, # comments, empty skipped)
-// Returns packed list of "key=value" strings (or empty on bad input)
-
-make sxcfg_parse(text: str) -> list {
-  hold out = []
-  hold i = 0
-  hold start = 0
-  hold len_text = len(text)
-  while i <= len_text {
-    hold ch = ""
-    when i < len_text {
-      hold ch = text[i]
-    }
-    when ch == "\n" or i == len_text {
-      hold line = ""
-      // extract line
-      hold j = start
-      while j < i {
-        hold line = concat(line, text[j])
-        hold j = j + 1
-      }
-      // trim left spaces
-      hold k = 0
-      while k < len(line) {
-        when line[k] != " " {
-          // break
-          hold k = len(line)
+  hold out = ""
+  hold i = lo
+  while i < hi {
+    hold b = sx_index(msg, i)
+    when b == 92 {
+      out = concat(out, "\\\\")
+    } otherwise {
+      when b == 13 {
+        out = concat(out, "\\r")
+      } otherwise {
+        when b == 10 {
+          out = concat(out, "\\n")
         } otherwise {
-          hold k = k + 1
-        }
-      }
-      // skip empty or comment
-      when len(line) > 0 {
-        when line[0] != "#" {
-          // look for =
-          hold eq = 0 - 1
-          hold p = 0
-          while p < len(line) {
-            when line[p] == "=" {
-              hold eq = p
-              hold p = len(line)
+          when b == 9 {
+            out = concat(out, "\\t")
+          } otherwise {
+            when b < 32 or b == 127 {
+              out = concat(out, sxlog_hex_byte(b))
             } otherwise {
-              hold p = p + 1
+              out = concat(out, chr(b))
             }
           }
-          when eq > 0 {
-            push(out, line)
-          }
         }
       }
-      hold start = i + 1
     }
-    hold i = i + 1
+    i = i + 1
   }
   give out
 }
 
-make sxcfg_get(pairs: list, key: str) -> str {
-  hold i = 0
-  while i < len(pairs) {
-    hold pair = pairs[i]
-    hold eq = 0 - 1
-    hold p = 0
-    while p < len(pair) {
-      when pair[p] == "=" {
-        hold eq = p
-        hold p = len(pair)
-      } otherwise {
-        hold p = p + 1
-      }
-    }
-    when eq > 0 {
-      hold k = ""
-      hold j = 0
-      while j < eq {
-        hold k = concat(k, pair[j])
-        hold j = j + 1
-      }
-      when string_eq(k, key) {
-        hold val = ""
-        hold j = eq + 1
-        while j < len(pair) {
-          hold val = concat(val, pair[j])
-          hold j = j + 1
-        }
-        give val
-      }
-    }
-    hold i = i + 1
+make sxlog_slice(s: str, lo: num, hi: num) -> str {
+  when (lo < 0) or (hi > len(s)) or (lo >= hi) {
+    give ""
   }
-  give ""
+  when hi - lo > 16 {
+    hold span = hi - lo
+    hold half = (span - span % 2) / 2
+    hold mid = lo + half
+    give concat(sxlog_slice(s, lo, mid), sxlog_slice(s, mid, hi))
+  }
+  hold out = ""
+  hold i = lo
+  while i < hi {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
 }
 
-make sxcfg_has(pairs: list, key: str) -> num {
-  hold v = sxcfg_get(pairs, key)
-  when len(v) == 0 {
-    give 0
+make sxlog_clean(msg: str) -> str {
+  when len(msg) > sxlog_max_message() {
+    give ""
   }
-  give 1
+  give sxlog_clean_span(msg, 0, len(msg))
+}
+
+make sxlog_result(logger: SxLogger, status: num, line: str) -> SxLogEvent {
+  hold out = SxLogEvent { logger: logger, status: status, line: line }
+  give out
+}
+
+make sxlog_emit(logger: SxLogger, level: num, msg: str) -> SxLogEvent {
+  when sxlog_valid(logger) == 0 {
+    give sxlog_result(sxlog_invalid(), 0 - 1, "")
+  }
+  when (sxlog_event_level_ok(level) == 0) or (len(msg) > sxlog_max_message()) {
+    give sxlog_result(sxlog_reject(logger), 0 - 1, "")
+  }
+  when sxlog_should(logger, level) == 0 {
+    hold level_at = logger.level
+    hold emitted_at = logger.emitted
+    hold filtered_at = sxlog_bump(logger.filtered)
+    hold rejected_at = logger.rejected
+    hold next = SxLogger { valid: 1, level: level_at, emitted: emitted_at, filtered: filtered_at, rejected: rejected_at }
+    give sxlog_result(next, 0, "")
+  }
+  hold level_at = logger.level
+  hold emitted_at = sxlog_bump(logger.emitted)
+  hold filtered_at = logger.filtered
+  hold rejected_at = logger.rejected
+  hold next = SxLogger { valid: 1, level: level_at, emitted: emitted_at, filtered: filtered_at, rejected: rejected_at }
+  hold line = concat(concat("[", sxlog_level_name(level)), concat("] ", sxlog_clean(msg)))
+  give sxlog_result(next, 1, line)
+}
+
+make sxlog_write(logger: SxLogger, level: num, msg: str) -> SxLogger {
+  hold event = sxlog_emit(logger, level, msg)
+  when event.status == 1 {
+    show event.line
+  }
+  give event.logger
+}
+
+make sxlog_debug(logger: SxLogger, msg: str) -> SxLogEvent {
+  give sxlog_emit(logger, 0, msg)
+}
+
+make sxlog_info(logger: SxLogger, msg: str) -> SxLogEvent {
+  give sxlog_emit(logger, 1, msg)
+}
+
+make sxlog_warn(logger: SxLogger, msg: str) -> SxLogEvent {
+  give sxlog_emit(logger, 2, msg)
+}
+
+make sxlog_error(logger: SxLogger, msg: str) -> SxLogEvent {
+  give sxlog_emit(logger, 3, msg)
 }

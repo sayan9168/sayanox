@@ -1,0 +1,354 @@
+// Unicode 17.0.0 UTS #10 rev53 official SHORT-corpus runner.
+// Optional arg(1) limits each file for diagnostics; maintained gates pass no cap.
+// Exact independent rolling hashes cover every key at every strength 1..5.
+use "stdlib/utf8.sa"
+use "stdlib/uca.sa"
+
+make ut_i(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold x = v
+  when x < 0 {
+    neg = 1
+    x = 0 - x
+  }
+  hold out = ""
+  while x > 0 {
+    hold d = x % 10
+    out = concat(chr(48 + d), out)
+    x = u8_div(x - d, 10)
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+make ut_num(tag: str, v: num) -> num {
+  show concat(tag, ut_i(v))
+  give 0
+}
+
+make ut_space(b: num) -> num {
+  when ((((((((b == 32)))) or ((((b == 9)))) or ((((b == 13)))))))) {
+    give 1
+  }
+  give 0
+}
+
+make ut_skip(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((((((((i < stop)))) and ((((ut_space(sx_index(text, i)) == 1)))))))) {
+    i = i + 1
+  }
+  give i
+}
+
+make ut_trim_end(text: str, at: num, stop: num) -> num {
+  hold i = stop
+  while ((((((((i > at)))) and ((((ut_space(sx_index(text, i - 1)) == 1)))))))) {
+    i = i - 1
+  }
+  give i
+}
+
+make ut_hex(b: num) -> num {
+  when ((((((((b >= 48)))) and ((((b <= 57)))))))) {
+    give b - 48
+  }
+  when ((((((((b >= 65)))) and ((((b <= 70)))))))) {
+    give b - 55
+  }
+  when ((((((((b >= 97)))) and ((((b <= 102)))))))) {
+    give b - 87
+  }
+  give 0 - 1
+}
+
+make ut_hex_valid(text: str, start: num, stop: num) -> num {
+  when start >= stop {
+    give 0
+  }
+  hold i = start
+  while i < stop {
+    when ut_hex(sx_index(text, i)) < 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make ut_hex_line_valid(text: str, start: num, stop: num) -> num {
+  hold i = start
+  while i < stop {
+    hold b = sx_index(text, i)
+    when ((((((ut_space(b) == 0))) and (((ut_hex(b) < 0)))))) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make ut_hex_num(text: str, start: num, stop: num) -> num {
+  hold v = 0
+  hold i = start
+  while i < stop {
+    v = v * 16 + ut_hex(sx_index(text, i))
+    i = i + 1
+  }
+  give v
+}
+
+make ut_dec_num(text: str, start: num, stop: num) -> num {
+  hold v = 0
+  hold i = start
+  while i < stop {
+    hold d = sx_index(text, i) - 48
+    when ((((((((d < 0)))) or ((((d > 9)))))))) {
+      give 0 - 1
+    }
+    v = v * 10 + d
+    i = i + 1
+  }
+  when start == stop {
+    give 0 - 1
+  }
+  give v
+}
+
+make ut_hex_list(text: str, start: num, stop: num) -> list {
+  hold out = []
+  hold i = start
+  while i < stop {
+    i = ut_skip(text, i, stop)
+    when i < stop {
+      hold j = i
+      while ((((((((j < stop)))) and ((((ut_space(sx_index(text, j)) == 0)))))))) {
+        j = j + 1
+      }
+      when ut_hex_valid(text, i, j) == 1 {
+        out = push(out, ut_hex_num(text, i, j))
+      } otherwise {
+        out = push(out, 0 - 1)
+      }
+      i = j
+    }
+  }
+  give out
+}
+
+make ut_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make ut_utf8(cps: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(cps) {
+    hold cp = cps[i]
+    when cp < 128 {
+      out = concat(out, chr(cp))
+    } otherwise {
+      when cp < 2048 {
+        out = concat(out, chr(192 + u8_div(cp, 64)))
+        out = concat(out, chr(128 + cp % 64))
+      } otherwise {
+        when cp < 65536 {
+          out = concat(out, chr(224 + u8_div(cp, 4096)))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        } otherwise {
+          out = concat(out, chr(240 + u8_div(cp, 262144)))
+          out = concat(out, chr(128 + (u8_div(cp, 4096)) % 64))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        }
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make ut_effective_end(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((((((((i < stop)))) and ((((sx_index(text, i) != 35)))))))) {
+    i = i + 1
+  }
+  give i
+}
+
+make ut_hash_key(h: num, key: list) -> num {
+  hold size = len(key)
+  hold i = 0
+  while i < size {
+    hold weight = key[i]
+    h = (h * 1000003 + weight + 17) % 1000000007
+    i = i + 1
+  }
+  give (h * 1000003 + 1048579 + size) % 1000000007
+}
+
+make ut_corpus(path: str, alternate: num, limit: num) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold pos = 0
+  hold rows = 0
+  hold comparisons = 0
+  hold ordering_failures = 0
+  hold equal_pairs = 0
+  hold noncanonical_ties = 0
+  hold string_cases = 0
+  hold string_failures = 0
+  hold string_skips = 0
+  hold parse_errors = 0
+  hold hashes = [0, 0, 0, 0, 0]
+  hold counts = [0, 0, 0, 0, 0]
+  hold previous = []
+  hold previous_nfd = []
+  hold have_previous = 0
+  while ((((((((pos < n)))) and ((((((((limit == 0)))) or ((((rows < limit)))))))))))) {
+    hold stop = pos
+    while ((((((((stop < n)))) and ((((sx_index(text, stop) != 10)))))))) {
+      stop = stop + 1
+    }
+    hold effective = ut_effective_end(text, pos, stop)
+    hold first = ut_skip(text, pos, effective)
+    hold last = ut_trim_end(text, first, effective)
+    when first < last {
+      when ut_hex_line_valid(text, first, last) == 0 {
+        parse_errors = parse_errors + 1
+      } otherwise {
+        hold cps = ut_hex_list(text, first, last)
+        when ((((((((len(cps) < 1)))) or ((((uca_valid_cps(cps) == 0)))))))) {
+          parse_errors = parse_errors + 1
+        } otherwise {
+          hold form = uca_form_cp(cps, alternate)
+          when form.ok == 0 {
+            parse_errors = parse_errors + 1
+          } otherwise {
+            rows = rows + 1
+            hold key5 = []
+            hold strength = 1
+            while strength <= 5 {
+              hold key = uca_key_form(form, strength)
+              hold slot = strength - 1
+              hold old_hash = hashes[slot]
+              hold new_hash = ut_hash_key(old_hash, key)
+              hashes[slot] = new_hash
+              counts[slot] = counts[slot] + len(key)
+              when strength == 5 {
+                key5 = key
+              }
+              strength = strength + 1
+            }
+            hold nfd = form.nfd
+            when have_previous == 1 {
+              comparisons = comparisons + 1
+              hold cmp = uca_compare_keys(previous, key5)
+              when ((((((((cmp < 0 - 1)))) or ((((cmp > 0)))))))) {
+                ordering_failures = ordering_failures + 1
+                when ordering_failures <= 3 {
+                  hold d = ut_num("ordering mismatch row ", rows)
+                }
+              }
+              when cmp == 0 {
+                equal_pairs = equal_pairs + 1
+                when ut_same(previous_nfd, nfd) == 0 {
+                  noncanonical_ties = noncanonical_ties + 1
+                }
+              }
+            }
+            previous = key5
+            previous_nfd = nfd
+            have_previous = 1
+            hold has_nul = 0
+            hold q = 0
+            while q < len(cps) {
+              when ((((cps[q] == 0)) or ((((cps[q] >= 55296)) and ((cps[q] <= 57343)))))) {
+                has_nul = 1
+              }
+              q = q + 1
+            }
+            when has_nul == 1 {
+              string_skips = string_skips + 1
+            }
+            when has_nul == 0 {
+              hold encoded = ut_utf8(cps)
+              hold skey = uca_key(encoded, alternate, 5)
+              string_cases = string_cases + 1
+              when ut_same(skey, key5) == 0 {
+                string_failures = string_failures + 1
+              }
+            }
+          }
+        }
+      }
+    }
+    pos = stop + 1
+  }
+  hold out = [rows, comparisons, ordering_failures, equal_pairs, noncanonical_ties, string_cases, string_failures, string_skips, parse_errors]
+  hold k = 0
+  while k < 5 {
+    out = push(out, hashes[k])
+    k = k + 1
+  }
+  k = 0
+  while k < 5 {
+    out = push(out, counts[k])
+    k = k + 1
+  }
+  give out
+}
+
+make ut_report(tag: str, r: list) -> num {
+  hold a = ut_num(concat(tag, " rows "), r[0])
+  hold b = ut_num(concat(tag, " comparisons "), r[1])
+  hold c = ut_num(concat(tag, " ordering failures "), r[2])
+  hold d = ut_num(concat(tag, " equal pairs "), r[3])
+  hold e = ut_num(concat(tag, " noncanonical ties "), r[4])
+  hold f = ut_num(concat(tag, " string cases "), r[5])
+  hold g = ut_num(concat(tag, " string failures "), r[6])
+  hold sk = ut_num(concat(tag, " string skips "), r[7])
+  hold h = ut_num(concat(tag, " parse errors "), r[8])
+  hold k = 0
+  while k < 5 {
+    hold hi = 9 + k
+    hold hv = r[hi]
+    hold x = ut_num(concat(concat(tag, " hash "), concat(ut_i(k + 1), " ")), hv)
+    k = k + 1
+  }
+  k = 0
+  while k < 5 {
+    hold ci = 14 + k
+    hold cv = r[ci]
+    hold y = ut_num(concat(concat(tag, " elements "), concat(ut_i(k + 1), " ")), cv)
+    k = k + 1
+  }
+  give 0
+}
+
+hold limit = 0
+when arg_count() == 2 {
+  hold cap_arg = arg(1)
+  limit = ut_dec_num(cap_arg, 0, len(cap_arg))
+}
+hold ni = ut_corpus("selfhost/stdlib_uca_non_ignorable.txt", 0, limit)
+hold rn = ut_report("non-ignorable", ni)
+hold sh = ut_corpus("selfhost/stdlib_uca_shifted.txt", 1, limit)
+hold rs = ut_report("shifted", sh)
+show "uca-official-complete"

@@ -1,0 +1,12 @@
+target cases 28
+target failures 0
+target string cases 27
+target string failures 0
+target struct failures 0
+target parse errors 0
+l4 failures 0
+l4 checks 5
+malformed failures 0
+malformed checks 67
+uax revision 51
+ubidi-compact-ok

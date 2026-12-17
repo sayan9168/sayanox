@@ -81,7 +81,7 @@ helper/Markdown oracles (`selfhost/docsite_helpers.want`,
 `selfhost/docsite_markdown.want`) produced by the retired Node renderer before
 it was deleted. `./sx target test-docsite` runs those fixtures on gen2, seed-min
 and native_aot, rebuilds the real site, and requires an indexed nonempty page
-for every current guide (**51 current documents** at the R01 checkpoint), its
+for every current guide (**52 current documents** at the current R07 checkpoint), its
 stylesheet and generator credit, plus a byte-identical second index render. It
 does not rerun the retired Node renderer against the growing site.
 

@@ -1,0 +1,117 @@
+// Four-backend independent integer-oracle fixture for stdlib/sxretry.sa.
+use "stdlib/sxretry.sa"
+make r07_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    sign = "-"
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+make retry_show_delay(kind: num, base: num, attempt: num, cap: num) -> num {
+  show r07_istr(sxretry_delay_ms(kind, base, attempt, cap))
+  give 0
+}
+
+make retry_show_plan(kind: num, base: num, attempts: num, cap: num) -> num {
+  hold p = sxretry_plan(kind, base, attempts, cap)
+  hold text = r07_istr(sxretry_plan_ok(p))
+  text = concat(text, concat(":", r07_istr(sxretry_plan_count(p))))
+  text = concat(text, concat(":", r07_istr(sxretry_total_plan_ms(p))))
+  hold i = 0
+  while i < sxretry_plan_count(p) {
+    text = concat(text, concat(",", r07_istr(sxretry_plan_at(p, i))))
+    i = i + 1
+  }
+  show text
+  give 0
+}
+
+make main_retry() -> num {
+  hold clamps = [-10, 0, 1, 50, 51, 2.5, -2.5, 9007199254740991, 9007199254740992]
+  hold i = 0
+  while i < len(clamps) {
+    show r07_istr(sxretry_clamp_attempts(clamps[i]))
+    i = i + 1
+  }
+  show r07_istr(sxretry_linear(51))
+  show r07_istr(sxretry_ok(0))
+  show r07_istr(sxretry_ok(-7))
+  show r07_istr(sxretry_attempts_ok(1))
+  show r07_istr(sxretry_attempts_ok(50))
+  show r07_istr(sxretry_attempts_ok(0))
+  show r07_istr(sxretry_attempts_ok(2.5))
+  hold d0 = retry_show_delay(1, 100, 0, 1000)
+  hold d1 = retry_show_delay(1, 100, 3, 1000)
+  hold d2 = retry_show_delay(1, 100, 9, 1000)
+  hold d3 = retry_show_delay(1, 0, 49, 0)
+  hold d4 = retry_show_delay(1, 9007199254740991, 1, 9007199254740991)
+  hold d5 = retry_show_delay(1, 9007199254740991, 0, 9007199254740991)
+  hold d6 = retry_show_delay(2, 100, 0, 1000)
+  hold d7 = retry_show_delay(2, 100, 3, 1000)
+  hold d8 = retry_show_delay(2, 100, 4, 1000)
+  hold d9 = retry_show_delay(2, 3, 49, 9007199254740991)
+  hold d10 = retry_show_delay(2, 16, 49, 9007199254740991)
+  hold d11 = retry_show_delay(2, 9007199254740991, 1, 9007199254740991)
+  hold d12 = retry_show_delay(2, 0, 49, 9007199254740991)
+  hold d13 = retry_show_delay(2, 3, 1, 9)
+  hold d14 = retry_show_delay(2, 3, 2, 9)
+  hold d15 = retry_show_delay(2, 3, 2, 10)
+  hold d16 = retry_show_delay(1, -1, 0, 10)
+  hold d17 = retry_show_delay(1, 11, 0, 10)
+  hold d18 = retry_show_delay(1, 1, -1, 10)
+  hold d19 = retry_show_delay(1, 1, 50, 10)
+  hold d20 = retry_show_delay(1, 1.5, 0, 10)
+  hold d21 = retry_show_delay(1, 1, 0.5, 10)
+  hold d22 = retry_show_delay(1, 1, 0, 10.5)
+  hold d23 = retry_show_delay(3, 1, 0, 10)
+  hold d24 = retry_show_delay(1.5, 1, 0, 10)
+  hold d25 = retry_show_delay(2, 1, 0, 9007199254740992)
+  hold n0 = retry_show_plan(1, 100, 1, 1000)
+  hold n1 = retry_show_plan(1, 100, 5, 350)
+  hold n2 = retry_show_plan(2, 100, 5, 1000)
+  hold n3 = retry_show_plan(2, 1, 50, 9007199254740991)
+  hold n4 = retry_show_plan(1, 1, 0, 10)
+  hold n5 = retry_show_plan(1, 1, 51, 10)
+  hold n6 = retry_show_plan(3, 1, 5, 10)
+  hold n7 = retry_show_plan(2, -1, 5, 10)
+  show r07_istr(sxretry_total_ms(1, 9007199254740991, 50, 9007199254740991))
+  show r07_istr(sxretry_total_ms(2, 1, 50, 9007199254740991))
+  show r07_istr(sxretry_total_ms(2, 1, 51, 9007199254740991))
+  hold malformed0 = []
+  hold malformed1 = [1, -1]
+  hold malformed2 = [1, 1.5]
+  hold valid_empty = [1]
+  show concat(r07_istr(sxretry_plan_ok(malformed0)), concat(":", r07_istr(sxretry_plan_count(malformed0))))
+  show concat(r07_istr(sxretry_plan_ok(malformed1)), concat(":", r07_istr(sxretry_total_plan_ms(malformed1))))
+  show concat(r07_istr(sxretry_plan_ok(malformed2)), concat(":", r07_istr(sxretry_plan_at(malformed2, 0))))
+  show concat(r07_istr(sxretry_plan_ok(valid_empty)), concat(":", r07_istr(sxretry_total_plan_ms(valid_empty))))
+  show r07_istr(sxretry_plan_at(valid_empty, -1))
+  show r07_istr(sxretry_plan_at(valid_empty, 0.5))
+  show r07_istr(sxretry_plan_at(sxretry_plan(1, 1, 4, 10), 99))
+  show r07_istr(sxretry_next_attempt(0, 1))
+  show r07_istr(sxretry_next_attempt(0, 2))
+  show r07_istr(sxretry_next_attempt(48, 50))
+  show r07_istr(sxretry_next_attempt(49, 50))
+  show r07_istr(sxretry_next_attempt(-1, 50))
+  show r07_istr(sxretry_next_attempt(0, 51))
+  show r07_istr(sxretry_next_attempt(0.5, 2))
+  show r07_istr(sxretry_should_retry(0, 0, 2))
+  show r07_istr(sxretry_should_retry(1, 0, 2))
+  show r07_istr(sxretry_should_retry(0, 1, 2))
+  show r07_istr(sxretry_should_retry(0, 0, 0))
+  show "stdlib-sxretry-ok"
+  give 0
+}
+hold run_retry = main_retry()

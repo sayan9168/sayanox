@@ -1,0 +1,49 @@
+corpus cases 512
+corpus failures 0
+string cases 454
+string failures 0
+string skipped 58
+sb entries 2930
+sb parse errors 0
+sb merged rows 2495
+sb table rows 2495
+sb table mismatches 0
+sb table elements 7485
+class sweep mismatches 0
+class sweep points 4328
+class count 15
+max cps 4096
+class lower 7
+class upper 8
+class aterm 11
+class sterm 13
+class space 6
+class nbsp 6
+class format 5
+class zwj 3
+class surrogate -1
+class too big -1
+empty breaks 1
+empty count 0
+bad breaks 0
+bad count -1
+overlong breaks 0
+overlong count -1
+bad text -1
+empty text 0
+bad text breaks 0
+breaks text 0 5 10 16 
+count text 3
+at 1 Two! 
+start 1 5
+end 1 10
+bad ordinal -1
+take 2 One. Two! 
+drop 2 Three?
+take 0 
+drop 0 One. Two! Three?
+take all One. Two! Three?
+drop all 
+slice Two! 
+slice bad 
+usentence-ok

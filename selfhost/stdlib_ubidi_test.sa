@@ -1,0 +1,507 @@
+// Unicode 17.0.0 UAX #9 rev51 official-corpus runner.
+// Optional arg(1) limits each file for diagnostics; maintained gates pass no cap.
+use "stdlib/utf8.sa"
+use "stdlib/ubidi.sa"
+
+make bt_i(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold x = v
+  when x < 0 {
+    neg = 1
+    x = 0 - x
+  }
+  hold out = ""
+  while x > 0 {
+    hold d = x % 10
+    out = concat(chr(48 + d), out)
+    x = u8_div(x - d, 10)
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+make bt_num(tag: str, v: num) -> num {
+  show concat(tag, bt_i(v))
+  give 0
+}
+
+make bt_space(b: num) -> num {
+  when ((b == 32) or (b == 9) or (b == 13)) {
+    give 1
+  }
+  give 0
+}
+
+make bt_skip(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((i < stop) and (bt_space(sx_index(text, i)) == 1)) {
+    i = i + 1
+  }
+  give i
+}
+
+make bt_trim_end(text: str, at: num, stop: num) -> num {
+  hold i = stop
+  while ((i > at) and (bt_space(sx_index(text, i - 1)) == 1)) {
+    i = i - 1
+  }
+  give i
+}
+
+make bt_slice(text: str, start: num, stop: num) -> str {
+  hold out = ""
+  hold i = start
+  while i < stop {
+    out = concat(out, chr(sx_index(text, i)))
+    i = i + 1
+  }
+  give out
+}
+
+make bt_hex(b: num) -> num {
+  when ((b >= 48) and (b <= 57)) {
+    give b - 48
+  }
+  when ((b >= 65) and (b <= 70)) {
+    give b - 55
+  }
+  when ((b >= 97) and (b <= 102)) {
+    give b - 87
+  }
+  give 0 - 1
+}
+
+make bt_hex_valid(text: str, start: num, stop: num) -> num {
+  when start >= stop {
+    give 0
+  }
+  hold i = start
+  while i < stop {
+    when bt_hex(sx_index(text, i)) < 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make bt_hex_num(text: str, start: num, stop: num) -> num {
+  hold v = 0
+  hold i = start
+  while i < stop {
+    v = v * 16 + bt_hex(sx_index(text, i))
+    i = i + 1
+  }
+  give v
+}
+
+make bt_dec_num(text: str, start: num, stop: num) -> num {
+  hold v = 0
+  hold i = start
+  while i < stop {
+    hold d = sx_index(text, i) - 48
+    when ((d < 0) or (d > 9)) {
+      give 0 - 1
+    }
+    v = v * 10 + d
+    i = i + 1
+  }
+  when start == stop {
+    give 0 - 1
+  }
+  give v
+}
+
+make bt_hex_list(text: str, start: num, stop: num) -> list {
+  hold out = []
+  hold i = start
+  while i < stop {
+    i = bt_skip(text, i, stop)
+    when i < stop {
+      hold j = i
+      while ((j < stop) and (bt_space(sx_index(text, j)) == 0)) {
+        j = j + 1
+      }
+      when bt_hex_valid(text, i, j) == 1 {
+        out = push(out, bt_hex_num(text, i, j))
+      } otherwise {
+        out = push(out, 0 - 1)
+      }
+      i = j
+    }
+  }
+  give out
+}
+
+make bt_levels(text: str, start: num, stop: num) -> list {
+  hold out = []
+  hold i = start
+  while i < stop {
+    i = bt_skip(text, i, stop)
+    when i < stop {
+      when sx_index(text, i) == 120 {
+        out = push(out, 0 - 1)
+        i = i + 1
+      } otherwise {
+        hold j = i
+        while ((j < stop) and (bt_space(sx_index(text, j)) == 0)) {
+          j = j + 1
+        }
+        out = push(out, bt_dec_num(text, i, j))
+        i = j
+      }
+    }
+  }
+  give out
+}
+
+make bt_list(tag: str, xs: list) -> num {
+  hold out = tag
+  hold i = 0
+  while i < len(xs) {
+    out = concat(out, bt_i(xs[i]))
+    out = concat(out, " ")
+    i = i + 1
+  }
+  show out
+  give 0
+}
+
+make bt_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make bt_starts(text: str, at: num, stop: num, token: str) -> num {
+  hold k = len(token)
+  when at + k > stop {
+    give 0
+  }
+  hold i = 0
+  while i < k {
+    when sx_index(text, at + i) != sx_index(token, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make bt_class_id(name: str) -> num {
+  when string_eq(name, "L") == 1 {
+    give 0
+  }
+  when string_eq(name, "R") == 1 {
+    give 1
+  }
+  when string_eq(name, "AL") == 1 {
+    give 2
+  }
+  when string_eq(name, "EN") == 1 {
+    give 3
+  }
+  when string_eq(name, "ES") == 1 {
+    give 4
+  }
+  when string_eq(name, "ET") == 1 {
+    give 5
+  }
+  when string_eq(name, "AN") == 1 {
+    give 6
+  }
+  when string_eq(name, "CS") == 1 {
+    give 7
+  }
+  when string_eq(name, "NSM") == 1 {
+    give 8
+  }
+  when string_eq(name, "BN") == 1 {
+    give 9
+  }
+  when string_eq(name, "B") == 1 {
+    give 10
+  }
+  when string_eq(name, "S") == 1 {
+    give 11
+  }
+  when string_eq(name, "WS") == 1 {
+    give 12
+  }
+  when string_eq(name, "ON") == 1 {
+    give 13
+  }
+  when string_eq(name, "LRE") == 1 {
+    give 14
+  }
+  when string_eq(name, "RLE") == 1 {
+    give 15
+  }
+  when string_eq(name, "LRO") == 1 {
+    give 16
+  }
+  when string_eq(name, "RLO") == 1 {
+    give 17
+  }
+  when string_eq(name, "PDF") == 1 {
+    give 18
+  }
+  when string_eq(name, "LRI") == 1 {
+    give 19
+  }
+  when string_eq(name, "RLI") == 1 {
+    give 20
+  }
+  when string_eq(name, "FSI") == 1 {
+    give 21
+  }
+  when string_eq(name, "PDI") == 1 {
+    give 22
+  }
+  give 0 - 1
+}
+
+make bt_classes(text: str, start: num, stop: num) -> list {
+  hold out = []
+  hold i = start
+  while i < stop {
+    i = bt_skip(text, i, stop)
+    when i < stop {
+      hold j = i
+      while ((j < stop) and (bt_space(sx_index(text, j)) == 0)) {
+        j = j + 1
+      }
+      hold token = bt_slice(text, i, j)
+      out = push(out, bt_class_id(token))
+      i = j
+    }
+  }
+  give out
+}
+
+make bt_utf8(cps: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(cps) {
+    hold cp = cps[i]
+    when cp < 128 {
+      out = concat(out, chr(cp))
+    } otherwise {
+      when cp < 2048 {
+        out = concat(out, chr(192 + u8_div(cp, 64)))
+        out = concat(out, chr(128 + cp % 64))
+      } otherwise {
+        when cp < 65536 {
+          out = concat(out, chr(224 + u8_div(cp, 4096)))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        } otherwise {
+          out = concat(out, chr(240 + u8_div(cp, 262144)))
+          out = concat(out, chr(128 + (u8_div(cp, 4096)) % 64))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        }
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make bt_find_semicolon(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((i < stop) and (sx_index(text, i) != 59)) {
+    i = i + 1
+  }
+  give i
+}
+
+make bt_effective_end(text: str, at: num, stop: num) -> num {
+  hold i = at
+  while ((i < stop) and (sx_index(text, i) != 35)) {
+    i = i + 1
+  }
+  give i
+}
+
+make bt_character_cases(path: str, limit: num) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold pos = 0
+  hold cases = 0
+  hold failures = 0
+  hold string_cases = 0
+  hold string_failures = 0
+  hold parse_errors = 0
+  while ((pos < n) and (((limit == 0) or (cases < limit)))) {
+    hold end = pos
+    while ((end < n) and (sx_index(text, end) != 10)) {
+      end = end + 1
+    }
+    hold effective = bt_effective_end(text, pos, end)
+    hold first = bt_skip(text, pos, effective)
+    when first < effective {
+      hold s1 = bt_find_semicolon(text, first, effective)
+      hold s2 = bt_find_semicolon(text, s1 + 1, effective)
+      hold s3 = bt_find_semicolon(text, s2 + 1, effective)
+      hold s4 = bt_find_semicolon(text, s3 + 1, effective)
+      when s4 >= effective {
+        parse_errors = parse_errors + 1
+      } otherwise {
+        hold a0 = bt_skip(text, first, s1)
+        hold b0 = bt_trim_end(text, a0, s1)
+        hold a1 = bt_skip(text, s1 + 1, s2)
+        hold b1 = bt_trim_end(text, a1, s2)
+        hold a2 = bt_skip(text, s2 + 1, s3)
+        hold b2 = bt_trim_end(text, a2, s3)
+        hold a3 = bt_skip(text, s3 + 1, s4)
+        hold b3 = bt_trim_end(text, a3, s4)
+        hold a4 = bt_skip(text, s4 + 1, effective)
+        hold b4 = bt_trim_end(text, a4, effective)
+        hold cps = bt_hex_list(text, a0, b0)
+        hold mode = bt_dec_num(text, a1, b1)
+        hold base = bt_dec_num(text, a2, b2)
+        hold want_levels = bt_levels(text, a3, b3)
+        hold want_order = bt_levels(text, a4, b4)
+        hold got = ubd_resolve_cp(cps, mode)
+        cases = cases + 1
+        when ((got.ok == 0) or (got.base != base) or (bt_same(got.levels, want_levels) == 0) or (bt_same(got.order, want_order) == 0)) {
+          failures = failures + 1
+          when failures <= 3 {
+            hold d = bt_num("character mismatch line-case ", cases)
+            hold d0 = bt_num("  want base ", base)
+            hold d1 = bt_num("  got base ", got.base)
+            hold d2 = bt_list("  want levels ", want_levels)
+            hold d3 = bt_list("  got levels ", got.levels)
+            hold d4 = bt_list("  want order ", want_order)
+            hold d5 = bt_list("  got order ", got.order)
+          }
+        }
+        hold has_nul = 0
+        hold q = 0
+        while q < len(cps) {
+          when cps[q] == 0 {
+            has_nul = 1
+          }
+          q = q + 1
+        }
+        when has_nul == 0 {
+          hold encoded = bt_utf8(cps)
+          hold sgot = ubd_resolve(encoded, mode)
+          string_cases = string_cases + 1
+          when ((sgot.ok == 0) or (sgot.base != base) or (bt_same(sgot.levels, want_levels) == 0) or (bt_same(sgot.order, want_order) == 0)) {
+            string_failures = string_failures + 1
+          }
+        }
+      }
+    }
+    pos = end + 1
+  }
+  hold out = [cases, failures, string_cases, string_failures, parse_errors]
+  give out
+}
+
+make bt_class_cases(path: str, limit: num) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold pos = 0
+  hold rows = 0
+  hold invocations = 0
+  hold failures = 0
+  hold parse_errors = 0
+  hold want_levels = []
+  hold want_order = []
+  while ((pos < n) and (((limit == 0) or (rows < limit)))) {
+    hold end = pos
+    while ((end < n) and (sx_index(text, end) != 10)) {
+      end = end + 1
+    }
+    hold effective = bt_effective_end(text, pos, end)
+    hold first = bt_skip(text, pos, effective)
+    when first < effective {
+      when bt_starts(text, first, effective, "@Levels:") == 1 {
+        want_levels = bt_levels(text, first + 8, effective)
+      } otherwise {
+        when bt_starts(text, first, effective, "@Reorder:") == 1 {
+          want_order = bt_levels(text, first + 9, effective)
+        } otherwise {
+          when sx_index(text, first) != 64 {
+            hold semi = bt_find_semicolon(text, first, effective)
+            when semi >= effective {
+              parse_errors = parse_errors + 1
+            } otherwise {
+              hold b0 = bt_trim_end(text, first, semi)
+              hold a1 = bt_skip(text, semi + 1, effective)
+              hold b1 = bt_trim_end(text, a1, effective)
+              when bt_hex_valid(text, a1, b1) == 0 {
+                parse_errors = parse_errors + 1
+              } otherwise {
+                hold classes = bt_classes(text, first, b0)
+                hold bits = bt_hex_num(text, a1, b1)
+                rows = rows + 1
+                hold pass = 0
+                while pass < 3 {
+                  hold mask = 1
+                  hold mode = 2
+                  when pass == 1 {
+                    mask = 2
+                    mode = 0
+                  }
+                  when pass == 2 {
+                    mask = 4
+                    mode = 1
+                  }
+                  when bits % (mask * 2) >= mask {
+                    hold got = ubd_resolve_types(classes, mode)
+                    invocations = invocations + 1
+                    when ((got.ok == 0) or (bt_same(got.levels, want_levels) == 0) or (bt_same(got.order, want_order) == 0)) {
+                      failures = failures + 1
+                      when failures <= 3 {
+                        hold d = bt_num("class mismatch invocation ", invocations)
+                      }
+                    }
+                  }
+                  pass = pass + 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    pos = end + 1
+  }
+  hold out = [rows, invocations, failures, parse_errors]
+  give out
+}
+
+hold limit = 0
+when arg_count() == 2 {
+  hold cap_arg = arg(1)
+  limit = bt_dec_num(cap_arg, 0, len(cap_arg))
+}
+hold cc = bt_character_cases("selfhost/stdlib_ubidi_character_test.txt", limit)
+hold c0 = bt_num("character cases ", cc[0])
+hold c1 = bt_num("character failures ", cc[1])
+hold c2 = bt_num("character string cases ", cc[2])
+hold c3 = bt_num("character string failures ", cc[3])
+hold c4 = bt_num("character parse errors ", cc[4])
+hold bc = bt_class_cases("selfhost/stdlib_ubidi_test.txt", limit)
+hold b0 = bt_num("class rows ", bc[0])
+hold b1 = bt_num("class invocations ", bc[1])
+hold b2 = bt_num("class failures ", bc[2])
+hold b3 = bt_num("class parse errors ", bc[3])
+show "ubidi-official-ok"

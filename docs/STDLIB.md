@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **117** Sayanox files directly under `stdlib/`:
-**72 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **45 standalone/example-only modules without
+There are **122** Sayanox files directly under `stdlib/`:
+**81 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -72,17 +72,26 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/store_rel.sa` | relational algebra over `stdlib/store.sa` tables (`sr_*`): `sr_join`/`sr_left_join` on exact keys, `sr_group_count`/`sr_group_sum`/`sr_group_min`/`sr_group_max`/`sr_group_avg` (integer average with visible remainder), `sr_distinct`/`sr_distinct_rows`, and `sr_union`/`sr_intersect`/`sr_except`/`sr_same_rows`; accepts table frames and store states alike; 36 `make` definitions | `selfhost/stdlib_store_rel_test.sa` |
 | `stdlib/str_text.sa` | 22 typed byte-string helpers (`t_is_space_byte`, `t_is_digit_byte`, `t_index_of`, `t_last_index_of`, `t_slice`, `t_trim_left`, `t_trim_right`, `t_trim`, `t_cmp`, `t_is_digits`, `t_pad_left`, `t_pad_right`, `t_word_count`, `t_replace`, `t_remove`, `t_hash`, `t_parse_uint`, `t_uint_str`, `t_count_char`, `t_starts_with`, `t_ends_with`, `t_normalize_ws`) | `selfhost/stdlib_modules_test.sa` |
 | `stdlib/str_util.sa` | 14 string helpers (`s_len`, `s_at`, `s_join`, `s_prefix`, `s_suffix`, `s_reverse`, `s_repeat`, `s_count`, `s_contains`, `s_eq`, `s_upper`, `s_lower`, `s_starts`, `s_ends`) | `tools/sxstdlib_remaining_fixtures_lib.sa` |
+| `stdlib/sxbn.sa` | Bengali greeting and exact-integer cardinal words 0–99 from pinned Unicode CLDR `%spellout-cardinal`; direct reviewed table rather than mechanical tens+digit compounds | `selfhost/stdlib_sxbn_test.sa` |
+| `stdlib/sxcfg.sa` | strict flat `key=value` configuration (`sxcfg_*`) over CSV tables + INI: present-empty vs absent, persistent ordered updates, O(N log N) validation, malformed/duplicate/section refusal; 16,384 source bytes, 256 entries, 128-byte keys, 4,096-byte values, 65,536 packed bytes | `selfhost/stdlib_sxcfg_test.sa` |
+| `stdlib/sxcli.sa` | bounded real-argv helpers (`sxcli_*`) excluding argv0: exact flags, separate/`=value` options, missing/empty status, option-aware positionals, `--`, whole-command diagnostics and usage; ≤4,096 args / ≤16,384 bytes each | `selfhost/stdlib_sxcli_test.sa` |
+| `stdlib/sxlog.sa` | explicit persistent single-line logger (`SxLogger`, `SxLogEvent`) with no mutable global; levels 0–4, reversible control/backslash escaping, saturating counters; ≤16,384 message bytes / ≤65,544 record bytes | `selfhost/stdlib_sxlog_test.sa` |
+| `stdlib/sxretry.sa` | caller-driven exact-integer retry arithmetic (`sxretry_*`): linear/exponential delays, complete plans/totals, 1–50 attempts and ordinals 0–49, saturation and malformed refusal; no sleeping scheduler | `selfhost/stdlib_sxretry_test.sa` |
 | `stdlib/task_pool.sa` | bounded child-process fan-out over `spawn`/`child_*`; process concurrency, not threads | `selfhost/stdlib_vnext_io_test.sa` |
 | `stdlib/template.sa` | safe `{name}` templates (`tpl_*`) over `stdlib/map.sa`: one-pass substitution, doubled-brace escapes, strict render, fallback render, syntax validation and escaping | `selfhost/stdlib_library_pack_template_test.sa` |
 | `stdlib/text_metric.sa` | byte-string similarity (`tm_*`): Hamming, Levenshtein, LCS length, common prefix/suffix, subsequence, integer similarity percent; edit/LCS inputs bounded at 256 bytes | `selfhost/stdlib_library_pack_text_test.sa` |
 | `stdlib/text_search.sa` | byte substring search, non-overlapping count and replacement | `selfhost/stdlib_text_test.sa` |
 | `stdlib/text_wrap.sa` | deterministic byte-oriented wrapping (`tw_*`): whitespace normalization, greedy wrap with hard word splitting, indented wrap, suffix truncation; width 1–4096, not Unicode grapheme-aware | `selfhost/stdlib_library_pack_text_test.sa` |
 | `stdlib/tiny.sa` | 36 `make` definitions: 31 public numeric helpers and 5 internal recursion helpers (`no_factor_from`, `rev_num`, `has_sq_from`, `div_floor`, `isqrt_from`) | `selfhost/stdlib_growth_test.sa` |
+| `stdlib/ubidi.sa` | Unicode 17.0.0 bidirectional algorithm (`ubd_*`) after `stdlib/utf8.sa`: UAX #9 rev 51 BD1–BD16/P1–P3/X1–X10/W1–W7/N0–N2/I1–I2/L1–L2, 1,611 explicit + 23 `@missing` class ranges, 128 bracket pairs, 114 mirrored ranges / 428 mappings, rich resolution/paragraph/line/document records, visual order and UTF-8 reordering; 4,096-scalar cap, NUL in scalar APIs, automatic base direction and X9 inverse positions; no HL2–HL6 overrides, locale tailoring or L3 font shaping | `selfhost/stdlib_ubidi_test.sa` |
+| `stdlib/uca.sa` | Unicode 17.0.0 Default Unicode Collation Element Table (`uca_*`) after `stdlib/utf8.sa`: UTS #10 rev 53 DUCET commit `ecd26be2e82be37609090942c14e518e57e905d8`, 39,749 raw mappings, 964 contractions, recursive NFD, full numeric domain including surrogates and implicit ideograph/siniform/Tangut/Nushu/Khitan weights, strengths 1–5, Non-ignorable/Shifted flat numeric keys and comparison; 4,096 input scalars, 16,384 NFD scalars, 73,728 CEs; no locale/CLDR tailoring, NFKC, backwards weighting, case-first or Blanked/Shift-Trimmed modes | `selfhost/stdlib_uca_test.sa` |
 | `stdlib/ucase.sa` | full Unicode case conversion and case folding (`uc_*`) over `stdlib/utf8.sa`: UAX #44 default `uc_upper`/`uc_lower`/`uc_title` built from the Unicode 17.0.0 UCD files themselves (1,368 simple-casing groups over 2,989 code points, 103 `SpecialCasing` entries with multi-code-point mappings, 1,585 case-folding entries), `uc_fold` for caseless comparison, `uc_cased`/`uc_case_ignorable`, `uc_fold_equal`, code-point and string APIs; default mapping only -- no Turkish/Azeri, Final_Sigma, Lithuanian or Dutch tailoring, no NFKC_Casefold, no locale collation | `selfhost/stdlib_ucase_test.sa` |
 | `stdlib/ugraph.sa` | extended grapheme clusters (`ug_*`) over `stdlib/utf8.sa` + `stdlib/uwidth.sa`: UAX #29 GB1–GB999 including GB9c Indic conjuncts, GB11 emoji ZWJ and GB12/13 regional-indicator pairing; boundary offsets, count, at/slice/take/drop, reverse, per-cluster truncation and cluster width | `selfhost/stdlib_ugraph_test.sa` |
 | `stdlib/uident.sa` | UAX #31 identifier syntax (`uid_*`) over `stdlib/utf8.sa`: `uid_xid_start`/`uid_xid_continue` for one code point from the Unicode 17.0.0 `DerivedCoreProperties.txt` tables (779 XID_Start ranges, 1422 XID_Continue ranges), `uid_valid` for a whole string with the explicit leading-underscore rule, `uid_valid_nfkc` for the stricter NFKC reading UAX #31 asks for, `uid_valid_list`, and `uid_same` for same-after-NFKC; `uid_valid` is the property-only answer that agrees with CPython's `str.isidentifier` | `selfhost/stdlib_uident_test.sa` |
+| `stdlib/uline.sa` | Unicode 17.0.0 line breaking (`ulb_*`) after `stdlib/utf8.sa`: UAX #14 rev 55 default LB1–LB31, LB1 AI/SG/XX/CJ/SA resolution from LB/GC/EAW/emoji tables, 49 classes, scalar/UTF-8 boundary lists, count, ordinal start/end, at/slice/take/drop; up to 4,096 scalars, NUL only in scalar lists; no locale/dictionary tailoring, hyphenation, rich-text runs or glyph shaping | `selfhost/stdlib_uline_test.sa` |
 | `stdlib/unorm.sa` | Unicode normalization (`un_*`) over `stdlib/utf8.sa`: NFC, NFD, NFKC and NFKD built from the Unicode 17.0.0 UCD files themselves (968 combining classes in 403 ranges, 2081 canonical decompositions, 961 primary composites, 73 Full_Composition_Exclusion ranges, 3833 tagged compatibility mappings), recursive decomposition, stable canonical ordering, blocked composition, Hangul arithmetic in both directions, code-point and string APIs, `un_is_nfc`/`un_is_nfd`/`un_is_nfkc`/`un_is_nfkd`, `un_equal` and `un_compat_equal`; no case folding, no collation, no bidi | `selfhost/stdlib_unorm_test.sa` |
 | `stdlib/url.sa` | percent-encoding/decoding (`surl_encode`, `surl_decode`, `surl_decode_ok`) and packed query strings (`surl_query_parse`, `surl_query_write`, `surl_query_push`, `surl_query_count`, `surl_query_key`, `surl_query_value`, `surl_query_get`, `surl_query_has`, `surl_query_empty`) | `selfhost/stdlib_url_test.sa` |
+| `stdlib/usentence.sa` | Unicode 17.0.0 sentence segmentation (`usb_*`) after `stdlib/utf8.sa`: UAX #29 rev 47 default SB1–SB11/SB998 state machine, 15 classes and 2,495 merged property ranges, scalar/UTF-8 boundary lists, count, ordinal start/end, at/slice/take/drop; up to 4,096 scalars, NUL only in scalar lists; no CLDR abbreviations or locale tailoring | `selfhost/stdlib_usentence_test.sa` |
 | `stdlib/utext.sa` | code-point-aware text (`ut_*`) over `stdlib/utf8.sa`: length, at/slice/take/drop, reverse, ASCII-only case mapping, exact Unicode `White_Space` trimming, non-splitting truncation, search/count/prefix/suffix; code points not graphemes, no normalization or display width | `selfhost/stdlib_utext_test.sa` |
 | `stdlib/utf8.sa` | strict RFC 3629 UTF-8 codec (`u8_*`): validation, scalar encode/decode, byte-offset ↔ code-point-index navigation, slicing, list/byte round trips, BOM strip, and maximal-subpart repair; refuses overlong forms, surrogates and > U+10FFFF; NUL-free strings, cap 65536 bytes | `selfhost/stdlib_utf8_test.sa` |
 | `stdlib/uwidth.sa` | terminal display width (`uw_*`) over `stdlib/utf8.sa`: 0/1/2 columns per code point from Unicode 17.0.0 `EastAsianWidth` and `General_Category`, string width, monospace test, column padding and non-splitting column truncation; Ambiguous is 1, controls are 0; sums code points, so use `ug_width` for ZWJ sequences | `selfhost/stdlib_uwidth_test.sa` |
@@ -141,10 +150,6 @@ guarded acceptance.
 | `stdlib/spiderx.sa` | frontier, URL/robots parsing, extraction and crawl-state helpers; not Scrapy feature parity | [`spiderx_demo.sa`](../examples/spiderx_demo.sa) |
 | `stdlib/spiderx_fetch.sa` | thin SpiderX layer over the bounded GET-only `http_get` builtin; inherits backend/URL limits | — |
 | `stdlib/supreme_real.sa` | string/list-encoded models named after ownership, pointer, object and concurrency concepts; not those languages' compiler/runtime semantics | [`supreme_real_demo.sa`](../examples/supreme_real_demo.sa) |
-| `stdlib/sxbn.sa` | Bengali greetings and number-to-words helpers for 0–99 | [`sxbn_demo.sa`](../examples/sxbn_demo.sa) |
-| `stdlib/sxcli.sa` | lightweight `arg_count`/`arg` flag, option and usage helpers | [`sxcli_demo.sa`](../examples/sxcli_demo.sa) |
-| `stdlib/sxlog.sa` | global-level text logging and simple `key=value` configuration parsing | [`sxlog_demo.sa`](../examples/sxlog_demo.sa) |
-| `stdlib/sxretry.sa` | caller-driven linear/exponential retry-delay and attempt-clamping calculations; no sleeping scheduler | [`sxretry_demo.sa`](../examples/sxretry_demo.sa) |
 | `stdlib/vector_real.sa` | numeric embeddings, cosine/L2 search, packed local persistence and GET chunk fetching; not a hosted vector database | [`vector_real_demo.sa`](../examples/vector_real_demo.sa) |
 | `stdlib/web_real.sa` | in-memory router/request/response/template/session helpers and local state; no HTTP socket server or production web-framework parity | [`web_real_demo.sa`](../examples/web_real_demo.sa) |
 
@@ -155,6 +160,113 @@ computed oracle descriptions. Dated headings record when a contract landed;
 where an old boundary was later reversed, the current table and
 [STATUS](STATUS.md) govern. For the header-based CSV toolkit, also see
 [DATA_TOOLKIT](DATA_TOOLKIT.md) and `examples/data_toolkit.sa`.
+
+## December utility modules (R07 Stage 1)
+
+The four December example-only modules were repaired and promoted together with
+the extracted `sxcfg` facade; see [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md)
+for migration notes and oracle provenance. All five fixtures execute on
+`seed-min`, `gen2`, `native_aot` and `sxc_native` through `test-stdlib-next`
+(and the focused `test-stdlib-r07` target).
+
+* `sxlog` has no process-global threshold. Pass the returned `event.logger` (or
+  the logger returned by `sxlog_write`) to the next operation; the input value
+  is persistent. Status 1 emits, 0 filters and -1 rejects. Formatting escapes
+  backslash and control bytes before adding `[LEVEL] `, so messages cannot
+  inject extra records; bytes >= 128 are preserved without a UTF-8 claim.
+* `sxcfg` imports `csv.sa`, `csv_table.sa` and `ini.sa` first. It accepts only
+  default-section members, refuses duplicate keys and sections, preserves
+  member order on set/append, and distinguishes `sxcfg_has(empty) == 1` from an
+  absent key. Its refusal string is `"!"`; `sxcfg_count` uses -1 for invalid.
+* `sxretry` never sleeps and cannot invoke callbacks. Attempt budgets are
+  integers 1..50 and delay ordinals 0..49. Invalid delays/totals return -1;
+  plans return `[0]` on failure and `[1, delay...]` on success. Products cap at
+  `max_ms` and sums at 9,007,199,254,740,991 without leaving the exact IEEE
+  integer window. `sxretry_linear` is only the legacy clamp alias.
+* `sxcli` maps user index 0 to runtime `arg(1)` because `arg_count()` includes
+  the executable. `sxcli_diagnose(flags, options)` returns `[code, index]` for
+  invalid specs, unknown options, missing values, flag `=value`, excess count
+  and overlong tokens. First option occurrence wins; inline `--key=` is a
+  present empty value, while `sxcli_opt_status` separates 0/1/2/-1. Values
+  beginning with `-` use inline form, and every token after `--` is positional.
+* `sxbn` pins all 100 spellings to Unicode CLDR `common/rbnf/bn.xml` commit
+  `3d45043d9cb2a93992c9970b38285bf6800a6e0c` (`LICENSE-UNICODE`). Only exact
+  integers 0..99 are supported; fractions and other values return `""` / 0.
+
+## Unicode boundaries, bidi and collation (R07 Stage 2)
+
+The four Unicode modules in the maintained table are first-party
+implementations, not bindings to ICU or a host locale library. Their tables
+come from Unicode 17.0.0 first-party payloads; local paths, upstream
+commit/blob identities, byte sizes and SHA256 digests are recorded in
+`selfhost/stdlib_r07_unicode_provenance.tsv` and covered by `LICENSE-UNICODE`.
+The fixture files below hold **268 expectations** in total; their summary lines
+also carry the much larger official-corpus counters.
+
+**61 expectations** hold sentence segmentation: all **512 official rows** /
+1,855 code points (zero failures; 454 UTF-8 string rows and 58 NUL-only
+scalar rows), 20 compact differential cases, all 2,495 generated property
+ranges and a 4,328-point class sweep, plus malformed, empty, NUL and cap
+contracts.
+
+| Fixture | Expectations | Coverage | Backends |
+| --- | ---: | --- | --- |
+| `selfhost/stdlib_usentence_test.sa` | 49 | complete official UAX #29 SB1–SB11/SB998 corpus, table re-derivation and boundary API | seed-min, gen2, sxc_native |
+| `selfhost/stdlib_usentence_compact_test.sa` | 12 | independent UAX #29 oracle, boundary/cap/error contract | seed-min, gen2, native_aot, sxc_native |
+
+**86 expectations** hold line breaking: all **19,338 official rows** / 60,487
+code points (zero failures; 18,790 UTF-8 string rows and 548 NUL-only scalar
+rows), 57 compact differential cases, independent reconstruction of 2,945 LB
+ranges + 9 `@missing` ranges + 27 SA-CM + 11 PI + 10 PF + 36 CN-EP + 129 EAW
+ranges, a 4,328-point class sweep and 12,436 table-edge probes, plus malformed,
+empty and cap contracts.
+
+| Fixture | Expectations | Coverage | Backends |
+| --- | ---: | --- | --- |
+| `selfhost/stdlib_uline_test.sa` | 71 | complete official UAX #14 LB1–LB31 corpus, table re-derivation and slicing API | seed-min, gen2, sxc_native |
+| `selfhost/stdlib_uline_compact_test.sa` | 15 | independent UAX #14 context oracle, resolved classes and bounded APIs | seed-min, gen2, native_aot, sxc_native |
+
+**46 expectations** hold bidirectional text: all 91,707 official
+`BidiCharacterTest` character and string rows (zero failures) and all 770,241
+invocations of 490,846 `BidiTest` class rows. Compact/depth controls cover 28
+code points / 27 strings and 47 code points / 46 strings respectively, 5 L4
+checks, 67 malformed inputs, 10 document paragraphs and 7 wrapped lines.
+Independent table agreement covers 1,611 explicit + 23 `@missing` class
+ranges, 128 bracket pairs, 114 mirrored ranges and 428 mirror mappings, plus a
+4,328-point sweep and 8,657 range-edge probes.
+
+| Fixture | Expectations | Coverage | Backends |
+| --- | ---: | --- | --- |
+| `selfhost/stdlib_ubidi_test.sa` | 10 | official BidiCharacterTest + BidiTest, character and UTF-8 string parity | seed-min, gen2, sxc_native |
+| `selfhost/stdlib_ubidi_depth_test.sa` | 24 | X9 removals, isolates, brackets, mirrors, paragraph L1/L2 and full table agreement | seed-min, gen2, sxc_native |
+| `selfhost/stdlib_ubidi_compact_test.sa` | 12 | independent UAX #9 oracle, malformed/L4/bounded public APIs | seed-min, gen2, native_aot, sxc_native |
+
+**75 expectations** hold the Default Unicode Collation Element Table from both
+complete official SHORT corpora, not a prefix or sample. NON_IGNORABLE checked
+208,070 rows (208,069 comparisons, 4,346 canonical-equivalence ties, 208,035
+string cases); SHIFTED checked 229,860 rows (229,859 comparisons, 4,396 ties,
+229,825 string cases), each with zero ordering/noncanonical-tie/string/parse
+failures. The 35 UTF-8 skips per file are exactly its 30 surrogate rows and 5
+NUL-containing rows; numeric APIs still check every one. Depth acceptance
+parses all 39,749 `allkeys` mappings (37,657 NFD-stable and 2,092
+canonical-equivalent entries, 964 contractions, 45,860 CEs), all 40,575
+UnicodeData rows and 40 First/Last range records, and verifies 117,600
+implicit-weight cases, 13,585 NFD decompositions, 10,575 nonzero
+combining-class cases and 11,172 Hangul syllables. Its four-backend companion
+checks 440 keys, 88 CEs, 420 strings and 121 API checks.
+
+| Fixture | Expectations | Coverage | Backends |
+| --- | ---: | --- | --- |
+| `selfhost/stdlib_uca_test.sa` | 39 | complete NON_IGNORABLE_SHORT and SHIFTED_SHORT ordering, key and string comparison | seed-min, gen2, sxc_native |
+| `selfhost/stdlib_uca_depth_test.sa` | 27 | raw DUCET/UCD census, contractions, implicit weights, NFD/CCC/Hangul invariants | seed-min, gen2, sxc_native |
+| `selfhost/stdlib_uca_compact_test.sa` | 9 | independent UTS #10 oracle across numeric domain, malformed/cap contracts and both alternates | seed-min, gen2, native_aot, sxc_native |
+
+Official/depth fixtures run on `seed-min`, `gen2` and `sxc_native` (bounded
+`native_aot` is deliberately not used for these large corpora); every compact
+fixture runs on all four backends. Run `./tools/sxbuild target
+test-stdlib-r07-unicode-compact` for the compact four-backend sweep, or
+`test-stdlib-r07-unicode` for the complete Stage 2 gate. `ep_r07_stage2()` is
+also called unconditionally by `test-stdlib-next`.
 
 ## Toolbox modules
 

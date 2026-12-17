@@ -1,0 +1,15 @@
+// Strict flat key=value configuration over the maintained INI table layer.
+use "stdlib/csv.sa"
+use "stdlib/csv_table.sa"
+use "stdlib/ini.sa"
+use "stdlib/sxcfg.sa"
+
+hold cfg_text = "host=127.0.0.1\nport=8080\n# comment\ndebug=\n"
+hold cfg = sxcfg_parse(cfg_text)
+show sxcfg_valid(cfg)
+show sxcfg_get(cfg, "host")
+show sxcfg_get(cfg, "port")
+// Present-empty is different from absent.
+show sxcfg_has(cfg, "debug")
+show sxcfg_has(cfg, "missing")
+show sxcfg_get_or(cfg, "missing", "fallback")

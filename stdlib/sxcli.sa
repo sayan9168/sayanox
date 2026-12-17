@@ -1,60 +1,496 @@
-// sxcli.sa — Lightweight CLI argument helpers for Sayanox
-// Prefix: sxcli_
-// Uses built-in arg / arg_count. Pure-min friendly.
+// stdlib/sxcli.sa -- bounded argument inspection over arg_count()/arg().
+//
+// Portable pure-min Sayanox (prefix sxcli_). The runtime's arg_count() includes
+// argv[0] and arg(0) is the executable path on every supported backend. This
+// module's indices are USER argument indices: 0 maps to arg(1), sxcli_count()
+// excludes argv[0], and sxcli_has_args() is false for a bare program name.
+// sxcli_program() is the explicit argv[0] accessor.
+//
+// Bounds: at most 4096 user arguments, each at most 16384 bytes; option keys
+// are 2..64 bytes and option-spec strings at most 1024 bytes / 64 entries.
+// A key is a short -x or a long --name containing only ASCII alphanumerics,
+// '-' and '_' after the prefix. "--" is reserved. Specs are comma-separated
+// exact keys with no whitespace/quoting (for example "--host,-o"); empty means
+// no options, and empty or duplicate entries are refused.
+//
+// Exact flags are recognized only before "--". Options accept both
+// "--key=value" (including an empty or dash-leading value) and
+// "--key value". A separate value may be empty or "-", but a token beginning
+// '-' followed by more bytes is treated as another option; use --key=-1 for a
+// dash-leading value. First occurrence wins. opt_status distinguishes absent
+// (0), present with a value including empty (1), present but missing a value
+// (2), and invalid query/environment (-1). get_opt consequently returns "" for
+// statuses 0, 1-with-empty and 2, so callers needing the distinction use
+// opt_status or opt_find ([status, option_index, value_container_index, eq]).
+//
+// diagnose(flag_spec, value_spec) validates the whole command line and returns
+// [code, user_index]: 0 valid; 1 invalid/overlapping specs; 2 unknown option;
+// 3 missing value; 4 boolean flag given '=value'; 5 too many arguments;
+// 6 overlong argument. Repeated options are syntactically valid. Positionals
+// are all non-option tokens plus every token after "--"; the value_spec tells
+// the scanner which separate values to skip. Unknown options are still
+// rejected by diagnose rather than silently reclassified.
+//
+// Attached short values (-ofile) are intentionally not syntax; write -o=file
+// or -o file. Usage helpers reject control bytes and cap program/usage text.
 
-make sxcli_count() -> num {
-  give arg_count()
+make sxcli_max_args() -> num {
+  give 4096
 }
 
-make sxcli_get(index: num) -> str {
-  when index < 0 {
-    give ""
-  }
-  when index >= arg_count() {
-    give ""
-  }
-  give arg(index)
+make sxcli_max_arg_bytes() -> num {
+  give 16384
 }
 
-// Returns 1 if any argument exactly matches the given flag (e.g. "--verbose")
-make sxcli_has_flag(flag: str) -> num {
-  hold i = 0
-  hold n = arg_count()
-  while i < n {
-    when string_eq(arg(i), flag) {
+make sxcli_max_spec_bytes() -> num {
+  give 1024
+}
+
+make sxcli_int(v: num) -> num {
+  when v >= 0 - 9007199254740991 and v <= 9007199254740991 {
+    when v % 9007199254740992 == v {
       give 1
     }
-    hold i = i + 1
   }
   give 0
 }
 
-// Returns the value after a key (e.g. --host value). Empty if not found.
-make sxcli_get_opt(key: str) -> str {
-  hold i = 0
-  hold n = arg_count()
-  while i < n {
-    when string_eq(arg(i), key) {
-      when i + 1 < n {
-        give arg(i + 1)
-      }
-      give ""
-    }
-    hold i = i + 1
+make sxcli_alnum(b: num) -> num {
+  when b >= 48 and b <= 57 {
+    give 1
   }
-  give ""
-}
-
-// Returns 1 if the program was called with at least one argument
-make sxcli_has_args() -> num {
-  when arg_count() > 0 {
+  when b >= 65 and b <= 90 {
+    give 1
+  }
+  when b >= 97 and b <= 122 {
     give 1
   }
   give 0
 }
 
-// Simple help printer skeleton
+make sxcli_slice(s: str, lo: num, hi: num) -> str {
+  when (lo < 0) or (hi > len(s)) or (lo >= hi) {
+    give ""
+  }
+  hold out = ""
+  hold i = lo
+  while i < hi {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+make sxcli_key_ok(key: str) -> num {
+  hold n = len(key)
+  when n < 2 or n > 64 or sx_index(key, 0) != 45 {
+    give 0
+  }
+  when sx_index(key, 1) == 45 {
+    when n < 3 {
+      give 0
+    }
+    hold i = 2
+    while i < n {
+      hold b = sx_index(key, i)
+      when sxcli_alnum(b) == 0 and b != 45 and b != 95 {
+        give 0
+      }
+      i = i + 1
+    }
+    give 1
+  }
+  when n == 2 and sxcli_alnum(sx_index(key, 1)) == 1 {
+    give 1
+  }
+  give 0
+}
+
+make sxcli_find_byte(s: str, wanted: num) -> num {
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == wanted {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make sxcli_spec_has_unchecked(spec: str, key: str) -> num {
+  hold start = 0
+  hold n = len(spec)
+  while start < n {
+    hold finish = start
+    while finish < n and sx_index(spec, finish) != 44 {
+      finish = finish + 1
+    }
+    when string_eq(sxcli_slice(spec, start, finish), key) == 1 {
+      give 1
+    }
+    start = finish + 1
+  }
+  give 0
+}
+
+make sxcli_spec_ok(spec: str) -> num {
+  hold n = len(spec)
+  when n == 0 {
+    give 1
+  }
+  when n > 1024 {
+    give 0
+  }
+  hold count = 0
+  hold start = 0
+  while start < n {
+    hold finish = start
+    while finish < n and sx_index(spec, finish) != 44 {
+      finish = finish + 1
+    }
+    hold key = sxcli_slice(spec, start, finish)
+    when sxcli_key_ok(key) == 0 {
+      give 0
+    }
+    // Compare only with preceding entries; at most 64*64 short keys.
+    hold prior = 0
+    while prior < start {
+      hold pend = prior
+      while pend < start and sx_index(spec, pend) != 44 {
+        pend = pend + 1
+      }
+      when string_eq(sxcli_slice(spec, prior, pend), key) == 1 {
+        give 0
+      }
+      prior = pend + 1
+    }
+    count = count + 1
+    when count > 64 {
+      give 0
+    }
+    start = finish + 1
+    when finish == n {
+      give 1
+    }
+    when start == n {
+      give 0
+    }
+  }
+  give 0
+}
+
+make sxcli_spec_has(spec: str, key: str) -> num {
+  when sxcli_spec_ok(spec) == 0 or sxcli_key_ok(key) == 0 {
+    give 0
+  }
+  give sxcli_spec_has_unchecked(spec, key)
+}
+
+make sxcli_specs_disjoint(flags: str, options: str) -> num {
+  hold start = 0
+  hold n = len(flags)
+  while start < n {
+    hold finish = start
+    while finish < n and sx_index(flags, finish) != 44 {
+      finish = finish + 1
+    }
+    when sxcli_spec_has_unchecked(options, sxcli_slice(flags, start, finish)) == 1 {
+      give 0
+    }
+    start = finish + 1
+  }
+  give 1
+}
+
+make sxcli_count() -> num {
+  hold n = arg_count() - 1
+  when n < 0 {
+    give 0
+  }
+  give n
+}
+
+make sxcli_args_ok() -> num {
+  when sxcli_count() > 4096 {
+    give 0
+  }
+  hold i = 0
+  hold n = sxcli_count()
+  while i < n {
+    when len(arg(i + 1)) > 16384 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxcli_has_args() -> num {
+  when sxcli_count() > 0 {
+    give 1
+  }
+  give 0
+}
+
+make sxcli_program() -> str {
+  when arg_count() < 1 or len(arg(0)) > 16384 {
+    give ""
+  }
+  give arg(0)
+}
+
+make sxcli_get(index: num) -> str {
+  when (sxcli_int(index) == 0) or (index < 0) or (index >= sxcli_count()) or (index >= 4096) {
+    give ""
+  }
+  when len(arg(index + 1)) > 16384 {
+    give ""
+  }
+  give arg(index + 1)
+}
+
+make sxcli_end_index() -> num {
+  hold n = sxcli_count()
+  when n > 4096 {
+    n = 4096
+  }
+  hold i = 0
+  while i < n {
+    when string_eq(arg(i + 1), "--") == 1 {
+      give i
+    }
+    i = i + 1
+  }
+  give n
+}
+
+make sxcli_has_flag(flag: str) -> num {
+  when sxcli_key_ok(flag) == 0 or sxcli_args_ok() == 0 {
+    give 0
+  }
+  hold i = 0
+  hold stop = sxcli_end_index()
+  while i < stop {
+    when string_eq(arg(i + 1), flag) == 1 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+make sxcli_value_token_ok(token: str) -> num {
+  when len(token) > 16384 {
+    give 0
+  }
+  when len(token) <= 1 or sx_index(token, 0) != 45 {
+    give 1
+  }
+  give 0
+}
+
+make sxcli_inline_eq(token: str, key: str) -> num {
+  hold k = len(key)
+  when len(token) <= k or sx_index(token, k) != 61 {
+    give 0 - 1
+  }
+  when string_eq(sxcli_slice(token, 0, k), key) == 1 {
+    give k
+  }
+  give 0 - 1
+}
+
+make sxcli_opt_find(key: str) -> list {
+  when sxcli_key_ok(key) == 0 or sxcli_args_ok() == 0 {
+    give [0 - 1, 0 - 1, 0 - 1, 0 - 1]
+  }
+  hold i = 0
+  hold stop = sxcli_end_index()
+  while i < stop {
+    hold token = arg(i + 1)
+    when string_eq(token, key) == 1 {
+      when i + 1 < stop and sxcli_value_token_ok(arg(i + 2)) == 1 {
+        give [1, i, i + 1, 0 - 1]
+      }
+      give [2, i, 0 - 1, 0 - 1]
+    }
+    hold eq = sxcli_inline_eq(token, key)
+    when eq >= 0 {
+      give [1, i, i, eq]
+    }
+    i = i + 1
+  }
+  give [0, 0 - 1, 0 - 1, 0 - 1]
+}
+
+make sxcli_opt_status(key: str) -> num {
+  hold found = sxcli_opt_find(key)
+  give found[0]
+}
+
+make sxcli_opt_index(key: str) -> num {
+  hold found = sxcli_opt_find(key)
+  give found[1]
+}
+
+make sxcli_get_opt(key: str) -> str {
+  hold found = sxcli_opt_find(key)
+  when found[0] != 1 {
+    give ""
+  }
+  hold token = arg(found[2] + 1)
+  when found[3] >= 0 {
+    give sxcli_slice(token, found[3] + 1, len(token))
+  }
+  give token
+}
+
+make sxcli_diagnose(flags: str, options: str) -> list {
+  when sxcli_spec_ok(flags) == 0 or sxcli_spec_ok(options) == 0 {
+    give [1, 0 - 1]
+  }
+  when sxcli_specs_disjoint(flags, options) == 0 {
+    give [1, 0 - 1]
+  }
+  when sxcli_count() > 4096 {
+    give [5, 4096]
+  }
+  hold n = sxcli_count()
+  hold check = 0
+  while check < n {
+    when len(arg(check + 1)) > 16384 {
+      give [6, check]
+    }
+    check = check + 1
+  }
+  hold i = 0
+  while i < n {
+    hold token = arg(i + 1)
+    when string_eq(token, "--") == 1 {
+      give [0, 0 - 1]
+    }
+    when len(token) <= 1 or sx_index(token, 0) != 45 {
+      i = i + 1
+    } otherwise {
+      when sxcli_spec_has_unchecked(flags, token) == 1 {
+        i = i + 1
+      } otherwise {
+        when sxcli_spec_has_unchecked(options, token) == 1 {
+          when i + 1 >= n or string_eq(arg(i + 2), "--") == 1 or sxcli_value_token_ok(arg(i + 2)) == 0 {
+            give [3, i]
+          }
+          i = i + 2
+        } otherwise {
+          hold eq = sxcli_find_byte(token, 61)
+          when eq > 0 {
+            hold name = sxcli_slice(token, 0, eq)
+            when sxcli_spec_has_unchecked(flags, name) == 1 {
+              give [4, i]
+            }
+            when sxcli_spec_has_unchecked(options, name) == 1 {
+              i = i + 1
+            } otherwise {
+              give [2, i]
+            }
+          } otherwise {
+            give [2, i]
+          }
+        }
+      }
+    }
+  }
+  give [0, 0 - 1]
+}
+
+// Return [positional_count, wanted_user_index]. wanted == -1 requests count
+// only; an invalid spec/environment or wanted index gives [-1, -1].
+make sxcli_pos_scan(options: str, wanted: num) -> list {
+  when sxcli_spec_ok(options) == 0 or sxcli_args_ok() == 0 or sxcli_int(wanted) == 0 {
+    give [0 - 1, 0 - 1]
+  }
+  when wanted < 0 - 1 or wanted >= 4096 {
+    give [0 - 1, 0 - 1]
+  }
+  hold count = 0
+  hold found = 0 - 1
+  hold after = 0
+  hold i = 0
+  hold n = sxcli_count()
+  while i < n {
+    hold token = arg(i + 1)
+    when after == 0 and string_eq(token, "--") == 1 {
+      after = 1
+      i = i + 1
+    } otherwise {
+      when after == 0 and len(token) > 1 and sx_index(token, 0) == 45 {
+        when sxcli_spec_has_unchecked(options, token) == 1 and i + 1 < n and string_eq(arg(i + 2), "--") == 0 and sxcli_value_token_ok(arg(i + 2)) == 1 {
+          i = i + 2
+        } otherwise {
+          i = i + 1
+        }
+      } otherwise {
+        when count == wanted {
+          found = i
+        }
+        count = count + 1
+        i = i + 1
+      }
+    }
+  }
+  give [count, found]
+}
+
+make sxcli_pos_count(options: str) -> num {
+  hold scanned = sxcli_pos_scan(options, 0 - 1)
+  give scanned[0]
+}
+
+make sxcli_pos_index(options: str, wanted: num) -> num {
+  hold scanned = sxcli_pos_scan(options, wanted)
+  give scanned[1]
+}
+
+make sxcli_pos_at(options: str, wanted: num) -> str {
+  hold at = sxcli_pos_index(options, wanted)
+  when at < 0 {
+    give ""
+  }
+  give sxcli_get(at)
+}
+
+make sxcli_line_ok(text: str, maximum: num, allow_empty: num) -> num {
+  when len(text) > maximum {
+    give 0
+  }
+  when allow_empty == 0 and len(text) == 0 {
+    give 0
+  }
+  hold i = 0
+  while i < len(text) {
+    hold b = sx_index(text, i)
+    when b < 32 or b == 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sxcli_usage(prog: str, usage: str) -> str {
+  when sxcli_line_ok(prog, 255, 0) == 0 or sxcli_line_ok(usage, 16384, 1) == 0 {
+    give ""
+  }
+  when len(usage) == 0 {
+    give concat("Usage: ", prog)
+  }
+  give concat("Usage: ", concat(prog, concat(" ", usage)))
+}
+
 make sxcli_print_usage(prog: str, usage: str) -> num {
-  show concat("Usage: ", concat(prog, concat(" ", usage)))
+  hold line = sxcli_usage(prog, usage)
+  when len(line) == 0 {
+    give 0
+  }
+  show line
   give 1
 }
