@@ -1,0 +1,5 @@
+// A double parameter participates in run-time arithmetic on every target.
+make f(x: num) -> num {
+  give x + 1
+}
+show f(1.5)

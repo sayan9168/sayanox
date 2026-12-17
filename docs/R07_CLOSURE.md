@@ -100,10 +100,11 @@ either slot's generation check makes that probe fail at both O0 and O2. The
 final Stage 2 Sayanox-only bootstrap reached `gen3.c == gen4.c` with native
 anchor/source-entry verification in **3m46.284s**.
 
-The regenerated compiler recovery archive has **152** byte-verified chunks;
-the live Linguist audit counts **556** generated paths. The Stage 2 inventory
-is **122 = 81 maintained + 41 standalone**, and the source census is
-**1,051 `.sa` / 8,024,710 bytes**. Stage 2 does not close stages 3–7.
+At the Stage 2 acceptance checkpoint, the regenerated compiler recovery archive
+had **152** byte-verified chunks, the Linguist audit counted **556** generated
+paths, and the source census was **1,051 `.sa` / 8,024,710 bytes**. The Stage 2
+inventory is **122 = 81 maintained + 41 standalone**. Stage 2 does not close
+stages 3–7.
 
 ## Standalone-module disposition audit
 

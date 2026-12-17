@@ -91,9 +91,10 @@ sentence.
 * **Native/R02 boundaries:** [NATIVE](NATIVE.md) no longer describes the full
   x86-64 compiler as a pure-min-plus-Stage-2-only prototype. The chronological
   R02 ledger and [NATIVE32](NATIVE32.md) now distinguish landed struct, string,
-  file/process, list-growth, i386-FP and the PR #151 cross-target scalar-FP
-  slice from the actual remaining integer-width, non-i386 double-call/list/
-  index, aggregate, fixed-heap and GC gaps. The 60 KiB concat/read heap and
+  file/process, list-growth and the bounded cross-target scalar-FP/call slice
+  from the remaining integer-width contexts outside the new scalar boundary,
+  non-i386 double-list/index and broad-expression gaps, aggregates, fixed heaps
+  and GC. The 60 KiB concat/read heap and
   1 MiB list heap are stated separately, and already-fixed R20
   multiply/high-multiply decoding is no longer listed as missing.
 * **Docsite, REPL and seed-collector boundaries:** [CI](CI.md) and
@@ -115,12 +116,12 @@ sentence.
   overlays. R05 remains open; R01 does not claim an LSP implementation fix.
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
-  `.sa` mapping. Local preparation is not upstream eligibility. The live census
-  is **1,051 tracked `.sa` files / 8,024,710 bytes** after the R07 Stage 2
-  Unicode modules (the Stage 1 checkpoint was 1,036 / 7,368,955 and the
-  integrated R01 baseline was 1,028 / 7,305,545; see
-  [LINGUIST](LINGUIST.md)), **556** generated-attribute paths and **152**
-  compiler bundle chunks; R11 still requires independent
+  `.sa` mapping. Local preparation is not upstream eligibility. The R07 Stage 2
+  PR-head checkpoint was **1,051 tracked `.sa` files / 8,024,710 bytes**;
+  the current integrated tree after Native32 PR #154 is **1,055 / 8,033,764**
+  (the Stage 1 checkpoint was 1,036 / 7,368,955 and the integrated R01
+  baseline was 1,028 / 7,305,545; see [LINGUIST](LINGUIST.md)), **558**
+  generated-attribute paths and **152** compiler bundle chunks; R11 still requires independent
   adoption, a separately licensed grammar and validated disambiguation/samples.
   Registration remains **243/243**, with **66 entry**, **300 contract** and one
   native-anchor pin. `v1.0.5` remains the latest release; R12 stays open for a
@@ -166,7 +167,7 @@ and matched its deterministic rerender. `./sx target test-native32`,
 guarded `./sx ci` on this integrated source state and the hosted PR checks are
 required before merge; the older baseline above is not substituted for either.
 
-**R02 current state — what native32 does and does not do (updated through PR #151/#152)**
+**R02 current state — bounded native32 slices, not full parity (updated 2026-12-08)**
 
 This rolling boundary began with the 2026-11-29 snapshot and incorporates the
 later dated slices below. The strict native32 backend
@@ -189,26 +190,31 @@ The cross-target oracles cover stored/reassigned static and frame-local values,
 `+ - * /`, the pinned comparison/numeric-condition forms, `%` zero-divisor
 behavior, `numstr`, a run-time second `concat` operand, `chr` of a double
 expression, a run-time double `exit` status and run-time long literals.
-Fixtures include `fp_show.sa`, `fp_runtime.sa`, `fp_runtime_smoke.sa`,
-`fp_stored.sa`, `fp_reassign.sa` and the nine `rfp_names` cases in
-`tools/sxisa_gates_lib.sa`; ELF64 images execute under `sxisaexec`.
+The 14-fixture positive table is `chr_expr_div`, `concat_num_double`,
+`fp_call`, `fp_call_prop`, `fp_double_arith`, `fp_double_assign_int`,
+`fp_double_call_arith`, `fp_double_chr`, `fp_double_cond`,
+`fp_double_condvar`, `fp_double_intvar`, `fp_double_param_arith`,
+`fp_runtime_smoke` and `numstr_double`; `fp_stored.sa` and `fp_reassign.sa`
+are separate oracle cases. `fp_mod_zero.sa` and `exit_double_runtime.sa` also
+pin runtime outcomes. ELF64 images execute under `sxisaexec`.
 
 A stored double has the same 8-byte `(low, high)` slot model on every target:
 `hold x = 1.5`, `hold b = a` and supported reassignment preserve both words and
-the slot kind (`1` = string pair, `2` = double). This scalar support is not the
-whole i386 FP surface: double parameters/results, double lists/growth/aliases
-and double indices remain named AArch64/RV64IM refusals.
+the slot kind (`1` = string pair, `2` = double). This scalar support is not the whole i386 FP surface: AArch64/RV64IM support
+only the tested double parameter/result call shapes and still refuse
+double-valued indices, double lists/growth/aliases and broad composite forms.
 
-The itemized R02 remainder is **still open** after PR #151/#152:
+The itemized R02 remainder remains **open** after PR #151/#152 and the
+2026-12-08 increments:
 
 | Gap | Current boundary |
 | --- | --- |
-| Integer width | On i386, no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while` takes x87, and an eligible no-call arithmetic `make` return uses the double ABI only when every caller shows the whole result (`fp_int_width.sa`). Integer-typed stores/list elements, stored call results, call-mixed arithmetic and other return contexts remain 32-bit (`fp_int_width_scope.sa`). AArch64/RV64IM keep all-integer run-time expressions on their 32-bit path, independent of AArch64's hardware support for double-typed expressions; literal-only expressions fold in double precision on all targets. |
-| Non-i386 FP calls, lists and indices | i386 supports the broader `fp_expr`, `fp_cmp`, `fp_call*` and double-list surface. AArch64/RV64IM support the pinned scalar slice above but still refuse double parameters/results, double lists/growth/aliases and double indices; 12 `refuse_no_x87/` controls plus the combined-fixture refusals pin this boundary. |
+| Integer width | The 2026-12-08 scalar widening is cross-ISA: no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while`, scalar holds/reassignment, and eligible arithmetic-only `make` results preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). A make return is widened only when every call site consumes the whole call in `show` or stores/assigns it directly to a top-level scalar slot. `fp_int_width.sa` and `fp_int_width_store.sa` check the supported contexts against the C oracle. Integer-list elements, call-mixed arithmetic/results and other ineligible call shapes remain 32-bit (`fp_int_width_scope.sa`); broader expression contexts are not promoted. Literal-only expressions still fold in double precision on all targets. |
+| Non-i386 FP calls, lists and indices | AArch64/RV64IM support the pinned scalar runtime-FP slice and selected double parameter/result call shapes, including the tested `fp_call`, `fp_call_prop`, `fp_double_param_arith` and `fp_double_call_arith` forms. They still refuse double-valued indices, double-element lists/growth/aliases and broad `fp_expr`/`fp_cmp` composites; other call/expression combinations remain bounded. i386 retains the broader double-call/list/index surface. |
 | Aggregates and fixed heaps | List parameters/results, whole-list rebinding, nested/list/double struct fields and struct call results remain open. Growable lists have a separate 1 MiB `brk` heap (131072 32-bit elements in one list); strings and `read_file` share the bounded 60 KiB concat/read heap; neither heap reclaims outgrown/dead spans in native32. |
 | Runtime breadth and GC | The bounded file/process surface is landed, but appending, directory APIs, larger inputs, broader language/runtime parity and a native32 collector remain outside the accepted subset. See [REMAINING_WORK](REMAINING_WORK.md) and [NATIVE32](NATIVE32.md); R02 is not closed. |
 
-**2026-12-08 i386 run-time integer-width slice.** The x87 path handles no-call run-time arithmetic shown directly or consumed by a numeric condition, and a no-call arithmetic `give` from an otherwise-integer `make` when every call site is a whole-call `show`. `fp_int_width.sa` pins the C-lane result, `square(46341)`, both no-FPU wraps, the literal-only fold, all three image sizes and deterministic output. `fp_int_width_scope.sa` separately pins the unchanged 32-bit behavior of stored slots, integer list elements, stored call results and arithmetic mixed with calls. AArch64/RV64IM keep those all-integer paths 32-bit even after their scalar double slice landed. The complete native32/ARM64/RV64IM gate set is in [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Integer-typed stores/lists, call-mixed expressions and returns consumed outside direct `show` remain open.
+**2026-12-08 cross-ISA run-time integer-width slice.** No-call scalar arithmetic used directly by `show` or a numeric condition, scalar holds/reassignment, and eligible arithmetic-only `make` returns/stores now preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). The make-return ABI is widened only if every call site consumes the whole call in `show` or a top-level scalar store/assignment and no return path mixes arithmetic with a call. `fp_int_width.sa` and `fp_int_width_store.sa` check the positive cases against the C oracle; `fp_int_width_scope.sa` pins integer-list elements and call-mixed expressions/results to the existing 32-bit path. All three native target gates passed with deterministic images and output oracles; see [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Other call-site shapes, broader expressions, integer-list elements and call-mixed arithmetic remain outside the widening. R02 remains open.
 
 A second item, a double as a **list element**, closed on i386 on 2026-12-03
 (below), and a third, a decimal literal of any length, with it: a literal past
