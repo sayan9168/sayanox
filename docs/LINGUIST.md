@@ -16,7 +16,7 @@ merged into `github-linguist/linguist`.
   C / Makefile / Shell sources remain retired.
 - A **prospective tracked snapshot** of the active worktree, measured with a
   throwaway Git index so pending R07 files are included, contains **1,063 tracked `.sa` files**
-  totalling **8,144,462 bytes** at the Stage 6 audit snapshot, including the
+  totalling **8,144,879 bytes** at the Stage 6 audit snapshot, including the
   active R07 Stage 3–6 worktree additions. This is not the committed/hosted head
   or Linguist-classified byte data; rerun
   from the final index at submission time. The R07 Stage 2 PR-head checkpoint
