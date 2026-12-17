@@ -209,12 +209,15 @@ when arg_count() == 2 && string_eq(arg(1), "--without-make") == 1 {
   // root-relative Git queries are exercised; a host Makefile stays excluded.
   hold wm_names = read_dir(root)
   hold wm_pos = 0
+  // `.sxrepl` is ignored runtime state, not checkout content. Copying it as a
+  // symlink makes the nested REPL see a non-directory scratch path and fail to
+  // initialize when an earlier acceptance target has already created it.
   while wm_pos < len(wm_names) {
     hold wm_start = wm_pos
     while wm_pos < len(wm_names) && sx_index(wm_names, wm_pos) != 10 { wm_pos = wm_pos + 1 }
     hold name = gl_slice(wm_names, wm_start, wm_pos)
     wm_pos = wm_pos + 1
-    when len(name) > 0 && string_eq(name, ".git") == 0 && string_eq(name, "Makefile") == 0 {
+    when len(name) > 0 && string_eq(name, ".git") == 0 && string_eq(name, "Makefile") == 0 && string_eq(name, ".sxrepl") == 0 {
       hold link = 1
       when string_eq(name, "README.md") == 1 || string_eq(name, ".gitattributes") == 1 {
         // Keep root metadata real files; docs and the Linguist audit read both.
@@ -232,6 +235,7 @@ when arg_count() == 2 && string_eq(arg(1), "--without-make") == 1 {
       hold linked = gl_assert_eq_num(link, 1, concat("link workspace ", name))
     }
   }
+  hold repl_state_absent = gl_assert_eq_num(path_kind(concat(workspace, "/.sxrepl")), 0, "integration workspace excludes parent REPL scratch state")
   hold absent = gl_assert_eq_num(path_kind(concat(workspace, "/Makefile")), 0, "integration workspace has no Makefile")
   hold shim = concat(d, "/poison_bin")
   hold shim_dir = gl_ensure_dir(shim)
