@@ -32,6 +32,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify reviewed entry and source checksums before execution
         run: sha256sum -c bootstrap/sx.sha256
+      # This gate needs the reviewed Python socket relay. Run it before the
+      # job-wide guard PATH is armed; the nested test-driver replay skips only
+      # this already-covered socket lane.
+      - name: R07 IPv4 TCP/UDP loopback acceptance
+        run: ./sx target test-stdlib-r07-sockets
       - name: Arm native Sayanox runtime and network guards before bootstrap
         run: ./sx ci-guard
       - name: Rebuild and compare the native Sayanox entry
@@ -39,6 +44,8 @@ jobs:
       - name: Prove native bootstrap without a C seed or C compiler
         run: ./sx target test-native-bootstrap
       - name: Driver, no-build-file and poison-build-tool integration
+        env:
+          SAYANOX_SKIP_R07_SOCKETS: "1"
         run: ./sx target doctor test-driver
       - name: Remaining stdlib, bootstrap resource budget and workflow shape
         run: ./sx target test-remaining-stdlib
