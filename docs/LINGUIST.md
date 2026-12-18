@@ -6,18 +6,24 @@ merged into `github-linguist/linguist`.
 
 ## Current verified state
 
-- Upstream `lib/linguist/languages.yml` (fetched and rechecked **2026-12-14**)
-  still has no `Sayanox:` entry and no exact `.sa` extension mapping.
-- GitHub's `GET /repos/sayan9168/sayanox/languages` returned `{}` on 2026-12-12.
-  The bar is empty—not a current C / Makefile / Shell distribution. Those
-  maintained sources have been retired.
-- The current integrated tree has **1,055 tracked `.sa` files** totalling **8,033,764 bytes**
-  after Native32 PR #154; the R07 Stage 2 PR-head checkpoint was 1,051 files /
-  8,024,710 bytes. (These include tests/fixtures; regenerate at submission
-  time—they are not Linguist-classified byte totals.) The R07 Stage 1 checkpoint
-  was 1,036 files / 7,368,955 bytes, and the pre-#151 R01 baseline
-  on 2026-12-12 was 1,024 files / 7,162,733 bytes. There are no
-  tracked `.c`, `.h` or `.sh` files and no Makefile.
+- The upstream `lib/linguist/languages.yml` check recorded for **2026-12-12**
+  found no `Sayanox:` entry and no exact `.sa` extension mapping.
+- GitHub's `GET /repos/sayan9168/sayanox/languages` returned `{}` at the
+  published remote head on 2026-12-12. That query predates the active R07
+  worktree, which contains two test-only Python oracle generators and one
+  Python socket relay; if those changes are merged before Linguist registers
+  Sayanox, the repo language bar is expected to include Python. The maintained
+  C / Makefile / Shell sources remain retired.
+- A **prospective tracked snapshot** of the active worktree, measured with a
+  throwaway Git index so pending R07 files are included, contains **1,063 tracked `.sa` files**
+  totalling **8,145,056 bytes** at the final R07 closure snapshot, including
+  the Stage 3–6 additions and the final acceptance-driver follow-up. This is not the committed/hosted head
+  or Linguist-classified byte data; rerun
+  from the final index at submission time. The R07 Stage 2 PR-head checkpoint
+  was 1,051 files / 8,024,710 bytes. The R07 Stage 1 checkpoint was 1,036 files /
+  7,368,955 bytes, and the pre-#151 R01 baseline on 2026-12-12 was 1,024 files /
+  7,162,733 bytes. The audited snapshot contains no `.c`, `.h` or `.sh`
+  implementation sources and no Makefile.
 - `.gitattributes` marks `.sa` detectable and pre-declares
   `linguist-language=Sayanox`; that override remains inert until upstream knows
   the language. Generated bundles, logs, binaries and potential generated C are

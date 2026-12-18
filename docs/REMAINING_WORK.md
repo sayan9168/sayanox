@@ -331,7 +331,7 @@ x86-64 compilers fault on them. At that increment this was not general dynamic-l
 `push` landed separately on 2026-12-06, while list parameters/returns,
 whole-list values and reclamation of an outgrown block (the heap is a bump
 allocator) remain open.
-Later dated slices and the 2026-12-14 PR #151/#152 merges added bounded
+Subsequent dated slices and the PR #151/#152 merges added bounded
 numeric/string structs, scalar runtime doubles on all three targets (i386 x87,
 AArch64 hardware FP and RV64IM integer-only soft-float), chunked `read_file`
 below the 60 KiB concat heap, bounded file/process builtins, 1 MiB list-heap

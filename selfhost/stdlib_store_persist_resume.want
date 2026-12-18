@@ -1,0 +1,14 @@
+restart.ignores.uncommitted=1
+restart.ok=1
+restart.gen=2
+restart.rows=1,Ana
+2,Bob
+updated.rows=1,Ana
+2,Bobby
+update.commit.gen=3
+deleted.rows=2,Bobby
+delete.commit.gen=4
+stale.refused=1
+stale.rollback.gen=2
+stale.rollback.rows=1,Ana
+2,Bob

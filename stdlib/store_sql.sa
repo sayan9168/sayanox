@@ -1,0 +1,456 @@
+// stdlib/store_sql.sa -- bounded SQL subset for one in-memory db table
+// (prefix `sq_`). Import store.sa first, or use this module directly: it imports
+// its dependency. One table named `rows`, no joins, subqueries, expressions,
+// comments, placeholders, multi-statement input or implicit type coercion.
+//
+// Grammar (keywords are uppercase; identifiers are rows and c0..c63):
+//   SELECT * FROM rows [WHERE cN OP 'literal']
+//   INSERT INTO rows VALUES ('literal', ...)
+//   UPDATE rows SET cN='literal' WHERE cM OP 'literal'
+//   DELETE FROM rows WHERE cN OP 'literal'
+// OP is =, !=, <>, <, <=, > or >=. Strings use SQL doubled-quote escaping.
+// Every statement is <=4096 bytes, literals are <=1024 bytes and the underlying
+// store retains its 64-column/4096-row bounds. Commas/control delimiters cannot
+// be stored in a cell because store.sa's row/frame representation reserves them.
+// Invalid syntax, limits and unsupported constructs return "". A valid SELECT
+// returns the ordinary store state with its cursor set to matching row indices;
+// mutations return a new state. DELETE/UPDATE require WHERE to prevent accidental
+// unbounded table changes. This is not a general SQL implementation.
+
+use "stdlib/store.sa"
+
+make sq_sub(s: str, a: num, b: num) -> str {
+  give db_sub(s, a, b)
+}
+
+make sq_space(c: num) -> num {
+  when c == 32 or c == 9 or c == 10 or c == 13 {
+    give 1
+  }
+  give 0
+}
+
+make sq_ident(c: num) -> num {
+  when c >= 48 and c <= 57 {
+    give 1
+  }
+  when c >= 65 and c <= 90 {
+    give 1
+  }
+  when c >= 97 and c <= 122 {
+    give 1
+  }
+  when c == 95 {
+    give 1
+  }
+  give 0
+}
+
+make sq_skip(s: str, at: num) -> num {
+  hold pos = at
+  while pos < len(s) and sq_space(sx_index(s, pos)) == 1 {
+    pos = pos + 1
+  }
+  give pos
+}
+
+// The cursor points after a keyword, or -1 if it does not match as a whole word.
+make sq_take(s: str, at: num, word: str) -> num {
+  hold pos = sq_skip(s, at)
+  hold end = pos + len(word)
+  when end > len(s) {
+    give 0 - 1
+  }
+  when string_eq(sq_sub(s, pos, end), word) == 0 {
+    give 0 - 1
+  }
+  when end < len(s) and sq_ident(sx_index(s, end)) == 1 {
+    give 0 - 1
+  }
+  give sq_skip(s, end)
+}
+
+make sq_tail_ok(s: str, at: num) -> num {
+  hold pos = sq_skip(s, at)
+  when pos < len(s) and sx_index(s, pos) == 59 {
+    pos = sq_skip(s, pos + 1)
+  }
+  when pos == len(s) {
+    give 1
+  }
+  give 0
+}
+
+make sq_input_ok(s: str) -> num {
+  when len(s) < 1 or len(s) > 4096 {
+    give 0
+  }
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 32 and sq_space(c) == 0 {
+      give 0
+    }
+    when c == 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Read a zero-based field from an FS-packed parser result.
+make sq_field(s: str, wanted: num) -> str {
+  hold pos = 0
+  hold index = 0
+  while pos <= len(s) {
+    hold end = db_find(s, pos, 30)
+    when index == wanted {
+      give sq_sub(s, pos, end)
+    }
+    when end >= len(s) {
+      give ""
+    }
+    pos = end + 1
+    index = index + 1
+  }
+  give ""
+}
+
+make sq_parse_col(s: str, at: num, cols: num) -> str {
+  hold pos = sq_skip(s, at)
+  when pos >= len(s) or sx_index(s, pos) != 99 {
+    give ""
+  }
+  pos = pos + 1
+  hold start = pos
+  while pos < len(s) and db_is_digit(sx_index(s, pos)) == 1 {
+    pos = pos + 1
+  }
+  when pos == start {
+    give ""
+  }
+  when pos < len(s) and sq_ident(sx_index(s, pos)) == 1 {
+    give ""
+  }
+  hold text = sq_sub(s, start, pos)
+  when db_digits(text) == 0 {
+    give ""
+  }
+  hold col = db_int(text, 0 - 1)
+  when col < 0 or col >= cols {
+    give ""
+  }
+  give concat(db_istr(col), concat(chr(30), db_istr(pos)))
+}
+
+make sq_parse_op(s: str, at: num) -> str {
+  hold pos = sq_skip(s, at)
+  when pos >= len(s) {
+    give ""
+  }
+  hold c = sx_index(s, pos)
+  when c == 61 {
+    give concat("=", concat(chr(30), db_istr(pos + 1)))
+  }
+  when c == 33 {
+    when pos + 1 < len(s) and sx_index(s, pos + 1) == 61 {
+      give concat("!=", concat(chr(30), db_istr(pos + 2)))
+    }
+    give ""
+  }
+  when c == 60 {
+    when pos + 1 < len(s) and sx_index(s, pos + 1) == 61 {
+      give concat("<=", concat(chr(30), db_istr(pos + 2)))
+    }
+    when pos + 1 < len(s) and sx_index(s, pos + 1) == 62 {
+      give concat("<>", concat(chr(30), db_istr(pos + 2)))
+    }
+    give concat("<", concat(chr(30), db_istr(pos + 1)))
+  }
+  when c == 62 {
+    when pos + 1 < len(s) and sx_index(s, pos + 1) == 61 {
+      give concat(">=", concat(chr(30), db_istr(pos + 2)))
+    }
+    give concat(">", concat(chr(30), db_istr(pos + 1)))
+  }
+  give ""
+}
+
+// Return decoded literal bytes and the byte position after its closing quote.
+// A doubled single quote represents one quote; backslash escapes are not special.
+make sq_parse_lit(s: str, at: num) -> str {
+  hold pos = sq_skip(s, at)
+  when pos >= len(s) or sx_index(s, pos) != 39 {
+    give ""
+  }
+  pos = pos + 1
+  hold out = ""
+  hold closed = 0
+  while pos < len(s) and closed == 0 {
+    hold c = sx_index(s, pos)
+    hold nextc = 0 - 1
+    when pos + 1 < len(s) {
+      nextc = sx_index(s, pos + 1)
+    }
+    when c == 30 {
+      give ""
+    }
+    when c == 39 {
+      when nextc == 39 {
+        out = concat(out, chr(39))
+        pos = pos + 2
+      }
+      when nextc != 39 {
+        closed = 1
+        pos = pos + 1
+      }
+    }
+    when c != 39 {
+      out = concat(out, chr(c))
+      pos = pos + 1
+    }
+    when len(out) > 1024 {
+      give ""
+    }
+  }
+  when closed == 0 {
+    give ""
+  }
+  give concat(out, concat(chr(30), db_istr(pos)))
+}
+
+// Packed predicate fields: column, operator, literal, end-position.
+make sq_parse_pred(s: str, at: num, cols: num) -> str {
+  hold col = sq_parse_col(s, at, cols)
+  when len(col) == 0 {
+    give ""
+  }
+  hold coln = sq_field(col, 0)
+  hold pos = db_int(sq_field(col, 1), 0 - 1)
+  hold op = sq_parse_op(s, pos)
+  when len(op) == 0 {
+    give ""
+  }
+  hold optext = sq_field(op, 0)
+  pos = db_int(sq_field(op, 1), 0 - 1)
+  hold lit = sq_parse_lit(s, pos)
+  when len(lit) == 0 {
+    give ""
+  }
+  give concat(coln, concat(chr(30), concat(optext, concat(chr(30), concat(sq_field(lit, 0), concat(chr(30), sq_field(lit, 1)))))))
+}
+
+make sq_query(pred: str) -> str {
+  give concat(sq_field(pred, 0), concat(":", concat(sq_field(pred, 1), concat(":", sq_field(pred, 2)))))
+}
+
+make sq_parse_assign(s: str, at: num, cols: num) -> str {
+  hold col = sq_parse_col(s, at, cols)
+  when len(col) == 0 {
+    give ""
+  }
+  hold pos = db_int(sq_field(col, 1), 0 - 1)
+  pos = sq_skip(s, pos)
+  when pos >= len(s) or sx_index(s, pos) != 61 {
+    give ""
+  }
+  hold lit = sq_parse_lit(s, pos + 1)
+  when len(lit) == 0 {
+    give ""
+  }
+  give concat(sq_field(col, 0), concat(chr(30), concat(sq_field(lit, 0), concat(chr(30), sq_field(lit, 1)))))
+}
+
+make sq_select_all(state: str) -> str {
+  hold count = db_count(state)
+  hold cursor = ""
+  hold row = 0
+  while row < count {
+    when row > 0 {
+      cursor = concat(cursor, ",")
+    }
+    cursor = concat(cursor, db_istr(row))
+    row = row + 1
+  }
+  give db_state(db_table(state), cursor, 0)
+}
+
+make sq_select(state: str, sql: str, at: num) -> str {
+  hold pos = sq_skip(sql, at)
+  when pos >= len(sql) or sx_index(sql, pos) != 42 {
+    give ""
+  }
+  pos = sq_take(sql, pos + 1, "FROM")
+  when pos < 0 {
+    give ""
+  }
+  pos = sq_take(sql, pos, "rows")
+  when pos < 0 {
+    give ""
+  }
+  hold after_where = sq_take(sql, pos, "WHERE")
+  when after_where < 0 {
+    when sq_tail_ok(sql, pos) == 1 {
+      give sq_select_all(state)
+    }
+    give ""
+  }
+  hold pred = sq_parse_pred(sql, after_where, db_cols(state))
+  when len(pred) == 0 or sq_tail_ok(sql, db_int(sq_field(pred, 3), 0 - 1)) == 0 {
+    give ""
+  }
+  give db_where_n(state, sq_query(pred))
+}
+
+make sq_insert(state: str, sql: str, at: num) -> str {
+  hold pos = sq_take(sql, at, "INTO")
+  when pos < 0 {
+    give ""
+  }
+  pos = sq_take(sql, pos, "rows")
+  when pos < 0 {
+    give ""
+  }
+  pos = sq_take(sql, pos, "VALUES")
+  when pos < 0 {
+    give ""
+  }
+  pos = sq_skip(sql, pos)
+  when pos >= len(sql) or sx_index(sql, pos) != 40 {
+    give ""
+  }
+  pos = pos + 1
+  hold row = ""
+  hold values = 0
+  hold closed = 0
+  while pos < len(sql) and closed == 0 {
+    hold lit = sq_parse_lit(sql, pos)
+    when len(lit) == 0 {
+      give ""
+    }
+    when values >= db_cols(state) {
+      give ""
+    }
+    when values > 0 {
+      row = concat(row, ",")
+    }
+    row = concat(row, sq_field(lit, 0))
+    values = values + 1
+    pos = sq_skip(sql, db_int(sq_field(lit, 1), 0 - 1))
+    when pos >= len(sql) {
+      give ""
+    }
+    hold delimiter = sx_index(sql, pos)
+    when delimiter == 41 {
+      closed = 1
+      pos = pos + 1
+    }
+    when delimiter == 44 {
+      pos = sq_skip(sql, pos + 1)
+    }
+    when delimiter != 41 and delimiter != 44 {
+      give ""
+    }
+  }
+  when closed == 0 or values != db_cols(state) or sq_tail_ok(sql, pos) == 0 {
+    give ""
+  }
+  hold next = db_insert(state, row)
+  when db_ok(next) == 0 {
+    give ""
+  }
+  give next
+}
+
+make sq_update(state: str, sql: str, at: num) -> str {
+  hold pos = sq_take(sql, at, "rows")
+  when pos < 0 {
+    give ""
+  }
+  pos = sq_take(sql, pos, "SET")
+  when pos < 0 {
+    give ""
+  }
+  hold assign = sq_parse_assign(sql, pos, db_cols(state))
+  when len(assign) == 0 {
+    give ""
+  }
+  hold col = db_int(sq_field(assign, 0), 0 - 1)
+  hold value = sq_field(assign, 1)
+  pos = db_int(sq_field(assign, 2), 0 - 1)
+  pos = sq_take(sql, pos, "WHERE")
+  when pos < 0 {
+    give ""
+  }
+  hold pred = sq_parse_pred(sql, pos, db_cols(state))
+  when len(pred) == 0 or sq_tail_ok(sql, db_int(sq_field(pred, 3), 0 - 1)) == 0 {
+    give ""
+  }
+  hold selected = db_where_n(state, sq_query(pred))
+  when db_ok(selected) == 0 {
+    give ""
+  }
+  when len(db_cursor(selected)) == 0 {
+    give db_state(db_table(state), "", 0)
+  }
+  hold next = db_update(selected, col, value)
+  when db_ok(next) == 0 {
+    give ""
+  }
+  give next
+}
+
+make sq_delete(state: str, sql: str, at: num) -> str {
+  hold pos = sq_take(sql, at, "FROM")
+  when pos < 0 {
+    give ""
+  }
+  pos = sq_take(sql, pos, "rows")
+  when pos < 0 {
+    give ""
+  }
+  pos = sq_take(sql, pos, "WHERE")
+  when pos < 0 {
+    give ""
+  }
+  hold pred = sq_parse_pred(sql, pos, db_cols(state))
+  when len(pred) == 0 or sq_tail_ok(sql, db_int(sq_field(pred, 3), 0 - 1)) == 0 {
+    give ""
+  }
+  hold selected = db_where_n(state, sq_query(pred))
+  when db_ok(selected) == 0 {
+    give ""
+  }
+  when len(db_cursor(selected)) == 0 {
+    give db_state(db_table(state), "", 0)
+  }
+  hold next = db_delete(selected)
+  when db_ok(next) == 0 {
+    give ""
+  }
+  give next
+}
+
+make sq_exec(state: str, sql: str) -> str {
+  when db_ok(state) == 0 or sq_input_ok(sql) == 0 {
+    give ""
+  }
+  hold pos = sq_take(sql, 0, "SELECT")
+  when pos >= 0 {
+    give sq_select(state, sql, pos)
+  }
+  pos = sq_take(sql, 0, "INSERT")
+  when pos >= 0 {
+    give sq_insert(state, sql, pos)
+  }
+  pos = sq_take(sql, 0, "UPDATE")
+  when pos >= 0 {
+    give sq_update(state, sql, pos)
+  }
+  pos = sq_take(sql, 0, "DELETE")
+  when pos >= 0 {
+    give sq_delete(state, sql, pos)
+  }
+  give ""
+}

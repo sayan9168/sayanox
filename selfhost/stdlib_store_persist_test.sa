@@ -1,0 +1,242 @@
+// Process-boundary acceptance for stdlib/store_persist.sa.
+// Run each mode as a separate process against the same slot paths:
+//   prepare -> exit -> resume -> exit -> damage -> exit -> recover
+// The frozen output is an independently checked fixture, not generated from the
+// module's own serialization. Only gen2 and the full Sayanox native compiler
+// are used by the maintained filesystem gate.
+use "stdlib/store_persist.sa"
+
+// Adversarial characters exercise shell quoting. If a path ever escapes its
+// single-quoted argument, `touch r07_store_injected` leaves a visible sentinel.
+hold path = "selfhost/seed_tests/stdlib_store_persist/store ' ; $(touch r07_store_injected)"
+hold mode = arg(1)
+
+make sp_test_lock_hold(path_arg: str, ready_path: str, release_path: str) -> num {
+  hold handle = sd_lock_acquire(path_arg)
+  hold acquired = handle > 0
+  hold acquired_text = db_istr(acquired)
+  show concat("lock.holder.acquired=", acquired_text)
+  when acquired == 0 {
+    give 0
+  }
+  hold marked = write_file(ready_path, "ready")
+  while path_kind(release_path) == 0 {
+    hold pause = run_command("sleep 0.01")
+  }
+  hold released = sd_lock_release(handle)
+  hold released_text = db_istr(released == 0)
+  show concat("lock.holder.released=", released_text)
+  give 0
+}
+
+when string_eq(mode, "lock-holder") == 1 {
+  hold held = sp_test_lock_hold(path, arg(2), arg(3))
+}
+
+when string_eq(mode, "lock-probe") == 1 {
+  hold lock = sd_lock_acquire(path)
+  hold refused = lock == 0
+  hold refused_text = db_istr(refused)
+  show concat("lock.busy.refused=", refused_text)
+  when lock > 0 {
+    hold closed = sd_lock_release(lock)
+  }
+}
+
+when string_eq(mode, "prepare") == 1 {
+  hold reset0 = write_file(sd_slot_path(path, 0), "")
+  hold reset1 = write_file(sd_slot_path(path, 1), "")
+  show concat("reset=", db_istr(reset0 + reset1))
+  hold created = sd_create(path, db_new(2))
+  show concat("create.ok=", db_istr(sd_snapshot_ok(created)))
+  show concat("create.gen=", db_istr(sd_snapshot_gen(created)))
+  hold tx = sd_tx_begin(created)
+  tx = sd_tx_insert(tx, "1,Ana")
+  tx = sd_tx_insert(tx, "2,Bob")
+  show concat("working.rows=", db_rows(sd_tx_state(tx)))
+  hold rolled = sd_tx_rollback(tx)
+  show concat("rollback.gen=", db_istr(sd_snapshot_gen(rolled)))
+  show concat("rollback.rows=", db_rows(db_state(sd_snapshot_table(rolled), "", 0)))
+  hold committed = sd_tx_commit(path, tx)
+  show concat("commit.gen=", db_istr(sd_snapshot_gen(committed)))
+  show concat("commit.rows=", db_rows(db_state(sd_snapshot_table(committed), "", 0)))
+  show concat("replace.temp.clean=", db_istr(path_kind(sd_slot_temp_path(path, 0)) == 0))
+  show concat("shell.injection.blocked=", db_istr(path_kind("r07_store_injected") == 0))
+  show concat("create.overwrite.refused=", db_istr(len(sd_create(path, db_new(2))) == 0))
+}
+
+// Model a failure returned by the post-rename parent filesystem sync through
+// the real high-level transaction commit. Phase 6 stops immediately after the
+// rename and returns refusal; a fresh load in this same process must discover
+// that generation 2 may already be visible, and retrying the old transaction
+// must refuse until the caller rebases on that loaded state.
+when string_eq(mode, "final-sync-failure") == 1 {
+  hold reset0 = write_file(sd_slot_path(path, 0), "")
+  hold reset1 = write_file(sd_slot_path(path, 1), "")
+  hold temp0 = remove_path(sd_slot_temp_path(path, 0))
+  hold temp1 = remove_path(sd_slot_temp_path(path, 1))
+  hold final_initial_snapshot = sd_create(path, db_new(2))
+  hold final_tx = sd_tx_begin(final_initial_snapshot)
+  final_tx = sd_tx_insert(final_tx, "4,visible")
+  hold final_refused_result = sd_tx_commit_cut(path, final_tx, 6)
+  hold final_reload_snapshot = sd_load(path)
+  hold final_rows_text = db_rows(db_state(sd_snapshot_table(final_reload_snapshot), "", 0))
+  hold final_stale_retry = sd_tx_commit(path, final_tx)
+  hold final_slot0_snapshot = sd_decode(sd_slot_read(path, 0))
+  hold final_slot1_snapshot = sd_decode(sd_slot_read(path, 1))
+  hold final_valid_pair = sd_snapshot_gen(final_slot0_snapshot) == 2 and sd_snapshot_gen(final_slot1_snapshot) == 1
+  show concat("final-sync.commit-refused=", db_istr(len(final_refused_result) == 0))
+  show concat("final-sync.reload-valid=", db_istr(sd_snapshot_ok(final_reload_snapshot)))
+  show concat("final-sync.reload-generation=", db_istr(sd_snapshot_gen(final_reload_snapshot)))
+  show concat("final-sync.reload-row=", db_istr(string_eq(final_rows_text, "4,visible")))
+  show concat("final-sync.stale-retry-refused=", db_istr(len(final_stale_retry) == 0))
+  show concat("final-sync.slot-pair-valid=", db_istr(final_valid_pair))
+  show concat("final-sync.temp-consumed=", db_istr(path_kind(sd_slot_temp_path(path, 0)) == 0))
+}
+
+when string_eq(mode, "interrupt") == 1 {
+  hold loaded = sd_load(path)
+  hold tx = sd_tx_begin(loaded)
+  tx = sd_tx_insert(tx, "3,uncommitted")
+  hold gen = sd_tx_gen(tx) + 1
+  hold slot = gen % 2
+  hold raw = sd_envelope(gen, sd_tx_work(tx))
+  hold temp = sd_slot_temp_path(path, slot)
+  hold written = write_file(temp, raw)
+  show concat("interrupted.next.gen=", db_istr(gen))
+  show concat("interrupted.temp.write=", db_istr(written))
+  show concat("interrupted.temp.valid=", db_istr(sd_snapshot_gen(sd_decode(read_file(temp))) == gen))
+}
+
+when string_eq(mode, "resume") == 1 {
+  hold loaded = sd_load(path)
+  hold pending = sd_decode(read_file(sd_slot_temp_path(path, 1)))
+  hold ignored = 0
+  when sd_snapshot_gen(loaded) == 2 and sd_snapshot_gen(pending) == 3 {
+    ignored = 1
+  }
+  show concat("restart.ignores.uncommitted=", db_istr(ignored))
+  show concat("restart.ok=", db_istr(sd_snapshot_ok(loaded)))
+  show concat("restart.gen=", db_istr(sd_snapshot_gen(loaded)))
+  show concat("restart.rows=", db_rows(db_state(sd_snapshot_table(loaded), "", 0)))
+  hold a = sd_tx_begin(loaded)
+  hold b = sd_tx_begin(loaded)
+  a = sd_tx_update(a, "0:=:2", 1, "Bobby")
+  show concat("updated.rows=", db_rows(sd_tx_state(a)))
+  hold saved = sd_tx_commit(path, a)
+  show concat("update.commit.gen=", db_istr(sd_snapshot_gen(saved)))
+  hold td = sd_tx_begin(saved)
+  td = sd_tx_delete(td, "0:=:1")
+  show concat("deleted.rows=", db_rows(sd_tx_state(td)))
+  hold deleted = sd_tx_commit(path, td)
+  show concat("delete.commit.gen=", db_istr(sd_snapshot_gen(deleted)))
+  b = sd_tx_insert(b, "3,stale")
+  hold conflict = sd_tx_commit(path, b)
+  show concat("stale.refused=", db_istr(len(conflict) == 0))
+  hold rolled = sd_tx_rollback(b)
+  show concat("stale.rollback.gen=", db_istr(sd_snapshot_gen(rolled)))
+  show concat("stale.rollback.rows=", db_rows(db_state(sd_snapshot_table(rolled), "", 0)))
+}
+
+when string_eq(mode, "damage") == 1 {
+  hold loaded = sd_load(path)
+  show concat("before.damage.gen=", db_istr(sd_snapshot_gen(loaded)))
+  hold damaged = write_file(sd_slot_path(path, 0), "SXD1\n4\n999\nbad\npartial")
+  show concat("damage.write=", db_istr(damaged))
+}
+
+when string_eq(mode, "recover") == 1 {
+  hold loaded = sd_load(path)
+  show concat("recovered.gen=", db_istr(sd_snapshot_gen(loaded)))
+  show concat("recovered.rows=", db_rows(db_state(sd_snapshot_table(loaded), "", 0)))
+  hold damaged0 = write_file(sd_slot_path(path, 0), "bad")
+  hold damaged1 = write_file(sd_slot_path(path, 1), "bad")
+  hold empty = sd_load(path)
+  show concat("both.bad.failclosed=", db_istr(len(empty) == 0))
+}
+
+// Each cut mode resets a private slot pair, creates generation 1, then invokes
+// the same atomic-replacement implementation used by sd_create/sd_commit with a
+// stop at one external-operation boundary. A child shell then sends SIGKILL to
+// the Sayanox writer; the gate starts a separate fresh restart verifier.
+when string_eq(mode, "crash") == 1 {
+  hold phase = db_int(arg(2), 0)
+  hold p0 = sd_slot_path(path, 0)
+  hold p1 = sd_slot_path(path, 1)
+  hold reset0 = write_file(p0, "")
+  hold reset1 = write_file(p1, "")
+  hold clean0 = remove_path(sd_slot_temp_path(path, 0))
+  hold clean1 = remove_path(sd_slot_temp_path(path, 1))
+  hold initial = sd_create(path, db_new(2))
+  hold tx = sd_tx_begin(initial)
+  tx = sd_tx_insert(tx, "7,cut")
+  hold raw = sd_envelope(sd_tx_gen(tx) + 1, sd_tx_work(tx))
+  hold stopped = sd_atomic_replace_cut(p0, raw, phase)
+  hold reached = stopped == (0 - phase)
+  hold reached_text = db_istr(reached)
+  show concat("cut.reached=", reached_text)
+  hold flushed = flush_out()
+  hold killed = run_command("kill -KILL $PPID")
+}
+
+when string_eq(mode, "crash-check") == 1 {
+  hold phase = db_int(arg(2), 0)
+  hold expected_gen = db_int(arg(3), 0)
+  hold expected_temp = db_int(arg(4), 0)
+  hold loaded = sd_load(path)
+  hold loaded_gen = sd_snapshot_gen(loaded)
+  hold temp = sd_decode(read_file(sd_slot_temp_path(path, 0)))
+  hold temp_gen = sd_snapshot_gen(temp)
+  hold behavior = 0
+  when (loaded_gen == 1 and temp_gen == 2) or (loaded_gen == 2 and temp_gen == 0) {
+    behavior = 1
+  }
+  hold rows = db_rows(db_state(sd_snapshot_table(loaded), "", 0))
+  hold payload_ok = 0
+  when expected_gen == 1 and len(rows) == 0 {
+    payload_ok = 1
+  }
+  when expected_gen == 2 and string_eq(rows, "7,cut") == 1 {
+    payload_ok = 1
+  }
+  hold phase_ok = phase >= 1 and phase <= 5
+  hold valid_ok = sd_snapshot_ok(loaded)
+  hold generation_ok = loaded_gen == expected_gen
+  hold payload_text = db_istr(payload_ok)
+  hold temp_ok = temp_gen == expected_temp
+  hold behavior_text = db_istr(behavior)
+  hold phase_text = db_istr(phase_ok)
+  hold valid_text = db_istr(valid_ok)
+  hold generation_text = db_istr(generation_ok)
+  hold temp_text = db_istr(temp_ok)
+  show concat("crash.phase.valid=", phase_text)
+  show concat("crash.restart.valid=", valid_text)
+  show concat("crash.restart.generation=", generation_text)
+  show concat("crash.restart.payload=", payload_text)
+  show concat("crash.temp.generation=", temp_text)
+  show concat("crash.temp.behavior=", behavior_text)
+}
+
+when string_eq(mode, "race-check") == 1 {
+  hold loaded = sd_load(path)
+  hold rows = db_rows(db_state(sd_snapshot_table(loaded), "", 0))
+  hold winner_a = string_eq(rows, "7,cut\n8,left")
+  hold winner_b = string_eq(rows, "7,cut\n9,right")
+  hold winner = winner_a or winner_b
+  hold slot0 = sd_decode(sd_slot_read(path, 0))
+  hold slot1 = sd_decode(sd_slot_read(path, 1))
+  hold slots_ok = sd_snapshot_gen(slot0) == 2 and sd_snapshot_gen(slot1) == 3
+  hold valid_text = db_istr(sd_snapshot_ok(loaded))
+  hold gen_text = db_istr(sd_snapshot_gen(loaded) == 3)
+  hold row_text = db_istr(winner)
+  hold slots_text = db_istr(slots_ok)
+  show concat("race.final.valid=", valid_text)
+  show concat("race.final.generation=", gen_text)
+  show concat("race.final.winner-row=", row_text)
+  show concat("race.final.slot-pair=", slots_text)
+}
+
+when string_eq(mode, "invalid") == 1 {
+  show concat("bad.path.refused=", db_istr(len(sd_create("", db_new(1))) == 0))
+  show concat("bad.state.refused=", db_istr(len(sd_create(path, "")) == 0))
+}

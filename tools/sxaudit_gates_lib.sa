@@ -1271,9 +1271,9 @@ make xa_docs(d: str) -> num {
     when path_kind(name) != 1 || len(read_file(name)) == 0 { give gl_fail(concat("documented source absent/empty: ", name)) }
   }
   hold link = pg_contains("README.md", "ALL_SAYANOX_PHASE.md")
-  hold phase = xf_pin("docs/ALL_SAYANOX_PHASE.md", "all maintained implementation source\nexplicit binary trust input\nC-output compatibility\ntools/emit_to_ir.sa\n")
+  hold phase = xf_pin("docs/ALL_SAYANOX_PHASE.md", "maintained Sayanox compiler/build/runtime/library core\nexplicit binary trust input\nC-output compatibility\ntools/emit_to_ir.sa\n")
   hold claim = pg_capture("./tools/sxbuild target all-sayanox", kp_join(d, "claim.log"))
-  hold metrics = xf_pin(kp_join(d, "claim.log"), "maintained tracked C/H files: 0\ntracked shell scripts: 0\ntracked Sayanox sources:\ntracked non-Sayanox implementation files: 0\nbuild-driver entry-source lines (tools/sxbuild.sa):\nall maintained implementation source is Sayanox\n")
+  hold metrics = xf_pin(kp_join(d, "claim.log"), "maintained tracked C/H files: 0\ntracked shell scripts: 0\ntracked Sayanox sources:\ntracked non-Sayanox implementation files: 0\nreviewed external support files: 3\nbuild-driver entry-source lines (tools/sxbuild.sa):\nSayanox core source has no unreviewed foreign implementation paths\n")
   // `stage2` must not appear as a runnable placeholder in the new driver.
   hold no_placeholder = xb_fail_command("./tools/sxbuild target stage2", kp_join(d, "stage2.log"), "target not migrated")
   give 0

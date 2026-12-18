@@ -16,10 +16,11 @@
 ## Historical record — not the current supported milestone
 
 The dated descriptions below retain superseded architecture and commands.
-Published-language v1 C-output self-hosting and all-maintained-Sayanox migration
-are accepted at the checkpoints in [STATUS](STATUS.md). Use [COMPLETE](COMPLETE.md)
-and [BOOTSTRAP_ROADMAP](BOOTSTRAP_ROADMAP.md) for current instructions; historical
-missing-feature descriptions below are not new blockers.
+Published-language v1 C-output self-hosting and the Sayanox-core migration
+were accepted at the checkpoints in [STATUS](STATUS.md); the current R07
+worktree separately documents three Python support exceptions. Use
+[COMPLETE](COMPLETE.md) and [BOOTSTRAP_ROADMAP](BOOTSTRAP_ROADMAP.md) for current
+instructions; historical missing-feature descriptions below are not new blockers.
 
 <!-- historical-commands:start -->
 

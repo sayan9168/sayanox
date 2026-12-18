@@ -6,32 +6,47 @@ snippet, the upstream PR checklist and the draft PR text, see
 
 ## Current state
 
-Checked **2026-12-12**: Sayanox files use `.sa`, but upstream GitHub Linguist
-still has neither a `Sayanox` language entry nor an exact `.sa` extension
-mapping. The repository languages API returned `{}` on that date.
-A project-local `.gitattributes` cannot create a new Linguist language, so
-`*.sa linguist-language=Sayanox` stays inert until an upstream entry lands.
+Checked **2026-12-12**: the published repository's languages API returned
+`{}` and upstream GitHub Linguist still has neither a `Sayanox` language entry
+nor an exact `.sa` extension mapping. This remote-head result predates the
+active R07 worktree. The worktree now includes three explicit Python support
+sources; if merged before Sayanox is registered, Python is expected to appear
+in the repository language totals. A project-local `.gitattributes` cannot
+create a new Linguist language, so `*.sa linguist-language=Sayanox` stays inert
+until an upstream entry lands.
 
-**Every tracked implementation file is now Sayanox.** The last two
-foreign-language sources were retired:
+| Current R07 support file | Scope |
+| --- | --- |
+| `selfhost/stdlib_store_sql_oracle.py` | test-only SQLite oracle for the bounded SQL subset |
+| `selfhost/stdlib_toml_oracle.py` | test-only `tomllib` oracle and canonical-writer expectation generator (Python 3.11+) |
+| `tools/sxnet_socket_relay.py` | runtime AF_INET socket helper for the public API on Linux x86-64 (Python 3.9+) |
+
+These are documented support exceptions, not replacements for the Sayanox
+compiler or library implementation. The all-sayanox inventory permits only
+these exact three paths; any additional foreign-language source is refused.
+
+**Historical retirement:** the last foreign-language implementation sources
+from the 2026-11-13 checkpoint were:
 
 | Retired file | Replacement |
 | --- | --- |
 | `tools/docsite.mjs` (JavaScript, 354 lines) | `tools/docsite.sa` + `tools/sxdoc_lib.sa` |
 | `selfhost/stdlib_library_pack_oracle.py` (Python, 832 lines) | frozen `.want` oracles, computed outside Sayanox before retirement |
 
-Historically, before that change GitHub's language API reported exactly one language for this
-repository — `JavaScript`, 12,741 bytes — because the Sayanox source was invisible
-to Linguist and the docsite generator was the only detectable file. With it gone
-the bar has no detectable implementation language to credit at all. That is the
-honest outcome: **the bar will stay empty until Linguist registers Sayanox**, and
-this repository will not mislabel `.sa` as Python, C, Rust or SAS to fill it.
+At the historical 2026-11 checkpoint, GitHub's language API had reported
+exactly one language — `JavaScript`, 12,741 bytes — because the Sayanox source
+was invisible to Linguist and the docsite generator was the only detectable
+file. The later R07 worktree changes the current source census as listed above;
+if merged before Sayanox is registered, Python will be credited for those three
+support files. The repository still will not mislabel `.sa` as Python, C, Rust
+or SAS to fill the Sayanox bar.
 
-`./sx target all-sayanox` now walks *every* tracked path rather than globbing
+`./sx target all-sayanox` walks *every* tracked path rather than globbing
 `*.c *.h *.sh *.sa`, classifies it against a suffix table covering JavaScript,
 TypeScript, Python, Ruby, Perl, PHP, Lua, shell, C/C++, Go, Rust, JVM and .NET
-languages, and refuses the claim if any remains. The old glob is exactly why the
-two files above went unnoticed: they were never in its field of view.
+languages, and allows only the exact three R07 support paths in the table above;
+any additional foreign-language source is refused. The old glob is exactly why
+the retired 2026-11 files went unnoticed: they were never in its field of view.
 
 ## What this repository has done
 
@@ -40,10 +55,12 @@ two files above went unnoticed: they were never in its field of view.
   the language; neither mislabels anything today.
 - Marked generated artifacts as `linguist-generated`. Generated-C rules remain
   as guards for future artifacts, but no generated or hand-written C is tracked.
-  Hand-written READMEs beside generated chunks stay visible. The live generated-
-  attribute census below is checked against `git check-attr` by `test-doc-claims`:
+  Hand-written READMEs beside generated chunks stay visible. The generated-
+  attribute census below is checked against `git check-attr` by `test-doc-claims`
+  using a prospective temporary index containing the pending worktree snapshot;
+  rerun it against the final index before submission:
 
-  | Generated class | Tracked paths in the current tree |
+  | Generated class | Paths in the prospective tracked snapshot |
   | --- | ---: |
   | `.log` | 306 |
   | `.b64` | 153 |

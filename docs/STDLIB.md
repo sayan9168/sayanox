@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **122** Sayanox files directly under `stdlib/`:
-**81 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **125** Sayanox files directly under `stdlib/`:
+**84 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -55,7 +55,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/lru.sa` | persistent bounded numeric LRU cache (`lc_*`): exact one-entry LRU eviction, promotion on `lc_fetch`, hit/miss counters, non-mutating `peek`, removal, reset/clear and malformed-cache refusal; capacity 1–256 | `selfhost/stdlib_lru_test.sa` |
 | `stdlib/map.sa` | open-addressed numeric hash maps (`nmap_*`) and length-prefixed string maps (`smap_*`) with explicit layouts and caps | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/money.sa` | exact decimal money helpers (`mo_*`) over `stdlib/decimal.sa`: packed amount lists, sum, largest-remainder allocation/split, tax/discount/rate rounding; never converts amounts through IEEE doubles | `selfhost/stdlib_library_pack_money_test.sa` |
-| `stdlib/net.sa` | lexical IPv4/CIDR/hostname helpers (`net_*`): strict dotted-quad, CIDR network/broadcast/containment, RFC1918/loopback/link-local/multicast/reserved predicates, LDH hostname and port validation; address math, not sockets | `selfhost/stdlib_library_pack_net_test.sa` |
+| `stdlib/net.sa` | strict IPv4/CIDR/hostname helpers plus bounded literal-IPv4 TCP/UDP sockets (`net_tcp_*`, `net_udp_*`, `net_socket_*`); process-backed API and Linux/Python capability boundary documented below | `selfhost/stdlib_net_socket_test.sa` |
 | `stdlib/num_util.sa` | 17 untyped numeric helpers (`nu_trunc`, `nu_floor`, `nu_ceil`, `nu_round`, `nu_frac`, `nu_min`, `nu_max`, `nu_mod_pos`, `nu_int_div`, `nu_wrap`, `nu_map_range`, `nu_avg`, `nu_median3`, `nu_pi`, `nu_deg2rad`, `nu_rad2deg`, `nu_turn`) | `selfhost/stdlib_modules_test.sa` |
 | `stdlib/path.sa` | lexical POSIX path normalization, joining and component extraction (`spath_*`); no filesystem access | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/pubkey.sa` | Curve25519 Schnorr-SHA256 key generation, signing and verification (`pk_*`) with domain separation and bounded 16-bit limbs; mathematical construction is documented, not an independent security audit | `selfhost/stdlib_pubkey_test.sa` |
@@ -69,7 +69,9 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/statistics.sa` | numeric list sum, mean, minimum, maximum, population variance and dot product, median, mode, stddev, range, quartiles, IQR, covariance, correlation, z-score, min-max scaling, percentiles, describe and histogram | `selfhost/stdlib_text_test.sa` |
 | `stdlib/store.sa` | in-memory relational store (`db_*`): typed table shape, `db_insert`, filtered `db_update`/`db_delete`, `db_project`, stable `db_sort`, comparison and text predicates, per-row arithmetic filters, and packed-row/frame round trips; 58 `make` definitions (21 public helpers plus the encoding and predicate helpers they are built on), every operation bounded and every refusal returning `""` | `selfhost/stdlib_store_test.sa` |
 | `stdlib/store_index.sa` | derived indexes over `stdlib/store.sa` tables (`ix_*`): `ix_hash_build`/`ix_ordered_build`, exact-key `ix_lookup`/`ix_rows_for`/`ix_count_key`, binary-searched `ix_range`/`ix_between`, `ix_min_key`/`ix_max_key`/`ix_rows`, and staleness detection (`ix_stale`/`ix_valid`) that refuses to answer from a snapshot the table has outgrown; 43 `make` definitions | `selfhost/stdlib_store_index_test.sa` |
+| `stdlib/store_persist.sa` | bounded two-slot generation snapshots with read-back validation, atomic same-directory replacement, stale-transaction refusal, rollback and advisory writer lock; Linux helper/durability boundary and post-rename failure semantics are documented below | `selfhost/stdlib_store_persist_test.sa` |
 | `stdlib/store_rel.sa` | relational algebra over `stdlib/store.sa` tables (`sr_*`): `sr_join`/`sr_left_join` on exact keys, `sr_group_count`/`sr_group_sum`/`sr_group_min`/`sr_group_max`/`sr_group_avg` (integer average with visible remainder), `sr_distinct`/`sr_distinct_rows`, and `sr_union`/`sr_intersect`/`sr_except`/`sr_same_rows`; accepts table frames and store states alike; 36 `make` definitions | `selfhost/stdlib_store_rel_test.sa` |
+| `stdlib/store_sql.sa` | bounded SQL subset over one `rows` table: `SELECT`/`INSERT`/`UPDATE`/`DELETE`, one predicate and quoted literals; not a general SQL engine | `selfhost/stdlib_store_sql_test.sa` |
 | `stdlib/str_text.sa` | 22 typed byte-string helpers (`t_is_space_byte`, `t_is_digit_byte`, `t_index_of`, `t_last_index_of`, `t_slice`, `t_trim_left`, `t_trim_right`, `t_trim`, `t_cmp`, `t_is_digits`, `t_pad_left`, `t_pad_right`, `t_word_count`, `t_replace`, `t_remove`, `t_hash`, `t_parse_uint`, `t_uint_str`, `t_count_char`, `t_starts_with`, `t_ends_with`, `t_normalize_ws`) | `selfhost/stdlib_modules_test.sa` |
 | `stdlib/str_util.sa` | 14 string helpers (`s_len`, `s_at`, `s_join`, `s_prefix`, `s_suffix`, `s_reverse`, `s_repeat`, `s_count`, `s_contains`, `s_eq`, `s_upper`, `s_lower`, `s_starts`, `s_ends`) | `tools/sxstdlib_remaining_fixtures_lib.sa` |
 | `stdlib/sxbn.sa` | Bengali greeting and exact-integer cardinal words 0–99 from pinned Unicode CLDR `%spellout-cardinal`; direct reviewed table rather than mechanical tens+digit compounds | `selfhost/stdlib_sxbn_test.sa` |
@@ -83,6 +85,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/text_search.sa` | byte substring search, non-overlapping count and replacement | `selfhost/stdlib_text_test.sa` |
 | `stdlib/text_wrap.sa` | deterministic byte-oriented wrapping (`tw_*`): whitespace normalization, greedy wrap with hard word splitting, indented wrap, suffix truncation; width 1–4096, not Unicode grapheme-aware | `selfhost/stdlib_library_pack_text_test.sa` |
 | `stdlib/tiny.sa` | 36 `make` definitions: 31 public numeric helpers and 5 internal recursion helpers (`no_factor_from`, `rev_num`, `has_sq_from`, `div_floor`, `isqrt_from`) | `selfhost/stdlib_growth_test.sa` |
+| `stdlib/toml.sa` | bounded TOML-lite parser/writer: bare ASCII keys and single-component tables, scalar values and flat arrays; documented omissions and caps are in the R07 ledger | `selfhost/stdlib_toml_test.sa` |
 | `stdlib/ubidi.sa` | Unicode 17.0.0 bidirectional algorithm (`ubd_*`) after `stdlib/utf8.sa`: UAX #9 rev 51 BD1–BD16/P1–P3/X1–X10/W1–W7/N0–N2/I1–I2/L1–L2, 1,611 explicit + 23 `@missing` class ranges, 128 bracket pairs, 114 mirrored ranges / 428 mappings, rich resolution/paragraph/line/document records, visual order and UTF-8 reordering; 4,096-scalar cap, NUL in scalar APIs, automatic base direction and X9 inverse positions; no HL2–HL6 overrides, locale tailoring or L3 font shaping | `selfhost/stdlib_ubidi_test.sa` |
 | `stdlib/uca.sa` | Unicode 17.0.0 Default Unicode Collation Element Table (`uca_*`) after `stdlib/utf8.sa`: UTS #10 rev 53 DUCET commit `ecd26be2e82be37609090942c14e518e57e905d8`, 39,749 raw mappings, 964 contractions, recursive NFD, full numeric domain including surrogates and implicit ideograph/siniform/Tangut/Nushu/Khitan weights, strengths 1–5, Non-ignorable/Shifted flat numeric keys and comparison; 4,096 input scalars, 16,384 NFD scalars, 73,728 CEs; no locale/CLDR tailoring, NFKC, backwards weighting, case-first or Blanked/Shift-Trimmed modes | `selfhost/stdlib_uca_test.sa` |
 | `stdlib/ucase.sa` | full Unicode case conversion and case folding (`uc_*`) over `stdlib/utf8.sa`: UAX #44 default `uc_upper`/`uc_lower`/`uc_title` built from the Unicode 17.0.0 UCD files themselves (1,368 simple-casing groups over 2,989 code points, 103 `SpecialCasing` entries with multi-code-point mappings, 1,585 case-folding entries), `uc_fold` for caseless comparison, `uc_cased`/`uc_case_ignorable`, `uc_fold_equal`, code-point and string APIs; default mapping only -- no Turkish/Azeri, Final_Sigma, Lithuanian or Dutch tailoring, no NFKC_Casefold, no locale collation | `selfhost/stdlib_ucase_test.sa` |
@@ -740,19 +743,25 @@ and `money`. Import dependencies explicitly: `result.sa` before `intmath.sa`,
   column layers; `tw_*` itself still counts bytes.
   `base32` is RFC 4648 with canonical padding/pad-bit checks; the string API is
   NUL-free like the other string codecs, while the byte-list API handles NUL.
-* `net` validates and computes IPv4/CIDR/hostname facts; it does not open
-  sockets. `template` substitutes once and never rescans inserted values.
-  `money` keeps amounts as exact decimal strings and allocates by largest
-  remainder so the parts sum back to the total.
+* `net` validates and computes IPv4/CIDR/hostname facts and also exposes the
+  bounded literal-IPv4 TCP/UDP API documented in [Public IPv4 socket API](#public-ipv4-socket-api-r07-stage-4-2026-12-12).
+  Its address-helper oracle runs on gen2/native_aot; the process-backed socket
+  surface is not supported by seed-min. `template` substitutes once and never
+  rescans inserted values. `money` keeps amounts as exact decimal strings and
+  allocates by largest remainder so the parts sum back to the total.
 
 Nine frozen fixtures (`set`, `heap`, `graph`, `intmath`, `text`, `base32`,
 `net`, `template`, `money`) carry **1,617 `show` assertions** including their
 nine closing sentinels. Multiline wrapped-text values make their paired `.want`
 files **1,662 oracle lines** in total. Those expectations were computed outside Sayanox with Python's
 `ipaddress`, `base64` and `Decimal`, then pinned in the paired `.want` files; the
-generator itself was retired so that every tracked implementation file is
-Sayanox. The `.want` bytes, not the retired generator, are the oracle. The split keeps each fixture inside the bounded native_aot limits;
-`test-stdlib-next` runs every fixture on seed-min, gen2 and native_aot.
+library-pack generator was retired, so the `.want` bytes—not a runtime
+regenerator—are these cases' oracle. The separately documented R07 Python
+support files do not regenerate this library-pack fixture. The split keeps each fixture inside the bounded native_aot limits.
+`test-stdlib-next` runs the eight portable fixtures on seed-min, gen2 and
+native_aot; the `net` address-helper fixture runs on gen2 and native_aot because
+`net.sa` now contains process-backed socket calls that seed-min does not support.
+Real socket operations are separately gated on gen2 and full-native by R07 Stage 4.
 
 ## AI and machine-learning primitives
 
@@ -1577,6 +1586,60 @@ Unicode scalar validation or arbitrary escaped-key lookup.
 HTTP/crawler integration tests are explicitly optional (`./sx target test-network`):
 they use a Python local test server and curl and are not bootstrap dependencies.
 The optional HTTP builtin's implementation is not a pure-.sa HTTP/TLS stack.
+
+## Public IPv4 socket API (R07 Stage 4; 2026-12-12)
+
+`stdlib/net.sa` separates its strict, pure address helpers from its socket
+functions. The socket API uses Sayanox `spawn`/child-pipe operations to supervise
+`tools/sxnet_socket_relay.py`; that helper creates genuine AF_INET TCP/UDP kernel
+sockets. It is not the fixed HTTP fixture bridge in `tools/sxnet_io_lib.sa`.
+
+| API | Return/behavior |
+|---|---|
+| `net_tcp_connect(ip, port)` | Child handle, or `0`; IPv4 literal only, nonzero port; connect attempt times out after five seconds |
+| `net_tcp_listen(ip, port)` | Numeric list `[handle, bound_port]`, or `[]`; port zero asks the kernel for an ephemeral port |
+| `net_tcp_accept(handle)` | Blocks for the listener's one accepted peer; returns `1` on accept, `0` on failure/cancel |
+| `net_udp_connect(ip, port)` | Connected UDP child handle, or `0` |
+| `net_udp_bind(ip, port)` | Numeric list `[handle, bound_port]`, or `[]`; port zero is supported |
+| `net_socket_send(handle, bytes)` | Sends on a connected TCP/UDP handle; returns byte count or `-1` |
+| `net_udp_sendto(handle, ip, port, bytes)` | Sends one datagram on a UDP handle; returns byte count or `-1` |
+| `net_socket_recv(handle, max_bytes)` | Blocking read, maximum 1–4096 bytes; TCP may return a partial stream read |
+| `net_udp_recvfrom(handle, max_bytes)` | Blocking one-datagram read, maximum 1–4096 bytes, with IPv4 peer metadata |
+| `net_socket_close(handle)` | Closes the socket/reaps the child; returns `1` on clean exit, otherwise `0` |
+
+Receive functions return length-framed strings rather than mixed-type lists so
+they remain representable on the seed language profile:
+
+* TCP/connected UDP: `<status> <byte-count>\n<payload>`.
+* UDP `recvfrom`: `1 <byte-count> <peer-ipv4> <peer-port>\n<payload>`.
+* `net_socket_frame_status(frame)` returns `1` for data, `0` for TCP EOF, `-1`
+  for a refused/failed operation, and `-2` for a malformed result. An empty UDP
+datagram is valid status-1 data. `net_socket_frame_data(frame)` extracts the
+  exact payload using its declared byte count; `net_udp_frame_peer/port` extract
+  source metadata from a status-1 datagram result.
+
+The payload cap is 4096 bytes. UDP receive truncates a larger datagram to the
+requested maximum. TCP connect is bounded to five seconds, but `net_tcp_accept`,
+`net_socket_recv`, and `net_udp_recvfrom` are synchronous and may block
+indefinitely waiting for a peer/data; the API has no cancellation or timeout
+parameter. Each TCP listener accepts one peer only. Helpers are not a general
+web stack: no DNS resolution, IPv6, TLS, proxying, multi-peer event loop, or
+socket-option surface is promised. Addresses must pass the library's strict
+four-octet parser; hostnames and shell metacharacters are rejected before spawn.
+Payload bytes are length-framed and may contain NUL/newline bytes.
+
+**Supported/tested profile:** Linux x86-64, a repo checkout/current working
+directory where `tools/sxnet_socket_relay.py` is executable, Python 3.9+ on
+`PATH`, and Sayanox gen2 or full-native child-process builtins. Set
+`SAYANOX_SOCKET_RELAY` to override the helper executable path. Missing helper,
+interpreter, process capability, or kernel bind/connect permission fails closed
+(`[]`, `0`, or `-1` as appropriate); there is no fallback to curl/nc or the
+HTTP fixture shim. The Stage 4 gate binds TCP and UDP only to `127.0.0.1`, checks
+NUL/newline payloads, exact 4096-byte datagrams, oversized inputs, invalid
+address/port refusals, idle-listener cancellation, missing-helper behavior, and
+byte-for-byte parity on gen2/full-native. Other operating systems, architectures,
+Python versions and non-loopback network policies are unvalidated and outside the
+current claim.
 
 ## Offline list algorithms (2026-10-16)
 

@@ -1,0 +1,60 @@
+// Bounded SQL subset acceptance; output is pinned independently in
+// selfhost/stdlib_store_sql.want and checked on gen2 and the full native compiler.
+use "stdlib/store_sql.sa"
+
+make sql_repeat(text: str, count: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < count {
+    out = concat(out, text)
+    i = i + 1
+  }
+  give out
+}
+
+hold t = db_new(2)
+t = sq_exec(t, "INSERT INTO rows VALUES ('1','Ana')")
+t = sq_exec(t, "INSERT INTO rows VALUES ('2','Bob')")
+t = sq_exec(t, "INSERT INTO rows VALUES ('3','O''Reilly');")
+show concat("insert.rows=", db_istr(db_count(t)))
+show concat("insert.data=", db_rows(t))
+
+hold selected = sq_exec(t, "SELECT * FROM rows WHERE c0 >= '2'")
+show concat("select.ge.hits=", db_hits(selected))
+show concat("select.first.name=", db_get(selected, db_hit(selected), 1))
+hold all_rows = sq_exec(t, "SELECT * FROM rows;")
+show concat("select.all=", db_hits(all_rows))
+
+hold updated = sq_exec(t, "UPDATE rows SET c1='Bobby' WHERE c0 = '2'")
+show concat("update.data=", db_rows(updated))
+hold deleted = sq_exec(updated, "DELETE FROM rows WHERE c0 = '1'")
+show concat("delete.rows=", db_istr(db_count(deleted)))
+show concat("delete.data=", db_rows(deleted))
+hold quoted = sq_exec(deleted, "SELECT * FROM rows WHERE c1 = 'O''Reilly'")
+show concat("select.escaped-quote=", db_hits(quoted))
+hold unchanged = sq_exec(t, "SELECT * FROM rows;")
+show concat("functional.source.rows=", db_istr(db_count(t)))
+show concat("functional.source.first=", db_get(unchanged, 0, 1))
+hold no_match = sq_exec(t, "DELETE FROM rows WHERE c0='99'")
+show concat("delete.no-match.rows=", db_istr(db_count(no_match)))
+
+hold over_limit_tail = sql_repeat("x", 4100)
+hold over_limit = concat("SELECT ", over_limit_tail)
+hold over_literal_body = sql_repeat("x", 1025)
+hold over_literal = concat("SELECT * FROM rows WHERE c0='", concat(over_literal_body, "'"))
+hold control_cell = concat("INSERT INTO rows VALUES ('4','line", concat(chr(10), "break')"))
+show concat("refuse.input-limit=", db_istr(len(sq_exec(t, over_limit)) == 0))
+show concat("refuse.literal-limit=", db_istr(len(sq_exec(t, over_literal)) == 0))
+show concat("refuse.control-cell=", db_istr(len(sq_exec(t, control_cell)) == 0))
+
+show concat("refuse.lowercase=", db_istr(len(sq_exec(t, "select * from rows")) == 0))
+show concat("refuse.table=", db_istr(len(sq_exec(t, "SELECT * FROM other")) == 0))
+show concat("refuse.delete.no.where=", db_istr(len(sq_exec(t, "DELETE FROM rows")) == 0))
+show concat("refuse.multi=", db_istr(len(sq_exec(t, "SELECT * FROM rows WHERE c0='2'; DELETE FROM rows WHERE c0='3'")) == 0))
+show concat("refuse.or=", db_istr(len(sq_exec(t, "SELECT * FROM rows WHERE c0='2' OR c0='3'")) == 0))
+show concat("refuse.unclosed=", db_istr(len(sq_exec(t, "SELECT * FROM rows WHERE c1='Bob")) == 0))
+show concat("refuse.column=", db_istr(len(sq_exec(t, "SELECT * FROM rows WHERE c9='2'")) == 0))
+show concat("refuse.arity=", db_istr(len(sq_exec(t, "INSERT INTO rows VALUES ('4')")) == 0))
+show concat("refuse.comma-cell=", db_istr(len(sq_exec(t, "INSERT INTO rows VALUES ('4','a,b')")) == 0))
+show concat("refuse.invalid-op=", db_istr(len(sq_exec(t, "SELECT * FROM rows WHERE c0 <> = '1'")) == 0))
+show "sql-done"

@@ -17,10 +17,10 @@ files / 7,305,545 bytes, and bootstrap pins 300 / 66 / 1.
 | --- | --- | --- |
 | 1 | Promote `sxlog`, `sxretry`, `sxcli`, `sxbn`; extract the flat `sxcfg` facade so logging does not require configuration dependencies. Repair argv0/indexing, integer domains, persistent logger state, genuine Bengali cardinals and malformed-input behavior. Freeze independent `.want` files, run seed-min, gen2, native_aot and sxc_native, and wire the guarded aggregate. | Complete at `389ca92b`; focused/demo/doc gates and cold guarded CI 598/0 green |
 | 2 | Unicode depth: official UAX #9 bidi, UAX #14 line-break, UAX #29 sentence-break and UCA/DUCET collation payloads; generated bounded tables, explicit normalization/casing/tailoring decisions, full conformance on full backends plus compact four-backend companions. | Complete at code checkpoint `3b017b5`; compact, full aggregate and cold guarded CI 594/0 green |
-| 3 | Durable store: crash/restart persistence, atomic replacement/recovery, explicit transactions/rollback, bounded SQL parser/executor, negative controls and gen2 + full-native filesystem acceptance. | Pending |
-| 4 | Real sockets: public Sayanox socket API backed by genuine kernel operations (not the fixed `sxnet_io_lib` HTTP fixture), explicit platform/refusal matrix, bounded IPv4 loopback stream/datagram acceptance and hostile-I/O controls. | Pending |
-| 5 | Advanced regex and TOML: documented syntax/feature closure, bounded execution, independent cross-implementation oracles, malformed/catastrophic-input controls and four-backend compact coverage. | Pending |
-| 6 | Audit every baseline standalone module below: either wire it to the same acceptance standard or explicitly retain it as standalone with a technical reason and honest capability boundary. Reconcile inventory, census, Linguist and pins in contract -> entry order. | Pending |
+| 3 | Durable store: crash/restart persistence, atomic replacement/recovery, explicit transactions/rollback, bounded SQL parser/executor, negative controls and gen2 + full-native filesystem acceptance. | In progress: Linux helper/durability profile is bounded; lock/race, five SIGKILL cuts, and simulated post-rename sync-failure semantics pass; exact Stage 7 proof remains |
+| 4 | Real sockets: public Sayanox socket API backed by genuine kernel operations (not the fixed `sxnet_io_lib` HTTP fixture), explicit platform/refusal matrix, bounded IPv4 loopback stream/datagram acceptance and hostile-I/O controls. | Focused gen2/full-native loopback gate passed; Linux x86-64/Python helper boundary documented; exact Stage 7 proof remains |
+| 5 | Advanced regex and TOML: documented syntax/feature closure, bounded execution, independent cross-implementation oracles, malformed/catastrophic-input controls and four-backend compact coverage. | Latest working-tree `./sx target test-stdlib-r07-stage5` passed after entry verification; exact clean-head/hosted Stage 7 proof remains pending |
+| 6 | Audit every baseline standalone module below: either wire it to the same acceptance standard or explicitly retain it as standalone with a technical reason and honest capability boundary. Reconcile inventory, census, Linguist and pins in contract -> entry order. | Complete on the prospective worktree snapshot: 45/45 dispositions (4 Wire, 41 Retain); inventory, source/Linguist census and contract-before-entry pins reconciled. Exact clean-head/hosted proof remains Stage 7. |
 | 7 | Final proof: every focused gate, cold complete `./sx ci`, `./sx ci-guard-check`, clean tree and successful hosted PR CI/Docs checks on the exact head. | Pending |
 
 ## Stage 1 evidence snapshot
@@ -106,6 +106,155 @@ paths, and the source census was **1,051 `.sa` / 8,024,710 bytes**. The Stage 2
 inventory is **122 = 81 maintained + 41 standalone**. Stage 2 does not close
 stages 3–7.
 
+## Stage 3 implementation checkpoint (not closed)
+
+The worktree now has two Stage 3 modules beyond the existing in-memory store:
+`stdlib/store_persist.sa` implements bounded two-slot generation snapshots,
+read-back validation, checksum/shape refusal, reload across separate process
+invocations, functional transactions, sequential stale-snapshot refusal and
+rollback. To provide replacement on the current Linux profile, it writes and
+reads back a same-directory temporary file, requests `/usr/bin/sync -f` before
+replacement, uses `/usr/bin/mv -fT` for the same-filesystem kernel rename, then
+requests a second `sync -f` on the parent directory. These fixed commands are
+shell-quoted and their GNU/Linux dependency is documented in the module.
+`stdlib/store_sql.sa` implements a deliberately small SQL subset over one
+`rows` table (SELECT/INSERT/UPDATE/DELETE, one predicate, quoted literals and
+bounded inputs). Its positive expected rows are independently regenerated with
+Python's `sqlite3` by `selfhost/stdlib_store_sql_oracle.py`; fixed syntax,
+limit, and backing-format refusal controls are in the same `.want`. The Stage 3
+extension to `./sx target test-stdlib-store` checks the SQL oracle on gen2 and
+full `sxc_native`, with syntax/limit negative controls and separate persistence
+modes wired into the target. The test also leaves a valid next-generation temp
+file, exits, then proves a fresh process ignores it and loads the prior committed
+generation. The persistence gate now uses a dedicated
+`selfhost/seed_tests/stdlib_store_persist` scratch directory, cleans it before
+each run, and removes/checks the shell-injection sentinel so runs cannot inherit
+an earlier store or poison the neighboring store/SQL suite.
+
+A shared `sd_atomic_replace_cut` acceptance seam now stops the exact production
+replacement path after each completed external-operation boundary: temp write,
+read-back, payload `sync -f`, same-directory `mv -fT`, and parent-directory
+`sync -f`. For each boundary the fixture sends SIGKILL to the Sayanox writer
+immediately after the cut, with no application cleanup; a fresh process then
+reloads the slot pair on gen2 and full `sxc_native`. Before rename,
+the reader selects valid generation 1 and ignores the valid generation-2 temp;
+after rename it selects generation 2, with the temp consumed. The five-cut
+fixture is wired into `test-stdlib-store` and passed on both backends. Both
+backends also matched every prior persistence and SQL fixture.
+
+The mutation path now holds a nonblocking `/usr/bin/flock` lock on the
+persistent `<path>.sxd-lock` sidecar across create or commit validation and slot
+replacement. A direct lock-holder/probe fixture proves that a second writer
+refuses while the lock is held. A barrier-synchronized pair of transactions,
+both derived from generation 2, proves exactly one commits generation 3, the
+other refuses, and the old generation-2 slot remains a valid rollback point.
+This protects cooperating API writers; the advisory lock does not protect
+against direct edits or callers that bypass the high-level mutation API.
+
+**Supported capability decision:** Stage 3's filesystem profile is Linux with
+`/bin/sh`, GNU `/usr/bin/mv` supporting `-fT`, GNU `/usr/bin/sync` supporting
+`-f`, util-linux `/usr/bin/flock`, Sayanox child-process support, and a writable
+parent directory on one filesystem. Temporary slots are siblings so `mv -fT`
+uses same-filesystem rename. Missing helpers, unsupported flags, lock contention,
+or nonzero helper exits refuse the mutation; there is no weaker fallback. This
+profile is accepted for the R07 claim. Other OSes/filesystems are not promised.
+
+**Durability boundary:** pre-rename payload and post-rename parent directory
+use `sync -f` (the GNU/Linux `syncfs` request). The guarantee is atomic path
+visibility plus process-crash recovery when the kernel/filesystem/device honors
+those requests. It is not a claim of power-loss durability against a dishonest
+cache, controller failure, physical media loss, or filesystem bugs. The five
+SIGKILL cuts are between completed operations; they do not test partial writes
+or interruption inside `write_file`, `sync`, or `mv` syscalls.
+
+The post-rename failure contract is now explicitly tested on gen2 and full
+`sxc_native`. `sd_tx_commit_cut(..., 6)` uses the production lock/reload/slot
+path, stops after rename, and returns refusal as though the final sync command
+had failed. The fixture proves the result is indeterminate: the commit returns
+empty, reload discovers valid generation 2 and its row, both generation-1/2
+slots remain valid, and retrying the old generation-1 transaction refuses.
+This is a controlled return-path seam, **not** injection of a real syncfs error;
+callers must reload and rebase before retrying after any final-sync failure.
+The focused `test-stdlib-store` gate passes these semantics, locks/races, and all
+five SIGKILL cuts on both backends. Stage 3 remains in progress only pending the
+exact-final-head Stage 7 proof; readers still fail closed on malformed state
+and select the prior valid generation when the newest slot is damaged.
+
+## Stage 4 implementation snapshot (focused acceptance passed)
+
+`stdlib/net.sa` now exposes a general bounded IPv4 TCP/UDP surface while keeping
+address parsing and CIDR math pure. `net_tcp_connect`, `net_tcp_listen`,
+`net_tcp_accept`, `net_udp_connect`, `net_udp_bind`, `net_socket_send`,
+`net_udp_sendto`, `net_socket_recv`, `net_udp_recvfrom`, and
+`net_socket_close` use the existing Sayanox child-process/pipe API. The helper
+`tools/sxnet_socket_relay.py` creates real AF_INET kernel sockets and uses
+length-framed stdin/stdout messages; this is independent of the fixed HTTP
+fixture bridge emitted by `tools/sxnet_io_lib.sa`. Caller payloads, including
+NUL/newline bytes, are never shell arguments. Receive results use a length-
+checked string frame so the interface remains compatible with the numeric-list
+profile: status 1=data, 0=TCP EOF, -1=error, -2=malformed frame.
+
+The documented supported profile is Linux x86-64 with gen2/full-native child
+processes, Python 3.9+ on `PATH`, the executable helper in the current repository
+checkout, IPv4 AF_INET permission, and no external network policy blocking the
+operation. `SAYANOX_SOCKET_RELAY` can select another executable helper. Missing
+helper/process support fails closed. Only numeric IPv4 is accepted; DNS, IPv6,
+TLS, nonblocking I/O, multiple TCP accepts and explicit receive deadlines are
+out of scope. TCP connect has a 5-second timeout; accept and receive calls block.
+The data cap is 4096 bytes, and `recvfrom` truncates to its requested maximum.
+Other OSes/architectures are unvalidated and outside the current claim.
+
+`./sx target test-stdlib-r07-sockets` passed on gen2 and full `sxc_native`.
+The independent frozen `.want` checks TCP request/reply, one-peer accept,
+pre-accept cancellation, UDP request/reply and peer address, binary/NUL/newline
+framing, the exact 4096-byte datagram boundary, over-cap refusal, malformed
+address/port refusal, shell-metacharacter rejection and missing-helper failure.
+Both backends produced identical output. The target is included in
+`test-stdlib-next` by default. GitHub's full-acceptance job reruns this focused
+target before arming the job-wide Python guard, then sets
+`SAYANOX_SKIP_R07_SOCKETS=1` only for the duplicate invocation inside guarded
+`./sx ci`; local `test-stdlib-next` and `./sx ci` still run it by default. Stage 4
+remains open only pending the exact-head/hosted Stage 7 proof.
+
+## Stage 5 evidence snapshot (focused acceptance passed)
+
+`stdlib/regex.sa` and the new `stdlib/toml.sa` now have a focused aggregate,
+`./sx target test-stdlib-r07-stage5`, which composes the existing bounded-regex
+runner with the TOML runner. The TOML module is deliberately a subset rather
+than a claim of full TOML 1.0: bare ASCII keys and single-component bare tables,
+comments, single-line basic/literal strings, standard basic-string escapes
+(including Unicode scalar escapes), signed 64-bit decimal integers, booleans,
+and flat mixed scalar arrays with optional trailing commas. It refuses duplicate
+keys/tables, empty named tables, dotted/quoted keys, arrays of tables, nested
+arrays, floats, dates/times, radix/separator integers and malformed UTF-8 or
+values. Resource ceilings are 65,536 document bytes, 4,096 source-line bytes,
+64 key bytes, 1,024 decoded string bytes, 1,023 entries and 64 array elements.
+The functional API provides parse/validation, typed lookup, array accessors and
+a canonical writer.
+
+`selfhost/stdlib_toml_fixture.toml` is parsed independently by Python's
+`tomllib`. `selfhost/stdlib_toml_oracle.py` derives the frozen `.want` from that
+parsed data and independently renders the canonical writer fixture; its `--check`
+mode verifies both tracked outputs are reproducible without rewriting them.
+Python's standard-library `tomllib` makes this oracle and the Stage 5/Stage 7
+aggregate require Python 3.11 or newer. The Sayanox suite compares the writer
+byte-for-byte with that Python-generated canonical TOML, checks decoded
+escaped/unicode values and parser/writer round-trip, and pins syntax/limit
+refusals. `ep_r07_toml()` checks oracle
+reproducibility, then compiles and compares seed-min, gen2, native_aot and
+sxc_native against both the oracle and each other. The regex half does the same
+four-backend comparison against its frozen Python `re` oracle and includes its
+catastrophic-input/parser-limit refusals.
+
+The latest working-tree rerun used the refreshed root entry after
+`./sx verify-entry`: **`./sx target test-stdlib-r07-stage5` returned `[OK]` in
+24.640 seconds**, exercising the regex and TOML aggregate on all four configured
+backends. The expanded TOML suite additionally checks empty
+document/string/array, LF/CRLF, mixed arrays, signed 64-bit extremes, exact
+1,024-byte string and 64-item array acceptance, over-limit refusals, and
+document/line bounds. This pass is active-worktree evidence, not clean-head or
+hosted acceptance; Stage 7 remains pending.
+
 ## Standalone-module disposition audit
 
 The baseline 45 rows are intentionally listed one by one so an inventory edit
@@ -113,55 +262,94 @@ cannot silently drop a module. `Retain` is a supported disposition only with a
 specific non-goal or duplication reason; `Wire` requires maintained fixtures
 and backend execution, not merely an import or demo.
 
-| Module | Disposition | Required/landed evidence | State |
+| Module | Disposition | Technical basis / R07 evidence | Status |
 | --- | --- | --- | --- |
-| `adv_calendar` | Pending | Compare against maintained `datetime` | Open |
-| `adv_color` | Pending | Integer/range/color-model audit | Open |
-| `adv_compress` | Pending | RLE round-trip/adversarial ratio controls | Open |
-| `adv_crypto_lite` | Pending | Toy-only security boundary | Open |
-| `adv_encode` | Pending | Compare against maintained codecs | Open |
-| `adv_finance` | Pending | Domain/cross-backend audit | Open |
-| `adv_geometry2` | Pending | Domain/cross-backend audit | Open |
-| `adv_graph_plus` | Pending | Domain/cross-backend audit | Open |
-| `adv_matrix` | Pending | Domain/cross-backend audit | Open |
-| `adv_ml` | Pending | Domain/cross-backend audit | Open |
-| `adv_net_plus` | Pending | Lexical-only boundary vs socket stage | Open |
-| `adv_parse` | Pending | Domain/cross-backend audit | Open |
-| `adv_physics` | Pending | Domain/cross-backend audit | Open |
-| `adv_pipeline` | Pending | Domain/cross-backend audit | Open |
-| `adv_search` | Pending | Domain/cross-backend audit | Open |
-| `adv_stats` | Pending | Compare against maintained `statistics` | Open |
-| `adv_structures` | Pending | Compare against maintained containers | Open |
-| `adv_text2` | Pending | Compare against maintained text layers | Open |
-| `adv_timex` | Pending | Compare against maintained `datetime` | Open |
-| `adv_validate` | Pending | Lexical-only negative controls | Open |
-| `ai_real` | Pending | Model/numerics/persistence/HTTP boundary | Open |
-| `blockchain_real` | Pending | Ledger/PoW/persistence boundary | Open |
-| `crypto_real` | Pending | Educational-only security boundary | Open |
-| `data_analysis` | Pending | Compare against statistics/data toolkit | Open |
-| `db_real` | Pending | Reconcile with durable store/SQL stage | Open |
-| `fortress_real` | Pending | Caller-applied security boundary | Open |
-| `game_real` | Pending | Deterministic ECS/save boundary | Open |
-| `guardian_real` | Pending | Scanner bypass/negative controls | Open |
-| `hug` | Pending | 103-function convenience-surface audit | Open |
-| `ibm_quantum_real` | Pending | Unauthenticated payload-only boundary | Open |
-| `legal_pentest_real` | Pending | Authorized-checklist boundary | Open |
-| `media_real` | Pending | Plan/simulation vs codec boundary | Open |
-| `os_real` | Pending | Linux `/proc` host-dependent matrix | Open |
-| `pentest_real` | Pending | Authorized bounded GET boundary | Open |
-| `pynuke` | Pending | Non-parity numerical/data boundary | Open |
-| `quantum` | Pending | Five-qubit mathematical oracle | Open |
-| `spiderx` | Pending | Parser/frontier/robots controls | Open |
-| `spiderx_fetch` | Pending | GET-only inherited limits | Open |
-| `supreme_real` | Pending | Data-model vs language-semantics boundary | Open |
-| `sxbn` | Wire | Stage 1 CLDR 0–99 oracle and four backends | Complete; Stage 1 cold CI 598/0 |
-| `sxcli` | Wire | Stage 1 real-argv matrix and malformed controls | Complete; Stage 1 cold CI 598/0 |
-| `sxlog` | Wire | Stage 1 persistent logger + `sxcfg` oracles | Complete; Stage 1 cold CI 598/0 |
-| `sxretry` | Wire | Stage 1 delay/domain/saturation oracle | Complete; Stage 1 cold CI 598/0 |
-| `vector_real` | Pending | Embeddings/persistence/GET boundary | Open |
-| `web_real` | Pending | In-memory web model vs real sockets | Open |
+| `adv_calendar` | Retain | Leap/month/quarter helpers duplicate maintained `datetime`; no separate calendar contract or timezone model. | Standalone; not counted as covered |
+| `adv_color` | Retain | Three 8-bit channel formulas only; no gamma, alpha, color-space, or clipping policy to justify a public color API. | Standalone; not counted as covered |
+| `adv_compress` | Retain | Single-byte count-pair RLE has no escaping/framing for arbitrary payloads and is not a general compression format. | Educational only; not counted as a codec |
+| `adv_crypto_lite` | Retain | Single-key XOR plus simple checksums are intentionally insecure demonstrations; no cryptographic use is claimed. | Demo only; not counted as crypto |
+| `adv_encode` | Retain | Lowercase hex and binary-text helpers overlap maintained `hex_text`/`bytes`; they add no independent codec contract. | Standalone; not counted as covered |
+| `adv_finance` | Retain | Basic numeric formulas and truncated splitting do not provide exact decimal, currency, tax, or accounting semantics; use `decimal`/`money`. | Standalone; not counted as covered |
+| `adv_geometry2` | Retain | Distance/midpoint/rectangle arithmetic overlaps `geometry`; no finite-value or coordinate-system contract. | Standalone; not counted as covered |
+| `adv_graph_plus` | Retain | ≤64-node adjacency-matrix degree/BFS convenience overlaps bounded `graph`; not a second graph representation contract. | Standalone; not counted as covered |
+| `adv_matrix` | Retain | Row-major list arithmetic trusts caller-supplied dimensions and has no matrix-shape validation or checked indexing. | Standalone; not counted as covered |
+| `adv_ml` | Retain | ReLU/leaky-ReLU/dot/sum/mean snippets are not a tensor, training, or optimizer API and overlap `ai.sa`. | Standalone; not counted as covered |
+| `adv_net_plus` | Retain | First-byte/dot-count lexical heuristics are not strict IPv4 validation; maintained `net.sa` supplies checked address helpers. | Lexical demo only; no socket claim |
+| `adv_parse` | Retain | ASCII byte predicates and integer accumulation are not a general parser; `ap_is_alpha` accepts a broad range, not just letters. | Standalone; not counted as covered |
+| `adv_physics` | Retain | Five algebra formulas have no units, physical-domain, precision, or simulation contract. | Educational formulas only |
+| `adv_pipeline` | Retain | Fixed scale/threshold/sum/take list operations are not lazy or callback pipelines and overlap maintained list helpers. | Standalone; not counted as covered |
+| `adv_search` | Retain | Byte substring search and ASCII-whitespace counting are not linguistic tokenization and overlap `text_search`. | Standalone; not counted as covered |
+| `adv_stats` | Retain | Descriptive/statistical helpers duplicate the maintained `statistics` surface; no distinct missing behavior is claimed. | Standalone; not counted as covered |
+| `adv_structures` | Retain | List-encoded stack/queue helpers copy the queue on pop (O(n)); maintained `deque`/`heap` carry bounded container contracts. | Convenience only; no complexity promise |
+| `adv_text2` | Retain | ASCII slug/word/uppercase snippets overlap maintained text modules and do not operate on Unicode graphemes or define a URL slug spec. | Standalone; not counted as covered |
+| `adv_timex` | Retain | Basic calendar/HMS helpers overlap `datetime`; no timezone, locale, or date-parse contract. | Standalone; not counted as covered |
+| `adv_validate` | Retain | Email/phone/URL-like predicates are shallow lexical checks, not RFC validation, deliverability, or security decisions. | Lexical demo only |
+| `ai_real` | Retain | List-based linear/MLP routines, local model files and optional GET dataset fetch are not a tensor/ML framework or reproducible dataset pipeline. | Example only; host/network boundaries remain |
+| `blockchain_real` | Retain | In-process chain/Merkle/PoW helpers, local persistence and GET-shaped peer calls are not consensus or authenticated P2P. | Educational ledger model only |
+| `crypto_real` | Retain | Homegrown stream/key/entropy helpers use host state and network calls; no independent security audit or production cryptography assurance. | Security-sensitive demo; not a crypto claim |
+| `data_analysis` | Retain | Numeric-list and CSV convenience functions overlap `statistics`/`data_toolkit`; no typed DataFrame, missing-value, or NaN policy. | Standalone; not counted as covered |
+| `db_real` | Retain | String-backed tables, ad hoc local files and GET wrappers do not offer a database server or durable/concurrent transaction contract; Stage 3 uses `store_*`. | Legacy model; not a SQL-server claim |
+| `fortress_real` | Retain | Caller-invoked string checks, headers, tokens and templates are not a WAF or automatic protection; no security certification. | Caller-applied demo only |
+| `game_real` | Retain | Entity/physics/path/save helpers model game data but do not provide a renderer, real-time engine, or multiplayer runtime. | Data model only |
+| `guardian_real` | Retain | Source-pattern scans and state flags are heuristic and caller-driven; they neither rewrite code nor automatically secure a site. | Scanner demo only; no shield guarantee |
+| `hug` | Retain | 103 mixed-domain convenience definitions duplicate mature modules and lack a single bounded, exhaustively reviewed contract. | Convenience surface; not counted as covered |
+| `ibm_quantum_real` | Retain | Config/QASM and request-payload helpers do not perform authenticated IBM job submission or execute on quantum hardware. | Payload/model only |
+| `legal_pentest_real` | Retain | Consent/scope/checklist/report helpers support workflow data, not a pentest engine, legal opinion, or compliance certification. | Authorized-workflow model only |
+| `media_real` | Retain | Catalog/player/metadata and transform-plan data do not decode, transcode, or stream media codecs. | Plan/state model only |
+| `os_real` | Retain | Linux `/proc`/`/etc` readers and filesystem wrappers are host/permission dependent, not a portable OS abstraction. | Host-specific example only |
+| `pentest_real` | Retain | GET probes, local host reads and named brute/fuzz helpers are not an audited, bounded authorized-testing engine. | Example only; no exploitation/security claim |
+| `pynuke` | Retain | Array/DataFrame, HTTP, filesystem, environment and timing wrappers do not implement NumPy/Pandas/Requests or Python parity. | Broad demo surface only |
+| `quantum` | Retain | Five-qubit state-vector and circuit calculations are a bounded simulator, not hardware access or a general quantum SDK. | Mathematical simulation only |
+| `spiderx` | Retain | URL/robots/HTML/frontier helpers are offline parsing/state; the separate fetch layer is GET-only and does not provide Scrapy parity. | Parser/frontier model only |
+| `spiderx_fetch` | Retain | Thin `http_get` adapter inherits curl/backend URL limits; native AOT refuses `http_get`, and no concurrent crawler is promised. | Opt-in GET adapter only |
+| `supreme_real` | Retain | Box/borrow/mutex/channel/goroutine names manipulate encoded data; they do not implement another language's ownership or concurrency runtime. | Data-model demonstration only |
+| `sxbn` | Wire | Stage 1 independently reviewed CLDR exact-integer 0–99 oracle and four-backend gate. | Complete; Stage 1 cold CI 598/0 |
+| `sxcli` | Wire | Stage 1 real-argv matrix, malformed-spec refusals and four-backend unit/argv coverage. | Complete; Stage 1 cold CI 598/0 |
+| `sxlog` | Wire | Stage 1 persistent event/logger state and escaping/cap oracles; flat config is separated into `sxcfg`. | Complete; Stage 1 cold CI 598/0 |
+| `sxretry` | Wire | Stage 1 integer domain, saturation, plan and refusal oracle on four backends. | Complete; Stage 1 cold CI 598/0 |
+| `vector_real` | Retain | Numeric embedding-like lists, local collection files and GET fetching are not a trained embedding model or hosted vector database. | Local model only; not a DB claim |
+| `web_real` | Retain | Router/session/template helpers are in-memory; Stage 4 sockets do not turn this module into an HTTP listener or production framework. | In-memory model only |
 
 Count check: 20 `adv_*`, 19 domain/convenience rows from `ai_real` through
 `supreme_real`, 4 December `sx*` rows, and 2 rows from `vector_real` onward =
-45. The new maintained `sxcfg.sa` is an extraction from `sxlog.sa`, not an
-additional baseline standalone row.
+45 total: **4 Wire, 41 Retain**. The new maintained `sxcfg.sa` is an extraction
+from `sxlog.sa`, not an additional baseline standalone row. Retained modules
+remain explicitly unaccepted standalone/example-only sources; this decision is
+not test coverage and does not promote their behavior into the standard-library
+contract.
+
+### Stage 6 inventory, census and pin-order evidence
+
+The active worktree snapshot contains **125** `stdlib/*.sa` modules: **84**
+referenced by maintained acceptance sources and **41** standalone/example-only.
+The baseline disposition table is exactly the 41 current standalone rows plus
+the four promoted December modules (`sxbn`, `sxcli`, `sxlog`, `sxretry`), with
+no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
+41 are retained with the source-level technical boundaries above. Retention is
+not acceptance coverage.
+
+The prospective tracked source census at the final R07 closure snapshot is
+**1,063 `.sa` files / 8,145,056 bytes**. The Linguist attribute audit reports **558 generated paths**, including
+152 compiler-bundle chunks; no tracked C/H or shell implementation is present.
+The only foreign-language support paths are the two test-only Python oracle
+scripts and the Linux/Python runtime socket relay listed in
+[ONLY_SAYANOX](ONLY_SAYANOX.md). The exact allowlist is reported separately by
+`all-sayanox`; an additional foreign-language path is rejected. The TOML oracle
+raises the full Stage 5/7 Python floor to 3.11+; the socket relay itself needs
+3.9+.
+
+Pin update order was contract first, entry second: updated
+`docs/full-language-v1.sha256` for the changed R07 driver/docs inputs, then
+`bootstrap/sx.sha256` for those inputs and the reviewed root `sx` rebuild.
+`sha256sum -c docs/full-language-v1.sha256`,
+`sha256sum -c bootstrap/sx.sha256`, `./sx verify-entry`, and the 243/243 driver
+migration check passed. `test-doc-claims` and `test-docsite` both returned
+`[OK]`, and `all-sayanox` reported 0 unreviewed foreign sources / 3 reviewed
+support files.
+
+**Index qualification:** these documentation/source audits were run with a
+throwaway `GIT_INDEX_FILE` populated from the pending non-generated worktree
+snapshot so Git-based counts include the new R07 files. The real index and broad
+worktree were not staged or cleaned. Re-run those Git-census gates after the
+changes are committed; Stage 7 also still requires a clean exact head and hosted
+CI/Docs checks.

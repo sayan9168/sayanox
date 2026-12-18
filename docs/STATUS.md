@@ -1,6 +1,8 @@
 # Status
 
-**R07 Stage 2 — Unicode boundaries, bidi and DUCET (current increment; R07 remains open).**
+**R07 current status — Stages 1–2 complete; focused Stages 3–5 acceptance recorded; Stage 6 audit complete on a prospective worktree snapshot; Stage 7 exact-head proof pending.**
+
+## Stage 2 evidence snapshot (completed at checkpoint `3b017b5`)
 
 Four maintained Unicode 17.0.0 modules now cover default sentence boundaries
 (`usentence`, UAX #29 rev 47), line breaking (`uline`, UAX #14 rev 55),
@@ -21,10 +23,12 @@ invalidation—plus its ABA regressions also passed the Sayanox-only
 checkpoint `3b017b5`, cold guarded `./sx ci` completed in **101m17.102s** with
 **594 `[OK]` / 0 `[FAIL]`** in the CI stream; separate guard arming and
 `./sx ci-guard-check` also passed with zero forbidden invocations.
-The live inventory is **122 = 81 maintained + 41 standalone**; the staged
-source census is **1,051 `.sa` / 8,024,710 bytes**. See
-[STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and
-[R07_CLOSURE](R07_CLOSURE.md): stages 3–7 are not claimed complete.
+At that Stage 2 checkpoint, the inventory was **122 = 81 maintained + 41
+standalone** and the source census was **1,051 `.sa` / 8,024,710 bytes**.
+Those figures are historical, not the current prospective-worktree census.
+See [STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and the
+[R07_CLOSURE](R07_CLOSURE.md) ledger for the current stage state and remaining
+exact-head/hosted proof.
 
 **R07 Stage 1 — December utility promotion (completed increment).**
 
@@ -39,7 +43,7 @@ real-argv process invocations (2,590 bytes), each byte-identical on `seed-min`,
 / 7,368,955 bytes**. Cold guarded CI on `389ca92b` finished with **598 `[OK]` /
 0 `[FAIL]`**.
 
-**2026-12-14: R01 current-documentation reconciliation and PR #151/#152 integration.**
+**R01 current-documentation reconciliation and PR #151/#152 integration (pre-R07 Stage 2 snapshot).**
 
 This increment reconciles the active guides with the current native-anchor /
 Sayanox-source architecture rather than rewriting history into present tense.
@@ -127,7 +131,7 @@ sentence.
   native-anchor pin. `v1.0.5` remains the latest release; R12 stays open for a
   freshly accepted post-`v1.0.5` publication.
 
-**Pre-rebase R01 verification baseline (2026-12-14, before PR #151/#152):**
+**Pre-rebase R01 verification baseline (before PR #151/#152):**
 registered `./sx target test-doc-claims` passed in **40.941 s**; `./sx target
 test-docsite` passed in **14.980 s**, rendered all
 **51** documents and matched its deterministic rerender. `./sx verify-entry`,
@@ -1111,9 +1115,11 @@ set split a run of underscores. Two backend facts were also forced by this
 module: `native_aot` has no list element assignment, so the three scratch lists
 are built with `push` alone (and the backwards pass is reversed by a second
 pass), and `/` is float division, so every integer division goes through
-`u8_div`. **Not** modelled: sentence boundaries (the SB rules of the same UAX),
-line breaking (UAX #14), locale tailoring and collation. Bidi and collation stay
-open, so R07 stays open.
+`u8_div`. **Not** modelled by this word-boundary module: sentence boundaries
+(the SB rules of the same UAX), line breaking (UAX #14), locale tailoring and
+collation. At this 2026-11-16 checkpoint, bidi and collation were still open;
+R07_CLOSURE records their later Stage 2 implementation and the remaining
+Stage 7 proof.
 
 **2026-11-16 update: identifier syntax — UAX #31 XID properties**
 
@@ -1141,8 +1147,9 @@ because the sweep is what disproved it. The failure contract is the text layer's
 -1 for a non-scalar, malformed UTF-8 or input over the shared 64 KiB cap, 0 for
 well formed but not an identifier. **Not** modelled: identifier equivalence
 (`uid_valid_nfkc` plus case folding), the Pattern_Syntax/Pattern_White_Space
-profiles as separate APIs, and any script restriction. Bidi, collation and real
-sockets stay open, so R07 stays open.
+profiles as separate APIs, and any script restriction. At this 2026-11-16
+checkpoint bidi, collation and real sockets were still open; later R07 Stage 2
+and Stage 4 entries record those additions. Stage 7 exact-head proof remains.
 
 **2026-11-13 update: both Unicode conformance payloads are run-time data files**
 
@@ -1181,8 +1188,9 @@ class 0 (Indic vowel signs such as U+0B47 + U+0B3E), and blocking must be
 decided by the last *non-composing* mark, not by the last character seen. The
 first version of both was wrong and the official file is what caught it.
 `examples/normalization.sa` is a runnable tour and agrees on gen2, native_aot
-and the full native compiler. **Not** case folding, collation or
-bidi — those limits are stated in `docs/STDLIB.md`, and R07 stays open.
+and the full native compiler. `unorm.sa` itself does not implement case folding
+(`ucase.sa` does), collation (`uca.sa` does) or bidi (`ubidi.sa` does); R07's
+current stage state and final proof are tracked in `R07_CLOSURE.md`.
 
 **2026-11-13 update: Unicode casing — upper, lower, title and case folding**
 
@@ -1210,7 +1218,9 @@ swapped until the cross-check failed. **Not** modelled, deliberately: the sixtee
 conditional entries (Turkish/Azeri dot rules, `Final_Sigma`, Lithuanian, Dutch
 `ij`), `NFKC_Casefold`, sentence titlecasing and collation. `examples/casing.sa`
 is a runnable tour and agrees on gen2, native_aot and the full native compiler.
-Bidi and collation stay open, and so do real sockets (NFKC/NFKD and streaming CSV landed 2026-11-16), so R07 stays open.
+At this pre-Stage-4 checkpoint, bidi, collation and the public real-socket API
+were still open. Later R07 entries record the socket implementation; R07 itself
+remains open until its remaining acceptance and exact-head proof pass.
 
 **2026-11-13 update: native32 string parameters and string-valued functions**
 The multi-ISA machine-code backend (`tools/native32.sa`, i386/AArch64/RV64IM)
@@ -1292,9 +1302,11 @@ caller-composes convention. Also repaired: `docs/REMAINING_WORK.md` had 33 liter
 backslash-n sequences that collapsed its work-register table into one
 26,920-character line; `test-doc-claims` now pins the table shape.
 
-**2026-11-13 update: pure-Sayanox source tree — JavaScript and Python retired**
-Every tracked implementation file is Sayanox. `tools/docsite.mjs` (JavaScript)
-was ported to `tools/docsite.sa` + `tools/sxdoc_lib.sa`; rendering the original
+**2026-11-13 checkpoint: JavaScript and library-pack Python generator retired**
+At that checkpoint, every tracked implementation file was Sayanox. The later
+R07 Python support exceptions listed above supersede that statement for the
+current worktree. `tools/docsite.mjs` (JavaScript) was ported to
+`tools/docsite.sa` + `tools/sxdoc_lib.sa`; rendering the original
 `docs/` with the Sayanox renderer reproduces the retired Node renderer's output
 **byte-for-byte on all 48 files** (only the generator credit in the footer
 changes), and 2,000 generated adversarial Markdown cases agreed exactly before
@@ -1307,6 +1319,14 @@ acceptance aggregate. The Vercel CLI remains an external publishing boundary in
 `docs.yml`, not tracked source. GitHub's language bar will show nothing until
 Linguist registers Sayanox — see `docs/GITHUB_LANGUAGE.md`.
 
+**2026-12-12 R07 external-support correction:** Stage 3/5 acceptance now uses
+`selfhost/stdlib_store_sql_oracle.py` and `selfhost/stdlib_toml_oracle.py` as
+host-side independent test-oracle generators; Stage 4's public IPv4 socket API
+uses `tools/sxnet_socket_relay.py` at runtime. These are explicit Python support
+exceptions, not a return of the retired library-pack generator or docsite
+renderer. The socket API is therefore not a pure-Sayanox / no-Python deployment
+claim; see [ONLY_SAYANOX](ONLY_SAYANOX.md) and [R07_CLOSURE](R07_CLOSURE.md).
+
 **2026-11-15 update: library pack — collections, graph, integer math, text, codecs, templates, money**
 Ten new stdlib modules landed: `stdlib/set.sa`, `stdlib/heap.sa`,
 `stdlib/intmath.sa`, `stdlib/graph.sa`, `stdlib/text_metric.sa`,
@@ -1315,14 +1335,15 @@ Ten new stdlib modules landed: `stdlib/set.sa`, `stdlib/heap.sa`,
 sets/heaps, checked exact integer arithmetic over `result.sa`, bounded weighted
 graph algorithms, byte-string similarity and wrapping, RFC 4648 base32,
 IPv4/CIDR/hostname validation, safe `{name}` templates over `map.sa`, and exact
-decimal money allocation/tax/discount helpers over `decimal.sa`. Nine split fixtures carry **1,617 frozen
-oracle expectations** computed outside Sayanox (Python `ipaddress`/`base64`/
-`Decimal`) and pinned as `.want` bytes; all nine match byte-for-byte on seed-min,
-gen2 and native_aot and are wired into `test-stdlib-next`. The generator was
-retired when the repository became pure Sayanox.
-`examples/library_pack.sa` is a runnable tour. This is stdlib depth, not socket
-networking, Unicode-aware text, precise GC, or closure of R07. The `sx` entry and
-pin manifests were refreshed for the gate change.
+decimal money allocation/tax/discount helpers over `decimal.sa`. At this
+2026-11-15 checkpoint the nine split fixtures carried **1,617 frozen oracle
+expectations** computed outside Sayanox (Python `ipaddress`/`base64`/`Decimal`)
+and pinned as `.want` bytes; they were then wired into `test-stdlib-next` on
+seed-min, gen2 and native_aot. The generator was retired, leaving the frozen
+expectations. This dated profile predates the R07 process-backed socket API:
+today the `net` fixture runs on gen2/native_aot, and real sockets are separately
+gated on gen2/full-native. `examples/library_pack.sa` is a runnable tour. The
+`sx` entry and pin manifests were refreshed for the gate change.
 
 **2026-11-15 update: CSV dialects (TSV, semicolon, pipe)**
 `stdlib/csv.sa` and `stdlib/csv_table.sa` now support an explicit delimiter byte
