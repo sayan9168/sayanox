@@ -108,7 +108,7 @@ show p.x
 A field value may be a whole checked expression since 2026-10-22 -- arithmetic,
 a parenthesised group, `len(...)`, a call to a function this program declared,
 or a string `+` chain -- and the field takes that expression's kind
-(`make test-full-language-expr`):
+(`./sx target test-full-language-expr`):
 
 ```sayanox
 struct Size {
@@ -176,8 +176,8 @@ and double lists, including multiple type parameters. The `NAME__k` naming
 above is gen2's lowering; seed uses reserved `_sx_gen_` names and native
 emits machine-code instances. The compiler source now uses a live generic
 minimum helper and generic source-size struct during bootstrap, gated by
-`make gen3`; this is not exhaustive full-language support. See `make test-generics`,
-`make test-seed-generics` and [GENERICS.md](GENERICS.md) for limits and tests.
+`./sx target gen3`; this is not exhaustive full-language support. See `./sx target test-generics`,
+`./sx target test-seed-generics` and [GENERICS.md](GENERICS.md) for limits and tests.
 
 ## Stage-2 forms and backend boundaries
 
@@ -273,14 +273,14 @@ work. Consult [`FEATURES.md`](FEATURES.md) and
 
 A `make` is either fully typed or fully untyped: `make f(a: num, b: num) -> num`
 or `make f(a, b)`. A partly typed parameter list, or typed parameters without a
-`-> TYPE`, is an error on seed-min, gen2 and native (`make test-typed-sig`). All three
+`-> TYPE`, is an error on seed-min, gen2 and native (`./sx target test-typed-sig`). All three
 support `num`, `str` and `list` signatures. Seed-min requires a terminal
 top-level unconditional `give`; see its typed-function subset below.
 
 ### List elements
 
 A list literal holds numbers. Each element is a numeric expression: `[a, a + 1, 2 * n]`
-works in a `make` too. A string, list or struct element is refused by name. A parenthesised element such as `[a, (a - 1)]` works on gen2 and native (`make test-list-paren`); `[a, a - 1]` is also fine (`make test-list-expr`).
+works in a `make` too. A string, list or struct element is refused by name. A parenthesised element such as `[a, (a - 1)]` works on gen2 and native (`./sx target test-list-paren`); `[a, a - 1]` is also fine (`./sx target test-list-expr`).
 
 ### Seed-min iteration boundary
 
@@ -304,7 +304,7 @@ String elements are one-byte strings, list elements are numbers. `break` and
 list literal are supported; their evaluation order is not specified here.
 The seed also supports the numeric range and checked call-source subsets
 below. Inside `make`, `for` requires a fully typed signature. `_sx_iter_` is a reserved prefix for seed-generated temporaries.
-See `make test-seed-for-literals` for the output and rejection tests.
+See `./sx target test-seed-for-literals` for the output and rejection tests.
 
 ### Numeric ranges on seed-min
 
@@ -376,10 +376,11 @@ Typed functions isolate parameters and locals from globals. New locals in a
 nested block expire at its end; repeated `hold` of an existing outer local
 reassigns it rather than shadowing it. Local kinds cannot change. String
 parameters are copied on entry so local reassignment cannot free a caller's
-string or another aliased parameter; lists remain shared references. Seed
-*string* allocations are collected since 2026-10-22 (a conservative mark &
-sweep over the builder registry, [`GC.md`](GC.md)); seed *lists* are still
-never freed. Global captures, struct-valued locals and
+string or another aliased parameter; lists remain shared references. The
+current seed profile conservatively traces strings, list headers and backing
+buffers, including transitive payload edges ([`GC.md`](GC.md)); aliases are not
+released on assignment and roots are not fully precise. Global captures,
+struct-valued locals and
 struct-valued specialization is not part of this typed subset; generic
 function signatures are supported as described below. Numeric return values
 are useful in expressions, not directly as collection sources.
@@ -532,7 +533,7 @@ An index may also call a function declared `-> num` (`values[offset()]`,
 index expressions; the arity and every declared parameter kind are checked.
 A quoted string, a call returning a string or taking a list, an unknown
 function and a wrong argument count stay refused inside `[ ]` on gen2
-(`make test-full-language-expr`, `make test-gen2-index-expr`).
+(`./sx target test-full-language-expr`, `./sx target test-gen2-index-expr`).
 
 Still unsupported: struct values as numeric-list elements, arithmetic on list
 values, and arbitrary literal-headed postfix/compound expressions outside
@@ -582,7 +583,7 @@ are insufficient, because this check conservatively permits zero iterations,
 even for a literal true condition. It does not prove termination or evaluate
 conditions. Nesting beyond 128 is not proven. Existing untyped-function
 behavior is unchanged. Quoted text/comments do not count as give statements.
-Tests: `make test-return-paths` (seed/gen2/native).
+Tests: `./sx target test-return-paths` (seed/gen2/native).
 
 The accompanying gen2 fixes keep nested else bodies separate from synthetic
 elif wrappers and preserve quotes/escapes in give expressions, including
@@ -663,7 +664,7 @@ after textual splicing. This does not add interpolation to `use` paths or
 otherwise broaden the expression grammar of struct field initializers.
 
 Generated C requires C11 (`_Generic` scalar dispatch); each hole identifier is
-evaluated once. `make test-string-interpolation` pins gen2/gen3 values, scope,
+evaluated once. `./sx target test-string-interpolation` pins gen2/gen3 values, scope,
 escaping, imports, GC retention and refusals at O0/O2. Seed/native interpolation
 and arbitrary expression/format-specifier holes remain unsupported.
 

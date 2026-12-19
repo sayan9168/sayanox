@@ -1,9 +1,182 @@
 # Status
 
-**2026-11-29: R02 current state — what native32 does and does not do**
+**R07 current status — Stages 1–2 complete; focused Stages 3–5 acceptance recorded; Stage 6 audit complete on a prospective worktree snapshot; Stage 7 exact-head proof pending.**
 
-The strict native32 backend (`tools/native32.sa`, i386/AArch64/RV64IM) has closed
-most of R02. It compiles: integer expressions, static string spans, `len`, byte
+## Stage 2 evidence snapshot (completed at checkpoint `3b017b5`)
+
+Four maintained Unicode 17.0.0 modules now cover default sentence boundaries
+(`usentence`, UAX #29 rev 47), line breaking (`uline`, UAX #14 rev 55),
+bidirectional text (`ubidi`, UAX #9 rev 51) and untailored DUCET collation
+(`uca`, UTS #10 rev 53). All 512 sentence rows, 19,338 line rows, 91,707
+`BidiCharacterTest` rows plus 770,241 `BidiTest` invocations, and complete
+208,070-row NON_IGNORABLE / 229,860-row SHIFTED UCA corpora pass with zero
+conformance failures. Raw-UCD/DUCET table, sweep and normalization/implicit
+weight depth fixtures pass on `seed-min`, `gen2` and `sxc_native`; compact
+differential companions pass on all four backends. The compact focused gate
+passed in **3m42.128s**, the full `test-stdlib-r07-unicode` aggregate passed in
+**132m18.394s**, and `ep_r07_stage2()` is unconditionally wired into
+`test-stdlib-next`. Seventeen payload identities and digests are pinned in
+`selfhost/stdlib_r07_unicode_provenance.tsv`. Generation-tagged C string-length
+caching for immutable strings—with collection-generation and explicit-release
+invalidation—plus its ABA regressions also passed the Sayanox-only
+`gen3.c == gen4.c` bootstrap fixed point in **3m46.284s**. At Stage 2 code
+checkpoint `3b017b5`, cold guarded `./sx ci` completed in **101m17.102s** with
+**594 `[OK]` / 0 `[FAIL]`** in the CI stream; separate guard arming and
+`./sx ci-guard-check` also passed with zero forbidden invocations.
+At that Stage 2 checkpoint, the inventory was **122 = 81 maintained + 41
+standalone** and the source census was **1,051 `.sa` / 8,024,710 bytes**.
+Those figures are historical, not the current prospective-worktree census.
+See [STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and the
+[R07_CLOSURE](R07_CLOSURE.md) ledger for the current stage state and remaining
+exact-head/hosted proof.
+
+**R07 Stage 1 — December utility promotion (completed increment).**
+
+Five modules have maintained four-backend frozen acceptance: repaired `sxbn`,
+`sxlog`, `sxretry`, `sxcli`, and extracted `sxcfg`. Focused
+`./tools/sxbuild target test-stdlib-r07` passed in **36 s**. Fixtures cover 100
+pinned CLDR Bengali cardinals, 155 logger expectations, 72 exact-integer retry
+expectations, 733-byte bounded config output, 54 CLI unit expectations and 14
+real-argv process invocations (2,590 bytes), each byte-identical on `seed-min`,
+`gen2`, `native_aot` and `sxc_native`. At that checkpoint the inventory was
+**118 = 77 maintained + 41 standalone** and the source census was **1,036 `.sa`
+/ 7,368,955 bytes**. Cold guarded CI on `389ca92b` finished with **598 `[OK]` /
+0 `[FAIL]`**.
+
+**R01 current-documentation reconciliation and PR #151/#152 integration (pre-R07 Stage 2 snapshot).**
+
+This increment reconciles the active guides with the current native-anchor /
+Sayanox-source architecture rather than rewriting history into present tense.
+Paired `historical-commands` blocks and narrowly scoped inline exemptions retain
+authentic retired commands and dated measurements. The expanded native
+`test-doc-claims` now checks README plus all 52 top-level `docs/*.md` guides
+(53 active guides total), marker structure and 42 negative stale-claim controls.
+It is a regression oracle for named claims and shapes, not a theorem about every
+sentence.
+
+* **Driver instructions:** fenced and inline `./sx` commands, plus example-source
+  header commands, are collected and checked against the driver's own target
+  registry. A trailing unknown sentinel makes `sxbuild` reject the complete argv
+  before executing any target; **151 unique documented targets/tools** passed
+  that non-executing preflight through the root `./sx` entry. A scratch-output
+  `./sx tool sxpkg` build and an unknown-tool exit-2 control additionally verify
+  the root tool-wrapper mapping rather than inferring it from target names. This covers `test-sxpkg`,
+  `test-sxpkg-transfer-hardening`, `tools/sxpkg` and the other documented lanes.
+  It exposed and removed the fictional `test-lsp-module-matrix` instruction, a
+  retired scraper Makefile reference, an unsupported `target native --debug`
+  flag and five example headers that used the nonexistent `run` subcommand;
+  those examples now use `./sx native <in.sa> <out>`.
+* **Standard library:** [STDLIB](STDLIB.md) once again has detailed contracts,
+  but separates **77 maintained-referenced** modules from **41
+  standalone/example-only** modules (118 total). A literal reference is not a
+  claim that every helper or backend is tested; the four repaired December
+  additions plus extracted `sxcfg` in [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md)
+  now carry four-backend frozen fixtures through `test-stdlib-next`. The gate recomputes that classification (excluding the auditor
+  itself), validates every maintained/example path, checks eight advertised
+  definition counts, 15 Unicode/CSV expectation rows and six group totals, and
+  derives the JSON/INI/store/shared-oracle counts and backend labels from live
+  files, including assertion-versus-multiline-output distinctions. This caught
+  later fixture growth and stale prose: `jd_put_raw` now has 133 assertions /
+  135 oracle lines, the shared JSON boundary fixture 103 initial + 78 later
+  assertions (181 lines), the URL/datetime/hash oracles 425 lines in total,
+  UTF-8/utext 1,445 output expectations, library-pack 1,617 assertions / 1,662
+  lines, and `ini.sa` 53 definitions. It also caught prose-only references being
+  treated as imports and the old `gen1_min` label where lane 3 now runs
+  `sxc_native`. Candidate files are now parsed line-by-line to exclude `//`
+  comments and prose strings while retaining genuine generated-fixture source;
+  a comment-only `.sa` control makes eight negative inventory controls (with
+  four positive controls). The `llm.sa` row additionally requires substantive
+  block/model calls, its `ep_next` three-lane fixture wiring and both terminal
+  oracle sentinels.
+  Unicode word-boundary, identifier, normalization and streaming-CSV oracles
+  now live under their own contracts instead of one mixed table. Dated compiler
+  rules that no longer hold—missing forward prototypes and odd-quote comment
+  failures—were moved back into history and tied to their current gates.
+* **Native/R02 boundaries:** [NATIVE](NATIVE.md) no longer describes the full
+  x86-64 compiler as a pure-min-plus-Stage-2-only prototype. The chronological
+  R02 ledger and [NATIVE32](NATIVE32.md) now distinguish landed struct, string,
+  file/process, list-growth and the bounded cross-target scalar-FP/call slice
+  from the remaining integer-width contexts outside the new scalar boundary,
+  non-i386 double-list/index and broad-expression gaps, aggregates, fixed heaps
+  and GC. The 60 KiB concat/read heap and
+  1 MiB list heap are stated separately, and already-fixed R20
+  multiply/high-multiply decoding is no longer listed as missing.
+* **Docsite, REPL and seed-collector boundaries:** [CI](CI.md) and
+  [ALL_SAYANOX_PHASE](ALL_SAYANOX_PHASE.md) now distinguish the live three-lane
+  docsite oracle and 52-document deterministic render gate from the dated
+  48-file Node-renderer comparison. Direct compilation and `sxdiag` probes
+  established that `native_aot` builds `sxrepl` and `sxbench` today: REPL parity
+  is four lanes (`calc-backend: 4`), while `sxbench` intentionally defaults to
+  the shipped full `tools/sxc_native` and offers `--native ./selfhost/native_aot`.
+  [GC](GC.md) and [SYNTAX](SYNTAX.md) now describe current seed list-header,
+  backing-buffer and transitive-payload tracing plus metadata compaction, while
+  retaining the pre-2026-10-28 non-reclamation/no-shrink figures only as dated
+  history.
+* **LSP boundary:** duplicate dated sections in [LSP](LSP.md) were removed and
+  the current capability summary now includes six-slot eviction, multiline
+  `signatureHelp` and `prepareRename`. Source inspection also corrected R05:
+  six-slot storage is not uniform six-slot request coverage—`references`,
+  `workspace/symbol` and some shared lookup helpers still inspect four open
+  overlays. R05 remains open; R01 does not claim an LSP implementation fix.
+* **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
+  `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
+  `.sa` mapping. Local preparation is not upstream eligibility. The R07 Stage 2
+  PR-head checkpoint was **1,051 tracked `.sa` files / 8,024,710 bytes**;
+  the current integrated tree after Native32 PR #154 is **1,055 / 8,033,764**
+  (the Stage 1 checkpoint was 1,036 / 7,368,955 and the integrated R01
+  baseline was 1,028 / 7,305,545; see [LINGUIST](LINGUIST.md)), **558**
+  generated-attribute paths and **152** compiler bundle chunks; R11 still requires independent
+  adoption, a separately licensed grammar and validated disambiguation/samples.
+  Registration remains **243/243**, with **66 entry**, **300 contract** and one
+  native-anchor pin. `v1.0.5` remains the latest release; R12 stays open for a
+  freshly accepted post-`v1.0.5` publication.
+
+**Pre-rebase R01 verification baseline (before PR #151/#152):**
+registered `./sx target test-doc-claims` passed in **40.941 s**; `./sx target
+test-docsite` passed in **14.980 s**, rendered all
+**51** documents and matched its deterministic rerender. `./sx verify-entry`,
+`./tools/sxfull verify` and checksum verification passed for **300 contract**,
+**66 entry** and **one native-anchor** records. The `casing`, `graphemes`,
+`normalization`, `unicode` and `words` examples compile, run and produce
+byte-identical output under the real `gen2` C-output lane, `sxc_native` and
+`native_aot`; the updated `./sx native` driver spelling was also executed for
+`words.sa`. Live and guarded `sxdiag` runs both verified **four** REPL compiler
+lanes and the bench suite.
+
+A fresh complete `./sx ci` under `ci-guard`, using a clean `RUNNER_TEMP`,
+finished with `./sx ci-guard-check` green in **6,014 s**. It reached
+`TRUE-SELFHOST-MIN-OK`, the `gen3 == gen4` fixed point,
+`SXC-NATIVE-SELFCOMPILE-OK`, `SXISAEXEC-PARITY-OK` and
+`TRUE-SELFHOST-FULL-V1-OK`, including **76** positive full-contract executions,
+**136** checked C refusals, **184** valid builtin-signature builds, **944**
+builtin refusals and the runtime/import boundary suites. This is local
+acceptance evidence for the R01 source state, not a claim that hosted checks for
+a future commit have already run. This 6,014 s run predates the PR #151/#152
+integration and is retained only as the R01 baseline, not as acceptance of the
+rebased tree. No new cryptographic assurance, hardware execution, trained
+weights, independent bootstrap or R02–R20 project closure is claimed.
+
+**Rebased PR #151/#152 integration verification:** `./sx verify-entry` passed
+in **5.482 s**. After its cold prerequisite build, the registered
+`./sx target test-doc-claims` passed in **26.708 s** with **52** active guides,
+**42** negative controls, **150** preflighted commands, **117 = 72 + 45**
+stdlib modules, the **1,028 / 7,305,545-byte** `.sa` census and the live
+Native32 boundary pins. With `seed-min` and `native` explicitly built,
+`./sx target test-docsite` passed in **10.091 s**, rendered **51** documents
+and matched its deterministic rerender. `./sx target test-native32`,
+`test-native-arm64` and `test-native-riscv64` passed in **89.067 s**,
+**88.701 s** and **100.867 s** respectively; `test-sxisaexec` passed in
+**105.725 s** and `test-fn-budget` in **52.481 s**. Contract **300**, entry
+**66** and native-anchor **one** checksum records verified. A fresh complete
+guarded `./sx ci` on this integrated source state and the hosted PR checks are
+required before merge; the older baseline above is not substituted for either.
+
+**R02 current state — bounded native32 slices, not full parity (updated 2026-12-08)**
+
+This rolling boundary began with the 2026-11-29 snapshot and incorporates the
+later dated slices below. The strict native32 backend
+(`tools/native32.sa`, i386/AArch64/RV64IM) has closed substantial bounded R02
+slices, not full native parity. It compiles: integer expressions, static string spans, `len`, byte
 indexing, nested `concat`, string-value copy, `string_eq`, `chr(<expr>)`, user
 functions (numeric and `str` parameters, `-> str` results, 8 functions /
 6 parameters / 64 live frames), numeric list literals with element reads and
@@ -12,40 +185,47 @@ writes, empty-origin lists that start with a 16-element block and grow past it
 (2026-12-04), **a number as the second `concat` operand** (2026-12-05),
 **list aliasing**
 (`hold alias = xs`, landed `7b715fb`), numeric structs with field assignment and
-whole-struct `show` (`92cddb4`), `read_file`/`write_file`, **constant-folded
-doubles** (2026-11-30), and a **double shown at run time** (2026-12-01): on i386
-`show <decimal literal>` pushes the value's two 32-bit words and formats it with
-a 656-byte `%g` routine emitted into the image, matching `printf("%g")` on 42
-cross-checked values -- ordinary, both notation switches, and the half-to-even
-rounding ties that a truncating implementation gets wrong. AArch64 and RV64IM
-have no such routine and fold the same literal at compile time; all three
-targets are gated to print identical bytes against one oracle, i386 by
-execution on this host and the other two under `sxisaexec`. Fixtures:
-`fp_show.sa` (folded) and `fp_runtime.sa` (run time).
+whole-struct `show` (`92cddb4`), chunked `read_file`/`write_file`,
+**constant-folded doubles** (2026-11-30), and **selected run-time doubles on all
+three targets** (i386 from 2026-12-01; AArch64/RV64IM in PR #151). i386 uses x87
+and its in-image `%g` routine; AArch64 uses hardware FP plus an embedded
+integer-only formatter; RV64IM uses an embedded integer-only binary64 helper.
+The cross-target oracles cover stored/reassigned static and frame-local values,
+`+ - * /`, the pinned comparison/numeric-condition forms, `%` zero-divisor
+behavior, `numstr`, a run-time second `concat` operand, `chr` of a double
+expression, a run-time double `exit` status and run-time long literals.
+The 14-fixture positive table is `chr_expr_div`, `concat_num_double`,
+`fp_call`, `fp_call_prop`, `fp_double_arith`, `fp_double_assign_int`,
+`fp_double_call_arith`, `fp_double_chr`, `fp_double_cond`,
+`fp_double_condvar`, `fp_double_intvar`, `fp_double_param_arith`,
+`fp_runtime_smoke` and `numstr_double`; `fp_stored.sa` and `fp_reassign.sa`
+are separate oracle cases. `fp_mod_zero.sa` and `exit_double_runtime.sa` also
+pin runtime outcomes. ELF64 images execute under `sxisaexec`.
 
-A double can now also be **stored**: `hold x = 1.5` allocates an 8-byte slot
-(low word at `slot`, high word at `slot + 4`) in the frame or the static data,
-records the kind of the slot (`1` = string pair, `2` = double) beside the name,
-and `show x` loads both words and reuses the same `%g` routine. That is the
-8-byte memory model for variables on i386; the two other targets refuse it by
-name (*"storing a double is not supported on this target yet; only i386 has a
-floating-point unit"*) rather than emit an image that would print nonsense.
-Copying a stored double (`hold b = a`) copies the kind with the value, and a
-frame-local and a static double are addressed identically, because a slot is
-always a byte displacement. Fixture `fp_stored.sa` (7 lines: positive, small,
-long fraction, negative, copy, arithmetic interaction, negative copy) matches
-the C lane byte for byte.
+A stored double has the same 8-byte `(low, high)` slot model on every target:
+`hold x = 1.5`, `hold b = a` and supported reassignment preserve both words and
+the slot kind (`1` = string pair, `2` = double). This scalar support is not the whole i386 FP surface: AArch64/RV64IM support
+only the tested double parameter/result call shapes and still refuse
+double-valued indices, double lists/growth/aliases and broad composite forms.
 
-One R02 item is **still open** after the 2026-12-05 work below:
+The itemized R02 remainder remains **open** after PR #151/#152 and the
+2026-12-08 increments:
 
-| Gap | Why it is open | Size |
-| --- | --- | --- |
-| Integer width | arithmetic on integers is 32-bit: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is no longer part of this gap: since 2026-12-04 it is a double value (`hold m = 3000000000` then `show m` → `3e+09`, as in the C lanes). An expression of literals alone folds in double precision and agrees (`show 2147483647 + 1` → `2.14748e+09`, `show 3000000000 + 1` → `3e+09`), and an expression with one double operand is evaluated on the x87 unit. The *spelling* of a 32-bit integer is no longer part of this gap: since 2026-12-03 all three targets print one with the C lanes' `%g` form | needs a tagged result, not a wider add |
+| Gap | Current boundary |
+| --- | --- |
+| Integer width | The 2026-12-08 scalar widening is cross-ISA: no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while`, scalar holds/reassignment, and eligible arithmetic-only `make` results preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). A make return is widened only when every call site consumes the whole call in `show` or stores/assigns it directly to a top-level scalar slot. `fp_int_width.sa` and `fp_int_width_store.sa` check the supported contexts against the C oracle. Integer-list elements, call-mixed arithmetic/results and other ineligible call shapes remain 32-bit (`fp_int_width_scope.sa`); broader expression contexts are not promoted. Literal-only expressions still fold in double precision on all targets. |
+| Non-i386 FP calls, lists and indices | AArch64/RV64IM support the pinned scalar runtime-FP slice and selected double parameter/result call shapes, including the tested `fp_call`, `fp_call_prop`, `fp_double_param_arith` and `fp_double_call_arith` forms. They still refuse double-valued indices, double-element lists/growth/aliases and broad `fp_expr`/`fp_cmp` composites; other call/expression combinations remain bounded. i386 retains the broader double-call/list/index surface. |
+| Aggregates and fixed heaps | List parameters/results, whole-list rebinding, nested/list/double struct fields and struct call results remain open. Growable lists have a separate 1 MiB `brk` heap (131072 32-bit elements in one list); strings and `read_file` share the bounded 60 KiB concat/read heap; neither heap reclaims outgrown/dead spans in native32. |
+| Runtime breadth and GC | The bounded file/process surface is landed, but appending, directory APIs, larger inputs, broader language/runtime parity and a native32 collector remain outside the accepted subset. See [REMAINING_WORK](REMAINING_WORK.md) and [NATIVE32](NATIVE32.md); R02 is not closed. |
+
+**2026-12-08 cross-ISA run-time integer-width slice.** No-call scalar arithmetic used directly by `show` or a numeric condition, scalar holds/reassignment, and eligible arithmetic-only `make` returns/stores now preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). The make-return ABI is widened only if every call site consumes the whole call in `show` or a top-level scalar store/assignment and no return path mixes arithmetic with a call. `fp_int_width.sa` and `fp_int_width_store.sa` check the positive cases against the C oracle; `fp_int_width_scope.sa` pins integer-list elements and call-mixed expressions/results to the existing 32-bit path. All three native target gates passed with deterministic images and output oracles; see [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Other call-site shapes, broader expressions, integer-list elements and call-mixed arithmetic remain outside the widening. R02 remains open.
+
 A second item, a double as a **list element**, closed on i386 on 2026-12-03
 (below), and a third, a decimal literal of any length, with it: a literal past
 15 significant digits or 22 decimal places is now converted to the correctly
-rounded double the C lanes' `strtod` returns instead of being refused. On
-AArch64 and RV64IM a run-time double is still refused by name.
+rounded double the C lanes' `strtod` returns instead of being refused. At that 2026-12-03 step AArch64 and RV64IM refused run-time doubles; PR #151
+later landed the scalar slice above, while double lists remain non-i386
+refusals.
 
 A fourth item, the **spelling of an integer printed at run time**, closed on
 2026-12-03: all three targets now print a 32-bit integer the way the C lanes
@@ -53,16 +233,21 @@ print a number, `%g` of its double value -- the plain digits below 1000000
 (`999999`) and six significant digits with an `e+XX` exponent from 1000000 up
 (`1000000` → `1e+06`, `1234567` → `1.23457e+06`, `9999995` → `1e+07`,
 `-2147483648` → `-2.14748e+09`), rounded to nearest with ties to even. Fixture
-`int_g_print.sa` (8308-byte image on all three targets; the oracle is the C
-lane). The arithmetic is still 32-bit, so the first row of the table above
-stands.
+`int_g_print.sa` (8656-byte i386 image with x87 workspace; 8308 bytes on the
+AArch64/RV64IM integer-only-expression paths; the oracle is the C lane). Its output remains byte-identical on
+all three. The direct-display/condition widening leaves integer-typed stored values and
+list elements unchanged, as well as arithmetic mixed with calls. The later
+make-return slice retypes only eligible no-call arithmetic returns whose call
+sites all show the whole result directly; other result shapes remain open.
 
 A fifth item, an **integer literal of 2^31 or more**, closed on 2026-12-04:
 such a literal is a double value everywhere, because the C lanes keep every
 number as a double. `hold m = 3000000000` then `show m` prints `3e+09` on
 i386, and every constant over such literals -- an arithmetic expression, a
 comparison, a `when`/`while` condition, a `&&`/`||` chain -- folds on all three
-targets. The same work closed nine silent wrong answers on i386: a double can
+targets. `big_literal_runtime.sa` remains i386-only because it combines a
+stored big literal with double list and call forms, although scalar stored
+doubles themselves now run on all three targets. The same work closed nine silent wrong answers on i386: a double can
 no longer be stored in a numeric struct field, assigned to a string field,
 passed to a `str` parameter, given by a `-> str` make, used as a `concat`
 operand, or cross the two 8-byte kinds in a `hold`.
@@ -81,6 +266,17 @@ shared ring and single child slot; a second live spawn fails the same way the
 over a variable path, on all three targets) and the four-lane `spm`/`sp3`
 spawn probes answer the same bytes on the x86-64 lane, i386, AArch64 and
 RV64IM. See [the gate log](gate-logs/2026-12-08-r02-run-command-spawn.md).
+
+**2026-12-08: `read_file` of any length below the heap — landed.** The builtin
+used to perform one bounded 4096-byte read, so a longer file lost its tail. It
+now reads the descriptor to EOF in 4096-byte chunks into the concat bump heap,
+so the result is an ordinary heap span that outlives the call (and a second
+read's bytes survive too), the walk that stops at the first NUL leaves the
+newline it always did, and a file larger than the 60 KiB heap exits 1 with no
+output exactly like an oversized `concat`. Fixture `read_big.sa` over a
+5001-byte data file answers the same seven values on the x86-64 lane, i386,
+AArch64 and RV64IM. See
+[the gate log](gate-logs/2026-12-08-r02-read-file-length.md).
 
 **2026-12-08: `arg_count`/`arg` and `getenv` — landed.** The three
 process-surface builtins now lower on i386/AArch64/RV64IM: `arg_count()`
@@ -270,17 +466,21 @@ copies the old block and updates the descriptor. Every read and write goes
 through the pointer word, so elements written before the move are still there,
 an alias (`hold alias = xs`) sees the move because it shares the descriptor,
 and a list of doubles grows the same way on i386. The heap is a bump allocator
-with no free, so the old block is abandoned: one list of 32-bit elements holds
-4096 of them, and the push that would need a larger block exits 1 with no
-output, like the concat heap and the index bounds; a block that ends exactly on
+with no free, so the old block is abandoned: the list heap is the single 1 MiB
+`brk` grant the image asks for, so one list of 32-bit elements holds 131072 of
+them, and the push that would need a larger block exits 1 with no
+output, like the concat heap and the index bounds. That bound is the backend's
+and not the host's -- i386's `brk` would grant more, so the allocator compares
+the block's end against the break it was given instead of raising it again, and
+the out-of-memory answer is the same on all three targets; a block that ends exactly on
 the heap's last byte fits, as a `concat` whose cursor lands there does. A
 growable list in a frame
 costs 19 words instead of 17 (the capacity and pointer words), which
 `docs/BUDGET.md`, the independent budget model and `list_grow_fixed.sa` now
-state. Fixtures `list_grow.sa` (8308 bytes on all three targets, past sixteen
-through both names), `list_grow_exact.sa` (22724 bytes on all three, the exact
-fit), `fp_list_grow.sa` (9064 bytes on i386; the empty-origin
-forms moved out of `fp_list.sa`, now 8992) and `list_grow_heap.sa` (the 4097th
+state. Fixtures `list_grow.sa` (8316 bytes on all three targets, past sixteen
+through both names), `list_grow_exact.sa` (22732 bytes on all three, the exact
+fit), `fp_list_grow.sa` (9072 bytes on i386; the empty-origin
+forms moved out of `fp_list.sa`, now 8992) and `list_grow_heap.sa` (the 131073rd
 push exits 1 with no output on all three targets);
 `list_grow_capacity.sa` is gone. 966-pair sweep against the previous tool: 25
 differences, every one a fixture with an empty-origin list that is pushed, and
@@ -915,9 +1115,11 @@ set split a run of underscores. Two backend facts were also forced by this
 module: `native_aot` has no list element assignment, so the three scratch lists
 are built with `push` alone (and the backwards pass is reversed by a second
 pass), and `/` is float division, so every integer division goes through
-`u8_div`. **Not** modelled: sentence boundaries (the SB rules of the same UAX),
-line breaking (UAX #14), locale tailoring and collation. Bidi and collation stay
-open, so R07 stays open.
+`u8_div`. **Not** modelled by this word-boundary module: sentence boundaries
+(the SB rules of the same UAX), line breaking (UAX #14), locale tailoring and
+collation. At this 2026-11-16 checkpoint, bidi and collation were still open;
+R07_CLOSURE records their later Stage 2 implementation and the remaining
+Stage 7 proof.
 
 **2026-11-16 update: identifier syntax — UAX #31 XID properties**
 
@@ -945,8 +1147,9 @@ because the sweep is what disproved it. The failure contract is the text layer's
 -1 for a non-scalar, malformed UTF-8 or input over the shared 64 KiB cap, 0 for
 well formed but not an identifier. **Not** modelled: identifier equivalence
 (`uid_valid_nfkc` plus case folding), the Pattern_Syntax/Pattern_White_Space
-profiles as separate APIs, and any script restriction. Bidi, collation and real
-sockets stay open, so R07 stays open.
+profiles as separate APIs, and any script restriction. At this 2026-11-16
+checkpoint bidi, collation and real sockets were still open; later R07 Stage 2
+and Stage 4 entries record those additions. Stage 7 exact-head proof remains.
 
 **2026-11-13 update: both Unicode conformance payloads are run-time data files**
 
@@ -985,8 +1188,9 @@ class 0 (Indic vowel signs such as U+0B47 + U+0B3E), and blocking must be
 decided by the last *non-composing* mark, not by the last character seen. The
 first version of both was wrong and the official file is what caught it.
 `examples/normalization.sa` is a runnable tour and agrees on gen2, native_aot
-and the full native compiler. **Not** case folding, collation or
-bidi — those limits are stated in `docs/STDLIB.md`, and R07 stays open.
+and the full native compiler. `unorm.sa` itself does not implement case folding
+(`ucase.sa` does), collation (`uca.sa` does) or bidi (`ubidi.sa` does); R07's
+current stage state and final proof are tracked in `R07_CLOSURE.md`.
 
 **2026-11-13 update: Unicode casing — upper, lower, title and case folding**
 
@@ -1014,7 +1218,9 @@ swapped until the cross-check failed. **Not** modelled, deliberately: the sixtee
 conditional entries (Turkish/Azeri dot rules, `Final_Sigma`, Lithuanian, Dutch
 `ij`), `NFKC_Casefold`, sentence titlecasing and collation. `examples/casing.sa`
 is a runnable tour and agrees on gen2, native_aot and the full native compiler.
-Bidi and collation stay open, and so do real sockets (NFKC/NFKD and streaming CSV landed 2026-11-16), so R07 stays open.
+At this pre-Stage-4 checkpoint, bidi, collation and the public real-socket API
+were still open. Later R07 entries record the socket implementation; R07 itself
+remains open until its remaining acceptance and exact-head proof pass.
 
 **2026-11-13 update: native32 string parameters and string-valued functions**
 The multi-ISA machine-code backend (`tools/native32.sa`, i386/AArch64/RV64IM)
@@ -1096,9 +1302,11 @@ caller-composes convention. Also repaired: `docs/REMAINING_WORK.md` had 33 liter
 backslash-n sequences that collapsed its work-register table into one
 26,920-character line; `test-doc-claims` now pins the table shape.
 
-**2026-11-13 update: pure-Sayanox source tree — JavaScript and Python retired**
-Every tracked implementation file is Sayanox. `tools/docsite.mjs` (JavaScript)
-was ported to `tools/docsite.sa` + `tools/sxdoc_lib.sa`; rendering the original
+**2026-11-13 checkpoint: JavaScript and library-pack Python generator retired**
+At that checkpoint, every tracked implementation file was Sayanox. The later
+R07 Python support exceptions listed above supersede that statement for the
+current worktree. `tools/docsite.mjs` (JavaScript) was ported to
+`tools/docsite.sa` + `tools/sxdoc_lib.sa`; rendering the original
 `docs/` with the Sayanox renderer reproduces the retired Node renderer's output
 **byte-for-byte on all 48 files** (only the generator credit in the footer
 changes), and 2,000 generated adversarial Markdown cases agreed exactly before
@@ -1111,6 +1319,14 @@ acceptance aggregate. The Vercel CLI remains an external publishing boundary in
 `docs.yml`, not tracked source. GitHub's language bar will show nothing until
 Linguist registers Sayanox — see `docs/GITHUB_LANGUAGE.md`.
 
+**2026-12-12 R07 external-support correction:** Stage 3/5 acceptance now uses
+`selfhost/stdlib_store_sql_oracle.py` and `selfhost/stdlib_toml_oracle.py` as
+host-side independent test-oracle generators; Stage 4's public IPv4 socket API
+uses `tools/sxnet_socket_relay.py` at runtime. These are explicit Python support
+exceptions, not a return of the retired library-pack generator or docsite
+renderer. The socket API is therefore not a pure-Sayanox / no-Python deployment
+claim; see [ONLY_SAYANOX](ONLY_SAYANOX.md) and [R07_CLOSURE](R07_CLOSURE.md).
+
 **2026-11-15 update: library pack — collections, graph, integer math, text, codecs, templates, money**
 Ten new stdlib modules landed: `stdlib/set.sa`, `stdlib/heap.sa`,
 `stdlib/intmath.sa`, `stdlib/graph.sa`, `stdlib/text_metric.sa`,
@@ -1119,14 +1335,15 @@ Ten new stdlib modules landed: `stdlib/set.sa`, `stdlib/heap.sa`,
 sets/heaps, checked exact integer arithmetic over `result.sa`, bounded weighted
 graph algorithms, byte-string similarity and wrapping, RFC 4648 base32,
 IPv4/CIDR/hostname validation, safe `{name}` templates over `map.sa`, and exact
-decimal money allocation/tax/discount helpers over `decimal.sa`. Nine split fixtures carry **1,617 frozen
-oracle expectations** computed outside Sayanox (Python `ipaddress`/`base64`/
-`Decimal`) and pinned as `.want` bytes; all nine match byte-for-byte on seed-min,
-gen2 and native_aot and are wired into `test-stdlib-next`. The generator was
-retired when the repository became pure Sayanox.
-`examples/library_pack.sa` is a runnable tour. This is stdlib depth, not socket
-networking, Unicode-aware text, precise GC, or closure of R07. The `sx` entry and
-pin manifests were refreshed for the gate change.
+decimal money allocation/tax/discount helpers over `decimal.sa`. At this
+2026-11-15 checkpoint the nine split fixtures carried **1,617 frozen oracle
+expectations** computed outside Sayanox (Python `ipaddress`/`base64`/`Decimal`)
+and pinned as `.want` bytes; they were then wired into `test-stdlib-next` on
+seed-min, gen2 and native_aot. The generator was retired, leaving the frozen
+expectations. This dated profile predates the R07 process-backed socket API:
+today the `net` fixture runs on gen2/native_aot, and real sockets are separately
+gated on gen2/full-native. `examples/library_pack.sa` is a runnable tour. The
+`sx` entry and pin manifests were refreshed for the gate change.
 
 **2026-11-15 update: CSV dialects (TSV, semicolon, pipe)**
 `stdlib/csv.sa` and `stdlib/csv_table.sa` now support an explicit delimiter byte

@@ -516,7 +516,10 @@ make mp_test_sxdiag() -> num {
   hold p16 = gl_must_write("selfhost/seed_tests/sxdiag_run_seed.sa", "hold n = run_command(\"true\")\nshow n\n")
   hold p17 = pg_expect_failure("./selfhost/seed/sxc_seed_min selfhost/seed_tests/sxdiag_run_seed.sa >/dev/null 2>selfhost/seed_tests/sxdiag_run_seed.err", "test-sxdiag refusal")
   hold p18 = pr_assert("selfhost/seed_tests/sxdiag_run_seed.err", "unknown function or builtin", 0, 0, 0, 0, 1)
-  hold p19 = pg_expect_failure("./selfhost/native_aot selfhost/seed_tests/sxdiag_run_seed.sa selfhost/seed_tests/sxdiag_run_native 2>/dev/null", "test-sxdiag refusal")
+  // Native AOT gained run_command/getenv on 2026-12-08 (docs/STATUS.md);
+  // seed-min still refuses them above, while native must now agree with gen2.
+  hold p19 = pg_command("./selfhost/native_aot selfhost/seed_tests/sxdiag_run_seed.sa selfhost/seed_tests/sxdiag_run_native 2>/dev/null", "test-sxdiag native run_command")
+  hold p19b = gl_assert_out("./selfhost/seed_tests/sxdiag_run_native", "0", "selfhost/seed_tests/sxported.stdout")
   hold p20 = gl_must_write("selfhost/seed_tests/sxdiag_env.sa", "show getenv(\"SXDIAG_MARK\")\nhold unset = getenv(\"SXDIAG_NOT_SET\")\nshow concat(\"[\", concat(unset, \"]\"))\nwhen string_eq(getenv(\"SXDIAG_MODE\"), \"on\") { show \"mode-on\" }\n")
   hold p21 = pg_emit_stream(1, "selfhost/seed_tests/sxdiag_env.sa", "selfhost/seed_tests/sxdiag_env.c", 0, "/dev/null", "selfhost/seed_tests/sxdiag_env.c.err")
   hold p22 = gl_compile_c("selfhost/seed_tests/sxdiag_env.c", "selfhost/seed_tests/sxdiag_env", "-O2 -Werror=implicit-function-declaration")
@@ -524,7 +527,9 @@ make mp_test_sxdiag() -> num {
   hold p24 = gl_assert_out("./selfhost/seed_tests/sxdiag_env", "\n[]", "selfhost/seed_tests/sxported.stdout")
   hold p25 = pg_expect_failure("./selfhost/seed/sxc_seed_min selfhost/seed_tests/sxdiag_env.sa >/dev/null 2>selfhost/seed_tests/sxdiag_env_seed.err", "test-sxdiag refusal")
   hold p26 = pr_assert("selfhost/seed_tests/sxdiag_env_seed.err", "unknown function or builtin", 0, 0, 0, 0, 1)
-  hold p27 = pg_expect_failure("./selfhost/native_aot selfhost/seed_tests/sxdiag_env.sa selfhost/seed_tests/sxdiag_env_native 2>/dev/null", "test-sxdiag refusal")
+  hold p27 = pg_command("./selfhost/native_aot selfhost/seed_tests/sxdiag_env.sa selfhost/seed_tests/sxdiag_env_native 2>/dev/null", "test-sxdiag native getenv")
+  hold p27b = gl_assert_out("SXDIAG_MARK=marked SXDIAG_MODE=on ./selfhost/seed_tests/sxdiag_env_native", "marked\n[]\nmode-on", "selfhost/seed_tests/sxported.stdout")
+  hold p27c = gl_assert_out("./selfhost/seed_tests/sxdiag_env_native", "\n[]", "selfhost/seed_tests/sxported.stdout")
   // The `calc` suite pins the ecosystem tools: the REPL's session protocol and
   // the scaffolding/test-runner CLI. It needs the native backend next to the
   // other three arguments, so it runs after they exist.
@@ -535,7 +540,7 @@ make mp_test_sxdiag() -> num {
   // print the same answers as the binary the user gets.
   hold p31 = pg_command("./tools/sxdiag calc-backend ./selfhost/seed/sxc_seed_min ./selfhost/gen2 ./selfhost/native_aot selfhost/seed_tests/sxdiag-calc-backend", "test-sxdiag child command")
   hold p32 = pg_probe("./tools/sxdiag calc-backend ./selfhost/seed/sxc_seed_min ./selfhost/gen2 ./selfhost/native_aot selfhost/seed_tests/sxdiag-calc-backend", 1, "selfhost/seed_tests/sxdiag-calc-backend.log")
-  hold p33 = pr_assert("selfhost/seed_tests/sxdiag-calc-backend.log", "calc-backend: 3", 0, 0, 0, 0, 1)
+  hold p33 = pr_assert("selfhost/seed_tests/sxdiag-calc-backend.log", "calc-backend: 4", 0, 0, 0, 0, 1)
   // The compiler report tool: only its equality half is a promise, so the gate
   // asserts the report shape and both strict checks, never a millisecond figure.
   // The work directory is wiped first: this gate leaves fake compilers behind, and
@@ -1193,6 +1198,25 @@ make mp_test_seed_collector() -> num {
   hold p12 = gl_assert_eq_num(lm_capture("./selfhost/seed_tests/sgc_drop_native", 65536, "selfhost/seed_tests/sgc_drop_native.out", "selfhost/seed_tests/sxmore_limit"), 0, "test-seed-collector limited child")
   hold p13 = pg_capture("./selfhost/seed_tests/sgc_drop_ms", "selfhost/seed_tests/sgc_drop_ms.out")
   hold p14 = gl_assert_files_eq("selfhost/seed_tests/sgc_drop_ms.out", "selfhost/seed_tests/sgc_drop_native.out", "test-seed-collector parity")
+  }
+  // The native runtime's two-slot strlen cache is mirrored by both C-output
+  // profiles. Exercise threshold boundaries, slot eviction, negative indices
+  // and collections on all four backends; the C metadata probe forces ABA reuse.
+  hold slc0 = pg_emit_stream(0, "selfhost/runtime_strlen_cache_test.sa", "selfhost/seed_tests/slc_seed.c", 0, "/dev/null", "selfhost/seed_tests/slc_seed.err")
+  hold slc1 = gl_compile_c("selfhost/seed_tests/slc_seed.c", "selfhost/seed_tests/slc_seed", "-O2 -Werror=implicit-function-declaration -Werror=incompatible-pointer-types")
+  hold slc2 = pg_emit_stream(1, "selfhost/runtime_strlen_cache_test.sa", "selfhost/seed_tests/slc_gen2.c", 0, "/dev/null", "selfhost/seed_tests/slc_gen2.err")
+  hold slc3 = gl_compile_c("selfhost/seed_tests/slc_gen2.c", "selfhost/seed_tests/slc_gen2", "-O2 -Werror=implicit-function-declaration -Werror=incompatible-pointer-types")
+  hold slc4 = pg_emit_stream(5, "selfhost/runtime_strlen_cache_test.sa", "selfhost/seed_tests/slc_native", 0, "/dev/null", "selfhost/seed_tests/slc_native.err")
+  hold slc5 = pg_capture("./selfhost/seed_tests/slc_seed", "selfhost/seed_tests/slc_seed.out")
+  hold slc6 = pg_capture("./selfhost/seed_tests/slc_gen2", "selfhost/seed_tests/slc_gen2.out")
+  hold slc7 = pg_capture("./selfhost/seed_tests/slc_native", "selfhost/seed_tests/slc_native.out")
+  hold slc8 = gl_assert_files_eq("selfhost/seed_tests/slc_seed.out", "selfhost/runtime_strlen_cache_test.want", "strlen cache seed oracle")
+  hold slc9 = gl_assert_files_eq("selfhost/seed_tests/slc_seed.out", "selfhost/seed_tests/slc_gen2.out", "strlen cache gen2 parity")
+  hold slc10 = gl_assert_files_eq("selfhost/seed_tests/slc_seed.out", "selfhost/seed_tests/slc_native.out", "strlen cache native parity")
+  when path_kind("selfhost/native_aot") == 1 {
+    hold slc11 = pg_emit_stream(2, "selfhost/runtime_strlen_cache_test.sa", "selfhost/seed_tests/slc_aot", 0, "/dev/null", "selfhost/seed_tests/slc_aot.err")
+    hold slc12 = pg_capture("./selfhost/seed_tests/slc_aot", "selfhost/seed_tests/slc_aot.out")
+    hold slc13 = gl_assert_files_eq("selfhost/seed_tests/slc_seed.out", "selfhost/seed_tests/slc_aot.out", "strlen cache native_aot parity")
   }
   hold metadata = sgm_test_metadata()
   give 0

@@ -1,5 +1,15 @@
 # 2026-12-05 — an empty-origin list grows past its first block (R02, native32)
 
+> **Superseded in part (2026-12-08).** The 4096-element bound below was the
+> `brk` allocator asking for another 512 KiB whenever a block did not fit,
+> which made the refusal point depend on the host kernel — and made it
+> unreachable on i386, where `brk` always succeeds. The list heap is now the
+> single 1 MiB `brk` grant, so one list of 32-bit elements holds 131072 and
+> the 131073rd push exits 1 on all three targets. Fixture sizes also moved:
+> `list_grow` and `list_grow_exact` are 8316/22732 and `fp_list_grow` is
+> 9072. See
+> [2026-12-08-r02-list-heap-bound](2026-12-08-r02-list-heap-bound.md).
+
 ## What landed
 
 * **The seventeenth `push` into `hold xs = []` is an ordinary push.** Until this

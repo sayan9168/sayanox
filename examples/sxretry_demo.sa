@@ -1,11 +1,14 @@
-// Demo for stdlib/sxretry.sa
+// Caller-driven retry arithmetic; this module never sleeps or runs callbacks.
 use "stdlib/sxretry.sa"
 
 show sxretry_clamp_attempts(3)
 show sxretry_clamp_attempts(100)
+show sxretry_linear_ms(100, 3, 5000)
 show sxretry_backoff_ms(100, 0, 5000)
 show sxretry_backoff_ms(100, 1, 5000)
 show sxretry_backoff_ms(100, 3, 5000)
 show sxretry_backoff_ms(100, 10, 2000)
+show sxretry_total_ms(2, 100, 4, 5000)
+show sxretry_backoff_ms(-1, 0, 5000) // -1: malformed domain
 show sxretry_ok(1)
 show sxretry_ok(0)

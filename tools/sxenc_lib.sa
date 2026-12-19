@@ -679,6 +679,9 @@ make bname_str(i: num) -> str {
   when i == 36 {
     give "bytesf64"
   }
+  when i == 50 {
+    give "httpget"
+  }
   give concat("id", istr(i))
 }
 

@@ -2,7 +2,7 @@
 
 ## Scope and current status
 
-The selected goal is **all maintained source in Sayanox**, retaining compiler C-output compatibility and its tests. Necessary host tools remain external dependencies; generated C output is allowed. A native binary anchor is an explicitly accepted trust input, **not** an independent source-trust proof.
+The selected goal is **Sayanox ownership of the maintained compiler/build/runtime/library core**, retaining compiler C-output compatibility and its tests. Three exact Python support files are permitted for R07: two test-oracle generators and the Linux IPv4 socket relay (see [ONLY_SAYANOX](ONLY_SAYANOX.md)). Necessary host tools remain external dependencies; generated C output is allowed. A native binary anchor is an explicitly accepted trust input, **not** an independent source-trust proof.
 
 The native compiler and minimal-seed bootstrap implementations now use Sayanox.
 `seed-min-bin`, missing-seed reconstruction and `sx bootstrap` no longer compile
@@ -24,13 +24,15 @@ sha256sum -c bootstrap/sx.sha256
 
 `native-bootstrap` and `sxc-native` use `tools/sxnative_bootstrap_lib.sa`:
 
-1. Verify `bootstrap/native.sha256`, covering the anchor and its transitive Sayanox compiler sources.
+1. Verify `bootstrap/native.sha256`, which pins the native anchor; `bootstrap/sx.sha256` pins the reviewed entry and source graph.
 2. `bootstrap/sxc_native.bin` builds native compiler 1 from `tools/sxc_native.sa`.
 3. Compiler 1 builds compiler 2; compiler 2 builds compiler 3.
 4. Require compiler 2 == compiler 3 == the pinned anchor.
 5. Atomically install `tools/sxc_native` only after verification.
 
 No C compiler, libc linker, or C seed is used. The anchor is a static Linux x86-64 ELF. Cleanup preserves it. Self-reproduction and hashes detect drift, not trusting-trust attacks; stronger assurance requires independent/diverse reconstruction and review.
+
+**2026-12-12 worktree update:** after review of the native compiler's transitive source changes, stage 1 rebuilt to 765,952 bytes (SHA-256 `d67456aabae385e4b1a48b784e2929a31d9cf449e5ca920a6d25b59214175805`), stages 2/3 converged at 802,816 bytes (SHA-256 `aa5ce1a8c114c919ac11006bcc800fc2ffac9f8fe3fd7c0b5012bd1823e0e1e1`), and stage 3 reproduced itself as stage 4. The pinned anchor/audit and source manifest were refreshed from that reviewed fixed point; `sx` was rebuilt and checked with `./sx verify-entry`. `./sx target native-bootstrap`, `./sx target test-native-bootstrap` and `./sx target test-list-struct-fields` now pass locally. This repairs the local source/anchor mismatch; it is not an independent bootstrap proof and does not replace guarded CI.
 
 ## Minimal-seed reconstruction
 

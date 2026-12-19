@@ -853,10 +853,7 @@ make suite_calc_backend(dir: str, seed: str, gen2: str, native: str) -> num {
   hold c1 = calc_out(o1, expected, "sxrepl built by gen2 -> cc")
   cases = cases + 1
 
-  // Path 3: the native pipeline that `./sx target` itself uses. `selfhost/native_aot`
-  // is passed to this suite but cannot build this tool at all -- it has no `exit`
-  // builtin (BUILTINS.md says so) and the tool needs it -- so the honest third
-  // path is the native compiler the build driver ships.
+  // Path 3: the full native pipeline that `./sx target` itself ships.
   hold nbin = concat(root, "/calc_backend_native")
   hold b2 = calc_backend_build(sxc_abs, "elf", src, root, "native", "", nbin)
   hold o2 = concat(root, "/calc_backend_native.out")
@@ -864,8 +861,9 @@ make suite_calc_backend(dir: str, seed: str, gen2: str, native: str) -> num {
   hold c2 = calc_out(o2, expected, "sxrepl built by tools/sxc_native")
   cases = cases + 1
 
-  // `selfhost/native_aot` refusing this tool is a fact worth pinning: if it ever
-  // starts building it and disagreeing, that is news, not a silent change.
+  // Path 4: when the bounded `selfhost/native_aot` lane is present and accepts
+  // the tool, require identical execution and count it too. A narrower/absent
+  // profile may still refuse it, but a successful miscompile cannot pass.
   hold aot_out = concat(root, "/calc_backend_aot.out")
   hold aot_abs = path_real(native)
   when len(aot_abs) > 0 {

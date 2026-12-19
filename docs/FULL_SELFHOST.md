@@ -1,6 +1,6 @@
 # Full self-host
 
-> **The entry points named in this file do not exist.** There is no `make stage2`
+> **The entry points named in this file do not exist.** There is no `make stage2` <!-- historical-command -->
 > target, and no `selfhost/bootstrap_production.sh`,
 > `bootstrap_full_selfhost.sh` or `bootstrap_full_language_selfhost.sh`. The
 > placeholder scaffolding those documents leaned on — `selfhost/stage2_template.c`,
@@ -16,11 +16,13 @@
 ## Historical record — not the current supported milestone
 
 The dated descriptions below retain superseded architecture and commands.
-Published-language v1 C-output self-hosting and all-maintained-Sayanox migration
-are accepted at the checkpoints in [STATUS](STATUS.md). Use [COMPLETE](COMPLETE.md)
-and [BOOTSTRAP_ROADMAP](BOOTSTRAP_ROADMAP.md) for current instructions; historical
-missing-feature descriptions below are not new blockers.
+Published-language v1 C-output self-hosting and the Sayanox-core migration
+were accepted at the checkpoints in [STATUS](STATUS.md); the current R07
+worktree separately documents three Python support exceptions. Use
+[COMPLETE](COMPLETE.md) and [BOOTSTRAP_ROADMAP](BOOTSTRAP_ROADMAP.md) for current
+instructions; historical missing-feature descriptions below are not new blockers.
 
+<!-- historical-commands:start -->
 
 ## What “self-host” means here
 
@@ -81,3 +83,5 @@ dependency: `make doctor` requires a C99 `cc`.
 ## Next expansion
 
 Grow `sayanoxc.sa` to emit `hold` / `when` / `while` / `make` so Stage-2 is needed less for everyday programs.
+
+<!-- historical-commands:end -->

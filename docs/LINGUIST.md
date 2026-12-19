@@ -1,16 +1,63 @@
 # Getting Sayanox recognized as a language on GitHub
 
-Status: **prepared, not submitted.** Nothing in this document has been merged
-into `github-linguist/linguist`, and the language bar on
-[sayan9168/sayanox](https://github.com/sayan9168/sayanox) still shows C /
-Makefile / Shell.
+Status (checked **2026-12-12**): **local technical preparation exists; upstream
+submission is not eligible yet and has not been opened.** Nothing here has been
+merged into `github-linguist/linguist`.
 
-All upstream facts below were checked against `github-linguist/linguist@main` on
-**2026-10-09**.
+## Current verified state
 
----
+- The upstream `lib/linguist/languages.yml` check recorded for **2026-12-12**
+  found no `Sayanox:` entry and no exact `.sa` extension mapping.
+- GitHub's `GET /repos/sayan9168/sayanox/languages` returned `{}` at the
+  published remote head on 2026-12-12. That query predates the active R07
+  worktree, which contains two test-only Python oracle generators and one
+  Python socket relay; if those changes are merged before Linguist registers
+  Sayanox, the repo language bar is expected to include Python. The maintained
+  C / Makefile / Shell sources remain retired.
+- A **prospective tracked snapshot** of the active worktree, measured with a
+  throwaway Git index so pending R07 files are included, contains **1,064 tracked `.sa` files**
+  totalling **8,173,394 bytes** at the current R07 worktree snapshot, including
+  the Stage 3–6 additions and the final acceptance-driver follow-up. This is not the committed/hosted head
+  or Linguist-classified byte data; rerun
+  from the final index at submission time. The R07 Stage 2 PR-head checkpoint
+  was 1,051 files / 8,024,710 bytes. The R07 Stage 1 checkpoint was 1,036 files /
+  7,368,955 bytes, and the pre-#151 R01 baseline on 2026-12-12 was 1,024 files /
+  7,162,733 bytes. The audited snapshot contains no `.c`, `.h` or `.sh`
+  implementation sources and no Makefile.
+- `.gitattributes` marks `.sa` detectable and pre-declares
+  `linguist-language=Sayanox`; that override remains inert until upstream knows
+  the language. Generated bundles, logs, binaries and potential generated C are
+  marked as generated. Mapping `.sa` to another language for statistics is
+  deliberately not done.
 
-## 1. Why the language bar does not show Sayanox
+## Remaining prerequisites (R11)
+
+| Requirement | Current state |
+| --- | --- |
+| Qualified independent in-the-wild adoption | **Not established.** The 2026-10-09 search below was dominated by this one owner/repository; re-measure after genuine external adoption and exclude that owner. |
+| Separate public grammar repository with allowed license | **Not published.** Only the in-tree TextMate grammar draft exists. |
+| `.sa` disambiguation | **Draft only.** Indexed assembly/BASIC `.sa` files require a heuristic validated against the real population and upstream regex checks. |
+| Real-world upstream samples | **Needs final selection/refresh.** Do not submit tutorial-only samples; use representative maintained programs. |
+| Registry snippet and colour | **Draft only.** Revalidate placement, current colour distance, generated `language_id` and the full upstream test suite at submission time. |
+
+The local files are preparation inputs, not a copy-and-submit authorization:
+
+| Path | Purpose |
+| --- | --- |
+| `.gitattributes` | Inert language hint plus generated-artifact exclusions |
+| `samples/Sayanox/*.sa` | Six local sample candidates; review before upstream use |
+| `grammars/sayanox.tmLanguage.json` | `source.sayanox` grammar source to publish separately after review |
+| [GITHUB_LANGUAGE](GITHUB_LANGUAGE.md) | Short user-facing status |
+
+## Historical census and draft upstream plan (2026-10-09)
+
+Everything below is the dated preparation record. File/byte/language counts,
+backend refusals and grammar measurements describe that tree, not the current
+one. The checklist and PR text remain a **draft for future use only after every
+prerequisite above is genuinely met**.
+
+<!-- historical-commands:start -->
+### 1. Why the language bar does not show Sayanox
 
 GitHub computes the language bar with [Linguist](https://github.com/github-linguist/linguist),
 which knows a language only if it has an entry in
@@ -33,7 +80,7 @@ Mapping `*.sa` to Python, C, Rust or SAS "for stats" is deliberately **not**
 done anywhere in this repository. It would report all 173 Sayanox source files
 as a language they are not written in, and it would have to be undone later.
 
-### What the bar shows now, and what it would show after a merge
+#### What the bar shows now, and what it would show after a merge
 
 Linguist weights languages by source bytes, excluding generated, vendored,
 prose and documentation files. Measured over this tree after the change
@@ -55,7 +102,7 @@ upstream registry entry.
 
 ---
 
-## 2. What this repository now ships
+### 2. What this repository now ships
 
 Everything Linguist needs from a contributor is prepared here, so the upstream
 pull request is a copy-and-check job rather than new work.
@@ -68,7 +115,7 @@ pull request is a copy-and-check job rather than new work.
 | `docs/LINGUIST.md` | This plan, the exact `languages.yml` snippet, the checklist and the draft PR text |
 | `docs/GITHUB_LANGUAGE.md` | Short statement of the current state |
 
-### 2.1 `.gitattributes`
+#### 2.1 `.gitattributes`
 
 ```gitattributes
 *.sa linguist-detectable=true
@@ -84,7 +131,7 @@ tracked file with `git check-attr`: all 173 `.sa` files (167 existing plus the
 
 The generated-artifact rules mark the remaining tracked chunk files and cover:
 
-- `*.b64` — the 151 chunks in `selfhost/compiler_min_gz/`, the offline copy of
+- `*.b64` — the 153 chunks in `selfhost/compiler_min_gz/`, the offline copy of
   `selfhost/compiler_min.sa` that the restore path falls back to
 - `*.part`, `*.cpart` — other split fragments
 
@@ -120,7 +167,7 @@ hand-written `README.md` files that live inside three of the chunk directories
 are un-marked again by a final `**/README.md -linguist-generated` rule, so all
 5 tracked READMEs stay visible as documentation.
 
-### 2.2 Samples
+#### 2.2 Samples
 
 Linguist expects samples at `samples/<Language>/` and says plainly that
 **"Hello world" and other examples found in tutorials will not be accepted** —
@@ -163,7 +210,7 @@ two excerpts of real compiler code — for example from `selfhost/compiler_min.s
 (13,972 lines of Sayanox that compiles itself) or `tools/sayanox_lsp.sa` (an LSP
 3.17 server written in Sayanox). Those are unambiguously real-world usage.
 
-### 2.3 Grammar
+#### 2.3 Grammar
 
 `grammars/sayanox.tmLanguage.json` declares `scopeName: source.sayanox` and
 `fileTypes: ["sa"]`. It covers every construct the task list requires — `hold`,
@@ -212,7 +259,7 @@ Two things the grammar still needs before it can go upstream:
 
 ---
 
-## 3. The exact `languages.yml` snippet
+### 3. The exact `languages.yml` snippet
 
 ```yaml
 Sayanox:
@@ -253,7 +300,7 @@ Notes on each field:
 
 ---
 
-## 4. The blocking problem: in-the-wild usage
+### 4. The blocking problem: in-the-wild usage
 
 This is the honest part, and it is why nothing has been submitted.
 
@@ -283,7 +330,7 @@ The raw 24,416 looks like it clears 2000, but it does not survive Linguist's
 assessment. Clicking through returns assembly and BASIC, not Sayanox, and every
 query that actually identifies Sayanox source resolves to one repository owned
 by one user — precisely the case the `-user:<username>` filter exists to remove.
-**A pull request opened today would be closed as a hobby language.**
+**On that census, a pull request opened then would have been closed as a hobby language.**
 
 There is a second problem. `.sa` is unclaimed in `languages.yml`, but it is not
 unused on GitHub: roughly 24,000 indexed `.sa` files are assembly or BASIC.
@@ -312,7 +359,7 @@ be written against the actual `CSAPP` and `DragonBasic` files rather than
 guessed at. This heuristic is a draft, not something validated against that
 population, and it is not part of any submitted change.
 
-### What would make the PR eligible
+#### What would make the PR eligible
 
 1. Other people and other organisations writing `.sa` programs on public GitHub,
    enough that the Sayanox-specific search clears 2000 indexed files spread over
@@ -327,7 +374,7 @@ which no amount of work inside this repository can produce.
 
 ---
 
-## 5. Checklist for the upstream `github-linguist/linguist` PR
+### 5. Checklist for the upstream `github-linguist/linguist` PR
 
 Work through this in order. Steps in the first block are prerequisites for
 opening anything.
@@ -399,12 +446,12 @@ opening anything.
 
 ---
 
-## 6. Draft pull request text (not submitted)
+### 6. Draft pull request text (not submitted)
 
 Ready to paste into `github-linguist/linguist`'s template once section 5's
 prerequisites are met. **No PR has been opened.** The usage numbers below are
 the 2026-10-09 measurements and must be re-measured before this is used — on
-today's numbers the PR would be closed as a hobby language.
+those numbers the PR would have been closed as a hobby language.
 
 > ### Title
 >
@@ -414,7 +461,7 @@ today's numbers the PR would be closed as a hobby language.
 >
 > Adds Sayanox, a self-hosting systems programming language that uses the `.sa`
 > extension. Sayanox's own compiler is written in Sayanox
-> (`selfhost/compiler_min.sa`, ~14,000 lines), as are its formatter, package
+> (`selfhost/compiler_min.sa` and its modules), as are its formatter, package
 > manager and an LSP server.
 >
 > `.sa` is not currently claimed by any entry in `languages.yml`, but it is not
@@ -448,12 +495,12 @@ today's numbers the PR would be closed as a hobby language.
 >       `extension:sa sayanox` returns 58, both dominated by a single
 >       repository. This does not meet the 2000-file and distribution
 >       requirement, which is why this text is a draft.
->   - [x] I have included a real-world usage sample for all extensions added in
+>   - [ ] I have included a real-world usage sample for all extensions added in
 >     this PR:
 >     - Sample source(s): written for this PR from the reference implementation
 >       at https://github.com/sayan9168/sayanox (see `samples/Sayanox/`)
 >     - Sample license(s): MIT, the licence that covers Linguist
->   - [x] I have included a syntax highlighting grammar:
+>   - [ ] I have included a syntax highlighting grammar:
 >     https://github.com/sayan9168/sayanox-tmgrammar *(to be published)*
 >   - [x] I have added a color
 >     - Hex value: `#19B3A6`
@@ -461,13 +508,14 @@ today's numbers the PR would be closed as a hobby language.
 >       already in `languages.yml` — nearest-neighbour RGB distance 0.099 across
 >       all 624 existing colours, and well separated from C `#555555`, C++
 >       `#f34b7d` and Makefile `#427819`.
->   - [x] I have updated the heuristics to distinguish my language from others
->     using the same extension: `.sa` disambiguation added, checked with
+>   - [ ] I have updated the heuristics to distinguish my language from others
+>     using the same extension: `.sa` disambiguation drafted below; still to be
+>     validated on the real population and with
 >     `script/check-regex-compatibility`.
 
 ---
 
-## 7. References
+### 7. References
 
 - [Linguist `languages.yml`](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml)
 - [Linguist `CONTRIBUTING.md` — Adding a language](https://github.com/github-linguist/linguist/blob/main/CONTRIBUTING.md#adding-a-language)
@@ -478,3 +526,5 @@ today's numbers the PR would be closed as a hobby language.
 - [GitHub code search limitations](https://docs.github.com/en/search-github/github-code-search/about-github-code-search)
 - Local: [`GITHUB_LANGUAGE.md`](GITHUB_LANGUAGE.md), [`SYNTAX.md`](SYNTAX.md),
   [`GENERICS.md`](GENERICS.md), [`STATUS.md`](STATUS.md)
+
+<!-- historical-commands:end -->

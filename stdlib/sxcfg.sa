@@ -1,0 +1,302 @@
+// stdlib/sxcfg.sa -- strict flat key=value configuration (prefix sxcfg_).
+//
+// Dependencies: import stdlib/csv.sa, stdlib/csv_table.sa and stdlib/ini.sa
+// BEFORE this module. This file is the maintained replacement for the config
+// half of the old example-only sxlog.sa. Logging and configuration now have
+// separate dependency graphs.
+//
+// A config is the same packed csv_table string used by ini.sa, with exactly
+// the header (section,key,value), only default-section rows, at most 256
+// members, keys <= 128 bytes, values <= 4096 bytes and packed size <= 65536
+// bytes. Source text is capped at 16,384 bytes. This is flat configuration:
+// section headers are refused rather than silently accepted. It inherits
+// ini.sa's LF/CRLF handling, blank lines, #/; full-line comments, space/tab
+// trimming, quoted escapes and refusal of duplicate keys or malformed lines.
+// There are no inline comments. Empty values are valid and distinct from an
+// absent key through sxcfg_has.
+//
+// Every fallible text operation returns sxcfg_refusal() ("!"), which cannot
+// be a valid packed table. sxcfg_count returns -1 for an invalid table and 0
+// for a valid empty one. Lookup returns "" for invalid, absent and
+// present-empty values; pair it with sxcfg_has, or use sxcfg_get_or.
+// sxcfg_set updates in place and appends new keys, preserving member order;
+// all updates are persistent. Validation and parsing are O(N log N): one
+// linear frame pass feeds ini.sa's merge-sort duplicate detector. Internal
+// lookups then walk validated frame spans without ct_cell's repeated whole-
+// table validation. Even forged tables are checked for exact header shape,
+// sections, member/key/value caps and duplicate keys.
+
+make sxcfg_max_bytes() -> num {
+  give 16384
+}
+
+make sxcfg_max_entries() -> num {
+  give 256
+}
+
+make sxcfg_max_key() -> num {
+  give 128
+}
+
+make sxcfg_max_value() -> num {
+  give 4096
+}
+
+make sxcfg_max_table_bytes() -> num {
+  give 65536
+}
+
+make sxcfg_refusal() -> str {
+  give "!"
+}
+
+make sxcfg_int(v: num) -> num {
+  when v >= 0 and v <= 9007199254740991 {
+    when v % 9007199254740992 == v {
+      give 1
+    }
+  }
+  give 0
+}
+
+make sxcfg_key_ok(key: str) -> num {
+  when (len(key) < 1) or (len(key) > sxcfg_max_key()) {
+    give 0
+  }
+  give ini_key_ok(key)
+}
+
+make sxcfg_value_ok(value: str) -> num {
+  when len(value) <= sxcfg_max_value() {
+    give 1
+  }
+  give 0
+}
+
+make sxcfg_new() -> str {
+  give ini_new()
+}
+
+// Read the three fields of a row payload [lo,hi]. The numeric result is
+// [section_a,section_b,key_a,key_b,value_a,value_b,next], or [-1,...].
+make sxcfg_fields(table: str, lo: num, hi: num) -> list {
+  hold bad = [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1]
+  hold c0 = ct_frame(table, lo)
+  when c0[0] < 0 {
+    give bad
+  }
+  hold c1 = ct_frame(table, c0[1])
+  when c1[0] < 0 {
+    give bad
+  }
+  hold c2 = ct_frame(table, c1[1])
+  when (c2[0] < 0) or (c2[1] != hi) {
+    give bad
+  }
+  hold out = []
+  out = push(out, c0[0])
+  out = push(out, c0[1])
+  out = push(out, c1[0])
+  out = push(out, c1[1])
+  out = push(out, c2[0])
+  out = push(out, c2[1])
+  out = push(out, hi)
+  give out
+}
+
+make sxcfg_valid(table: str) -> num {
+  when (len(table) < 1) or (len(table) > sxcfg_max_table_bytes()) {
+    give 0
+  }
+  when ct_valid(table) == 0 {
+    give 0
+  }
+  hold rows = csv_count(table)
+  when (rows < 1) or (rows > sxcfg_max_entries() + 1) {
+    give 0
+  }
+  hold head_frame = ct_frame(table, 0)
+  hold head = sxcfg_fields(table, head_frame[0], head_frame[1])
+  when head[0] < 0 {
+    give 0
+  }
+  when string_eq(ini_slice(table, head[0], head[1]), "section") == 0 {
+    give 0
+  }
+  when string_eq(ini_slice(table, head[2], head[3]), "key") == 0 {
+    give 0
+  }
+  when string_eq(ini_slice(table, head[4], head[5]), "value") == 0 {
+    give 0
+  }
+  hold pos = head_frame[1]
+  hold count = 0
+  hold recs = []
+  while pos < len(table) {
+    hold rf = ct_frame(table, pos)
+    when rf[0] < 0 {
+      give 0
+    }
+    hold f = sxcfg_fields(table, rf[0], rf[1])
+    when f[0] < 0 or f[0] != f[1] {
+      give 0
+    }
+    hold klen = f[3] - f[2]
+    hold vlen = f[5] - f[4]
+    when (klen < 1) or (klen > sxcfg_max_key()) or (vlen > sxcfg_max_value()) {
+      give 0
+    }
+    when ini_span_ok(table, f[2], f[3]) == 0 {
+      give 0
+    }
+    hold kh = ini_hash_span(table, f[2], f[3], 5381)
+    recs = push(recs, kh)
+    recs = push(recs, f[0])
+    recs = push(recs, f[1])
+    recs = push(recs, f[2])
+    recs = push(recs, f[3])
+    count = count + 1
+    pos = rf[1]
+  }
+  when count != rows - 1 {
+    give 0
+  }
+  when ini_has_dup_5(table, recs) == 1 {
+    give 0
+  }
+  give 1
+}
+
+make sxcfg_parse(text: str) -> str {
+  when len(text) > sxcfg_max_bytes() {
+    give sxcfg_refusal()
+  }
+  hold table = ini_parse(text)
+  when sxcfg_valid(table) == 0 {
+    give sxcfg_refusal()
+  }
+  give table
+}
+
+make sxcfg_count(table: str) -> num {
+  when sxcfg_valid(table) == 0 {
+    give 0 - 1
+  }
+  give csv_count(table) - 1
+}
+
+// Validated-table lookup: [found, member_index, key_a,key_b,value_a,value_b].
+make sxcfg_lookup(table: str, key: str) -> list {
+  hold absent = [0, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1]
+  hold first = ct_frame(table, 0)
+  hold pos = first[1]
+  hold index = 0
+  while pos < len(table) {
+    hold rf = ct_frame(table, pos)
+    hold f = sxcfg_fields(table, rf[0], rf[1])
+    when f[3] - f[2] == len(key) {
+      when string_eq(ini_slice(table, f[2], f[3]), key) == 1 {
+        hold found = [1, index]
+        found = push(found, f[2])
+        found = push(found, f[3])
+        found = push(found, f[4])
+        found = push(found, f[5])
+        give found
+      }
+    }
+    index = index + 1
+    pos = rf[1]
+  }
+  give absent
+}
+
+make sxcfg_has(table: str, key: str) -> num {
+  when (sxcfg_valid(table) == 0) or (sxcfg_key_ok(key) == 0) {
+    give 0
+  }
+  hold found = sxcfg_lookup(table, key)
+  give found[0]
+}
+
+make sxcfg_get(table: str, key: str) -> str {
+  when (sxcfg_valid(table) == 0) or (sxcfg_key_ok(key) == 0) {
+    give ""
+  }
+  hold found = sxcfg_lookup(table, key)
+  when found[0] == 0 {
+    give ""
+  }
+  give ini_slice(table, found[4], found[5])
+}
+
+make sxcfg_get_or(table: str, key: str, fallback: str) -> str {
+  when (sxcfg_valid(table) == 0) or (sxcfg_key_ok(key) == 0) {
+    give fallback
+  }
+  hold found = sxcfg_lookup(table, key)
+  when found[0] == 0 {
+    give fallback
+  }
+  give ini_slice(table, found[4], found[5])
+}
+
+make sxcfg_key_at(table: str, index: num) -> str {
+  when (sxcfg_valid(table) == 0) or (sxcfg_int(index) == 0) {
+    give ""
+  }
+  when (index < 0) or (index >= csv_count(table) - 1) {
+    give ""
+  }
+  hold first = ct_frame(table, 0)
+  hold pos = first[1]
+  hold i = 0
+  while i < index {
+    hold skip = ct_frame(table, pos)
+    pos = skip[1]
+    i = i + 1
+  }
+  hold rf = ct_frame(table, pos)
+  hold f = sxcfg_fields(table, rf[0], rf[1])
+  give ini_slice(table, f[2], f[3])
+}
+
+make sxcfg_set(table: str, key: str, value: str) -> str {
+  when (sxcfg_valid(table) == 0) or (sxcfg_key_ok(key) == 0) or (sxcfg_value_ok(value) == 0) {
+    give sxcfg_refusal()
+  }
+  hold found = sxcfg_lookup(table, key)
+  when found[0] == 1 {
+    hold replaced = ct_set(table, found[1] + 1, 2, value)
+    when sxcfg_valid(replaced) == 0 {
+      give sxcfg_refusal()
+    }
+    give replaced
+  }
+  hold row = ""
+  row = csv_push(row, "")
+  row = csv_push(row, key)
+  row = csv_push(row, value)
+  hold out = ct_append(table, row)
+  when sxcfg_valid(out) == 0 {
+    give sxcfg_refusal()
+  }
+  give out
+}
+
+make sxcfg_drop(table: str, key: str) -> str {
+  when (sxcfg_valid(table) == 0) or (sxcfg_key_ok(key) == 0) {
+    give sxcfg_refusal()
+  }
+  hold out = ini_unset(table, "", key)
+  when sxcfg_valid(out) == 0 {
+    give sxcfg_refusal()
+  }
+  give out
+}
+
+make sxcfg_write(table: str) -> str {
+  when sxcfg_valid(table) == 0 {
+    give sxcfg_refusal()
+  }
+  give ini_write(table)
+}

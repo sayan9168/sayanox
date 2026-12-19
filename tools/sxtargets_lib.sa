@@ -203,6 +203,12 @@ make cmd_target(name: str, built: list) -> num {
   when xc_known(name) == 1 {
     hold deps = target_mask_ready(7, built)
     hold compiler = target_native_tool("native32")
+    when string_eq(name, "test-native32") == 1 {
+      // Its i386 http_get parity lane uses real Sayanox loopback transport,
+      // never the outer poisoned curl/wget or an external network service.
+      hold http_server = target_native_tool("sxnet_server")
+      hold http_transport = target_native_tool("sxnet_curl")
+    }
     when string_eq(name, "test-sxmod") == 1 { hold binder = target_native_tool("sxmod") }
     // The arm64 and riscv64 gates execute their own images under the Sayanox
     // ELF64 emulator, so it is a real dependency of those two targets -- not

@@ -1,0 +1,5 @@
+// R02: a run-time double as the exit status is evaluated and truncated toward
+// zero on all targets. AArch64 uses hardware FP; RV64IM uses the integer-only
+// software helper. `3 + 1.5` therefore exits with status 4.
+hold n = 3
+exit(n + 1.5)

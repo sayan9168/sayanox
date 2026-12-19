@@ -45,21 +45,37 @@ Nothing in CI rewrites `sx` or the manifest for you. An unreviewed source edit
 that skips this step is exactly what broke `main` on 2026-11-12: the driver was
 modified, the entry and its pin were not, and both jobs died at the first step.
 
-## The CI guard forbids host runtimes
+## The CI guard forbids unreviewed host runtimes
 
 `./sx ci-guard` installs failing shims for `make`, `python`, `python3`, `node`,
 `ruby`, `perl`, `curl` and `wget` into `$RUNNER_TEMP/sayanox-ci-guard/bin` and
 prepends that directory to `GITHUB_PATH`. Every later step of that job inherits
-them, so any accidental invocation fails immediately and leaves evidence that
+them, so an invocation fails immediately and leaves evidence that
 `ci-guard-check` reports - even when the failing gate is masked by `if: always()`.
+
+The three R07 Python files are a narrow, audited exception, not a general
+permission for Python. The full-acceptance workflow runs the TOML oracle gate
+(`test-stdlib-r07-stage5`) and the real socket gate
+(`test-stdlib-r07-sockets`) **before** arming the job-wide Python shims. The
+socket gate is normally included in `test-stdlib-next`; the workflow sets
+`SAYANOX_SKIP_R07_SOCKETS=1` only for its later guarded `./sx ci` invocation,
+because the standalone focused gate has already passed in that same job. Local
+`./sx ci` and `test-stdlib-next` run sockets by default. The TOML oracle uses
+Python 3.11+; the socket relay uses Python 3.9+ on its Linux profile. The
+`all-sayanox` audit separately refuses any fourth Python support path.
 
 Consequences:
 
-* No step inside an armed job may call `node`, `npx`, a shell recipe or a
-  network client. That is why documentation deployment is **not** part of
-  `ci.yml`.
-* `actions/checkout` and `gh` are leaf host boundaries; the guards arm after
-  checkout and before any Sayanox gate.
+* After the focused R07 steps, no armed job may call `python`, `python3`, `node`,
+  `npx`, a shell recipe or a host network client. That is why documentation
+  deployment is **not** part of `ci.yml`.
+* Guarded HTTP acceptance does not disable or replace the outer shims. Its
+  curl-backed runtimes prepend a harness-private Sayanox IPv4 loopback client
+  and fetch from an ephemeral-port Sayanox server; any fall through to the
+  inherited poisoned `curl`/`wget` still records evidence and fails
+  `ci-guard-check`. No external HTTP service is used.
+* `actions/checkout` and `gh` are leaf host boundaries; guards arm after checkout
+  and after the two explicit R07 Python-dependent steps in the full job.
 
 ## Documentation previews (`docs.yml`)
 
@@ -72,11 +88,13 @@ by the same compiler as everything else, so rendering needs no host runtime:
 ```
 
 The Markdown engine lives in `tools/sxdoc_lib.sa` and is checked against frozen
-oracles (`selfhost/docsite_helpers.want`, `selfhost/docsite_markdown.want`) that
-were produced by the retired Node renderer before it was deleted, plus a
-byte-for-byte comparison of all 48 generated files against that renderer's
-output. `./sx target test-docsite` runs the fixtures on gen2, seed-min and
-native_aot and rebuilds the real site.
+helper/Markdown oracles (`selfhost/docsite_helpers.want`,
+`selfhost/docsite_markdown.want`) produced by the retired Node renderer before
+it was deleted. `./sx target test-docsite` runs those fixtures on gen2, seed-min
+and native_aot, rebuilds the real site, and requires an indexed nonempty page
+for every current guide (**52 current documents** at the current R07 checkpoint), its
+stylesheet and generator credit, plus a byte-identical second index render. It
+does not rerun the retired Node renderer against the growing site.
 
 `docs.yml` renders that site and publishes it with the Vercel CLI. It skips the
 deploy - without failing the workflow - when the token is absent, so a fork or a

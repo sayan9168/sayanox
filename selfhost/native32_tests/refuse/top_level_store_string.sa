@@ -1,0 +1,6 @@
+make store_square(n: num) -> num {
+  give n * n
+}
+hold text = "x"
+text = store_square(46341)
+show text

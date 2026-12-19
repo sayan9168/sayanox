@@ -1,0 +1,660 @@
+// stdlib/store_persist.sa -- bounded, recoverable file snapshots and optimistic
+// transactions for stdlib/store.sa (prefix `sd_`).
+//
+// This is a small local-file store, not a database server. It stores one
+// db_table_frame in two alternating generation slots beside `path`. A slot is
+// accepted only when its version, generation, exact payload length, two
+// independent non-cryptographic checksums and complete table shape agree. A
+// commit writes the inactive slot and reads it back before returning success;
+// after a torn/partial write, sd_load selects the previous valid generation.
+// The runtime has no rename/fsync/flock primitive. On the documented Linux
+// profile, sd_atomic_replace uses fixed GNU coreutils commands through the
+// shell: same-directory `mv -fT` bracketed by `sync -f` filesystem barriers.
+// Create and transaction commit hold a nonblocking advisory `flock` across
+// reload/revalidation/replacement; concurrent cooperating writers cannot commit
+// stale snapshots, while a busy lock refuses and must be retried after reload.
+// Two slots preserve the previous valid generation across a process crash. The
+// lock is advisory: direct/malicious edits, dishonest storage caches, power loss
+// and filesystem/controller failures are outside the guarantee.
+//
+// Limits: 64 columns, 4096 rows, 1024 bytes per cell (inherited from store.sa),
+// 1 MiB serialized table, 1,000,000,000 generations and 1024-byte base path.
+// Checksums detect accidental damage; they are not authentication. Durable
+// mutations are explicit (`sd_create`, `sd_write_next`, `sd_tx_commit`). The
+// `.sxd-lock` file is persistent by design and must not be unlinked while in use.
+//
+// Snapshot format (returned by sd_create/sd_load/sd_tx_commit):
+//   generation <FS> canonical db_table_frame
+// Transaction format (opaque to callers):
+//   base-generation <FS> base-table <FS> working-table
+// File slots are `<path>.sxd0` and `<path>.sxd1`; generation parity chooses the
+// slot. The other slot remains an independently valid rollback point.
+
+use "stdlib/store.sa"
+use "stdlib/hash.sa"
+
+make sd_fs() -> num {
+  give 30
+}
+
+make sd_max_payload() -> num {
+  give 1048576
+}
+
+make sd_max_generation() -> num {
+  give 1000000000
+}
+
+make sd_sub(s: str, a: num, b: num) -> str {
+  hold n = len(s)
+  hold lo = a
+  when lo < 0 {
+    lo = 0
+  }
+  hold hi = b
+  when hi > n {
+    hi = n
+  }
+  when lo >= hi {
+    give ""
+  }
+  hold out = ""
+  hold i = lo
+  while i < hi {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+make sd_path_ok(path: str) -> num {
+  when len(path) < 1 or len(path) > 1024 {
+    give 0
+  }
+  hold i = 0
+  while i < len(path) {
+    hold c = sx_index(path, i)
+    when c < 32 or c == 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make sd_slot_path(path: str, slot: num) -> str {
+  give concat(path, concat(".sxd", db_istr(slot)))
+}
+
+make sd_slot_temp_path(path: str, slot: num) -> str {
+  give concat(sd_slot_path(path, slot), ".tmp")
+}
+
+// POSIX single-quote an arbitrary path without allowing shell expansion. The
+// command below contains only fixed utility names and these quoted arguments.
+make sd_shell_quote(s: str) -> str {
+  hold sq = chr(39)
+  hold bs = chr(92)
+  hold out = sq
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 39 {
+      out = concat(out, concat(sq, concat(bs, concat(sq, sq))))
+    } otherwise {
+      out = concat(out, chr(c))
+    }
+    i = i + 1
+  }
+  give concat(out, sq)
+}
+
+make sd_parent_dir(path: str) -> str {
+  hold slash = 0 - 1
+  hold i = 0
+  while i < len(path) {
+    when sx_index(path, i) == 47 {
+      slash = i
+    }
+    i = i + 1
+  }
+  when slash < 0 {
+    give "."
+  }
+  when slash == 0 {
+    give "/"
+  }
+  give sd_sub(path, 0, slash)
+}
+
+// Linux durability bridge: write_file flushes libc buffers but does not expose
+// fsync/rename. The temp sits beside the target, so GNU mv -T must use the
+// same-filesystem rename(2) path. sync -f requests syncfs before the rename
+// (payload) and after it (directory entry). This is intentionally limited to
+// Linux with /usr/bin/mv, /usr/bin/sync, and /bin/sh; failure refuses the write.
+// A failure of the final sync is an indeterminate commit: callers must reload.
+// The optional stop phase is an acceptance-test seam shared with production
+// replacement. It returns a negative phase *without cleanup* at these process
+// boundaries: 1=temp write, 2=read-back, 3=payload filesystem sync, 4=rename,
+// 5=parent-directory filesystem sync. The crash fixture sends SIGKILL to the
+// writer immediately after receiving that result, then a fresh process checks
+// which slot is visible. Phase 6 is a separate test seam: after rename it skips
+// the final sync and returns refusal, simulating that sync command's failure
+// result so the public commit contract can prove reload-before-retry behavior.
+// This does not inject a real kernel/filesystem sync failure or emulate power
+// loss, storage caches, or interruption inside write_file/sync/mv syscalls.
+make sd_atomic_replace_cut(target: str, contents: str, stop_after: num) -> num {
+  when stop_after < 0 or stop_after > 6 {
+    give 0
+  }
+  hold temp = concat(target, ".tmp")
+  hold target_kind = path_kind(target)
+  hold temp_kind = path_kind(temp)
+  when (target_kind != 0 and target_kind != 1) or (temp_kind != 0 and temp_kind != 1) {
+    give 0
+  }
+  when write_file(temp, contents) != 1 {
+    give 0
+  }
+  when stop_after == 1 {
+    give 0 - stop_after
+  }
+  when string_eq(read_file(temp), contents) == 0 {
+    hold removed = remove_path(temp)
+    give 0
+  }
+  when stop_after == 2 {
+    give 0 - stop_after
+  }
+  hold quoted_temp = sd_shell_quote(temp)
+  hold sync_file = run_command(concat("/usr/bin/sync -f -- ", quoted_temp))
+  when sync_file != 0 {
+    hold removed = remove_path(temp)
+    give 0
+  }
+  when stop_after == 3 {
+    give 0 - stop_after
+  }
+  hold replace = run_command(concat("/usr/bin/mv -fT -- ", concat(quoted_temp, concat(" ", sd_shell_quote(target)))))
+  when replace != 0 {
+    hold removed = remove_path(temp)
+    give 0
+  }
+  when stop_after == 4 {
+    give 0 - stop_after
+  }
+  when stop_after == 6 {
+    give 0 - stop_after
+  }
+  hold sync_dir = run_command(concat("/usr/bin/sync -f -- ", sd_shell_quote(sd_parent_dir(target))))
+  when sync_dir != 0 {
+    give 0
+  }
+  when stop_after == 5 {
+    give 0 - stop_after
+  }
+  give 1
+}
+
+make sd_atomic_replace(target: str, contents: str) -> num {
+  give sd_atomic_replace_cut(target, contents, 0)
+}
+
+// Kernel-backed advisory write serialization. The spawned flock holder keeps
+// its lock file descriptor open while cat remains alive on the child pipe. The
+// lock file is intentionally never unlinked: unlinking could let another writer
+// lock a different inode while the first holder still owns the old one.
+make sd_lock_acquire(path: str) -> num {
+  when sd_path_ok(path) == 0 {
+    give 0
+  }
+  hold lock_path = concat(path, ".sxd-lock")
+  hold command = concat("exec /usr/bin/flock -n -x -- ", sd_shell_quote(lock_path))
+  command = concat(command, " /bin/sh -c 'echo SDLOCK; exec cat'\n")
+  hold child = spawn("/bin/sh")
+  when child <= 0 {
+    give 0
+  }
+  when child_send(child, command) != 1 {
+    hold closed = child_close(child)
+    give 0
+  }
+  hold ready = child_line(child)
+  when string_eq(ready, "SDLOCK") == 0 {
+    hold closed = child_close(child)
+    give 0
+  }
+  give child
+}
+
+make sd_lock_release(handle: num) -> num {
+  when handle <= 0 {
+    give 0
+  }
+  give child_close(handle)
+}
+
+make sd_slot_read(path: str, slot: num) -> str {
+  hold target = sd_slot_path(path, slot)
+  when path_kind(target) == 0 {
+    give ""
+  }
+  when path_kind(target) != 1 {
+    give ""
+  }
+  give read_file(target)
+}
+
+// Two independent rolling checksums make accidental corruption/torn writes
+// unlikely to pass validation. These are deliberately not cryptographic.
+make sd_checksum(payload: str) -> str {
+  give concat(db_istr(sh_adler32(payload)), concat(":", db_istr(sh_poly131(payload))))
+}
+
+make sd_table_ok(table: str) -> num {
+  when len(table) > sd_max_payload() or db_frame_ok(table) == 0 {
+    give 0
+  }
+  hold count = db_frame_count(table)
+  hold cols = db_frame_cols(table)
+  hold i = 0
+  while i < count * cols {
+    when db_cell_ok(db_field(table, 2 + i)) == 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  // A table must not smuggle the state-frame separator into a cell.
+  when string_eq(db_table(db_frame_table(table)), table) == 0 {
+    give 0
+  }
+  give 1
+}
+
+make sd_snapshot(gen: num, table: str) -> str {
+  when gen < 1 or gen > sd_max_generation() or sd_table_ok(table) == 0 {
+    give ""
+  }
+  give concat(db_istr(gen), concat(chr(30), table))
+}
+
+make sd_snapshot_gen(snapshot: str) -> num {
+  hold cut = db_find(snapshot, 0, sd_fs())
+  when cut >= len(snapshot) {
+    give 0
+  }
+  hold text = sd_sub(snapshot, 0, cut)
+  when db_digits(text) == 0 {
+    give 0
+  }
+  hold gen = db_int(text, 0)
+  when gen < 1 or gen > sd_max_generation() {
+    give 0
+  }
+  give gen
+}
+
+make sd_snapshot_table(snapshot: str) -> str {
+  hold cut = db_find(snapshot, 0, sd_fs())
+  when cut >= len(snapshot) {
+    give ""
+  }
+  give sd_sub(snapshot, cut + 1, len(snapshot))
+}
+
+make sd_snapshot_ok(snapshot: str) -> num {
+  when sd_snapshot_gen(snapshot) == 0 {
+    give 0
+  }
+  give sd_table_ok(sd_snapshot_table(snapshot))
+}
+
+make sd_envelope(gen: num, table: str) -> str {
+  when gen < 1 or gen > sd_max_generation() or sd_table_ok(table) == 0 {
+    give ""
+  }
+  give concat("SXD1\n", concat(db_istr(gen), concat("\n", concat(db_istr(len(table)), concat("\n", concat(sd_checksum(table), concat("\n", table)))))))
+}
+
+// Decode a complete slot into the public snapshot form; any malformed, stale,
+// oversized, truncated or checksum-mismatched slot is refused as "".
+make sd_decode(raw: str) -> str {
+  when len(raw) < 16 or len(raw) > sd_max_payload() + 128 {
+    give ""
+  }
+  when string_eq(sd_sub(raw, 0, 5), "SXD1\n") == 0 {
+    give ""
+  }
+  hold n = len(raw)
+  hold gen_end = db_find(raw, 5, 10)
+  when gen_end <= 5 or gen_end >= n {
+    give ""
+  }
+  hold gen_text = sd_sub(raw, 5, gen_end)
+  when db_digits(gen_text) == 0 {
+    give ""
+  }
+  hold gen = db_int(gen_text, 0)
+  when gen < 1 or gen > sd_max_generation() {
+    give ""
+  }
+  hold len_start = gen_end + 1
+  hold len_end = db_find(raw, len_start, 10)
+  when len_end <= len_start or len_end >= n {
+    give ""
+  }
+  hold len_text = sd_sub(raw, len_start, len_end)
+  when db_digits(len_text) == 0 {
+    give ""
+  }
+  hold payload_len = db_int(len_text, 0 - 1)
+  when payload_len < 1 or payload_len > sd_max_payload() {
+    give ""
+  }
+  hold sum_start = len_end + 1
+  hold sum_end = db_find(raw, sum_start, 10)
+  when sum_end <= sum_start or sum_end >= n {
+    give ""
+  }
+  hold checksum = sd_sub(raw, sum_start, sum_end)
+  hold payload_start = sum_end + 1
+  hold payload = sd_sub(raw, payload_start, n)
+  when len(payload) != payload_len {
+    give ""
+  }
+  when string_eq(sd_checksum(payload), checksum) == 0 {
+    give ""
+  }
+  when sd_table_ok(payload) == 0 {
+    give ""
+  }
+  give sd_snapshot(gen, payload)
+}
+
+make sd_load(path: str) -> str {
+  when sd_path_ok(path) == 0 {
+    give ""
+  }
+  hold a = sd_decode(sd_slot_read(path, 0))
+  hold b = sd_decode(sd_slot_read(path, 1))
+  hold av = sd_snapshot_ok(a)
+  hold bv = sd_snapshot_ok(b)
+  when av == 0 and bv == 0 {
+    give ""
+  }
+  when av == 1 and bv == 0 {
+    give a
+  }
+  when av == 0 and bv == 1 {
+    give b
+  }
+  hold ag = sd_snapshot_gen(a)
+  hold bg = sd_snapshot_gen(b)
+  when ag > bg {
+    give a
+  }
+  when bg > ag {
+    give b
+  }
+  // Equal-generation disagreement is ambiguous and fails closed.
+  when string_eq(sd_snapshot_table(a), sd_snapshot_table(b)) == 0 {
+    give ""
+  }
+  give a
+}
+
+// Initialize only a fresh/empty pair of slots. Existing nonempty files, even
+// invalid ones, are never overwritten by an implicit create.
+make sd_create_locked(path: str, state: str) -> str {
+  when sd_path_ok(path) == 0 or db_ok(state) == 0 {
+    give ""
+  }
+  hold p0 = sd_slot_path(path, 0)
+  hold p1 = sd_slot_path(path, 1)
+  hold k0 = path_kind(p0)
+  hold k1 = path_kind(p1)
+  when (k0 != 0 and k0 != 1) or (k1 != 0 and k1 != 1) {
+    give ""
+  }
+  when len(read_file(p0)) > 0 or len(read_file(p1)) > 0 {
+    give ""
+  }
+  hold table = db_table(state)
+  when sd_table_ok(table) == 0 {
+    give ""
+  }
+  hold snap = sd_snapshot(1, table)
+  hold raw = sd_envelope(1, table)
+  when len(raw) == 0 or sd_atomic_replace(p1, raw) != 1 {
+    give ""
+  }
+  when string_eq(sd_decode(sd_slot_read(path, 1)), snap) == 0 {
+    give ""
+  }
+  give snap
+}
+
+make sd_create(path: str, state: str) -> str {
+  hold lock = sd_lock_acquire(path)
+  when lock == 0 {
+    give ""
+  }
+  hold result = sd_create_locked(path, state)
+  hold released = sd_lock_release(lock)
+  give result
+}
+
+// Write one newer generation to its parity slot, preserving the other slot.
+// Success is returned only after a full read-back and validation. The extra
+// phase argument is used only by the final-sync failure acceptance fixture.
+make sd_write_next_cut_locked(path: str, old_gen: num, table: str, stop_after: num) -> str {
+  when sd_path_ok(path) == 0 or old_gen < 1 or old_gen >= sd_max_generation() {
+    give ""
+  }
+  when stop_after < 0 or stop_after > 6 or sd_table_ok(table) == 0 {
+    give ""
+  }
+  hold gen = old_gen + 1
+  hold slot = gen % 2
+  hold raw = sd_envelope(gen, table)
+  when len(raw) == 0 {
+    give ""
+  }
+  hold p = sd_slot_path(path, slot)
+  when sd_atomic_replace_cut(p, raw, stop_after) != 1 {
+    give ""
+  }
+  hold result = sd_decode(sd_slot_read(path, slot))
+  when sd_snapshot_ok(result) == 0 {
+    give ""
+  }
+  when sd_snapshot_gen(result) != gen or string_eq(sd_snapshot_table(result), table) == 0 {
+    give ""
+  }
+  give result
+}
+
+make sd_write_next_locked(path: str, old_gen: num, table: str) -> str {
+  give sd_write_next_cut_locked(path, old_gen, table, 0)
+}
+
+// Public single-step writer: serialize and recheck the observed generation
+// under the same advisory lock used by create and transaction commits.
+make sd_write_next(path: str, old_gen: num, table: str) -> str {
+  hold lock = sd_lock_acquire(path)
+  when lock == 0 {
+    give ""
+  }
+  hold current = sd_load(path)
+  hold result = ""
+  when sd_snapshot_ok(current) == 1 and sd_snapshot_gen(current) == old_gen {
+    result = sd_write_next_locked(path, old_gen, table)
+  }
+  hold released = sd_lock_release(lock)
+  give result
+}
+
+make sd_tx_gen(tx: str) -> num {
+  hold cut = db_find(tx, 0, sd_fs())
+  when cut <= 0 or cut >= len(tx) {
+    give 0
+  }
+  hold text = sd_sub(tx, 0, cut)
+  when db_digits(text) == 0 {
+    give 0
+  }
+  hold gen = db_int(text, 0)
+  when gen < 1 or gen > sd_max_generation() {
+    give 0
+  }
+  give gen
+}
+
+make sd_tx_base(tx: str) -> str {
+  hold first = db_find(tx, 0, sd_fs())
+  when first >= len(tx) {
+    give ""
+  }
+  hold second = db_find(tx, first + 1, sd_fs())
+  when second >= len(tx) {
+    give ""
+  }
+  give sd_sub(tx, first + 1, second)
+}
+
+make sd_tx_work(tx: str) -> str {
+  hold first = db_find(tx, 0, sd_fs())
+  when first >= len(tx) {
+    give ""
+  }
+  hold second = db_find(tx, first + 1, sd_fs())
+  when second >= len(tx) {
+    give ""
+  }
+  give sd_sub(tx, second + 1, len(tx))
+}
+
+make sd_tx_pack(gen: num, base: str, work: str) -> str {
+  when gen < 1 or sd_table_ok(base) == 0 or sd_table_ok(work) == 0 {
+    give ""
+  }
+  give concat(db_istr(gen), concat(chr(30), concat(base, concat(chr(30), work))))
+}
+
+make sd_tx_ok(tx: str) -> num {
+  hold gen = sd_tx_gen(tx)
+  when gen == 0 {
+    give 0
+  }
+  hold first = db_find(tx, 0, sd_fs())
+  hold second = db_find(tx, first + 1, sd_fs())
+  when second >= len(tx) {
+    give 0
+  }
+  when db_find(tx, second + 1, sd_fs()) < len(tx) {
+    give 0
+  }
+  when sd_table_ok(sd_tx_base(tx)) == 0 or sd_table_ok(sd_tx_work(tx)) == 0 {
+    give 0
+  }
+  give 1
+}
+
+make sd_tx_begin(snapshot: str) -> str {
+  when sd_snapshot_ok(snapshot) == 0 {
+    give ""
+  }
+  give sd_tx_pack(sd_snapshot_gen(snapshot), sd_snapshot_table(snapshot), sd_snapshot_table(snapshot))
+}
+
+make sd_tx_state(tx: str) -> str {
+  when sd_tx_ok(tx) == 0 {
+    give ""
+  }
+  give db_state(sd_tx_work(tx), "", 0)
+}
+
+make sd_tx_insert(tx: str, row: str) -> str {
+  when sd_tx_ok(tx) == 0 {
+    give ""
+  }
+  hold next = db_insert(db_state(sd_tx_work(tx), "", 0), row)
+  when db_ok(next) == 0 {
+    give ""
+  }
+  give sd_tx_pack(sd_tx_gen(tx), sd_tx_base(tx), db_table(next))
+}
+
+make sd_tx_update(tx: str, query: str, col: num, value: str) -> str {
+  when sd_tx_ok(tx) == 0 {
+    give ""
+  }
+  hold selected = db_where_n(db_state(sd_tx_work(tx), "", 0), query)
+  when db_ok(selected) == 0 {
+    give ""
+  }
+  when len(db_cursor(selected)) == 0 {
+    give tx
+  }
+  hold next = db_update(selected, col, value)
+  when db_ok(next) == 0 {
+    give ""
+  }
+  give sd_tx_pack(sd_tx_gen(tx), sd_tx_base(tx), db_table(next))
+}
+
+make sd_tx_delete(tx: str, query: str) -> str {
+  when sd_tx_ok(tx) == 0 {
+    give ""
+  }
+  hold selected = db_where_n(db_state(sd_tx_work(tx), "", 0), query)
+  when db_ok(selected) == 0 {
+    give ""
+  }
+  when len(db_cursor(selected)) == 0 {
+    give tx
+  }
+  hold next = db_delete(selected)
+  when db_ok(next) == 0 {
+    give ""
+  }
+  give sd_tx_pack(sd_tx_gen(tx), sd_tx_base(tx), db_table(next))
+}
+
+// Rollback is pure: return the original snapshot; no file write is performed.
+make sd_tx_rollback(tx: str) -> str {
+  when sd_tx_ok(tx) == 0 {
+    give ""
+  }
+  give sd_snapshot(sd_tx_gen(tx), sd_tx_base(tx))
+}
+
+// Advisory flock serializes create and commit across processes. The nonblocking
+// lock refuses a writer already in progress; after acquiring it, a transaction
+// reloads and revalidates its base generation/table before replacing a slot.
+// stop_after is normally 0; phase 6 exists only to exercise the ambiguous
+// post-rename/final-sync-failure contract through this exact commit path.
+make sd_tx_commit_cut(path: str, tx: str, stop_after: num) -> str {
+  when sd_path_ok(path) == 0 or sd_tx_ok(tx) == 0 or stop_after < 0 or stop_after > 6 {
+    give ""
+  }
+  hold lock = sd_lock_acquire(path)
+  when lock == 0 {
+    give ""
+  }
+  hold result = ""
+  hold current = sd_load(path)
+  when sd_snapshot_ok(current) == 1 {
+    when sd_snapshot_gen(current) == sd_tx_gen(tx) {
+      when string_eq(sd_snapshot_table(current), sd_tx_base(tx)) == 1 {
+        result = sd_write_next_cut_locked(path, sd_snapshot_gen(current), sd_tx_work(tx), stop_after)
+      }
+    }
+  }
+  hold released = sd_lock_release(lock)
+  give result
+}
+
+make sd_tx_commit(path: str, tx: str) -> str {
+  give sd_tx_commit_cut(path, tx, 0)
+}

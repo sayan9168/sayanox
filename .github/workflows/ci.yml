@@ -32,6 +32,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify reviewed entry and source checksums before execution
         run: sha256sum -c bootstrap/sx.sha256
+      # This gate needs the reviewed Python socket relay. Run it before the
+      # job-wide guard PATH is armed; the nested test-driver replay skips only
+      # this already-covered socket lane.
+      - name: R07 IPv4 TCP/UDP loopback acceptance
+        run: ./sx target test-stdlib-r07-sockets
       - name: Arm native Sayanox runtime and network guards before bootstrap
         run: ./sx ci-guard
       - name: Rebuild and compare the native Sayanox entry
@@ -39,11 +44,13 @@ jobs:
       - name: Prove native bootstrap without a C seed or C compiler
         run: ./sx target test-native-bootstrap
       - name: Driver, no-build-file and poison-build-tool integration
+        env:
+          SAYANOX_SKIP_R07_SOCKETS: "1"
         run: ./sx target doctor test-driver
       - name: Remaining stdlib, bootstrap resource budget and workflow shape
         run: ./sx target test-remaining-stdlib
       - name: Remaining implemented acceptance executables
-        run: ./sx target test-sxpkg-pubkey test-sxpkg-transfer-hardening test-sxc-native test-sxisaexec test-sxmod-deep test-release-identity
+        run: ./sx target test-sxpkg-pubkey test-sxpkg-transfer-hardening test-sxc-native test-sxisaexec test-sxmod-deep test-release-identity test-sxai
       # The @budget contract gate. Registered as its own step because it is the
       # only place the annotation is actually *checked*: every other lane erases
       # it, so nothing else in CI would notice a broken checker.
@@ -66,12 +73,41 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify reviewed entry and source checksums before execution
         run: sha256sum -c bootstrap/sx.sha256
+      # These two R07 gates use the three explicitly reviewed Python support
+      # files, so run them before the job-wide python/python3 poison is armed.
+      - name: R07 regex and TOML oracle acceptance
+        run: ./sx target test-stdlib-r07-stage5
+      - name: R07 IPv4 TCP/UDP loopback acceptance
+        run: ./sx target test-stdlib-r07-sockets
       - name: Arm native Sayanox runtime and network guards before bootstrap
         run: ./sx ci-guard
+      # The standalone replay is deliberately required, not continue-on-error:
+      # it captures the last failing seed-GC assertions as Actions annotations.
+      # The complete original acceptance below still runs unchanged on success.
+      - name: Focused seed GC diagnostic before complete acceptance
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/seed-gc-diagnostic.log"
+          set +e
+          ./sx target test-seed-gc >"$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            tail -n 12 "$log" | while IFS= read -r line; do
+              escaped=${line//'%'/'%25'}
+              escaped=${escaped//$'\r'/'%0D'}
+              escaped=${escaped//$'\n'/'%0A'}
+              printf '::error title=Seed GC detail::%s\n' "$escaped"
+            done
+            exit "$status"
+          fi
       # Do not use continue-on-error or substitute only a smaller migrated subset.
       # ci retains doctor -> true-selfhost -> gen3 -> native-test, preceded by
       # the complete-coverage and workflow-shape gates. No missing gate passes.
       - name: Require complete migration and original hard gates
+        env:
+          SAYANOX_SKIP_R07_SOCKETS: "1"
         run: ./sx ci
       - name: Check forbidden invocation evidence, even after a failed gate
         if: always()

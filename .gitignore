@@ -135,3 +135,10 @@ tools/sxdiag.c
 
 # Host-side generators and downloaded UCD files (never part of the build).
 .cache/
+
+# Sayanox AI teaching/training tools and generated bundles/runs
+/tools/sxai
+/tools/sxai_test
+/ai-training/dist/
+/ai-training/runs/
+/ai-training/sayanox-runs/

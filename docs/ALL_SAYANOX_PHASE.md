@@ -1,27 +1,43 @@
-# All maintained implementation source in Sayanox
+# Sayanox-owned core source and explicit host-support boundary
 
 Status (2026-10-27): **source retirement and guarded migration acceptance passed**
 ([PR #40 CI run](https://github.com/sayan9168/sayanox/actions/runs/40496211582)).
 
-The audit covers all maintained implementation source with an explicit binary trust input and retained C-output compatibility.
+The audit covers the maintained Sayanox compiler/build/runtime/library core, with an explicit binary trust input and retained C-output compatibility. The three reviewed R07 Python support exceptions are listed separately below; they are not part of the Sayanox implementation claim.
 
 Update (2026-11-13): the audit is now **whole-tree**. `cmd_all_sayanox` previously
 globbed `git ls-files '*.c' '*.h' '*.sh' '*.sa'`, so `tools/docsite.mjs`
 (JavaScript) and `selfhost/stdlib_library_pack_oracle.py` (Python) were invisible
 to it and the claim was narrower than it read. Both are retired: the docsite
 renderer is now `tools/docsite.sa` over `tools/sxdoc_lib.sa`, verified
-byte-for-byte against the retired Node renderer on all 48 generated files, and
-the library-pack expectations stay pinned as `.want` bytes computed outside
-Sayanox. The inventory now walks every tracked path and refuses any of ~80
-foreign implementation suffixes; `tracked non-Sayanox implementation files: 0`
-is pinned by `test-doc-claims`, and `test-docsite` holds the renderer to its
+byte-for-byte against the retired Node renderer on the 48 files present at
+that checkpoint (the growing site is now checked dynamically by `test-docsite`),
+and the library-pack expectations stay pinned as `.want` bytes computed outside
+Sayanox. At that 2026-11-13 checkpoint, the inventory walked every tracked path and
+refused any of ~80 foreign implementation suffixes; its then-current
+`tracked non-Sayanox implementation files: 0` result was pinned by
+`test-doc-claims`. `test-docsite` held the renderer to its
 frozen oracles on seed-min, gen2 and native_aot.
 
-The Makefile and final frozen C seed have been removed. The maintained compiler,
-frontends, runtimes/backends, build/bootstrap logic, dependency handling, recovery,
-cleanup, audits, tests, package/LSP tooling, CI guard and release implementation
-are Sayanox (`.sa`). The original 236 target names remain implemented by `./sx`.
-Metadata, documentation, CI YAML and generated artifacts are not language source.
+**2026-12-12 R07 support exception:** the active R07 tree intentionally adds
+exactly three Python support sources. `selfhost/stdlib_store_sql_oracle.py`
+and `selfhost/stdlib_toml_oracle.py` are test-only independent oracle
+regenerators; `tools/sxnet_socket_relay.py` is a runtime Linux/Python relay for
+the public real-IPv4 socket API. The TOML oracle uses `tomllib` (Python 3.11+);
+the socket API requires Python 3.9+ on its documented Linux profile. These are
+not hidden or portable Sayanox implementations. `cmd_all_sayanox` now reports
+the three exact paths separately and rejects any other foreign-language source;
+its success means the Sayanox core and reviewed exception inventory agree, not
+that the entire tree has zero non-Sayanox files. See [ONLY_SAYANOX](ONLY_SAYANOX.md)
+and [R07_CLOSURE](R07_CLOSURE.md).
+
+The Makefile and final frozen C seed have been removed. The maintained core
+compiler, frontends, runtimes/backends, build/bootstrap logic, dependency
+handling, recovery, cleanup, package/LSP tooling, CI guard and release
+implementation are Sayanox (`.sa`). The R07 Python support exceptions above are
+separate, explicit dependencies. The original 236 target names remain
+implemented by `./sx`. Metadata, documentation, CI YAML and generated artifacts
+are not language source.
 
 ## Explicit binary trust input
 

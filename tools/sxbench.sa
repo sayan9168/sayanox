@@ -35,9 +35,9 @@
 //     text, so every stage reports `n/a` and the report says the clock was
 //     unavailable instead of printing confident zeroes.
 //   * A missing compiler is named, not silently skipped. `--quick` skips the C path.
-//   * `selfhost/native_aot` is not used here: it has no `exit` builtin, and a tool
-//     command line needs one. `tools/sxc_native` is the native path the build
-//     driver itself ships.
+//   * The default native lane is deliberately `tools/sxc_native`, the full
+//     compiler the build driver ships. The bounded `selfhost/native_aot` lane
+//     can also compile this tool and may be selected explicitly with --native.
 //   * `--native` and `--gen2` exist so the determinism and equality checks can be
 //     exercised with a deliberately bad compiler. Without them the "must be
 //     byte-identical" rule would only ever be tested against a compiler that

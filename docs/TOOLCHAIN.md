@@ -44,7 +44,7 @@ backend coverage remains separately bounded in [NATIVE](NATIVE.md) and
 
 ## Release publication
 
-A release is cut by the gated workflow and by `/sx release` only after the
+A release is cut by the gated workflow and by `./sx release` only after the
 complete acceptance chain passes. Packaging is bound to a commit id, not to the
 symbolic `HEAD`:
 

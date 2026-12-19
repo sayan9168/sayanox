@@ -17,7 +17,7 @@ Implementation families:
 - `sxnative_acceptance_*_lib.sa`: original native acceptance body, positive fixtures, compile refusals, bounds checks and backend parity.
 - `sxpattern_lib.sa`: the pattern subset required by the gates, rather than grep-based assertion orchestration. Not a general POSIX regex implementation.
 - `sxlimit_lib.sa`: a small emitted Linux x86-64 kernel binding for resource limits and exec; no shell `ulimit` recipe.
-- `sxnet_io_lib.sa`, `sxnet_server.sa`, `sxnet_curl.sa`, `sxnet_test.sa`: bounded native socket binding, real HTTP fixture server/client and network assertions. HTTP policy is in Sayanox; the emitted machine code is the syscall binding. No Python fixture server or skip-on-missing-Python path remains.
+- `sxnet_io_lib.sa`, `sxnet_server.sa`, `sxnet_curl.sa`, `sxnet_test.sa`: bounded native socket binding, real HTTP fixture server/client and network assertions. HTTP policy is in Sayanox; the emitted machine code is the syscall binding. This HTTP fixture transport has no Python server or skip-on-missing-Python path. The separate R07 public TCP/UDP API uses `tools/sxnet_socket_relay.py` (Python 3.9+ on Linux); see [R07_CLOSURE](R07_CLOSURE.md).
 - `sxci_guard_lib.sa`, `sxentry_lib.sa`, `sxrelease_lib.sa`, `sxrelease_identity_lib.sa`: guarded CI, entry rebuild verification, release planning/orchestration and tested-commit publication identity.
 - `sxclean_lib.sa`: explicit generated-output allowlist; preserves sources, root `sx` and unrelated files, and refuses a directory where an output file was expected.
 
@@ -36,7 +36,11 @@ sha256sum -c bootstrap/sx.sha256
 ./sx target clean-plan
 ```
 
-`migration` reports **236 / 236** and exits 0. `ci` first checks target coverage, then runs doctor, CI shape, minimum selfhosting, gen3 fixed point/features and native acceptance. Individual original target names remain available. `bootstrap-gen3` performs the compiler fixed point only; `gen3` additionally runs the original smoke and feature acceptance. `clean-plan` lists paths without deleting them.
+At the dated 2026-10-27 checkpoint `migration` reported **236 / 236**. The
+current driver reports **243 / 243**: all 236 frozen original names plus seven
+registered follow-on targets. `ci` first checks target coverage, then runs
+doctor, CI shape, minimum selfhosting, gen3 fixed point/features and native
+acceptance. Individual original target names remain available. `bootstrap-gen3` performs the compiler fixed point only; `gen3` additionally runs the original smoke and feature acceptance. `clean-plan` lists paths without deleting them.
 
 Compiler stages are cached within one invocation. Existing generated seed/gen2 binaries are not source-aware incremental builds: explicitly request `gen2` after editing compiler sources. Native tools are rebuilt from their Sayanox sources using staged output paths, without falling back to C emission after a native compilation failure.
 
@@ -60,7 +64,7 @@ permanent refusal in place of implementation. Both are in the accepted main
 chain recorded in [STATUS](STATUS.md). Independent bootstrap trust and full
 native parity remain open, separate from these completed acceptance items.
 
-The network fixture transport is deliberately private: bounded plain HTTP over IPv4 loopback, not a production replacement for curl/TLS. The C-output runtime's curl invocation resolves to the real-socket Sayanox client only inside the harness's private PATH. Native http_get remains an explicit compile refusal, as in the original acceptance contract.
+The network fixture transport is deliberately private: bounded plain HTTP over IPv4 loopback, not a production replacement for curl/TLS. Curl-backed runtimes resolve to the real-socket Sayanox client only inside the harness's private PATH, ahead of the still-armed CI guards; the ISA and native32 HTTP gates use the same boundary with ephemeral-port sources. At this October migration checkpoint the strict native32 backend still refused `http_get`; its later socket lowering and current lane/golden split are recorded in [NATIVE32](NATIVE32.md).
 
 The generated C collector skips ASan-poisoned conservative stack words using the sanitizer interface, keeping actual loads instrumented. The sanitizer gate includes an independently corrupted string-read negative control proving ASan still detects a real fault. Leak detection remains explicitly disabled, matching the original gate.
 
@@ -71,9 +75,15 @@ remote acceptance is recorded in [STATUS](STATUS.md), including
 [main 0fca562](https://github.com/sayan9168/sayanox/actions/runs/41162923167).
 That checkpoint is not advance acceptance for later edits.
 
-Latest measured results:
+### Historical measured results (2026-10-27 checkpoint)
 
-- Target registration: **236 / 236**, exit 0.
+The counts and commands below belong to that exact tree. In particular, 236
+targets and 49 entry checksum records are historical, not the current 243-target
+and 66-entry-pin inventory (the full-language contract manifest currently has
+300 records).
+<!-- historical-commands:start -->
+
+- Target registration at this checkpoint: **236 / 236**, exit 0.
 - Full-seed diagnostic regression: quoted `#error` data accepted; real line-leading generated directive refused; exclusive stdout temporary path compiled and ran, exit 0.
 - Native acceptance body, RC/GC stress and subset: exit 0.
 - Rebuilt gen2 plus ASan/UBSan: all five fixtures and active-sanitizer corruption control passed, exit 0.
@@ -90,7 +100,12 @@ Latest measured results:
 - Final guarded sequential `target test-language-deps test-recovery test-doc-claims`, `./sx ci`, `target test-driver`, and guard evidence check: **exit 0** on the final shared-recovery implementation (`selfhost/seed_tests/final-guarded-ci-v3.log`).
 - Final `target test-seed-sanitize test-network`, entry byte parity, all source/entry checksums, migration audit and `git diff --check`: **exit 0** after that complete guarded run.
 
-No acceptance process remains running. No remote workflow result is asserted. No commit, push, actual release, archive publication or PR operation was requested or performed. Release validation must use guarded planning rather than invoking the publishing path.
+At that original local checkpoint no acceptance process remained running and no
+remote workflow result was asserted yet; the separate `0fca562` main run above
+is the later remote evidence. No actual release or archive publication was
+performed by that migration checkpoint. Release validation must use guarded planning rather than invoking the publishing path.
+
+<!-- historical-commands:end -->
 
 ## Follow-on all-source migration (2026-10-27)
 
@@ -112,6 +127,8 @@ The native-origin own-source C pipeline now passes: native SA seed -> C1 ->
 C2 == C3, including complete C1 emission under the existing 64 MiB address-space
 limit. The frozen C seed and its old audit are deleted. Source/docs/release
 audits now enforce the explicit native binary trust boundary instead of a C
-source exception. Final complete guarded acceptance is pending; earlier full-CI
-results above belong to the Makefile-retirement checkpoint, not this final
-all-source run. See [native bootstrap](NATIVE_BOOTSTRAP.md) for exact evidence.
+source exception. At the moment this follow-on note was written, its final
+complete guarded acceptance was still pending; that dated pending statement was
+subsequently resolved at the checkpoints in [STATUS](STATUS.md). Earlier full-CI
+results above belong only to the Makefile-retirement checkpoint. See
+[native bootstrap](NATIVE_BOOTSTRAP.md) for exact evidence.

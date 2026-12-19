@@ -8,7 +8,7 @@ yielding Python objects.
 
 The Python package that used to live here (`__init__.py`, `core.py`,
 `parse.py`, `export.py`, `test_sayascrape.py`) was deleted on 2026-10-21 with
-its `make test-scrape` target. It was the last Python in the repository, it
+its old `test-scrape` test target. It was the last Python in the repository, it
 was never on a bootstrap path, and it duplicated the rules the Sayanox
 crawler already enforces. Deleting it removed a dependency; it did not remove
 a feature.
@@ -33,8 +33,8 @@ allowlist. Those are not in this program and will not be added.
 
 ## Running it
 
-It is a gen2 (full-language) program: it uses typed `str` helper functions,
-which the pure-min seed and the native backend do not accept.
+The maintained crawler gate compiles this program with gen2 and a host C
+compiler. Other backends are not claimed by `test-sayacrawl`.
 
 ```sh
 selfhost/gen2 sayascrape/crawl.sa crawl.c && cc -O2 -o crawl crawl.c -lm
@@ -51,9 +51,10 @@ FAILED: URL
 DONE pages=N
 ```
 
-There is no exit status (gen2 has no `exit`), so refusals are read from
-stdout: a run that is not authorized, or that has no start URL or
-`ALLOWED_HOST`, prints `REFUSED` and stops.
+Handled refusals print `REFUSED` on stdout and return normally (status 0);
+callers and the gate must inspect that record. Although gen2 has an `exit`
+builtin, this crawler does not turn an authorization refusal into a nonzero
+process status.
 
 ## Tests
 

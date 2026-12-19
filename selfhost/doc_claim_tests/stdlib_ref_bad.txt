@@ -1,0 +1,2 @@
+use "stdlib/str_util.sa"
+show s_len("hello")

@@ -160,3 +160,72 @@ make ns_decimal(s: str) -> num {
   }
   give n
 }
+
+// Shared loopback-fixture lifecycle. Every caller puts this private Sayanox
+// transport before the inherited PATH, so poisoned CI curl/wget shims stay armed
+// and can still prove that no test silently fell back to the host tools.
+make ns_sh_q(s: str) -> str {
+  hold sq = chr(39)
+  hold bs = chr(92)
+  hold out = sq
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 39 { out = concat(out, concat(sq, concat(bs, concat(sq, sq)))) } otherwise { out = concat(out, chr(c)) }
+    i = i + 1
+  }
+  give concat(out, sq)
+}
+make ns_fixture_setup(runtime: str, curl_tool: str) -> num {
+  hold clean = ns_clean(runtime)
+  when make_dir(concat(runtime, "/bin")) != 1 { give ns_fail("cannot create private transport PATH") }
+  hold server = ns_emit(concat(runtime, "/socket-server"), 0)
+  hold client = ns_emit(concat(runtime, "/socket-client"), 1)
+  when server != 0 || client != 0 { give ns_fail("cannot publish native socket bindings") }
+  hold bytes = []
+  hold size = read_bytes(curl_tool, bytes)
+  when size < 128 || write_bytes(concat(runtime, "/bin/curl"), bytes) != 1 { give ns_fail("cannot install Sayanox fixture transport") }
+  give run_command(concat("chmod 0700 ", ns_sh_q(concat(runtime, "/bin/curl"))))
+}
+make ns_fixture_run(runtime: str, cmd: str) -> num {
+  hold bin = path_real(concat(runtime, "/bin"))
+  when len(bin) == 0 { give ns_fail("private transport PATH not prepared") }
+  hold prefix = concat("PATH=", concat(ns_sh_q(concat(bin, concat(":", getenv("PATH")))), " "))
+  give run_command(concat(prefix, cmd))
+}
+make ns_fixture_start(runtime: str, server_tool: str, serve_dir: str, port_file: str, pid_file: str) -> str {
+  hold server = path_real(server_tool)
+  hold bridge = path_real(concat(runtime, "/socket-server"))
+  when len(server) == 0 || len(bridge) == 0 { give "" }
+  hold h = spawn(server)
+  when h <= 0 { give "" }
+  hold config = concat(serve_dir, concat("\n", concat(port_file, concat("\n", concat(pid_file, concat("\n", concat(bridge, "\n")))))))
+  hold sent = child_send(h, config)
+  hold saved = write_file(concat(pid_file, ".handle"), ns_dec(h))
+  when string_eq(child_line(h), "READY") == 0 {
+    hold closed = child_close(h)
+    hold remove_handle = remove_path(concat(pid_file, ".handle"))
+    give ""
+  }
+  hold port = ns_decimal(read_file(port_file))
+  when port < 1 || port > 65535 {
+    hold stopped = ns_fixture_stop(pid_file)
+    give ""
+  }
+  give ns_dec(port)
+}
+make ns_fixture_stop(pid_file: str) -> num {
+  when len(pid_file) == 0 { give 0 }
+  when path_kind(pid_file) == 1 {
+    hold pid = ns_decimal(read_file(pid_file))
+    when pid > 1 { hold kill = run_command(concat("kill ", concat(ns_dec(pid), " >/dev/null 2>&1"))) }
+    hold rm_pid = remove_path(pid_file)
+  }
+  hold hf = concat(pid_file, ".handle")
+  when path_kind(hf) == 1 {
+    hold h = ns_decimal(read_file(hf))
+    hold closed = child_close(h)
+    hold rm_handle = remove_path(hf)
+  }
+  give 0
+}

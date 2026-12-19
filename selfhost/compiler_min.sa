@@ -1421,6 +1421,144 @@ make sxstructfields(sdefs: str, typename: str) -> str {
   give ""
 }
 
+// The C-output collectors use a shadow-root frame with one slot per managed
+// pointer value. Slots are generated from checked variable kinds; struct
+// values contribute only their string/list leaves, in declaration order.
+// The delimiter-marked table is compiler metadata, not emitted user text.
+make sxroot_index(table: str, name: str) -> num {
+  hold value = sxelookup(table, name, "=")
+  when len(value) == 0 { give -1
+  }
+  hold i = 0
+  hold result = 0
+  while i < len(value) && sx_index(value, i) >= 48 && sx_index(value, i) <= 57 {
+    result = result * 10 + sx_index(value, i) - 48
+    i = i + 1
+  }
+  when i == 0 { give -1
+  }
+  give result
+}
+make sxroot_struct_fields(sdefs: str, ftypes: str, typename: str, base: str, depth: num) -> str {
+  when depth >= 32 { give chr(2)
+  }
+  hold fields = sxstructfields(sdefs, typename)
+  when len(fields) == 0 { give chr(2)
+  }
+  hold out = ""
+  hold start = 0
+  hold i = 0
+  while i <= len(fields) {
+    when i == len(fields) || sx_index(fields, i) == 44 {
+      hold field = sxeslice(fields, start, i)
+      hold key = concat(typename, concat(".", field))
+      hold kind = sxelookup(ftypes, key, "=")
+      hold path = concat(base, concat(".", field))
+      when string_eq(kind, "1") {
+        out = concat(out, concat("|", concat(path, "=1|")))
+      } otherwise {
+        when string_eq(kind, "3") {
+          out = concat(out, concat("|", concat(path, "=2|")))
+        } otherwise {
+          when len(kind) > 2 && sx_index(kind, 0) == 50 && sx_index(kind, 1) == 58 {
+            hold nested = sxroot_struct_fields(sdefs, ftypes, sxeslice(kind, 2, len(kind)), path, depth + 1)
+            out = concat(out, nested)
+          } otherwise {
+            when string_eq(kind, "0") == 0 { out = concat(out, chr(2)) }
+          }
+        }
+      }
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+make sxroot_add_fields(table: str, kinds: str, count: num, fields: str) -> str {
+  hold outtable = table
+  hold outkinds = kinds
+  hold outcount = count
+  hold i = 0
+  hold n = len(fields)
+  while i < n {
+    when sx_index(fields, i) == 124 {
+      hold begin = i + 1
+      hold equal = begin
+      while equal < n && sx_index(fields, equal) != 61 { equal = equal + 1 }
+      hold end = equal + 1
+      while end < n && sx_index(fields, end) != 124 { end = end + 1 }
+      when equal < n && end < n {
+        hold name = sxeslice(fields, begin, equal)
+        hold kind = sx_index(fields, equal + 1)
+        outtable = concat(outtable, concat("|", concat(name, concat("=", concat(sxedigits(outcount), "|")))))
+        outkinds = concat(outkinds, chr(kind))
+        outcount = outcount + 1
+        i = end
+      }
+    }
+    i = i + 1
+  }
+  hold result = concat(outtable, chr(1))
+  result = concat(result, outkinds)
+  result = concat(result, chr(1))
+  result = concat(result, sxedigits(outcount))
+  give result
+}
+make sxroot_sync_prefix(table: str, arrayname: str, prefix: str) -> str {
+  hold out = ""
+  hold want = concat(prefix, ".")
+  hold i = 0
+  hold n = len(table)
+  while i < n {
+    when sx_index(table, i) == 124 {
+      hold begin = i + 1
+      hold equal = begin
+      while equal < n && sx_index(table, equal) != 61 { equal = equal + 1 }
+      hold end = equal + 1
+      while end < n && sx_index(table, end) != 124 { end = end + 1 }
+      when equal < n && end < n {
+        hold name = sxeslice(table, begin, equal)
+        when len(name) > len(want) && string_eq(sxeslice(name, 0, len(want)), want) {
+          hold slot = sxeslice(table, equal + 1, end)
+          out = concat(out, concat("  ", concat(arrayname, concat("[", concat(slot, concat("] = (void*)", concat(name, ");\n")))))))
+        }
+        i = end
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+make sxroot_prologue(mapname: str, arrayname: str, framename: str, kinds: str, count: num, initializers: str) -> str {
+  hold size = count
+  when size < 1 { size = 1 }
+  hold out = concat("  static const unsigned char ", concat(mapname, concat("[", concat(sxedigits(size), "] = {"))))
+  when count == 0 {
+    out = concat(out, "0")
+  } otherwise {
+    hold i = 0
+    while i < count {
+      when i > 0 { out = concat(out, ",") }
+      out = concat(out, chr(sx_index(kinds, i)))
+      i = i + 1
+    }
+  }
+  out = concat(out, "};\n  void *")
+  out = concat(out, concat(arrayname, concat("[", concat(sxedigits(size), "] = {0};\n  sx_gc_root_frame "))))
+  out = concat(out, concat(framename, ";\n"))
+  out = concat(out, initializers)
+  hold root_call = concat("  sx_gc_root_frame_enter(&", framename)
+  root_call = concat(root_call, ",")
+  root_call = concat(root_call, arrayname)
+  root_call = concat(root_call, ",")
+  root_call = concat(root_call, mapname)
+  root_call = concat(root_call, ",")
+  root_call = concat(root_call, sxedigits(count))
+  root_call = concat(root_call, ");\n")
+  out = concat(out, root_call)
+  give out
+}
+
 make sxfstructnames(text: str) -> str {
   hold cached_size_text = len(text)
   hold names = "|"
@@ -20614,8 +20752,8 @@ when rt == 1 {
   hold out = concat(out, "#include <stdio.h>\n")
   hold out = concat(out, "#include <stdlib.h>\n")
   hold out = concat(out, "#include <string.h>\n")
-  hold out = concat(out, "#include <stdarg.h>\n#include <setjmp.h>\n")
-  hold out = concat(out, "typedef struct sx_list { double *d; long n; long cap; } sx_list;\ntypedef struct sx_gcb {\n  struct sx_gcb *next;      /* every live block, for the sweep */\n  size_t cls;               /* size class: the free list it goes back to */\n  size_t kind;              /* 0 raw bytes, 1 sx_list, 2 double array */\n  size_t mark;\n} sx_gcb;\n#define SX_GCH ((size_t)32)\n#define SX_NCLS 26\nstatic sx_gcb *sx_gcall = 0;\nstatic sx_gcb *sx_gfree[SX_NCLS];\nstatic char **sx_ghash = 0;               /* payload address -> block */\nstatic sx_gcb **sx_gblk = 0;\nstatic sx_gcb **sx_gsort = 0;             /* blocks by address, for interiors */\nstatic size_t sx_ghcap = 0, sx_ghlive = 0, sx_gsort_n = 0;\nstatic char *sx_stack_bot = 0;\nstatic double sx_gc_n = 0, sx_gc_freed = 0, sx_gc_thresh = 0, sx_gc_bytes = 0;\n\nstatic size_t sx_gc_class_size(size_t c){ return (size_t)32 << c; }\nstatic size_t sx_gc_cls(size_t need){\n")
+  hold out = concat(out, "#include <stdarg.h>\n#include <setjmp.h>\n#include <stdint.h>\n")
+  hold out = concat(out, "typedef struct sx_slcache { uintptr_t ptr, len, gen; } sx_slcache;\nstatic sx_slcache sx_slc[2];\n#define SX_SLC_FORGET(p) do { if(sx_slc[0].ptr==(uintptr_t)(p)) sx_slc[0].ptr=0; if(sx_slc[1].ptr==(uintptr_t)(p)) sx_slc[1].ptr=0; } while(0)\ntypedef struct sx_list { double *d; long n; long cap; } sx_list;\ntypedef struct sx_gcb {\n  struct sx_gcb *next;      /* every live block, for the sweep */\n  size_t cls;               /* size class: the free list it goes back to */\n  size_t kind;              /* 0 raw bytes, 1 sx_list, 2 double array */\n  size_t mark;\n} sx_gcb;\n#define SX_GCH ((size_t)32)\n#define SX_NCLS 26\nstatic sx_gcb *sx_gcall = 0;\nstatic sx_gcb *sx_gfree[SX_NCLS];\nstatic char **sx_ghash = 0;               /* payload address -> block */\nstatic sx_gcb **sx_gblk = 0;\nstatic sx_gcb **sx_gsort = 0;             /* blocks by address, for interiors */\nstatic size_t sx_ghcap = 0, sx_ghlive = 0, sx_gsort_n = 0;\nstatic char *sx_stack_bot = 0;\nstatic double sx_gc_n = 0, sx_gc_freed = 0, sx_gc_thresh = 0, sx_gc_bytes = 0;\n\nstatic size_t sx_gc_class_size(size_t c){ return (size_t)32 << c; }\nstatic size_t sx_gc_cls(size_t need){\n")
   hold out = concat(out, "  size_t c = 0, sz = 32;\n  while (sz < need && c + 1 < SX_NCLS){ sz <<= 1; c += 1; }\n  return c;\n}\n\nstatic void sx_gc_rehash(size_t cap){\n  char **nh;\n  sx_gcb **nb;\n  sx_gcb *b;\n  if (cap < 4096) cap = 4096;\n  while (cap < (sx_ghlive + 1) * 4) cap <<= 1;\n  nh = (char**)calloc(cap, sizeof(char*));\n  nb = (sx_gcb**)calloc(cap, sizeof(sx_gcb*));\n  if (!nh || !nb) { fputs(\"sx: out of memory\", stderr); exit(1); }\n  b = sx_gcall;\n  while (b){\n    char *pay = (char*)b + SX_GCH;\n    size_t h = ((size_t)pay >> 4) & (cap - 1);\n    while (nh[h]) h = (h + 1) & (cap - 1);\n    nh[h] = pay; nb[h] = b;\n    b = b->next;\n  }\n  free(sx_ghash); free(sx_gblk);\n  sx_ghash = nh; sx_gblk = nb; sx_ghcap = cap;\n}\n\nstatic void sx_gc_hash_put(char *pay, sx_gcb *b){\n  size_t h;\n  if (!sx_ghcap) sx_gc_rehash(1u << 12);\n  if ((sx_ghlive + 1) * 4 > sx_ghcap){ sx_gc_rehash(sx_ghcap * 2); return; }\n  h = ((size_t)pay >> 4) & (sx_ghcap - 1);\n")
   hold out = concat(out, "  while (sx_ghash[h]) h = (h + 1) & (sx_ghcap - 1);\n  sx_ghash[h] = pay; sx_gblk[h] = b;\n}\n\nstatic sx_gcb *sx_gc_hash_get(char *pay){\n  size_t h;\n  if (!sx_ghcap) return 0;\n  h = ((size_t)pay >> 4) & (sx_ghcap - 1);\n  while (sx_ghash[h] && sx_ghash[h] != pay) h = (h + 1) & (sx_ghcap - 1);\n  return sx_ghash[h] ? sx_gblk[h] : 0;\n}\n\nstatic int sx_gc_cmp(const void *a, const void *b){\n  char *pa = (char*)(*(sx_gcb* const*)a) + SX_GCH;\n  char *pb = (char*)(*(sx_gcb* const*)b) + SX_GCH;\n  return pa < pb ? -1 : (pa > pb ? 1 : 0);\n}\nstatic void sx_gc_sorted(void){\n  size_t i = 0;\n  sx_gcb *b = sx_gcall;\n  if (sx_gsort_n != sx_ghlive){\n    free(sx_gsort);\n    sx_gsort = (sx_gcb**)malloc((sx_ghlive + 1) * sizeof(sx_gcb*));\n    if (!sx_gsort) { fputs(\"sx: out of memory\", stderr); exit(1); }\n  }\n  while (b && i < sx_ghlive){ sx_gsort[i] = b; i += 1; b = b->next; }\n  sx_gsort_n = i;\n  qsort(sx_gsort, i, sizeof(sx_gcb*), sx_gc_cmp);\n}\n")
   hold out = concat(out, "static sx_gcb *sx_gc_containing(char *p){\n  size_t lo = 0, hi = sx_gsort_n;\n  while (lo < hi){\n    size_t mid = (lo + hi) / 2;\n    char *pay = (char*)sx_gsort[mid] + SX_GCH;\n    size_t sz = sx_gc_class_size(sx_gsort[mid]->cls);\n    if (p < pay) hi = mid;\n    else if (p >= pay + sz) lo = mid + 1;\n    else return sx_gsort[mid];\n  }\n  return 0;\n}\n\nstatic void sx_gc_mark(void *p){\n  sx_gcb *b;\n  if (!p) return;\n  b = sx_gc_hash_get((char*)p);\n  if (!b) b = sx_gc_containing((char*)p);\n  if (!b || b->mark) return;\n  b->mark = 1;\n  if (b->kind == 1){\n    sx_list *L = (sx_list*)((char*)b + SX_GCH);\n    if (L->d) sx_gc_mark((char*)L->d);\n  }\n}\n\n#ifndef __has_feature\n#define __has_feature(x) 0\n#endif\n#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)\n#include <sanitizer/asan_interface.h>\n#define SX_GC_WORD_OK(p) (!__asan_region_is_poisoned((p), sizeof(void*)))\n#else\n#define SX_GC_WORD_OK(p) 1\n#endif\n/* All loads remain instrumented, including live ASan fake-stack roots. */\nstatic void sx_gc_scan_words(char *lo, char *hi){\n  lo = (char*)(((size_t)lo + 7u) & ~(size_t)7u);\n  while (lo + 8 <= hi){\n    if (SX_GC_WORD_OK(lo)) sx_gc_mark(*(char**)lo);\n    lo += 8;\n  }\n}\nstatic void sx_gc_scan(char *lo, char *hi){\n  sx_gc_scan_words(lo, hi);\n#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)\n  void *fake = __asan_get_current_fake_stack();\n  lo = (char*)(((size_t)lo + 7u) & ~(size_t)7u);\n  while (lo + 8 <= hi){\n    if (SX_GC_WORD_OK(lo)){\n      void *begin=0, *end=0;\n      char *real=(char*)__asan_addr_is_in_fake_stack(fake, *(void**)lo, &begin, &end);\n      if (real && (size_t)real >= (size_t)__builtin_frame_address(0) &&\n          (size_t)real <= (size_t)sx_stack_bot)\n        sx_gc_scan_words((char*)begin, (char*)end);\n    }\n    lo += 8;\n  }\n#endif\n}\n\nstatic void sx_gc_init(void *anchor){\n#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)\n  void *begin=0, *end=0;\n  void *real=__asan_addr_is_in_fake_stack(__asan_get_current_fake_stack(), anchor, &begin, &end);\n  if (real) anchor=real;\n#endif\n  sx_stack_bot = (char*)anchor;\n")
@@ -20626,8 +20764,8 @@ when rt == 1 {
   hold out = concat(out, "static char *sx_arg(double v){ long i=(long)v; if(i<0||i>=sx_argn) return \"\"; return sx_argv_p[i]; }\n")
   hold out = concat(out, "static char *sx_chr(double v){ char *b=(char*)sx_gc_alloc(0,2); b[0]=(char)(long)v; b[1]=0; return b; }\n")
   hold out = concat(out, "static char *sx_cat(const char *a,const char *b){ size_t la=strlen(a), lb=strlen(b); char *r=(char*)sx_gc_alloc(0,la+lb+1); memcpy(r,a,la); memcpy(r+la,b,lb); r[la+lb]=0; return r; }\n")
-  hold out = concat(out, "static double sx_len(const void *s){ sx_gcb *b = sx_gc_hash_get((char*)s); if (b && b->kind == 1) return (double)((sx_list*)((char*)b + SX_GCH))->n; return (double)strlen((const char*)s); }\n")
-  hold out = concat(out, "static double sx_idx(const char *s,double v){ long i=(long)v; long L=(long)strlen(s); if(i<0) i=i+L; if(i<0||i>=L){ fputs(\"sx: string index out of range\",stderr); exit(1); } return (double)(unsigned char)s[i]; }\n")
+  hold out = concat(out, "static size_t sx_str_len(const char *s){ uintptr_t p=(uintptr_t)s; size_t n;\n  if(sx_slc[0].ptr==p && sx_slc[0].gen==(uintptr_t)sx_gc_n) return (size_t)sx_slc[0].len;\n  if(sx_slc[1].ptr==p && sx_slc[1].gen==(uintptr_t)sx_gc_n) return (size_t)sx_slc[1].len;\n  n=strlen(s);\n  if(n>=4096){ sx_slc[0].ptr=p; sx_slc[0].len=n; sx_slc[0].gen=(uintptr_t)sx_gc_n; }\n  else if(n>=64){ sx_slc[1].ptr=p; sx_slc[1].len=n; sx_slc[1].gen=(uintptr_t)sx_gc_n; }\n  return n;\n}\nstatic double sx_len(const void *s){ sx_gcb *b = sx_gc_hash_get((char*)s); if (b && b->kind == 1) return (double)((sx_list*)((char*)b + SX_GCH))->n; return (double)sx_str_len((const char*)s); }\n")
+  hold out = concat(out, "static double sx_idx(const char *s,double v){ long i=(long)v; long L=(long)sx_str_len(s); if(i<0) i=i+L; if(i<0||i>=L){ fputs(\"sx: string index out of range\",stderr); exit(1); } return (double)(unsigned char)s[i]; }\n")
   hold out = concat(out, "static char *sx_read(const char *p){ FILE *f=fopen(p,\"rb\"); if(!f) return \"\"; fseek(f,0,SEEK_END); long sz=ftell(f); fseek(f,0,SEEK_SET); char *b=(char*)sx_gc_alloc(0,(size_t)sz+1); size_t rd=fread(b,1,(size_t)sz,f); b[rd]=0; fclose(f); return b; }\n")
   hold out = concat(out, "#include <dirent.h>\n#include <sys/stat.h>\n#include <limits.h>\n")
   hold out = concat(out, "static char *sx_read_dir(const char *p){ DIR *d=opendir(p); if(!d) return \"\"; size_t cap=4096,n=0; unsigned cnt=0; char *b=(char*)malloc(cap); if(!b){ closedir(d); return \"\"; } struct dirent *e; while((e=readdir(d)) && cnt<4096){ const char *nm=e->d_name; if(nm[0]==46 && (nm[1]==0 || (nm[1]==46 && nm[2]==0))) continue; size_t L=strlen(nm), i; int bad=0; for(i=0;i<L;i++){ if(nm[i]==10 || nm[i]==13) bad=1; } if(bad) continue; if(n+L+2>cap){ cap*=2; char *nb=(char*)realloc(b,cap); if(!nb){ free(b); closedir(d); return \"\"; } b=nb; } memcpy(b+n,nm,L); n+=L; b[n++]=10; cnt+=1; if(n>=(4u<<20)) break; } closedir(d); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n); r[n]=0; free(b); return r; }\n")

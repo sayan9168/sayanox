@@ -102,8 +102,10 @@ native image:  DIFFERS between compiles
 
 ## Limits
 
-* `selfhost/native_aot` is not used: it has no `exit` builtin, and a tool command
-  line needs one. `tools/sxc_native` is the native path the build driver ships.
+* The default native lane deliberately uses `tools/sxc_native`, the full native
+  compiler the build driver ships, even though the bounded
+  `selfhost/native_aot` profile can also compile `sxbench` today. Pass
+  `--native ./selfhost/native_aot` to measure that separate lane explicitly.
 * The C path needs a host C compiler; the native path does not. That asymmetry is
   the point of having both.
 * A missing compiler is named and fails the run; it is never silently skipped.

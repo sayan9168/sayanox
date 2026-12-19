@@ -1,0 +1,6 @@
+// A run-time double expression inside `chr`. AArch64 evaluates it with its
+// hardware FP unit and RV64IM with the integer-only soft-float helper; both
+// truncate the value before converting it to a character, matching the C lane.
+hold n = 4
+hold f = string_eq(chr(n / 2), "A")
+show f

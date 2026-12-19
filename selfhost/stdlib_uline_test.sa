@@ -1,0 +1,1192 @@
+// Frozen independent expectations; do not edit by hand.
+// Unicode 17.0.0 UAX #14 rev55 depth conformance and raw-UCD table audit.
+// Official LineBreakTest.txt rows plus independently reconstructed Derived*
+// tables, @missing directives, intersections, sweeps and malformed/API domains.
+
+use "stdlib/utf8.sa"
+use "stdlib/uline.sa"
+
+make fx_i(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold x = v
+  when x < 0 {
+    neg = 1
+    x = 0 - x
+  }
+  hold out = ""
+  while x > 0 {
+    hold d = x % 10
+    hold digit = chr(48 + d)
+    out = concat(digit, out)
+    x = u8_div(x - d, 10)
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+make fx_num(tag: str, v: num) -> num {
+  show concat(tag, fx_i(v))
+  give 0
+}
+
+make fx_text(tag: str, v: str) -> num {
+  show concat(tag, v)
+  give 0
+}
+
+make fx_hex(b: num) -> num {
+  when b >= 48 and b <= 57 {
+    give b - 48
+  }
+  when b >= 65 and b <= 70 {
+    give b - 55
+  }
+  when b >= 97 and b <= 102 {
+    give b - 87
+  }
+  give 0 - 1
+}
+
+make fx_space(b: num) -> num {
+  when b == 32 or b == 9 {
+    give 1
+  }
+  give 0
+}
+
+make fx_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make fx_list(xs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(xs) {
+    out = concat(out, fx_i(xs[i]))
+    out = concat(out, " ")
+    i = i + 1
+  }
+  give out
+}
+
+make fx_show_case(tag: str, cps: list, want: list, got: list) -> num {
+  show concat(tag, concat(" cps ", fx_list(cps)))
+  show concat("  want ", fx_list(want))
+  show concat("  got  ", fx_list(got))
+  give 0
+}
+
+make fx_utf8_len(cp: num) -> num {
+  when cp < 128 {
+    give 1
+  }
+  when cp < 2048 {
+    give 2
+  }
+  when cp < 65536 {
+    give 3
+  }
+  give 4
+}
+
+// chr() is one byte, so UTF-8 is spelled out here rather than assumed.
+make fx_utf8(cps: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(cps) {
+    hold cp = cps[i]
+    when cp < 128 {
+      out = concat(out, chr(cp))
+    } otherwise {
+      when cp < 2048 {
+        out = concat(out, chr(192 + u8_div(cp, 64)))
+        out = concat(out, chr(128 + cp % 64))
+      } otherwise {
+        when cp < 65536 {
+          out = concat(out, chr(224 + u8_div(cp, 4096)))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        } otherwise {
+          out = concat(out, chr(240 + u8_div(cp, 262144)))
+          out = concat(out, chr(128 + (u8_div(cp, 4096)) % 64))
+          out = concat(out, chr(128 + (u8_div(cp, 64)) % 64))
+          out = concat(out, chr(128 + cp % 64))
+        }
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make fx_has_zero(cps: list) -> num {
+  hold i = 0
+  while i < len(cps) {
+    when cps[i] == 0 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// Code-point offsets turned into byte offsets, the expectation the string API
+// has to meet; independent of ulb_offsets.
+make fx_bytes(cps: list, marks: list) -> list {
+  hold offs = []
+  hold at = 0
+  hold i = 0
+  while i < len(cps) {
+    offs = push(offs, at)
+    at = at + fx_utf8_len(cps[i])
+    i = i + 1
+  }
+  offs = push(offs, at)
+  hold out = []
+  i = 0
+  while i < len(marks) {
+    hold m = marks[i]
+    hold v = 0 - 1
+    when m >= 0 and m < len(offs) {
+      v = offs[m]
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Official corpus. The initial LB2 × is not a break; want starts
+// with the public slicing origin 0. Returns [cases, cp fails, string cases, string fails, skipped].
+// The divide sign is U+00F7 (C3 B7) and the times sign U+00D7 (C3 97); line
+// break test lines put one of them before every code point and the end mark.
+make fx_corpus(path: str) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold i = 0
+  hold cps = []
+  hold want = [0]
+  hold cases = 0
+  hold fails = 0
+  hold scases = 0
+  hold sfails = 0
+  hold skipped = 0
+  while i <= n {
+    hold c = 10
+    when i < n {
+      c = sx_index(text, i)
+    }
+    when c == 35 {
+      // comment: skip to the newline
+      while i < n and sx_index(text, i) != 10 {
+        i = i + 1
+      }
+      i = i - 1
+    } otherwise {
+      when c == 10 {
+        when len(cps) > 0 {
+          cases = cases + 1
+          hold got = ulb_breaks_cp(cps)
+          when fx_same(got, want) == 0 {
+            fails = fails + 1
+            when fails <= 3 {
+              hold r1 = fx_show_case("mismatch", cps, want, got)
+            }
+          }
+          when fx_has_zero(cps) == 1 {
+            skipped = skipped + 1
+          } otherwise {
+            scases = scases + 1
+            hold s = fx_utf8(cps)
+            hold sgot = ulb_breaks(s)
+            hold swant = fx_bytes(cps, want)
+            when fx_same(sgot, swant) == 0 {
+              sfails = sfails + 1
+              when sfails <= 3 {
+                hold r2 = fx_show_case("string mismatch", cps, swant, sgot)
+              }
+            }
+            when ulb_count(s) != len(swant) - 1 {
+              sfails = sfails + 1
+            }
+          }
+        }
+        cps = []
+        want = [0]
+      } otherwise {
+        when c == 195 {
+          hold d = 0
+          when i + 1 < n {
+            d = sx_index(text, i + 1)
+          }
+          when d == 183 {
+            want = push(want, len(cps))
+          }
+          i = i + 1
+        } otherwise {
+          when fx_space(c) == 0 {
+            hold v = 0
+            hold any = 0
+            hold k = i
+            while k < n and fx_hex(sx_index(text, k)) >= 0 {
+              v = v * 16 + fx_hex(sx_index(text, k))
+              any = 1
+              k = k + 1
+            }
+            when any == 1 {
+              cps = push(cps, v)
+              i = k - 1
+            }
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  give [cases, fails, scases, sfails, skipped]
+}
+
+make fx_cls_name(name: str) -> num {
+  when string_eq(name, "XX") == 1 {
+    give 0
+  }
+  when string_eq(name, "BK") == 1 {
+    give 1
+  }
+  when string_eq(name, "CR") == 1 {
+    give 2
+  }
+  when string_eq(name, "LF") == 1 {
+    give 3
+  }
+  when string_eq(name, "NL") == 1 {
+    give 4
+  }
+  when string_eq(name, "SP") == 1 {
+    give 5
+  }
+  when string_eq(name, "ZW") == 1 {
+    give 6
+  }
+  when string_eq(name, "ZWJ") == 1 {
+    give 7
+  }
+  when string_eq(name, "CM") == 1 {
+    give 8
+  }
+  when string_eq(name, "WJ") == 1 {
+    give 9
+  }
+  when string_eq(name, "GL") == 1 {
+    give 10
+  }
+  when string_eq(name, "AI") == 1 {
+    give 11
+  }
+  when string_eq(name, "AK") == 1 {
+    give 12
+  }
+  when string_eq(name, "AL") == 1 {
+    give 13
+  }
+  when string_eq(name, "AP") == 1 {
+    give 14
+  }
+  when string_eq(name, "AS") == 1 {
+    give 15
+  }
+  when string_eq(name, "B2") == 1 {
+    give 16
+  }
+  when string_eq(name, "BA") == 1 {
+    give 17
+  }
+  when string_eq(name, "BB") == 1 {
+    give 18
+  }
+  when string_eq(name, "CB") == 1 {
+    give 19
+  }
+  when string_eq(name, "CJ") == 1 {
+    give 20
+  }
+  when string_eq(name, "CL") == 1 {
+    give 21
+  }
+  when string_eq(name, "CP") == 1 {
+    give 22
+  }
+  when string_eq(name, "EB") == 1 {
+    give 23
+  }
+  when string_eq(name, "EM") == 1 {
+    give 24
+  }
+  when string_eq(name, "EX") == 1 {
+    give 25
+  }
+  when string_eq(name, "H2") == 1 {
+    give 26
+  }
+  when string_eq(name, "H3") == 1 {
+    give 27
+  }
+  when string_eq(name, "HH") == 1 {
+    give 28
+  }
+  when string_eq(name, "HL") == 1 {
+    give 29
+  }
+  when string_eq(name, "HY") == 1 {
+    give 30
+  }
+  when string_eq(name, "ID") == 1 {
+    give 31
+  }
+  when string_eq(name, "IN") == 1 {
+    give 32
+  }
+  when string_eq(name, "IS") == 1 {
+    give 33
+  }
+  when string_eq(name, "JL") == 1 {
+    give 34
+  }
+  when string_eq(name, "JT") == 1 {
+    give 35
+  }
+  when string_eq(name, "JV") == 1 {
+    give 36
+  }
+  when string_eq(name, "NS") == 1 {
+    give 37
+  }
+  when string_eq(name, "NU") == 1 {
+    give 38
+  }
+  when string_eq(name, "OP") == 1 {
+    give 39
+  }
+  when string_eq(name, "PO") == 1 {
+    give 40
+  }
+  when string_eq(name, "PR") == 1 {
+    give 41
+  }
+  when string_eq(name, "QU") == 1 {
+    give 42
+  }
+  when string_eq(name, "RI") == 1 {
+    give 43
+  }
+  when string_eq(name, "SA") == 1 {
+    give 44
+  }
+  when string_eq(name, "SG") == 1 {
+    give 45
+  }
+  when string_eq(name, "SY") == 1 {
+    give 46
+  }
+  when string_eq(name, "VF") == 1 {
+    give 47
+  }
+  when string_eq(name, "VI") == 1 {
+    give 48
+  }
+  give 0 - 1
+}
+make fx_gc_name(name: str) -> num {
+  when string_eq(name, "Lu") == 1 {
+    give 1
+  }
+  when string_eq(name, "Ll") == 1 {
+    give 2
+  }
+  when string_eq(name, "Lt") == 1 {
+    give 3
+  }
+  when string_eq(name, "Lm") == 1 {
+    give 4
+  }
+  when string_eq(name, "Lo") == 1 {
+    give 5
+  }
+  when string_eq(name, "Mn") == 1 {
+    give 6
+  }
+  when string_eq(name, "Mc") == 1 {
+    give 7
+  }
+  when string_eq(name, "Me") == 1 {
+    give 8
+  }
+  when string_eq(name, "Nd") == 1 {
+    give 9
+  }
+  when string_eq(name, "Nl") == 1 {
+    give 10
+  }
+  when string_eq(name, "No") == 1 {
+    give 11
+  }
+  when string_eq(name, "Pc") == 1 {
+    give 12
+  }
+  when string_eq(name, "Pd") == 1 {
+    give 13
+  }
+  when string_eq(name, "Ps") == 1 {
+    give 14
+  }
+  when string_eq(name, "Pe") == 1 {
+    give 15
+  }
+  when string_eq(name, "Pi") == 1 {
+    give 16
+  }
+  when string_eq(name, "Pf") == 1 {
+    give 17
+  }
+  when string_eq(name, "Po") == 1 {
+    give 18
+  }
+  when string_eq(name, "Sm") == 1 {
+    give 19
+  }
+  when string_eq(name, "Sc") == 1 {
+    give 20
+  }
+  when string_eq(name, "Sk") == 1 {
+    give 21
+  }
+  when string_eq(name, "So") == 1 {
+    give 22
+  }
+  when string_eq(name, "Zs") == 1 {
+    give 23
+  }
+  when string_eq(name, "Zl") == 1 {
+    give 24
+  }
+  when string_eq(name, "Zp") == 1 {
+    give 25
+  }
+  when string_eq(name, "Cc") == 1 {
+    give 26
+  }
+  when string_eq(name, "Cf") == 1 {
+    give 27
+  }
+  when string_eq(name, "Cs") == 1 {
+    give 28
+  }
+  when string_eq(name, "Co") == 1 {
+    give 29
+  }
+  when string_eq(name, "Cn") == 1 {
+    give 30
+  }
+  give 0 - 1
+}
+make fx_sort(tbl: list) -> list {
+  hold rows = tbl[0]
+  hold src = tbl
+  hold errs = tbl[1]
+  hold dst = [rows, errs]
+  hold z = 0
+  while z < rows * 3 {
+    dst = push(dst, 0)
+    z = z + 1
+  }
+  hold width = 1
+  while width < rows {
+    hold start = 0
+    while start < rows {
+      hold mid = start + width
+      when mid > rows {
+        mid = rows
+      }
+      hold stop = start + width * 2
+      when stop > rows {
+        stop = rows
+      }
+      hold i = start
+      hold j = mid
+      hold k = start
+      while k < stop {
+        hold take_left = 0
+        when i < mid {
+          when j >= stop {
+            take_left = 1
+          } otherwise {
+            when src[2 + i * 3] <= src[2 + j * 3] {
+              take_left = 1
+            }
+          }
+        }
+        hold from = j
+        when take_left == 1 {
+          from = i
+          i = i + 1
+        } otherwise {
+          j = j + 1
+        }
+        dst[2 + k * 3] = src[2 + from * 3]
+        dst[3 + k * 3] = src[3 + from * 3]
+        dst[4 + k * 3] = src[4 + from * 3]
+        k = k + 1
+      }
+      start = stop
+    }
+    hold swap = src
+    src = dst
+    dst = swap
+    width = width * 2
+  }
+  give src
+}
+
+
+make fx_prefix_at(text: str, at: num, token: str) -> num {
+  hold n = len(token)
+  when at + n > len(text) {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    when sx_index(text, at + i) != sx_index(token, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make fx_count_token(text: str, token: str) -> num {
+  hold count = 0
+  hold i = 0
+  while i + len(token) <= len(text) {
+    when fx_prefix_at(text, i, token) == 1 {
+      count = count + 1
+      i = i + len(token)
+    } otherwise {
+      i = i + 1
+    }
+  }
+  give count
+}
+
+// Parse one UCD file directly. mode: 0 Line_Break, 1 East_Asian_Width F/W/H,
+// 2 General_Category, 3 Extended_Pictographic. missing=1 reads only the
+// non-global "# @missing:" directives; the global default is checked separately.
+// Result is [rows, parse errors, lo, hi, value, ...].
+make fx_ranges(path: str, mode: num, missing: num) -> list {
+  hold text = read_file(path)
+  hold n = len(text)
+  hold tbl = [0, 0]
+  hold i = 0
+  while i < n {
+    hold line_end = i
+    while (line_end < n) and (sx_index(text, line_end) != 10) {
+      line_end = line_end + 1
+    }
+    hold start = i
+    while (start < line_end) and (fx_space(sx_index(text, start)) == 1) {
+      start = start + 1
+    }
+    hold active = 1
+    when missing == 1 {
+      active = fx_prefix_at(text, start, "# @missing: ")
+      start = start + 12
+    }
+    hold stop = line_end
+    when missing == 0 {
+      hold hash = start
+      while hash < line_end {
+        when (sx_index(text, hash) == 35) and (stop == line_end) {
+          stop = hash
+        }
+        hash = hash + 1
+      }
+    }
+    hold semi = stop
+    hold k = start
+    while k < stop {
+      when (sx_index(text, k) == 59) and (semi == stop) {
+        semi = k
+      }
+      k = k + 1
+    }
+    when (active == 1) and (semi < stop) {
+      hold lo = 0
+      hold hi = 0
+      hold any = 0
+      hold at = start
+      while (at < semi) and (fx_space(sx_index(text, at)) == 1) {
+        at = at + 1
+      }
+      while (at < semi) and (fx_hex(sx_index(text, at)) >= 0) {
+        lo = lo * 16 + fx_hex(sx_index(text, at))
+        any = 1
+        at = at + 1
+      }
+      hi = lo
+      when at + 1 < semi {
+        when (sx_index(text, at) == 46) and (sx_index(text, at + 1) == 46) {
+          at = at + 2
+          hi = 0
+          while (at < semi) and (fx_hex(sx_index(text, at)) >= 0) {
+            hi = hi * 16 + fx_hex(sx_index(text, at))
+            at = at + 1
+          }
+        }
+      }
+      hold name = ""
+      hold p = semi + 1
+      while (p < stop) and (fx_space(sx_index(text, p)) == 1) {
+        p = p + 1
+      }
+      while (p < stop) and (fx_space(sx_index(text, p)) == 0) and (sx_index(text, p) != 59) {
+        name = concat(name, chr(sx_index(text, p)))
+        p = p + 1
+      }
+      hold val = 0 - 2
+      when missing == 1 {
+        val = 0 - 1
+      }
+      when mode == 0 {
+        when missing == 0 {
+          val = fx_cls_name(name)
+        } otherwise {
+          when string_eq(name, "Unknown") == 1 {
+            val = 0
+          }
+          when string_eq(name, "Prefix_Numeric") == 1 {
+            val = 41
+          }
+          when string_eq(name, "Ideographic") == 1 {
+            val = 31
+          }
+        }
+      }
+      when mode == 1 {
+        when missing == 0 {
+          when ((string_eq(name, "F") == 1) or (string_eq(name, "W") == 1)) or (string_eq(name, "H") == 1) {
+            val = 1
+          }
+          when ((string_eq(name, "N") == 1) or (string_eq(name, "Na") == 1)) or (string_eq(name, "A") == 1) {
+            val = 0 - 2
+          }
+        } otherwise {
+          when string_eq(name, "Wide") == 1 {
+            val = 1
+          }
+          when string_eq(name, "Neutral") == 1 {
+            val = 0
+          }
+        }
+      }
+      when mode == 2 {
+        val = fx_gc_name(name)
+      }
+      when mode == 3 {
+        val = 0 - 2
+        when string_eq(name, "Extended_Pictographic") == 1 {
+          val = 1
+        }
+        when (((string_eq(name, "Emoji") == 1) or (string_eq(name, "Emoji_Component") == 1)) or ((string_eq(name, "Emoji_Modifier") == 1) or (string_eq(name, "Emoji_Modifier_Base") == 1))) or (string_eq(name, "Emoji_Presentation") == 1) {
+          val = 0 - 2
+        }
+      }
+      hold global = 0
+      when (lo == 0) and (hi == 1114111) {
+        global = 1
+      }
+      when (any == 0) or (lo > hi) or (hi > 1114111) or (val == 0 - 1) {
+        tbl[1] = tbl[1] + 1
+      } otherwise {
+        when (missing == 1) and (global == 1) {
+          // Exactly one global directive of the expected class is required.
+          when (mode == 0) and (string_eq(name, "Unknown") == 0) {
+            tbl[1] = tbl[1] + 1
+          }
+          when (mode == 1) and (string_eq(name, "Neutral") == 0) {
+            tbl[1] = tbl[1] + 1
+          }
+        } otherwise {
+          when val >= 0 {
+            tbl = push(tbl, lo)
+            tbl = push(tbl, hi)
+            tbl = push(tbl, val)
+            tbl[0] = tbl[0] + 1
+          }
+        }
+      }
+    }
+    i = line_end + 1
+  }
+  give tbl
+}
+
+// Merge sorted triples, retaining explicit XX=0 rows and coalescing both
+// adjacent and overlapping equal-value ranges (needed for EAW + @missing).
+make fx_merge(tbl: list) -> list {
+  hold rows = tbl[0]
+  hold out = [0]
+  hold i = 0
+  while i < rows {
+    hold lo = tbl[2 + i * 3]
+    hold hi = tbl[3 + i * 3]
+    hold val = tbl[4 + i * 3]
+    hold done = 0
+    hold k = out[0]
+    when k > 0 {
+      hold back = 1 + (k - 1) * 3
+      when (out[back + 2] == val) and (lo <= out[back + 1] + 1) {
+        when hi > out[back + 1] {
+          out[back + 1] = hi
+        }
+        done = 1
+      }
+    }
+    when done == 0 {
+      out = push(out, lo)
+      out = push(out, hi)
+      out = push(out, val)
+      out[0] = k + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make fx_pairs(tbl: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < tbl[0] {
+    out = push(out, tbl[1 + i * 3])
+    out = push(out, tbl[2 + i * 3])
+    i = i + 1
+  }
+  give out
+}
+
+make fx_plain(tbl: list) -> list {
+  hold rows = tbl[0]
+  hold out = [rows]
+  hold i = 0
+  while i < rows * 3 {
+    out = push(out, tbl[2 + i])
+    i = i + 1
+  }
+  give out
+}
+
+make fx_filter_pairs(gc: list, wanted: num) -> list {
+  hold filtered = [0, 0]
+  hold i = 0
+  while i < gc[0] {
+    when gc[3 + i * 3] == wanted {
+      filtered = push(filtered, gc[1 + i * 3])
+      filtered = push(filtered, gc[2 + i * 3])
+      filtered = push(filtered, 1)
+      filtered[0] = filtered[0] + 1
+    }
+    i = i + 1
+  }
+  give fx_pairs(fx_merge(filtered))
+}
+
+// Intersect two sorted partitions. mode 0 is SA & (Mn|Mc); mode 1 is EP & Cn.
+make fx_intersect(a: list, b: list, mode: num) -> list {
+  hold out = [0, 0]
+  hold i = 0
+  hold j = 0
+  while (i < a[0]) and (j < b[0]) {
+    hold alo = a[1 + i * 3]
+    hold ahi = a[2 + i * 3]
+    hold av = a[3 + i * 3]
+    hold blo = b[1 + j * 3]
+    hold bhi = b[2 + j * 3]
+    hold bv = b[3 + j * 3]
+    hold lo = alo
+    when blo > lo {
+      lo = blo
+    }
+    hold hi = ahi
+    when bhi < hi {
+      hi = bhi
+    }
+    hold take = 0
+    when (lo <= hi) and (mode == 0) {
+      when (av == 44) and ((bv == 6) or (bv == 7)) {
+        take = 1
+      }
+    }
+    when (lo <= hi) and (mode == 1) {
+      when (av == 1) and (bv == 30) {
+        take = 1
+      }
+    }
+    when take == 1 {
+      out = push(out, lo)
+      out = push(out, hi)
+      out = push(out, 1)
+      out[0] = out[0] + 1
+    }
+    when ahi < bhi {
+      i = i + 1
+    } otherwise {
+      j = j + 1
+    }
+  }
+  give fx_pairs(fx_merge(out))
+}
+
+make fx_lookup3(tbl: list, cp: num, fallback: num) -> num {
+  hold lo = 0
+  hold hi = tbl[0] - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = 1 + mid * 3
+    when cp < tbl[at] {
+      hi = mid - 1
+    } otherwise {
+      when cp > tbl[at + 1] {
+        lo = mid + 1
+      } otherwise {
+        give tbl[at + 2]
+      }
+    }
+  }
+  give fallback
+}
+
+make fx_lookup2(tbl: list, cp: num) -> num {
+  hold lo = 0
+  hold hi = u8_div(len(tbl), 2) - 1
+  while lo <= hi {
+    hold mid = u8_div(lo + hi, 2)
+    hold at = mid * 2
+    when cp < tbl[at] {
+      hi = mid - 1
+    } otherwise {
+      when cp > tbl[at + 1] {
+        lo = mid + 1
+      } otherwise {
+        give 1
+      }
+    }
+  }
+  give 0
+}
+
+make fx_raw(lb: list, missing: list, cp: num) -> num {
+  hold val = fx_lookup3(lb, cp, 0 - 1)
+  when val >= 0 {
+    give val
+  }
+  give fx_lookup3(missing, cp, 0)
+}
+
+make fx_resolved(raw: num, cp: num, sacm: list) -> num {
+  when ((raw == 0) or (raw == 11)) or (raw == 45) {
+    give 13
+  }
+  when raw == 20 {
+    give 37
+  }
+  when raw == 44 {
+    when fx_lookup2(sacm, cp) == 1 {
+      give 8
+    }
+    give 13
+  }
+  give raw
+}
+
+make fx_probe(cp: num, lb: list, missing: list, sacm: list, ea: list, stats: list) -> list {
+  when (cp >= 0) and (cp <= 1114111) {
+    when (cp < 55296) or (cp > 57343) {
+      hold raw = fx_raw(lb, missing, cp)
+      when ulb_raw_class(cp) != raw {
+        stats[0] = stats[0] + 1
+      }
+      when ulb_class(cp) != fx_resolved(raw, cp, sacm) {
+        stats[0] = stats[0] + 1
+      }
+      when ulb_east_asian(cp) != fx_lookup2(ea, cp) {
+        stats[0] = stats[0] + 1
+      }
+      stats[1] = stats[1] + 1
+    }
+  }
+  give stats
+}
+
+make fx_sweep(lb: list, missing: list, sacm: list, ea: list, step: num) -> list {
+  hold stats = [0, 0]
+  hold cp = 0
+  while cp <= 1114111 {
+    stats = fx_probe(cp, lb, missing, sacm, ea, stats)
+    cp = cp + step
+  }
+  give stats
+}
+
+make fx_edges(tbl: list, width: num, lb: list, missing: list, sacm: list, ea: list, stats: list) -> list {
+  hold rows = tbl[0]
+  when width == 2 {
+    rows = u8_div(len(tbl), 2)
+  }
+  hold i = 0
+  while i < rows {
+    hold lo = 0
+    hold hi = 0
+    when width == 2 {
+      lo = tbl[i * 2]
+      hi = tbl[i * 2 + 1]
+    } otherwise {
+      lo = tbl[1 + i * 3]
+      hi = tbl[2 + i * 3]
+    }
+    stats = fx_probe(lo - 1, lb, missing, sacm, ea, stats)
+    stats = fx_probe(lo, lb, missing, sacm, ea, stats)
+    stats = fx_probe(hi, lb, missing, sacm, ea, stats)
+    stats = fx_probe(hi + 1, lb, missing, sacm, ea, stats)
+    i = i + 1
+  }
+  give stats
+}
+
+// Packed sequence oracle: -1, scalars, -2, public boundaries including 0, -3.
+// Returns [cases, scalar failures, string cases, string failures, NUL skips].
+make fx_run_seq(seq: list) -> list {
+  hold i = 0
+  hold cases = 0
+  hold fails = 0
+  hold scases = 0
+  hold sfails = 0
+  hold skipped = 0
+  while i < len(seq) {
+    i = i + 1
+    hold cps = []
+    while seq[i] != 0 - 2 {
+      cps = push(cps, seq[i])
+      i = i + 1
+    }
+    i = i + 1
+    hold want = []
+    while seq[i] != 0 - 3 {
+      want = push(want, seq[i])
+      i = i + 1
+    }
+    i = i + 1
+    cases = cases + 1
+    hold got = ulb_breaks_cp(cps)
+    when fx_same(got, want) == 0 {
+      fails = fails + 1
+      hold msg = fx_show_case("target", cps, want, got)
+    }
+    when fx_has_zero(cps) == 1 {
+      skipped = skipped + 1
+    } otherwise {
+      scases = scases + 1
+      hold text = fx_utf8(cps)
+      hold swant = fx_bytes(cps, want)
+      when fx_same(ulb_breaks(text), swant) == 0 {
+        sfails = sfails + 1
+        hold msg = fx_show_case("target-string", cps, swant, ulb_breaks(text))
+      }
+    }
+  }
+  give [cases, fails, scases, sfails, skipped]
+}
+make fx_table_cmp(tbl: list, mod: list, width: num) -> list {
+  hold bad = 0
+  hold n = tbl[0] * width
+  when len(mod) != n {
+    bad = bad + 1
+    hold size = concat("table size ", concat(fx_i(len(mod)), concat(" vs ", fx_i(n))))
+    show size
+  }
+  hold i = 0
+  while i < n and i < len(mod) {
+    when tbl[1 + i] != mod[i] {
+      bad = bad + 1
+      when bad <= 3 {
+        hold line = concat("table mismatch at ", fx_i(i))
+        show line
+      }
+    }
+    i = i + 1
+  }
+  give [bad, n]
+}
+
+make fx_pair_cmp(want: list, got: list) -> list {
+  hold bad = 0
+  when len(want) != len(got) {
+    bad = bad + 1
+  }
+  hold i = 0
+  while (i < len(want)) and (i < len(got)) {
+    when want[i] != got[i] {
+      bad = bad + 1
+    }
+    i = i + 1
+  }
+  hold count = len(want)
+  give [bad, count]
+}
+make fx_long(n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, 97)
+    i = i + 1
+  }
+  give out
+}
+
+
+hold seq = [-1, 13, 10, -2, 0, 2, -3, -1, 10071, 11, -2, 0, 2, -3, -1, 10071, 8203, -2, 0, 2, -3, -1, 8205, 10071, -2, 0, 2, -3, -1, 10071, 12330, -2, 0, 2, -3, -1, 10071, 65279, -2, 0, 2, -3, -1, 10071, 94180, -2, 0, 2, -3, -1, 10071, 65110, -2, 0, 2, -3, -1, 9001, 10071, -2, 0, 2, -3, -1, 171, 10071, -2, 0, 2, -3, -1, 10071, 187, -2, 0, 2, -3, -1, 115, 116, 97, 114, 116, 32, 46, 55, 56, 57, 32, 101, 110, 100, -2, 0, 6, 11, 14, -3, -1, 10071, 44, -2, 0, 2, -3, -1, 9002, 12293, -2, 0, 2, -3, -1, 8212, 8212, -2, 0, 2, -3, -1, 10071, 171, -2, 0, 2, -3, -1, 187, 167, -2, 0, 2, -3, -1, 187, 10071, -2, 0, 2, -3, -1, 1470, 10071, -2, 0, 2, -3, -1, 10071, 1470, -2, 0, 2, -3, -1, 47, 1488, -2, 0, 2, -3, -1, 10071, 48, -2, 0, 2, -3, -1, 65130, 10071, -2, 0, 2, -3, -1, 40, 48, 44, 49, 41, 43, 40, 50, 44, 51, 41, 8853, 40, 8722, 52, 44, 53, 41, 8854, 40, 54, 44, 55, 41, -2, 0, 24, -3, -1, 48, 65130, -2, 0, 2, -3, -1, 48, 8361, -2, 0, 2, -3, -1, 8361, 48, -2, 0, 2, -3, -1, 45, 48, -2, 0, 2, -3, -1, 44, 48, -2, 0, 2, -3, -1, 48, 48, -2, 0, 2, -3, -1, 4352, 44032, -2, 0, 2, -3, -1, 44032, 4520, -2, 0, 2, -3, -1, 44033, 4520, -2, 0, 2, -3, -1, 69635, 6917, -2, 0, 2, -3, -1, 6917, 7154, -2, 0, 2, -3, -1, 9676, 6980, 6956, -2, 0, 3, -3, -1, 7127, 7148, 7122, 7146, 7113, 7155, 7106, 7143, 7113, 7155, -2, 0, 2, 6, 10, -3, -1, 44, 10071, -2, 0, 2, -3, -1, 10071, 40, -2, 0, 2, -3, -1, 41, 10071, -2, 0, 2, -3, -1, 127479, 127482, 127480, -2, 0, 2, 3, -3, -1, 9994, 127995, -2, 0, 2, -3, -1, 131069, 127995, -2, 0, 2, -3, -1, 10071, 129279, -2, 0, 2, -3, -1, 10071, 131069, -2, 0, 1, 2, -3, -1, 10071, 8361, -2, 0, 2, -3, -1, 19968, 8220, 19968, -2, 0, 1, 3, -3, -1, 19968, 8220, 65, -2, 0, 3, -3, -1, 19968, 8221, 19968, -2, 0, 2, 3, -3, -1, 65, 8221, 19968, -2, 0, 3, -3, -1, 36, 40, 49, -2, 0, 3, -3, -1, 36, 40, 44, 49, -2, 0, 4, -3, -1, 36, 40, 44, 65, -2, 0, 1, 4, -3, -1, 49, 44, 50, 41, 37, -2, 0, 5, -3, -1, 65, 173792, 40, -2, 0, 1, 2, 3, -3, -1, 65, 129279, 40, -2, 0, 3, -3, -1, 97, 0, 98, -2, 0, 3, -3]
+
+// Full official corpus (scalar and UTF-8 byte-offset lanes).
+hold rc = fx_corpus("selfhost/stdlib_uline_cases.txt")
+hold l1 = fx_num("corpus cases ", rc[0])
+hold l2 = fx_num("corpus failures ", rc[1])
+hold l3 = fx_num("string cases ", rc[2])
+hold l4 = fx_num("string failures ", rc[3])
+hold l5 = fx_num("string skipped ", rc[4])
+hold targeted = fx_run_seq(seq)
+hold q1 = fx_num("target cases ", targeted[0])
+hold q2 = fx_num("target failures ", targeted[1])
+hold q3 = fx_num("target string failures ", targeted[3])
+
+// Reconstruct every generated table from the raw UCD payloads.
+hold lb_raw = fx_ranges("selfhost/stdlib_uline_derived.txt", 0, 0)
+hold lb = fx_merge(fx_sort(lb_raw))
+hold miss_raw = fx_ranges("selfhost/stdlib_uline_derived.txt", 0, 1)
+hold missing = fx_merge(fx_sort(miss_raw))
+hold gc_raw = fx_ranges("selfhost/stdlib_uline_gc.txt", 2, 0)
+hold gc_errors = gc_raw[1]
+hold gc = fx_plain(fx_sort(gc_raw))
+hold emoji_raw = fx_ranges("selfhost/stdlib_uword_emoji.txt", 3, 0)
+hold emoji_errors = emoji_raw[1]
+hold emoji = fx_plain(fx_sort(emoji_raw))
+hold ea_explicit = fx_ranges("selfhost/stdlib_uline_eaw.txt", 1, 0)
+hold ea_missing = fx_ranges("selfhost/stdlib_uline_eaw.txt", 1, 1)
+hold ea_count = ea_explicit[0] + ea_missing[0]
+hold ea_errors = ea_explicit[1] + ea_missing[1]
+hold ea_join = [ea_count, ea_errors]
+hold eai = 0
+while eai < ea_explicit[0] * 3 {
+  ea_join = push(ea_join, ea_explicit[2 + eai])
+  eai = eai + 1
+}
+hold emi = 0
+while emi < ea_missing[0] * 3 {
+  ea_join = push(ea_join, ea_missing[2 + emi])
+  emi = emi + 1
+}
+hold ea = fx_pairs(fx_merge(fx_sort(ea_join)))
+hold sacm = fx_intersect(lb, gc, 0)
+hold pi = fx_filter_pairs(gc, 16)
+hold pf = fx_filter_pairs(gc, 17)
+hold cnep = fx_intersect(emoji, gc, 1)
+hold d1 = fx_num("lb directives ", fx_count_token(read_file("selfhost/stdlib_uline_derived.txt"), "# @missing: 0000..10FFFF; Unknown"))
+hold d2 = fx_num("eaw directives ", fx_count_token(read_file("selfhost/stdlib_uline_eaw.txt"), "# @missing: 0000..10FFFF; Neutral"))
+hold e1 = fx_num("lb parse errors ", lb_raw[1])
+hold e2 = fx_num("missing parse errors ", miss_raw[1])
+hold e3 = fx_num("eaw parse errors ", ea_explicit[1])
+hold e4 = fx_num("eaw missing parse errors ", ea_missing[1])
+hold e5 = fx_num("gc parse errors ", gc_errors)
+hold e6 = fx_num("emoji parse errors ", emoji_errors)
+hold n1 = fx_num("lb rows ", lb[0])
+hold n2 = fx_num("missing rows ", missing[0])
+hold n3 = fx_num("sa cm rows ", u8_div(len(sacm), 2))
+hold n4 = fx_num("pi rows ", u8_div(len(pi), 2))
+hold n5 = fx_num("pf rows ", u8_div(len(pf), 2))
+hold n6 = fx_num("cn ep rows ", u8_div(len(cnep), 2))
+hold n7 = fx_num("ea rows ", u8_div(len(ea), 2))
+hold c_lb = fx_table_cmp(lb, ulb_lb_ranges(), 3)
+hold c_missing = fx_table_cmp(missing, ulb_lb_missing_ranges(), 3)
+// Compare pair tables with the same element-by-element routine via triple view.
+hold c_sacm = fx_pair_cmp(sacm, ulb_sa_cm_ranges())
+hold c_pi = fx_pair_cmp(pi, ulb_pi_ranges())
+hold c_pf = fx_pair_cmp(pf, ulb_pf_ranges())
+hold c_cnep = fx_pair_cmp(cnep, ulb_cn_ep_ranges())
+hold c_ea = fx_pair_cmp(ea, ulb_ea_ranges())
+hold t1 = fx_num("table mismatches ", (((c_lb[0] + c_missing[0]) + (c_sacm[0] + c_pi[0])) + ((c_pf[0] + c_cnep[0]) + c_ea[0])))
+hold t2 = fx_num("table elements ", (((c_lb[1] + c_missing[1]) + (c_sacm[1] + c_pi[1])) + ((c_pf[1] + c_cnep[1]) + c_ea[1])))
+hold sw = fx_sweep(lb, missing, sacm, ea, 257)
+hold s1 = fx_num("class sweep mismatches ", sw[0])
+hold s2 = fx_num("class sweep points ", sw[1])
+hold edge_init = [0, 0]
+hold edge_stats = fx_edges(lb, 3, lb, missing, sacm, ea, edge_init)
+edge_stats = fx_edges(missing, 3, lb, missing, sacm, ea, edge_stats)
+edge_stats = fx_edges(sacm, 2, lb, missing, sacm, ea, edge_stats)
+edge_stats = fx_edges(ea, 2, lb, missing, sacm, ea, edge_stats)
+hold s3 = fx_num("table edge mismatches ", edge_stats[0])
+hold s4 = fx_num("table edge probes ", edge_stats[1])
+
+// Class IDs, raw-vs-LB1 resolution, @missing gaps and invalid scalars.
+hold p1 = fx_num("class count ", ulb_class_count())
+hold p2 = fx_num("max cps ", ulb_max_cps())
+hold p3 = fx_num("raw arrow gap ", ulb_raw_class(129279))
+hold p4 = fx_num("resolved arrow gap ", ulb_class(129279))
+hold p5 = fx_num("raw plane1 id ", ulb_raw_class(196605))
+hold p6 = fx_num("private use raw ", ulb_raw_class(57344))
+hold p7 = fx_num("currency prefix ", ulb_raw_class(8352))
+hold p8 = fx_num("sa mn ", ulb_class(3633))
+hold p9 = fx_num("sa letter ", ulb_class(3585))
+hold p10 = fx_num("unassigned cjk width ", ulb_east_asian(173792))
+hold p11 = fx_num("surrogate class ", ulb_class(55296))
+hold p12 = fx_num("too big class ", ulb_raw_class(1114112))
+
+// Malformed UTF-8, NUL policy, empty/cap boundaries and ordinal slicing API.
+hold f1 = fx_num("empty cp boundaries ", len(ulb_breaks_cp([])))
+hold f2 = fx_num("empty cp count ", ulb_count_cp([]))
+hold f3 = fx_num("surrogate refusal ", len(ulb_breaks_cp([55296])))
+hold f4 = fx_num("nonscalar refusal ", ulb_count_cp([1114112]))
+hold f5 = fx_num("at cap count ", ulb_count_cp(fx_long(4096)))
+hold f6 = fx_num("over cap refusal ", ulb_count_cp(fx_long(4097)))
+hold f7 = fx_num("bad utf8 ff ", ulb_count(chr(255)))
+hold f8 = fx_num("bad utf8 overlong ", ulb_count(concat(chr(192), chr(175))))
+hold f9 = fx_num("bad utf8 truncated ", ulb_count(concat(chr(226), chr(130))))
+hold f10 = fx_num("bad utf8 surrogate ", ulb_count(concat(concat(chr(237), chr(160)), chr(128))))
+hold f11 = fx_num("bad utf8 above max ", ulb_count(concat(concat(chr(244), chr(144)), concat(chr(128), chr(128)))))
+hold f12 = fx_num("empty text count ", ulb_count(""))
+hold text = "One é 中\nTwo"
+hold g1 = fx_text("breaks text ", fx_list(ulb_breaks(text)))
+hold g2 = fx_num("count text ", ulb_count(text))
+hold g3 = fx_text("at 1 ", ulb_at(text, 1))
+hold g4 = fx_num("start 1 ", ulb_line_start(text, 1))
+hold g5 = fx_num("end 1 ", ulb_line_end(text, 1))
+hold g6 = fx_num("bad ordinal ", ulb_line_start(text, ulb_count(text)))
+hold g7 = fx_text("take 2 ", ulb_take(text, 2))
+hold g8 = fx_text("drop 2 ", ulb_drop(text, 2))
+hold g9 = fx_text("take 0 ", ulb_take(text, 0))
+hold g10 = fx_text("drop 0 ", ulb_drop(text, 0))
+hold g11 = fx_text("take all ", ulb_take(text, 99))
+hold g12 = fx_text("drop all ", ulb_drop(text, 99))
+hold g13 = fx_text("slice ", ulb_slice(text, 4, 7))
+hold g14 = fx_text("slice bad ", ulb_slice(text, 6, 99))
+show "uline-ok"

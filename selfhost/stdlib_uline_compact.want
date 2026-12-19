@@ -1,0 +1,15 @@
+cases 57
+failures 0
+string cases 56
+string failures 0
+nul skips 1
+class count 49
+raw arrow gap 0
+plane1 id 31
+cjk width 1
+class bad -1
+bad text -1
+over cap -1
+text count 4
+text second é 
+uline-compact-ok

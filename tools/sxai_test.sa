@@ -1,0 +1,354 @@
+// tools/sxai_test.sa -- cold, network-free acceptance for the Sayanox AI kit.
+// Run from repository root: ./tools/sxai_test [work_dir]
+
+use "tools/sxai_eval_lib.sa"
+
+make st_require(ok: num, message: str) -> num {
+  when ok != 1 { hold failed = gl_fail(concat("sxai selftest: ", message)) }
+  give 0
+}
+
+make st_basename(path: str) -> str {
+  hold slash = 0
+  hold i = 0
+  while i < len(path) {
+    when sx_index(path, i) == 47 { slash = i + 1 }
+    i = i + 1
+  }
+  give sxai_slice(path, slash, len(path))
+}
+
+// Invoked through a symlink named curl in a private PATH. It validates the
+// request/auth contract and answers from the local eval fixture without TCP.
+make st_mock_curl() -> num {
+  hold auth = ""
+  hold request_path = ""
+  hold output = ""
+  hold i = 1
+  while i < arg_count() {
+    when string_eq(arg(i), "--config") == 1 && i + 1 < arg_count() { auth = arg(i + 1) }
+    when string_eq(arg(i), "--data-binary") == 1 && i + 1 < arg_count() {
+      request_path = arg(i + 1)
+      when gl_starts_with(request_path, "@") == 1 { request_path = sxai_slice(request_path, 1, len(request_path)) }
+    }
+    when string_eq(arg(i), "-o") == 1 && i + 1 < arg_count() { output = arg(i + 1) }
+    i = i + 1
+  }
+  when len(auth) == 0 || len(request_path) == 0 || len(output) == 0 { hold bad = exit(64) }
+  hold auth_text = read_file(auth)
+  hold expected_key = getenv("SAYANOX_AI_API_KEY")
+  when len(expected_key) == 0 && len(auth_text) != 0 { hold bad = exit(65) }
+  when len(expected_key) > 0 && sxai_has(auth_text, concat("Authorization: Bearer ", expected_key)) == 0 { hold bad = exit(66) }
+  hold request = read_file(request_path)
+  when jd_valid(request) == 0 || sxai_has(request, "fixture-secret") == 1 { hold bad = exit(67) }
+  hold user = jd_text(request, "messages.1.content")
+  hold eval_text = read_file("ai-training/eval.jsonl")
+  hold answer = ""
+  hold n = 0
+  while n < sxai_line_count(eval_text) {
+    hold row = sxai_line_at(eval_text, n)
+    when string_eq(user, sxai_user_text(jd_text(row, "instruction"), jd_text(row, "input"))) == 1 { answer = jd_text(row, "response") }
+    n = n + 1
+  }
+  when len(answer) == 0 { hold bad = exit(68) }
+  hold message = jw_obj_empty()
+  message = jw_obj_add(message, "role", jw_str("assistant"))
+  message = jw_obj_add(message, "content", jw_str(answer))
+  hold choice = jw_obj_empty()
+  choice = jw_obj_add(choice, "message", message)
+  choice = jw_obj_add(choice, "finish_reason", jw_str("stop"))
+  hold choices = jw_arr_empty()
+  choices = jw_arr_add(choices, choice)
+  hold response = jw_obj_empty()
+  response = jw_obj_add(response, "choices", choices)
+  when write_file(output, response) != 1 { hold bad = exit(69) }
+  hold written = write_out("200")
+  hold flushed = flush_out()
+  give 0
+}
+
+make st_predictions(eval_text: str, canonical: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < sxai_line_count(eval_text) {
+    hold row = sxai_line_at(eval_text, i)
+    hold response = "I cannot write Sayanox yet."
+    when canonical == 1 { response = jd_text(row, "response") }
+    hold prediction = jw_obj_empty()
+    prediction = jw_obj_add(prediction, "id", jd_raw(row, "id"))
+    prediction = jw_obj_add(prediction, "response", jw_str(response))
+    out = concat(out, concat(prediction, "\n"))
+    i = i + 1
+  }
+  give out
+}
+
+make st_mock_batch(predictions: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < sxai_line_count(predictions) {
+    hold row = sxai_line_at(predictions, i)
+    hold message = jw_obj_empty()
+    message = jw_obj_add(message, "content", jd_raw(row, "response"))
+    hold choice = jw_obj_empty()
+    choice = jw_obj_add(choice, "message", message)
+    hold choices = jw_arr_empty()
+    choices = jw_arr_add(choices, choice)
+    hold body = jw_obj_empty()
+    body = jw_obj_add(body, "choices", choices)
+    hold response = jw_obj_empty()
+    response = jw_obj_add(response, "status_code", jw_num(200))
+    response = jw_obj_add(response, "body", body)
+    hold item = jw_obj_empty()
+    item = jw_obj_add(item, "custom_id", jd_raw(row, "id"))
+    item = jw_obj_add(item, "error", jw_null())
+    item = jw_obj_add(item, "response", response)
+    out = concat(out, concat(item, "\n"))
+    i = i + 1
+  }
+  give out
+}
+
+make st_remote_child(root: str) -> num {
+  hold out = concat(root, "/remote-predictions.jsonl")
+  hold err = sxai_run_remote_eval("http://127.0.0.1:9/v1/chat/completions", "ft:fixture-model:test", "ai-training/eval.jsonl", "ai-training/system.md", out, concat(root, "/remote-work"))
+  when len(err) > 0 { hold failed = gl_fail(err) }
+  hold same = string_eq(read_file(out), st_predictions(read_file("ai-training/eval.jsonl"), 1))
+  hold req = st_require(same, "remote predictions differ from mock canonical answers")
+  give 0
+}
+
+make st_suite(root: str) -> num {
+  hold clean = gl_clean_dir(root)
+  hold work = concat(root, "/work")
+  hold made = gl_ensure_dir(work)
+  hold assets = sxai_validate_assets()
+  hold a0 = st_require(len(assets) == 0, assets)
+  hold a1 = st_require(sxai_safe_id("abc") == 1 && sxai_safe_id("a--b") == 0 && sxai_safe_id("ab-") == 0, "safe ID controls")
+  hold a2 = st_require(sxai_safe_tag("a--b") == 0 && u8_valid(chr(255)) == 0, "tag/UTF-8 controls")
+  hold sample = sxai_slice("abcdefgh", 2, 7)
+  hold a3 = st_require(string_eq(sample, "cdefg"), "balanced slicing")
+  show "[OK] sxai asset/schema/UTF-8 controls"
+
+  hold sft = sxai_scan("ai-training/records.jsonl", "sft", work, 1)
+  hold a4 = st_require(len(sft.error) == 0, sft.error)
+  hold eval = sxai_scan("ai-training/eval.jsonl", "eval", work, 1)
+  hold a5 = st_require(len(eval.error) == 0, eval.error)
+  hold cross = sxai_cross_error(sft, eval, 1)
+  hold a6 = st_require(len(cross) == 0, cross)
+  hold a7 = st_require(sft.records == 60 && sft.train == 51 && sft.validation == 9 && eval.records == 12, "curriculum v1 counts changed unexpectedly")
+  hold a8 = st_require(sft.executable == 48 && sft.negative == 9 && eval.executable == 12, "compiler acceptance counts changed")
+  hold missing_run = sxai_run_program(concat(root, "/no-such-executable"), "")
+  hold a8a = st_require(string_eq(missing_run.stage, "infra"), "child launch failure was scored as a model error instead of infrastructure")
+  hold bengali_cut = sxai_excerpt("বাংলা", 4)
+  hold a8b = st_require(u8_valid(bengali_cut) == 1 && string_eq(bengali_cut, "ব..."), "diagnostic excerpt split a UTF-8 code point")
+  show concat("[OK] official compiler oracle: ", sxai_compiler_path())
+
+  // Negative family-disjointness control: moving one train family into eval
+  // must fail even though both files are independently schema-valid.
+  hold eval_text = read_file("ai-training/eval.jsonl")
+  hold first_eval = sxai_line_at(eval_text, 0)
+  hold first_train = sxai_line_at(read_file("ai-training/records.jsonl"), 0)
+  hold old_f = concat("\"family\":", jw_str(jd_text(first_eval, "family")))
+  hold new_f = concat("\"family\":", jw_str(jd_text(first_train, "family")))
+  hold bad_first = sxai_replace_all(first_eval, old_f, new_f)
+  hold rest_at = sxai_find(eval_text, "\n") + 1
+  hold bad_eval_text = concat(bad_first, concat("\n", sxai_slice(eval_text, rest_at, len(eval_text))))
+  hold bad_eval_path = concat(root, "/family-leak.jsonl")
+  hold wb = gl_must_write(bad_eval_path, bad_eval_text)
+  hold bad_eval = sxai_scan(bad_eval_path, "eval", work, 0)
+  hold a9 = st_require(len(bad_eval.error) == 0 && len(sxai_cross_error(sft, bad_eval, 1)) > 0, "family leakage negative control was not rejected")
+
+  // Extraction/refusal controls.
+  hold code = "hold x = 2\nshow x\n"
+  hold fenced = concat("Here is the program:\n```sayanox\n", concat(code, "```\nDone."))
+  hold e1 = st_require(string_eq(sxai_extract_code(fenced), code), "tagged fence extraction")
+  hold e2 = st_require(len(sxai_extract_code("```sayanox\nshow 1")) == 0, "truncated fence accepted")
+  hold e3 = st_require(len(sxai_extract_code("```text\n42\n```")) == 0, "stdout fence misclassified as code")
+  hold e4 = st_require(string_eq(sxai_extract_code(code), code), "raw code extraction")
+  hold e5 = st_require(string_eq(sxai_extract_code(concat("<think>draft</think>\n", fenced)), code), "think-block extraction")
+  hold e5a = st_require(len(sxai_extract_code(concat("```rust\n", concat(code, "```\n")))) == 0, "wrong-language rust fence was accepted")
+  hold e5b = st_require(len(sxai_extract_code(concat("```python\n", concat(code, "```\n")))) == 0, "wrong-language python fence was accepted")
+  hold e5c = st_require(string_eq(sxai_extract_code(concat("```\n", concat(code, "```\n"))), code), "unlabelled Sayanox fence extraction")
+
+  // Two full exports must be byte-identical, including compiler-checked
+  // manifest provenance. Then tamper and unexpected-file controls must fail.
+  hold bundle = concat(root, "/bundle")
+  hold x1 = sxai_export(bundle, sxai_default_model(), sxai_default_template(), 1, work)
+  hold e6 = st_require(len(x1) == 0, x1)
+  hold sums_path = concat(bundle, "/checksums.sha256")
+  hold sums_first = read_file(sums_path)
+  hold x2 = sxai_export(bundle, sxai_default_model(), sxai_default_template(), 1, work)
+  hold e7 = st_require(len(x2) == 0 && string_eq(read_file(sums_path), sums_first), "export is not byte-reproducible")
+  hold train_path = concat(bundle, "/train.jsonl")
+  hold train_saved = read_file(train_path)
+  hold wt = gl_must_write(train_path, concat(train_saved, "\n"))
+  hold e8 = st_require(len(sxai_verify_bundle(bundle, work)) > 0, "payload tampering was not rejected")
+  hold wr = gl_must_write(train_path, train_saved)
+  hold extra_path = concat(bundle, "/unexpected.txt")
+  hold we = gl_must_write(extra_path, "stale")
+  hold e9 = st_require(len(sxai_verify_bundle(bundle, work)) > 0, "unexpected bundle entry was not rejected")
+  hold rm_extra = remove_path(extra_path)
+  hold e10 = st_require(len(sxai_verify_bundle(bundle, work)) == 0, "bundle did not recover after restoring exact bytes")
+  hold link_target = concat(root, "/train-link-target.jsonl")
+  hold wlt = gl_must_write(link_target, train_saved)
+  hold rmt = remove_path(train_path)
+  hold slink = make_link(path_real(link_target), train_path)
+  hold e10a = st_require(slink == 1 && len(sxai_verify_bundle(bundle, work)) > 0, "symlinked bundle payload was not rejected")
+  hold rmsl = remove_path(train_path)
+  hold wr2 = gl_must_write(train_path, train_saved)
+  hold rmlt = remove_path(link_target)
+  hold e10b = st_require(len(sxai_verify_bundle(bundle, work)) == 0, "bundle did not recover after replacing symlink with regular file")
+  show "[OK] deterministic export, SHA-256, tamper, symlink and staleness gates"
+
+  hold rag_json = sxai_rag_retrieve_json(bundle, "generic struct fields", 3)
+  hold r1 = st_require(jd_len(rag_json, "") == 3 && len(jd_text(rag_json, "0.source")) > 0, "RAG retrieval returned no ranked source")
+  hold context = sxai_rag_context(bundle, "বাংলায় string interpolation", 3, 20000)
+  hold r2 = st_require(sxai_has(context, "Retrieved Sayanox reference context") == 1, "RAG context pack missing")
+  hold banglish = sxai_rag_retrieve_json(bundle, "list ki string list support kore", 3)
+  hold r2a = st_require(string_eq(jd_text(banglish, "0.id"), "train-know-lists"), "Banglish retrieval did not rank know-lists first")
+  hold spec_min = jw_minify(read_file("ai-training/language.json"))
+  hold docs_only = sxai_build_rag(spec_min, "")
+  hold sft_text = read_file("ai-training/records.jsonl")
+  hold validation_only = ""
+  hold vi = 0
+  while vi < sxai_line_count(sft_text) {
+    hold vrow = sxai_line_at(sft_text, vi)
+    when string_eq(jd_text(vrow, "split"), "validation") == 1 { validation_only = concat(validation_only, concat(vrow, "\n")) }
+    vi = vi + 1
+  }
+  hold validation_rag = sxai_build_rag(spec_min, validation_only)
+  hold eval_rag = sxai_build_rag(spec_min, eval_text)
+  hold r2b = st_require(docs_only.count > 0 && string_eq(validation_rag.jsonl, docs_only.jsonl) && validation_rag.count == docs_only.count, "validation rows leaked into RAG")
+  hold r2c = st_require(string_eq(eval_rag.jsonl, docs_only.jsonl) && eval_rag.count == docs_only.count, "eval rows leaked into RAG")
+  show "[OK] train-only source-tagged RAG retrieval, Bengali context and Banglish ranking"
+
+  // Canonical answer keys stay only in scratch predictions for judge testing.
+  hold oracle_path = concat(root, "/oracle.jsonl")
+  hold empty_path = concat(root, "/empty.jsonl")
+  hold oracle = st_predictions(eval_text, 1)
+  hold wo = gl_must_write(oracle_path, oracle)
+  hold wn = gl_must_write(empty_path, st_predictions(eval_text, 0))
+  hold oracle_first = sxai_line_at(oracle, 0)
+  hold oracle_tail_at = sxai_find_from(oracle, "\n", sxai_find(oracle, "\n") + 1) + 1
+  hold oracle_tail = sxai_slice(oracle, oracle_tail_at, len(oracle))
+  hold duplicate_predictions = concat(oracle_first, concat("\n", concat(oracle_first, concat("\n", oracle_tail))))
+  hold unknown_first = sxai_replace_all(oracle_first, jd_raw(first_eval, "id"), "\"eval-not-a-task\"")
+  hold unknown_predictions = concat(unknown_first, concat("\n", sxai_slice(oracle, sxai_find(oracle, "\n") + 1, len(oracle))))
+  hold extra_field_predictions = concat(sxai_replace_all(oracle_first, "{\"id\":", "{\"extra\":0,\"id\":"), concat("\n", sxai_slice(oracle, sxai_find(oracle, "\n") + 1, len(oracle))))
+  hold p0 = st_require(len(sxai_predictions_error("{bad\n", eval_text)) > 0, "malformed prediction JSONL was accepted")
+  hold p1 = st_require(len(sxai_predictions_error(concat(oracle, concat(oracle_first, "\n")), eval_text)) > 0, "extra prediction row was accepted")
+  hold p2 = st_require(len(sxai_predictions_error(duplicate_predictions, eval_text)) > 0, "duplicate/missing prediction IDs were accepted")
+  hold p3 = st_require(len(sxai_predictions_error(unknown_predictions, eval_text)) > 0, "unknown prediction ID was accepted")
+  hold p4 = st_require(len(sxai_predictions_error(extra_field_predictions, eval_text)) > 0, "prediction with unknown field was accepted")
+  hold tuned_report = concat(root, "/tuned.json")
+  hold base_report = concat(root, "/baseline.json")
+  hold j1 = sxai_evaluate(oracle_path, "ai-training/eval.jsonl", tuned_report, "canonical-judge-control", "not-a-trained-model", work)
+  hold j2 = sxai_evaluate(empty_path, "ai-training/eval.jsonl", base_report, "refusal-baseline-control", "not-a-trained-model", work)
+  hold j3 = st_require(len(j1) == 0 && len(j2) == 0, concat(j1, j2))
+  hold j4 = st_require(jd_num(read_file(tuned_report), "passed") == 12 && jd_num(read_file(base_report), "passed") == 0, "judge controls have wrong pass counts")
+  hold comparison = concat(root, "/comparison.json")
+  hold cmp_err = sxai_compare_reports(base_report, tuned_report, comparison)
+  hold cmp_text = read_file(comparison)
+  hold j5 = st_require(len(cmp_err) == 0 && jd_num(cmp_text, "delta_passed") == 12 && jd_len(cmp_text, "improved_ids") == 12 && jd_len(cmp_text, "regressed_ids") == 0, "paired comparison counts")
+  hold report_text = read_file(tuned_report)
+  hold answer_leaks = 0
+  hold answer_i = 0
+  while answer_i < sxai_line_count(eval_text) {
+    hold answer_code = jw_str(jd_text(sxai_line_at(eval_text, answer_i), "code"))
+    hold answer_needle = sxai_slice(answer_code, 1, len(answer_code) - 1)
+    when sxai_has(report_text, answer_needle) == 1 { answer_leaks = answer_leaks + 1 }
+    answer_i = answer_i + 1
+  }
+  hold j6 = st_require(answer_leaks == 0 && string_eq(jd_raw(report_text, "canonical_answers_included"), "false"), "report answer policy")
+  hold rate_block = "\"passed\": 12,\n  \"pass_rate\": 1,"
+  hold bad_rate_block = "\"passed\": 12,\n  \"pass_rate\": 0.5,"
+  hold tampered_rate = sxai_replace_all(report_text, rate_block, bad_rate_block)
+  hold tampered_count = sxai_replace_all(report_text, "\"passed\": 12,", "\"passed\": 11,")
+  hold tampered_policy = sxai_replace_all(report_text, "\"canonical_answers_included\": false", "\"canonical_answers_included\": true")
+  hold tampered_type = sxai_replace_all(report_text, "\"infrastructure_failures\": 0", "\"infrastructure_failures\": \"0\"")
+  hold j7 = st_require(len(sxai_report_error(report_text)) == 0 && len(sxai_report_error(read_file(base_report))) == 0, "valid reports failed strict report validation")
+  hold j8 = st_require(len(sxai_report_error(tampered_rate)) > 0 && len(sxai_report_error(tampered_count)) > 0 && len(sxai_report_error(tampered_policy)) > 0 && len(sxai_report_error(tampered_type)) > 0, "tampered report metadata/counts were accepted")
+  hold tampered_path = concat(root, "/tampered-report.json")
+  hold wtp = gl_must_write(tampered_path, tampered_rate)
+  hold j9 = st_require(len(sxai_compare_reports(base_report, tampered_path, concat(root, "/bad-comparison.json"))) > 0, "comparison consumed a tampered report")
+  show "[OK] executable judge, strict report validation and paired comparison controls"
+
+  hold requests_path = concat(root, "/requests.jsonl")
+  hold q0 = sxai_write_requests("ai-training/eval.jsonl", "ai-training/system.md", "ft:fixture-model:test", requests_path, work)
+  hold requests_text = read_file(requests_path)
+  hold q1 = st_require(len(q0) == 0 && sxai_line_count(requests_text) == 12, "OpenAI Batch request generation")
+  hold first_answer_code = jd_text(sxai_line_at(eval_text, 0), "code")
+  hold escaped_code = jw_str(first_answer_code)
+  hold code_needle = sxai_slice(escaped_code, 1, len(escaped_code) - 1)
+  hold first_stdout_json = jw_str(jd_text(sxai_line_at(eval_text, 0), "stdout"))
+  hold stdout_needle = sxai_slice(first_stdout_json, 1, len(first_stdout_json) - 1)
+  hold q2 = st_require(sxai_has(requests_text, code_needle) == 0 && sxai_has(requests_text, stdout_needle) == 0, "evaluation request leaked an answer")
+  hold batch_path = concat(root, "/batch.jsonl")
+  hold imported_path = concat(root, "/imported.jsonl")
+  hold batch_text = st_mock_batch(oracle)
+  hold wbatch = gl_must_write(batch_path, batch_text)
+  hold imp = sxai_import_batch(batch_path, "ai-training/eval.jsonl", imported_path, work)
+  hold q3 = st_require(len(imp) == 0 && string_eq(read_file(imported_path), oracle), "OpenAI Batch round trip")
+  hold batch_first = sxai_line_at(batch_text, 0)
+  hold batch_rest = sxai_slice(batch_text, sxai_find(batch_text, "\n") + 1, len(batch_text))
+  hold batch_tail_at = sxai_find_from(batch_text, "\n", sxai_find(batch_text, "\n") + 1) + 1
+  hold batch_duplicate = concat(batch_first, concat("\n", concat(batch_first, concat("\n", sxai_slice(batch_text, batch_tail_at, len(batch_text))))))
+  hold batch_unknown = concat(sxai_replace_all(batch_first, jd_raw(first_eval, "id"), "\"eval-not-a-task\""), concat("\n", batch_rest))
+  hold bad_status_first = sxai_replace_all(batch_first, "\"status_code\":200", "\"status_code\":500")
+  hold string_status_first = sxai_replace_all(batch_first, "\"status_code\":200", "\"status_code\":\"200\"")
+  hold api_error_first = sxai_replace_all(batch_first, "\"error\":null", "\"error\":{\"message\":\"failed\"}")
+  hold batch_bad_status = concat(bad_status_first, concat("\n", batch_rest))
+  hold batch_string_status = concat(string_status_first, concat("\n", batch_rest))
+  hold batch_api_error = concat(api_error_first, concat("\n", batch_rest))
+  hold batch_bad_path = concat(root, "/bad-batch.jsonl")
+  hold batch_bad_out = concat(root, "/bad-import.jsonl")
+  hold q4 = st_require(len(sxai_import_batch(batch_bad_path, "ai-training/eval.jsonl", batch_bad_out, work)) > 0, "missing batch file was accepted")
+  hold wb1 = gl_must_write(batch_bad_path, "{bad\n")
+  hold q5 = st_require(len(sxai_import_batch(batch_bad_path, "ai-training/eval.jsonl", batch_bad_out, work)) > 0, "malformed batch JSONL was accepted")
+  hold wb2 = gl_must_write(batch_bad_path, batch_duplicate)
+  hold q6 = st_require(len(sxai_import_batch(batch_bad_path, "ai-training/eval.jsonl", batch_bad_out, work)) > 0, "duplicate/missing batch custom_id was accepted")
+  hold wb3 = gl_must_write(batch_bad_path, batch_unknown)
+  hold q7 = st_require(len(sxai_import_batch(batch_bad_path, "ai-training/eval.jsonl", batch_bad_out, work)) > 0, "unknown batch custom_id was accepted")
+  hold wb4 = gl_must_write(batch_bad_path, batch_bad_status)
+  hold q8 = st_require(len(sxai_import_batch(batch_bad_path, "ai-training/eval.jsonl", batch_bad_out, work)) > 0, "HTTP 500 batch item was accepted")
+  hold wb5 = gl_must_write(batch_bad_path, batch_string_status)
+  hold q9 = st_require(len(sxai_import_batch(batch_bad_path, "ai-training/eval.jsonl", batch_bad_out, work)) > 0, "string HTTP status was accepted")
+  hold wb6 = gl_must_write(batch_bad_path, batch_api_error)
+  hold q10 = st_require(len(sxai_import_batch(batch_bad_path, "ai-training/eval.jsonl", batch_bad_out, work)) > 0, "batch API error item was accepted")
+  show "[OK] answer-free provider Batch round trip and malformed/mismatch rejection"
+
+  // Full remote-eval transport against this same binary posing as curl.
+  hold bin_dir = concat(root, "/mock-bin")
+  hold md = gl_ensure_dir(bin_dir)
+  hold linked = make_link(path_real(arg(0)), concat(bin_dir, "/curl"))
+  hold l1 = st_require(linked == 1, "could not install mock curl symlink")
+  hold remote_cmd = concat("PATH=", concat(gl_sh_quote(path_real(bin_dir)), ":/usr/bin:/bin SAYANOX_AI_API_KEY=fixture-secret "))
+  remote_cmd = concat(remote_cmd, concat(gl_sh_quote(path_real(arg(0))), concat(" --remote-child ", gl_sh_quote(root))))
+  hold remote_log = concat(root, "/remote.log")
+  hold remote_rc = gl_run_merged(remote_cmd, remote_log)
+  hold rr = st_require(remote_rc == 0, concat("mock remote evaluation failed: ", sxai_diagnostic(remote_log)))
+  hold r3 = st_require(sxai_has(read_file(remote_log), "fixture-secret") == 0, "credential leaked into remote log")
+  show "[OK] network-free OpenAI-compatible transport + credential control"
+  show "=== SXAI-OK: 60 SFT + 12 held-out eval; export/RAG/judge/provider controls passed ==="
+  show "Fixture judge controls are not a trained-model benchmark; no weights were trained."
+  give 0
+}
+
+when string_eq(st_basename(arg(0)), "curl") == 1 {
+  hold mock_status = st_mock_curl()
+  hold mock_exit = exit(mock_status)
+}
+
+when arg_count() > 1 && string_eq(arg(1), "--remote-child") == 1 {
+  when arg_count() != 3 { hold bad = exit(2) }
+  hold remote_status = st_remote_child(arg(2))
+  hold remote_exit = exit(remote_status)
+}
+
+hold root = "selfhost/seed_tests/sxai_acceptance"
+when arg_count() > 2 { hold bad_usage = gl_fail("usage: sxai_test [work_dir]") }
+when arg_count() == 2 { root = arg(1) }
+when sxai_safe_cli_path(root) == 0 { hold bad_path = gl_fail("unsafe work_dir") }
+hold suite_status = st_suite(root)
+when suite_status != 0 { hold failed = exit(suite_status) }

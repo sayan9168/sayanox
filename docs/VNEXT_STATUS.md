@@ -1,6 +1,6 @@
 # Sayanox vNext — Repository Audit & Status (Phase 1)
 
-> **The entry points named in this file do not exist.** There is no `make stage2`
+> **The entry points named in this file do not exist.** There is no `make stage2` <!-- historical-command -->
 > target, and no `selfhost/bootstrap_production.sh`,
 > `bootstrap_full_selfhost.sh` or `bootstrap_full_language_selfhost.sh`. The
 > placeholder scaffolding those documents leaned on — `selfhost/stage2_template.c`,
@@ -16,11 +16,13 @@
 ## Historical record — not the current supported milestone
 
 The dated descriptions below retain superseded architecture and commands.
-Published-language v1 C-output self-hosting and all-maintained-Sayanox migration
-are accepted at the checkpoints in [STATUS](STATUS.md). Use [COMPLETE](COMPLETE.md)
-and [BOOTSTRAP_ROADMAP](BOOTSTRAP_ROADMAP.md) for current instructions; historical
-missing-feature descriptions below are not new blockers.
+Published-language v1 C-output self-hosting and the Sayanox-core migration
+were accepted at the checkpoints in [STATUS](STATUS.md); the current R07
+worktree separately documents three Python support exceptions. Use
+[COMPLETE](COMPLETE.md) and [BOOTSTRAP_ROADMAP](BOOTSTRAP_ROADMAP.md) for current
+instructions; historical missing-feature descriptions below are not new blockers.
 
+<!-- historical-commands:start -->
 
 Date: 2026-09-25. This was a point-in-time audit of the repository at that
 commit. **It is historical, not the current status:** the compiler, native
@@ -100,3 +102,5 @@ kept only as a record of the earlier vNext plan.
 11. Phase 14: editor/tooling notes.
 12. Phase 15: honest CI (no `|| echo skip`).
 13. Phase 16: documentation rewrite + release prep.
+
+<!-- historical-commands:end -->

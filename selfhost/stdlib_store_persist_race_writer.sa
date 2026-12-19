@@ -1,0 +1,20 @@
+// Barrier-synchronized competing transaction writer for the Linux flock gate.
+use "stdlib/store_persist.sa"
+
+hold path = "selfhost/seed_tests/stdlib_store_persist/store ' ; $(touch r07_store_injected)"
+hold row = arg(1)
+hold ready_path = arg(2)
+hold go_path = arg(3)
+hold snapshot = sd_load(path)
+hold tx = sd_tx_begin(snapshot)
+tx = sd_tx_insert(tx, row)
+hold marked = write_file(ready_path, "ready")
+while path_kind(go_path) == 0 {
+  hold pause = run_command("sleep 0.01")
+}
+hold result = sd_tx_commit(path, tx)
+hold valid = sd_snapshot_ok(result)
+hold generation = sd_snapshot_gen(result)
+show concat("race.writer.ready=", db_istr(path_kind(go_path) == 1))
+show concat("race.commit.ok=", db_istr(valid))
+show concat("race.commit.gen=", db_istr(generation))

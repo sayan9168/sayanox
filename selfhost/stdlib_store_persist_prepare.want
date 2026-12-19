@@ -1,0 +1,13 @@
+reset=2
+create.ok=1
+create.gen=1
+working.rows=1,Ana
+2,Bob
+rollback.gen=1
+rollback.rows=
+commit.gen=2
+commit.rows=1,Ana
+2,Bob
+replace.temp.clean=1
+shell.injection.blocked=1
+create.overwrite.refused=1

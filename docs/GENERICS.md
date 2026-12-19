@@ -3,7 +3,7 @@
 Status (2026-10-22): function generics support num/str/list kinds; a generic
 **struct** type argument is `num`, `str`, `list`, or an instantiation of
 another generic struct — `Box<Box<num>>` and `Box<list>` are implemented on
-all three backends and gated by `make test-generic-structs-nested`. A
+all three backends and gated by `./sx target test-generic-structs-nested`. A
 *concrete* struct name, an unknown name, an escaped type parameter and a wrong
 argument count stay refused everywhere. This replaces the 2026-10-16
 "permanent" scalar-only boundary; see
@@ -95,7 +95,7 @@ recorded as soon as the nested call is queued.
 ## Backends
 
 * gen2 and gen1_min implement this; both produce byte-identical C
-  (`make test-generics` diffs the two outputs).
+  (`./sx target test-generics` diffs the two outputs).
 * Seed-min supports demand-driven num/str/list generic functions; see the
   seed specialization engine below.
 * Native supports numeric, string and double-list function specializations,
@@ -104,7 +104,7 @@ recorded as soon as the nested call is queued.
 
 ## Verified by
 
-`make test-generics` covers, on gen2 with gen1_min agreement:
+`./sx target test-generics` covers, on gen2 with gen1_min agreement:
 
 * the single-parameter program (`pickb`/`twice`/`quad`/`wrap`/`unused` over
   num, str and list, nested and cross-generic calls, one copy per kind, every
@@ -133,8 +133,8 @@ recorded as soon as the nested call is queued.
   pointer) or another instantiation (`Box<Box<num>>` is `Box__Box__n`,
   `Pair<Box<num>, str>` is `Pair__Box__n_s`). A *concrete* struct name is
   still not a type argument: a concrete struct has no parameter list to
-  substitute. `make test-generic-structs` pins the scalar parity fixture and
-  the remaining refusals, `make test-generic-structs-nested` pins the nested
+  substitute. `./sx target test-generic-structs` pins the scalar parity fixture and
+  the remaining refusals, `./sx target test-generic-structs-nested` pins the nested
   one; [`TYPES_ROADMAP.md`](TYPES_ROADMAP.md) records the model and what is
   still missing.
 * Kinds are per *value kind*, not per declared type: `A` and `B` can both be
@@ -147,9 +147,9 @@ on each: the same program is either compiled or refused, never miscompiled.
 
 | Backend | `make NAME<T>(...)` | Checked by |
 |---|---|---|
-| gen2 (and gen1_min, which builds it) | compiled (monomorphised) | `make test-generics` |
-| seed-min | demand-driven num/str/list specializations; typed bodies | `make test-seed-generics`, `make test-generics` |
-| native (`native_aot`) | numeric, string and double-list specializations | `make test-native-generics`, `make test-native-strgen`, `make test-native-listgen` |
+| gen2 (and gen1_min, which builds it) | compiled (monomorphised) | `./sx target test-generics` |
+| seed-min | demand-driven num/str/list specializations; typed bodies | `./sx target test-seed-generics`, `./sx target test-generics` |
+| native (`native_aot`) | numeric, string and double-list specializations | `./sx target test-native-generics`, `./sx target test-native-strgen`, `./sx target test-native-listgen` |
 
 ## Seed specialization engine (2026-10-12)
 
@@ -294,8 +294,14 @@ requires.
 > What remains refused everywhere: a concrete struct name as a type argument,
 > an unknown name, an escaped type parameter, and a wrong argument count.
 
-This is a language-subset contract, not a pending parser convenience. Generic
-struct type arguments are **only `num` or `str`**, on seed-min, Gen2 and native.
+### Historical 2026-10-16 boundary text (superseded)
+
+The paragraphs below record the scalar-only rule before its reversal; they are
+not the current accepted type contract.
+
+<!-- historical-commands:start -->
+This was a language-subset contract, not a pending parser convenience. Generic
+struct type arguments were **only `num` or `str`**, on seed-min, Gen2 and native.
 `Box<Box<num>>`, `Box<Box<str>>`, `Box<list>` and a nested/list argument in
 any position of `Pair<A, B>` must fail, even after valid specializations have
 already been registered. Ordinary concrete nested structs and concrete list
@@ -308,6 +314,7 @@ Changing this boundary would require a separately reviewed language expansion
 with those properties and positive runtime/GC tests, not merely accepting `<`.
 For current bootstrap code use separately named concrete structs/layouts.
 
+<!-- historical-commands:end -->
 `test-generic-structs` retains positive layout/output parity and native GC
 coverage. Both it and `test-type-refusals` require `test-generic-struct-limits`
 and `test-generic-structs-nested`. The limits matrix now holds seven bad type

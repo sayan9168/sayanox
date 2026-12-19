@@ -12,26 +12,29 @@
 // independent encoder per target -- so what it proves is narrow and concrete:
 // a Sayanox program can be turned into machine code for instruction sets that
 // are not x86-64. The i386 image runs here. A Sayanox user-mode emulator
-// executes generated AArch64 and RV64 images on x86-64 too, so integer and
-// bounded string operations are checked end-to-end rather than only pinned.
+// executes generated AArch64 and RV64 images on x86-64 too, so integer,
+// bounded string, and gated scalar runtime-FP operations are checked end-to-end
+// rather than only pinned.
 //
 // What it is NOT. This is still a bounded AOT subset, not the complete
 // Sayanox runtime. It supports static strings, len, byte indexing, a bounded
 // bump-heap concat, and functions with per-depth call frames whose parameters
 // and results may be numbers or strings; numeric list literals are bounded to
 // fixed words with checked runtime indices (below), plus bounded structs with
-// numeric fields and literal/copied string fields. It has no collector; its
-// file API is the three bounded builtins read_file, write_file and http_get;
-// and floating-point values are a run-time feature of i386 only (x87), while
-// AArch64 and RV64IM fold a constant double expression and refuse the rest by
-// name. Unsupported forms are refused with a diagnostic and non-zero exit.
+// numeric fields and literal/copied string fields. It has no collector; file,
+// network and process-control APIs remain limited to the bounded builtins
+// implemented below. Run-time FP is a gated scalar subset on all three targets:
+// i386 uses x87, AArch64 hardware FP, and RV64IM an integer-only software-FP
+// helper. This is not general double parity: broader composites, double-valued
+// indices and double-element lists remain limited as described below.
 //
 // The subset, exactly:
 //
-//     hold NAME = <integer expression>     numeric names use 4-byte slots
+//     hold NAME = <numeric expression>     integer slots are 4 bytes; inferred
+//                                             double scalars use 8-byte pairs
 //     hold NAME = "literal"                strings use pointer + length slots
 //     NAME = <same-type value>             re-`hold` assigns the same slot
-//     show <integer expression>            the C lanes' %g form, then a newline
+//     show <numeric expression>            the C lanes' %g form, then a newline
 //     show "literal"                       the literal, then a newline
 //     show STRING_NAME                     writes the string's current span
 //     STRING_NAME[INDEX_EXPR]              byte value; negative index from end
@@ -41,11 +44,12 @@
 //     when <expression> { ... }            zero is false, anything else true
 //     } otherwise { ... }
 //     while <expression> { ... }
-//     exit(<integer expression>)         terminate the image with that status
+//     exit(<numeric expression>)         terminate; double status truncates toward zero
 //
-//     make NAME(a: num, s: str) -> num {   up to 6 parameters, each num or str
+//     make NAME(a: num, s: str) -> num {   up to 6 parameters; num kinds may
+//                                             be inferred as double pairs
 //     make NAME(s: str) -> str {           a body may return a string instead
-//       give <integer expression>          return; may also appear early, in a
+//       give <numeric expression>          return; may also appear early, in a
 //     }                                    `when` branch, for an early return
 //     give <string value>                  in a `-> str` body: a literal, a
 //                                          string name, chr(...), concat(...)
@@ -53,7 +57,7 @@
 //     NAME(<arg>, ...)                     call: as a whole value (`hold x =`,
 //                                          an assignment, `show`, a `when`/`while`
 //                                          condition, another call's argument) and
-//                                          as an operand inside an expression
+//                                          in the expression contexts accepted below
 //
 //     // comments, blank lines
 //
@@ -72,9 +76,10 @@
 //   fixed cap on every entry, and a program that recurses deeper than the cap
 //   exits 1 with no output, exactly like the concat-heap and index-bounds
 //   faults. Bounds that are checked, not assumed: at most 8 functions, at most
-//   6 parameters each, `num` parameters and `-> num` only, at most 60 frame
-//   words of locals per body, and the runtime depth cap of 64 frames. Every
-//   body must end with a top-level `give`.
+//   6 parameters each (each `num` or `str`), at most 60 frame words of locals
+//   per body, and the runtime depth cap of 64 frames. Numeric parameter/result
+//   kinds may be inferred as double pairs under the bounded FP rules below.
+//   Every body must end with a top-level `give`.
 //
 //   String parameters and results. A string is a (pointer, length) pair, so it
 //   occupies two pushed words where a num occupies one; every parameter
@@ -98,53 +103,56 @@
 //   `s = f()`, `len(f())`, a concat operand, a string argument and `give f()`
 //   are accepted, while `f() + 1` and a numeric parameter are refused.
 //
-//   The integer expression emitter is one function (emit_expression), so an
+//   The numeric expression emitter is one function (emit_expression), so an
 //   argument position can compile an expression of its own: `chr(X)` accepts a
-//   whole integer expression wherever it is accepted at all - as a `hold`,
-//   assignment or `show` value, as a `concat` operand, as a `string_eq`
-//   argument and inside `len(chr(...))`.
+//   whole numeric expression, including a supported run-time double, wherever
+//   it is accepted - as a `hold`, assignment or `show` value, as a `concat`
+//   operand, as a `string_eq` argument and inside `len(chr(...))`.
 //
-//   A concat argument is a string variable, a string literal, a chr(...) value
-//   or another concat(...) call: a nested call is emitted first into a hidden
-//   (pointer, length) slot that then stands in for the operand, up to seven
-//   levels. It is accepted as the whole value of a `hold`, an assignment or a
-//   `show`, and directly inside `len(concat(...))`; other numeric-expression
-//   positions are refused.
+//   A concat argument is a string value (including chr(...), numstr(...), or a
+//   nested concat(...) call); nested calls materialize through a hidden
+//   (pointer, length) slot, up to seven levels. The C-lane contract also accepts
+//   a number only as the second operand: literal-only text is folded and
+//   run-time numeric text uses the target formatter, including the bounded
+//   scalar-double path. A number as the first operand and unsupported value
+//   contexts remain refusals.
 //
 //   numstr(<number>) answers the `%g` spelling of a number as a string value,
 //   so it is accepted wherever a whole string value is: `show numstr(n)`,
 //   `hold s = numstr(n)`, `s = numstr(n)`, `len(numstr(n))`, either `string_eq`
 //   argument, either `concat` operand, a `str` argument, a `-> str` `give`, a
-//   string struct field and the path of a file builtin. An integer argument is
-//   formatted by a text routine the image carries; a double argument needs the
-//   x87 unit, so it is i386 only and the other two targets refuse it by name.
-//   A string argument, a second argument and any numeric position are refused
-//   by name as well.
+//   string struct field and the path of a file builtin. Integer arguments use a
+//   target text routine; double arguments use the target's runtime-FP formatter
+//   in the bounded scalar subset on all three ISAs. A string argument, a second
+//   argument and any numeric-result position are refused by name.
 //
-//   A call is also an operand: `f(1) + 1`, `f(x) * g(y)` and `2 - f(f(3))` are
-//   accepted, because a call leaves its result in the accumulator and the
-//   expression emitter pushes it like any other value. User function calls
-//   inside concat operands of len are refused while scratch pairs are shared.
+//   Integer-valued calls are operands in the normal numeric-expression paths:
+//   `f(1) + 1`, `f(x) * g(y)` and `2 - f(f(3))` are accepted. Double-valued
+//   parameters/results and a double-returning call inside arithmetic are part
+//   of the gated scalar subset, not blanket call-expression parity. User
+//   function calls inside concat operands of len remain refused while scratch
+//   pairs are shared.
 //
-//   expressions: + - * % , the six comparisons, parentheses, unary minus,
-//   decimal integer literals, numeric names and `len(STRING_NAME)` or `len("literal")`. `/` is
-//   refused on purpose: a Sayanox
-//   number is a double, `7 / 2` is 3.5, and this backend has no doubles, so
-//   accepting it would mean printing a different answer than every other
-//   backend. A literal with a `.` is refused for the same reason.
+//   Numeric expressions include + - * % and comparisons, parentheses, unary
+//   minus, decimal literals, numeric names and supported len(...) forms. `/` and
+//   fractional literals are double-valued: literal-only expressions fold on all
+//   three targets, while selected run-time scalar contexts use x87 on i386,
+//   hardware FP on AArch64 and the integer-only helper on RV64IM. This is a
+//   bounded subset, not general double-expression parity; double indices and
+//   double-element lists remain unsupported on AArch64/RV64IM.
 //
-// Machine model: values are 32-bit two's complement; the evaluation stack is
-// the machine stack. On i386 eax holds the running value and ecx the right
-// operand; on arm64 those are w0 and w1, the stack moves in 16-byte steps,
-// and an absolute address is built with movz+movk. A name is an absolute
-// address in the data segment on both (no base register, no relocations
-// beyond the absolute fixups this file applies itself).
+// Machine model: integer paths use 32-bit two's-complement words; a double in
+// the supported scalar runtime-FP paths uses an 8-byte IEEE-754 pair. The
+// evaluation stack is the machine stack. i386 uses x87 for those FP paths,
+// AArch64 uses hardware FP, and RV64IM calls its integer-only helper. Absolute
+// data addresses and stack/frame access are emitted separately for each ISA.
 //
-// Bounds that are real: |value| must stay below 2^31, `%` by zero traps on
-// i386 (SIGFPE) where the other backends give NaN -- on arm64 sdiv by zero
-// yields 0 instead, which is a documented difference, not a fix -- and the
-// code must fit in the first page (4096 - 116 bytes on i386, - 176 on
-// arm64). Each is checked or documented, never silently wrong.
+// Bounds that are real: integer values remain 32-bit except for the gated
+// scalar-width widening; list storage and code size have explicit caps. Integer
+// or double `%` by zero exits 1 with no output on every target. Generated text
+// must fit in two pages minus the per-ISA header reserve (116 bytes on i386,
+// 176 on AArch64/RV64IM). The target gates pin these boundaries instead of
+// treating emulator instruction coverage as compiler support.
 //
 // Usage:   ./tools/native32 program.sa out [i386|arm64|riscv64] (default i386)
 //          ./out                                                (i386 only)
@@ -565,12 +573,9 @@ make emit_chr_expr_slot(toks: str, from: num, upto: num) -> num {
     chr_acc_slot = len(data)
     data = put_zeros(data, 4)
   }
-  // A double-valued argument: evaluate it on the x87 stack and truncate toward
-  // zero into the scratch word. The C lanes' chr does the same conversion.
+  // A double-valued argument: use the target FP path and truncate toward zero
+  // into the scratch word. The C lanes' chr does the same conversion.
   when expr_fp_walk(text) != 0 {
-    when arch != 0 {
-      hold nochrfp1 = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-    }
     hold fpair1 = emit_fp_expression(text, 0)
     hold ftrunc1 = fp_trunc_pair_to_int(fpair1, chr_acc_slot, 0)
     give chr_acc_slot
@@ -620,14 +625,11 @@ make arg_is_static_string(x: str) -> num {
 make chr_kind_of(arg: str, names: str, strnames: str, lineno: num) -> num {
   // A double-valued argument -- a decimal literal, a stored double, a whole
   // double-returning call or any expression over them -- is kind 2: the value
-  // is evaluated on the x87 stack, truncated toward zero into the shared
+  // is evaluated with the target FP path, truncated toward zero into the shared
   // scratch word and read back through the numeric-slot path, which is what
   // the C lanes' chr does with a double. This classifier therefore emits code;
   // every caller maps kind 2 to `chr_acc_slot`.
   when expr_fp_walk(arg) != 0 {
-    when arch != 0 {
-      hold nochrfp2 = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-    }
     when chr_acc_slot < 0 {
       chr_acc_slot = len(data)
       data = put_zeros(data, 4)
@@ -671,6 +673,15 @@ hold names = ""
 hold strnames = ""
 hold heap_on = 0
 hold heap_cursor_slot = 0 - 1
+// The list heap: two hidden data words, taken only by a program that grows a
+// list. [0] is the one-past-the-end address of what `brk` has given the image,
+// [1] the bump pointer inside it. The first request raises the break from the
+// image's own end to the target's base plus 0x100000; every later block beyond
+// the current break asks for the next 512 KiB. Blocks come from here, not from
+// the 60 KiB concat heap, so a list is bounded by the process's memory and not
+// by the data segment.
+hold lg_heap_slot = 0 - 1
+hold lg_cursor_slot = 0 - 1
 // The hidden 8-byte pair that a `show` of a chr(...) or concat(...) result is
 // written to. One cell, not two: neither form can occur inside the other, and
 // the file is on native_aot's 64-global limit.
@@ -689,12 +700,12 @@ hold show_pair_slot = 0 - 1
 // so a literal or a bare numeric name keeps the older direct lowering.
 hold chr_acc = 0
 hold chr_acc_slot = 0 - 1
-// The runtime %g work area: [0] its data slot (reserved on first use), [1] a
-// flag saying a program needs it, [2] the code offset of the integer `%g` text
-// routine behind numstr() (-1 until a program that names `numstr(` is seen, 0
-// while the walk emits its call sites, the final address once it is placed).
-// One list because this file sits on native_aot's 64-global limit.
-hold dbl_st = [0 - 1, 0, 0 - 1]
+// Shared runtime-format/soft-float state, kept in one list to stay under
+// native_aot's 64-global limit. [0] the double-format work area; [1] runtime
+// double formatting is needed; [2] integer numstr routine state; [3] the
+// non-i386 helper-needed flag; [4:5] helper eval/format entry offsets; [6] its
+// byte length; [7] its virtual offset from the ELF base.
+hold dbl_st = [0 - 1, 0, 0 - 1, 0, 0, 0, 0, 0]
 // Call sites of that text routine, patched once its address is final.
 hold ns_calls = []
 hold arch = 0
@@ -951,14 +962,13 @@ make emit_store_frame_word(xs: list, arch: num, disp: num) -> list {
   give e_w(xs, 3103785248)
 }
 
-// A variable access inside a make body goes through the current frame; outside
-// one it is an absolute data offset. Frame slots carry the frame mark, so the
-// two forms can never be confused by value. Frame locals have negative
-// displacements (at most 240 bytes), so mark - 256 is the frame threshold.
-// The absolute path records the same
-// fixup the old inline sites pushed.
+// A frame-marked variable access inside a make body goes through the current
+// frame; a static/global slot remains an absolute data offset even when it is
+// referenced from a body. Frame locals have negative displacements (at most
+// 240 bytes), so mark - 256 is the frame threshold. The absolute path records
+// the same fixup the old inline sites pushed.
 make emit_load_var(xs: list, arch: num, s: num) -> list {
-  when fn_active >= 0 {
+  when fn_active >= 0 && s >= fn_frame_mark - 256 {
     xs = emit_load_frame_word(xs, arch, s - fn_frame_mark)
     give emit_push_acc(xs, arch)
   }
@@ -973,7 +983,7 @@ make emit_load_var(xs: list, arch: num, s: num) -> list {
 }
 
 make emit_store_var(xs: list, arch: num, s: num) -> list {
-  when fn_active >= 0 {
+  when fn_active >= 0 && s >= fn_frame_mark - 256 {
     give emit_store_frame_word(xs, arch, s - fn_frame_mark)
   }
   hold at = len(xs)
@@ -2870,8 +2880,8 @@ make materialize_literal_pair(text: str, pad: num) -> num {
 // buffer the caller owns, a newline follows the digits (so `show` can write
 // length + 1 bytes, as it does for every other string value), and the length
 // comes back in the accumulator with the text pointer in the second register.
-// A double argument needs the x87 unit and the dtoa routine, so it is i386 only
-// and the other two targets refuse it by name.
+// A double argument uses the target's runtime-FP formatter in the bounded
+// scalar subset on i386, AArch64 and RV64IM.
 
 // The argument text of a whole-value `numstr(...)`. Two sentinels tell the
 // caller WHY a text is not one: "!" means the text is not exactly one numstr
@@ -3044,6 +3054,42 @@ make emit_numstr_int(arg: str, buf: num, pair: num) -> num {
 // `show <double>` uses and copy the line it leaves in the shared work area into
 // the site's own buffer, so a later `show <double>` cannot overwrite the string.
 make emit_numstr_dbl(dp: num, buf: num, pair: num) -> num {
+  when arch == 1 {
+    hold reserved = dbl_reserve()
+    hold formatted = emit_softfp_format_call(dp, buf)
+    // The helper returns the digit count in w0 and omits the newline. Keep
+    // numstr's no-newline length in pair+4, but write a terminator byte after
+    // the digits so a later `show` can print length+1 bytes.
+    code = a_mov_w(code, 2, 0)
+    code = a_abs(code, 1, dva_of(buf))
+    code = a_add_reg_x(code, 10, 1, 2)
+    code = a_movz(code, 0, 11, 10)
+    code = a_strb(code, 11, 10, 0)
+    code = a_abs(code, 9, dva_of(pair))
+    code = a_str_w(code, 2, 9, 1)
+    code = a_abs(code, 0, dva_of(buf))
+    // String pairs use a 32-bit guest pointer followed by a 32-bit length on
+    // every native32 ABI (all current user addresses are below 4 GiB). An X
+    // store here overwrote the length at pair+4 with the pointer's zero high
+    // word, turning `numstr(1.5)` into a one-byte string on AArch64.
+    code = a_str_w(code, 0, 9, 0)
+    give 0
+  }
+  when arch == 2 {
+    hold reserved = dbl_reserve()
+    hold formatted = emit_softfp_format_call(dp, buf)
+    code = e_w(code, rv_i(0, 10, 0, 12, 19))
+    code = rv_li32(code, 5, dva_of(buf))
+    code = e_w(code, rv_r(0, 12, 5, 0, 6, 51))
+    code = rv_li32(code, 7, 10)
+    code = e_w(code, rv_s(0, 7, 6, 0))
+    code = rv_li32(code, 5, dva_of(pair) + 4)
+    code = e_w(code, rv_s(0, 12, 5, 2))
+    code = rv_li32(code, 10, dva_of(buf))
+    code = rv_li32(code, 5, dva_of(pair))
+    code = e_w(code, rv_s(0, 10, 5, 2))
+    give 0
+  }
   hold reserved = dbl_reserve()
   hold hi_loaded = dbl_load_word(dp + 4)
   code = e1(code, 163)
@@ -3061,8 +3107,9 @@ make emit_numstr_dbl(dp: num, buf: num, pair: num) -> num {
   code = e32(code, 0)
   fixsite = push(fixsite, len(code) - 4)
   fixoff = push(fixoff, dbl_st[0] + 24)
-  // call dtoa -- recorded in dbl_calls, never call_patch
+  // call dtoa -- kind 0 preserves the i386 relative-call patch path.
   dbl_calls = push(dbl_calls, len(code) + 1)
+  dbl_calls = push(dbl_calls, 0)
   code = e1(code, 232)
   code = e32(code, 0)
   // eax is the line length, newline included: copy the line into the buffer
@@ -3112,9 +3159,6 @@ make materialize_numstr(text: str) -> num {
   hold buf = len(data)
   data = put_zeros(data, 32)
   when numstr_arg_is_dbl(arg) == 1 {
-    when arch != 0 {
-      hold numstrnofp = fail(1, concat(concat("line ", numstr(lineno)), ": numstr of a double needs the x87 unit; only i386 has a floating-point unit"))
-    }
     hold dp = numstr_dbl_pair(arg)
     hold ddone = emit_numstr_dbl(dp, buf, pair)
     give pair
@@ -3997,11 +4041,9 @@ make materialize_concat_number(text: str) -> num {
       give materialize_literal_pair(concat("\"", concat(numtxt, "\"")), 0)
     }
   }
-  // Anything else is the numstr site: the integer text routine on every
-  // target, the i386 dtoa path for a double (refused by name on the other two).
-  when numstr_arg_is_dbl(text) == 1 && arch != 0 {
-    hold dblconcatop = fail(1, concat(concat("line ", numstr(lineno)), ": a double as a concat operand needs the x87 unit; only i386 has a floating-point unit"))
-  }
+  // Anything else is the numstr site: the integer text routine for a 32-bit
+  // integer, or the target's run-time double formatter (x87/dtoa on i386 and
+  // the embedded integer-only helper on AArch64/RV64IM).
   when dbl_st[2] < 0 { dbl_st[2] = 0 }
   give materialize_numstr(concat("numstr(", concat(text, ")")))
 }
@@ -4198,6 +4240,15 @@ make a_abs(xs: list, rd: num, v: num) -> list {
   give xs
 }
 
+// a 64-bit constant in two words (movz/movk with sf=1), for the list heap's
+// raise sizes: a 32-bit immediate zeroes the upper half, and these values are
+// added to a 64-bit address.
+make a_abs_x(xs: list, rd: num, v: num) -> list {
+  xs = a_movz(xs, 1, rd, bit_and(v, 65535))
+  xs = a_movk16(xs, 1, rd, bit_and(shr(v, 16), 65535))
+  give xs
+}
+
 // AArch64 word builders for the arg/getenv/publish inlines. Every imm12
 // field is passed as the raw field value (word offsets for LDR/STR W,
 // byte offsets for LDRB/STRB); forms without an offset keep it 0.
@@ -4206,6 +4257,70 @@ make a_ldr_w(xs: list, rt: num, rn: num, imm12: num) -> list {
 }
 make a_str_w(xs: list, rt: num, rn: num, imm12: num) -> list {
   give e_w(xs, 3103784960 + imm12 * 1024 + rn * 32 + rt)
+}
+// LDR/STR Xt, [Xn, #imm] (64-bit X-form, size 3). The distance is in 8-byte
+// units, so the imm12 field is a byte offset divided by 8. An argv entry is a
+// 64-bit pointer slot; loading one with the W-form above zeroes the high half.
+make a_ldr_x(xs: list, rt: num, rn: num, imm12: num) -> list {
+  give e_w(xs, 4181721088 + imm12 * 1024 + rn * 32 + rt)
+}
+make a_str_x(xs: list, rt: num, rn: num, imm12: num) -> list {
+  give e_w(xs, 4177526784 + imm12 * 1024 + rn * 32 + rt)
+}
+make a_movk_hw(xs: list, sf: num, rd: num, imm: num, hw: num) -> list {
+  hold w = 1920991232 + hw * 2097152 + bit_and(imm, 65535) * 32 + rd
+  when sf == 1 { w = w + 2147483648 }
+  give e_w(xs, w)
+}
+make a_mov64_const(xs: list, rd: num, value: num) -> list {
+  xs = a_movz(xs, 1, rd, bit_and(value, 65535))
+  xs = a_movk_hw(xs, 1, rd, bit_and(shr(value, 16), 65535), 1)
+  xs = a_movk_hw(xs, 1, rd, bit_and(shr(value, 32), 65535), 2)
+  xs = a_movk_hw(xs, 1, rd, bit_and(shr(value, 48), 65535), 3)
+  give xs
+}
+make a_ubfx_x(xs: list, rd: num, rn: num, lsb: num, width: num) -> list {
+  give e_w(xs, 3544186880 + lsb * 65536 + (lsb + width - 1) * 1024 + rn * 32 + rd)
+}
+make a_cmp_x(xs: list, rn: num, rm: num) -> list {
+  give e_w(xs, 3942645791 + rm * 65536 + rn * 32)
+}
+make a_cset(xs: list, rd: num, cond: num) -> list {
+  hold inv = cond + 1
+  when cond % 2 == 1 { inv = cond - 1 }
+  give e_w(xs, 446629856 + inv * 4096 + rd)
+}
+make a_fmov_d_x(xs: list, vd: num, xn: num) -> list {
+  give e_w(xs, 2657550336 + xn * 32 + vd)
+}
+make a_fmov_x_d(xs: list, xd: num, vn: num) -> list {
+  give e_w(xs, 2657484800 + vn * 32 + xd)
+}
+make a_fcmp_d(xs: list, vn: num, vm: num) -> list {
+  give e_w(xs, 509616128 + vm * 65536 + vn * 32)
+}
+make a_farith_d(xs: list, op: num, vd: num, vn: num, vm: num) -> list {
+  hold base = 0
+  when op == 1 { base = 509618176 }
+  when op == 2 { base = 509622272 }
+  when op == 3 { base = 509609984 }
+  when op == 11 { base = 509614080 }
+  give e_w(xs, base + vm * 65536 + vn * 32 + vd)
+}
+make a_fneg_d(xs: list, vd: num, vn: num) -> list {
+  give e_w(xs, 509689856 + vn * 32 + vd)
+}
+make a_scvtf_w(xs: list, vd: num, wn: num) -> list {
+  give e_w(xs, 509739008 + wn * 32 + vd)
+}
+make a_scvtf_x(xs: list, vd: num, xn: num) -> list {
+  give e_w(xs, 2657222656 + xn * 32 + vd)
+}
+make a_fcvtzs_w(xs: list, wd: num, vn: num) -> list {
+  give e_w(xs, 511180800 + vn * 32 + wd)
+}
+make a_fcvtzs_x(xs: list, xd: num, vn: num) -> list {
+  give e_w(xs, 2658664448 + vn * 32 + xd)
 }
 make a_ldrb(xs: list, rt: num, rn: num, off: num) -> list {
   give e_w(xs, 960495616 + off * 1024 + rn * 32 + rt)
@@ -4236,6 +4351,8 @@ make a_add_reg_x(xs: list, rd: num, rn: num, rm: num) -> list {
 make a_add_reg_w(xs: list, rd: num, rn: num, rm: num) -> list {
   give e_w(xs, 184549376 + rm * 65536 + rn * 32 + rd)
 }
+// ADD Xd, Xn, Xm, LSL #3 -- the shifted-register form, where the shift kind
+// (LSL = 0) is bits 23..22 and the amount is the imm6 field at bits 15..10.
 make a_add_lsl3_x(xs: list, rd: num, rn: num, rm: num) -> list {
   give e_w(xs, 2332033024 + 3 * 1024 + rm * 65536 + rn * 32 + rd)
 }
@@ -4742,8 +4859,8 @@ make tokenize(ex: str) -> str {
       }
       when done == 0 && len(bad) == 0 && c == 47 {
         // `/` is an operator like any other. A Sayanox number is a double, so
-        // 7 / 2 is 3.5: expr_is_fp routes every expression that contains one
-        // to the x87 evaluator, and the 32-bit integer operators never see it.
+        // 7 / 2 is 3.5: the FP classifier routes supported run-time scalar
+        // expressions to the target evaluator, not the 32-bit integer operators.
         out = add_tok(out, "o/")
         i = i + 1
         done = 1
@@ -5076,6 +5193,8 @@ make a_movz(xs: list, sf: num, rd: num, imm: num) -> list {
   give e_w(xs, w)
 }
 
+// MOVK Xd, #imm16, LSL #16 (sf = 1) and Wd, #imm16, LSL #16 (sf = 0): the
+// base already carries hw = 1 (0x200000), which is the #16 shift `a_abs` wants.
 make a_movk16(xs: list, sf: num, rd: num, imm: num) -> list {
   hold w = 1923088384 + bit_and(imm, 65535) * 32 + rd
   when sf == 1 {
@@ -5288,30 +5407,32 @@ make emit_pop_acc(xs: list, arch: num) -> list {
 
 // ---- doubles: design ---------------------------------------------------------
 //
-// Sayanox numbers are doubles; the C lanes print them with printf("%g"). This
-// backend's existing subset is 32-bit integer words, and it stays exactly that
-// way for every program that does not contain a double, so no existing fixture,
-// golden or pinned image moves.
+// Sayanox numbers are doubles and the C lanes print them with printf("%g").
+// The compiler preserves its 32-bit integer path where the inferred and
+// supported context is integer, and uses an 8-byte `(low, high)` pair for
+// double-valued scalar runtime-FP contexts.
 //
-// Two paths, picked by the target and by what the compiler can see:
+// Literal-only expressions are folded at compile time on all three targets;
+// `%g` text is produced with the compiler's own numstr semantics. Selected
+// run-time scalar expressions are lowered on all three ISAs: x87 on i386,
+// hardware FP on AArch64, and an integer-only software-FP helper on RV64IM.
+// The helper is a separate validated ELF load, not an expansion of the v1 text
+// budget. The end-to-end target gates execute compiler-generated images against
+// C-lane output oracles; hand-written emulator probes alone are not compiler
+// support evidence.
 //
-//   * An expression of literals alone is folded while compiling: the value is
-//     computed as a Sayanox double, `%g` text comes from `numstr`, which the
-//     compiler's own lane implements with the same semantics as the C lanes'
-//     printf("%g"), and `show` emits that text as a string literal -- the shape
-//     the backend already has for `show "..."`. This is the only path AArch64
-//     and RV64IM have.
-//   * On i386 a double is also a run-time value: an 8-byte `(low, high)` pair
-//     in a variable slot, a parameter, a result or a list element, computed on
-//     the x87 unit, and printed by the `%g` routine emitted into the image
-//     (n32_dtoa_bytes). A double used as an integer is the truncated 32-bit
-//     word.
+// This is a bounded subset, not general double parity. The positive fixtures
+// cover scalar arithmetic, comparisons/truth tests, stored/reassigned values,
+// selected call ABI shapes and the gated value positions. AArch64/RV64IM still
+// refuse double-valued indices and double-element lists, as well as broader
+// composite expression fixtures and other uncovered combinations. i386 retains
+// its wider double-list/index slice. `len(<double>)`,
+// `string_eq(<double>, ...)`, double struct fields and cross-kind uses remain
+// refusals.
 //
 // A decimal literal of any length is converted to the correctly rounded double
 // (`fp_literal`, which hands anything past 15 significant digits or 22 decimal
-// places to the exact big-integer comparison in `fp_exact`). What this still
-// does NOT cover: a run-time double on AArch64 or RV64IM, which is refused by
-// name. See the limits in the gate log.
+// places to the exact big-integer comparison in `fp_exact`).
 
 // Does this expression contain a double construct the emitter can fold?
 //
@@ -5464,6 +5585,230 @@ make fp_strip_outer_parens(t: str) -> str {
   give sub(t, a, b)
 }
 
+// Is a body hiding a give that adds/multiplies a call result? Such a value
+// would need an expression result shape the static integer and runtime-FP paths cannot
+// mix safely; leave the whole function on its existing integer result shape.
+make body_has_call_give(text: str) -> num {
+  hold n = len(text)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "give ") == 1 {
+      hold gv = trim(sub(line, 5, len(line)))
+      when text_has_call(gv) == 1 && text_has_arith_op(gv) == 1 { give 1 }
+    }
+  }
+  give 0
+}
+
+// Does any return site call a function? Runtime-width return inference requires
+// every give to have a value whose shape is known without a call result.
+make body_has_any_call_give(text: str) -> num {
+  hold n = len(text)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "give ") == 1 {
+      hold gv = trim(sub(line, 5, len(line)))
+      when text_has_call(gv) == 1 { give 1 }
+    }
+  }
+  give 0
+}
+
+// Does this text hold a depth-0 `+ - * % /` operator? Return-call guards pair
+// this with text_has_call and the constant folder before changing a result kind.
+make text_has_arith_op(t: str) -> num {
+  hold inner = fp_strip_outer_parens(t)
+  hold toks = tokenize(inner)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold depth = 0
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    when string_eq(tk, "(") == 1 || string_eq(tk, "[") == 1 { depth = depth + 1 }
+    when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 { depth = depth - 1 }
+    when depth == 0 && starts(tk, "o") == 1 {
+      hold oc = op_code(tk)
+      when oc == 1 || oc == 2 || oc == 3 || oc == 4 || oc == 11 { give 1 }
+    }
+    k = k + 1
+  }
+  give 0
+}
+
+// Does this expression call a function? A name immediately followed by `(`,
+// outside a string literal. Used to keep arithmetic beside calls away from the
+// static runtime-FP operand slots.
+make text_has_call(t: str) -> num {
+  hold toks = tokenize(t)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold k = 0
+  while k + 1 < tn {
+    when sx_index(tok_at(toks, k), 0) == 118 && string_eq(tok_at(toks, k + 1), "(") == 1 { give 1 }
+    k = k + 1
+  }
+  give 0
+}
+
+// Does this expression contain a string value? The runtime arithmetic scanner
+// must leave nested string comparisons on their existing integer path; the target
+// FP evaluator handles numeric values, not string pointers.
+make text_has_string_value(t: str) -> num {
+  hold toks = tokenize(t)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    when sx_index(tk, 0) == 108 { give 1 }
+    when sx_index(tk, 0) == 118 {
+      hold nm = sub(tk, 1, len(tk))
+      when slot_of(strnames, nm) == 1 { give 1 }
+    }
+    k = k + 1
+  }
+  give 0
+}
+
+// Does this literal-only expression fold to a value a 32-bit word cannot hold?
+make fp_fold_beyond32(t: str) -> num {
+  fp_i = 0
+  hold v = fp_parse_sum(t)
+  when fp_i < 0 { give 0 }
+  hold ws_used = fp_skip_ws(t)
+  when fp_i < len(t) { give 0 }
+  when v >= 2147483648.0 { give 1 }
+  when v <= 0.0 - 2147483648.0 { give 1 }
+  give 0
+}
+
+// A nested or multiple comparison cannot be sent to the target FP evaluator
+// as ordinary numeric arithmetic: it may compare strings, and each comparison
+// already yields a 32-bit boolean. A single outer comparison (for example
+// `a * b > 0`) remains eligible for the numeric condition/show path.
+make text_has_nested_cmp(t: str) -> num {
+  hold inner = fp_strip_outer_parens(t)
+  hold toks = tokenize(inner)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold depth = 0
+  hold count = 0
+  hold nested = 0
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    when string_eq(tk, "(") == 1 || string_eq(tk, "[") == 1 { depth = depth + 1 }
+    when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 { depth = depth - 1 }
+    when starts(tk, "o") == 1 {
+      hold oc = op_code(tk)
+      when oc >= 5 && oc <= 10 {
+        count = count + 1
+        when depth > 0 { nested = 1 }
+      }
+    }
+    k = k + 1
+  }
+  when nested == 1 || count > 1 { give 1 }
+  give 0
+}
+
+// Does this expression contain any comparison token, including a parenthesized
+// one? A return of a comparison or arithmetic over its boolean result remains
+// an integer result in this scoped width slice.
+make text_has_any_cmp(t: str) -> num {
+  hold toks = tokenize(t)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    when starts(tk, "o") == 1 {
+      hold oc = op_code(tk)
+      when oc >= 5 && oc <= 10 { give 1 }
+    }
+    k = k + 1
+  }
+  give 0
+}
+
+// A no-call run-time integer arithmetic expression must keep the C lanes'
+// double value on every target: x87 on i386, hardware FP on AArch64 and the
+// integer-only soft-float helper on RV64IM. Calls remain excluded until their
+// values can be materialized without clobbering the expression's temporaries;
+// the guarded make-return rule accepts only whole-call shows and top-level
+// scalar stores. Integer-list elements and call-mixed expressions keep their
+// separate 32-bit boundary until their own storage/call rules are widened.
+make needs_fp_arith(t: str) -> num {
+  when text_has_logic(t) == 1 { give 0 }
+  when text_has_string_value(t) == 1 { give 0 }
+  when text_has_nested_cmp(t) == 1 { give 0 }
+  hold toks = tokenize(t)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  when tn == 0 { give 0 }
+  when fp_is_foldable(t) == 1 { give fp_fold_beyond32(t) }
+  hold found = 0
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    when starts(tk, "o") == 1 {
+      hold nc = op_code(tk)
+      when nc == 1 || nc == 2 || nc == 3 || nc == 4 || nc == 11 { found = 1 }
+    }
+    when string_eq(tk, "(") == 1 {
+      hold prev_is_name = 0
+      when k > 0 {
+        hold pv = tok_at(toks, k - 1)
+        when sx_index(pv, 0) == 118 { prev_is_name = 1 }
+      }
+      when prev_is_name == 1 {
+        hold cclose = paren_close(toks, k, tn)
+        when cclose > 0 { k = cclose }
+      }
+    }
+    k = k + 1
+  }
+  when found == 1 && text_has_call(t) == 0 { give 1 }
+  give 0
+}
+
+// Is there a comparison at the outer level? The condition path uses the
+// comparison itself as its branch result, rather than appending a truth test.
+make expr_has_cmp(t: str) -> num {
+  hold inner = fp_strip_outer_parens(t)
+  hold toks = tokenize(inner)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold depth = 0
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    when string_eq(tk, "(") == 1 || string_eq(tk, "[") == 1 { depth = depth + 1 }
+    when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 { depth = depth - 1 }
+    when depth == 0 && starts(tk, "o") == 1 {
+      hold oc = op_code(tk)
+      when oc >= 5 && oc <= 10 { give 1 }
+    }
+    k = k + 1
+  }
+  give 0
+}
+
 // The truth of one constant operand of a condition or a chain: 0 or 1, or -1
 // when it cannot be folded here. A value is true when it is not zero, as in the
 // C lanes; one top-level comparison splits it into two constant operands. A
@@ -5557,8 +5902,8 @@ make fp_fold_atom(text: str) -> num {
 // test. -1 means "not folded here", and the caller keeps its own paths.
 //
 // The callers use this only for text that holds an integer literal of 2^31 or
-// more, so the two targets without an x87 unit answer a constant condition or
-// comparison the way they already answer a constant `show`.
+// more. Since the expression is constant, every target folds the condition or
+// comparison just as it already folds a constant `show`.
 make fp_fold_logic(text: str, need_logic: num) -> num {
   hold toks = tokenize(text)
   when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 - 1 }
@@ -7977,6 +8322,82 @@ make patch_call(xs: list, arch: num, at: num, target: num) -> list {
   give a_imm26(xs, at, target - at)
 }
 
+// Patch the two-instruction AUIPC/JALR call used by RV64IM helpers. Unlike a
+// JAL, this remains in range when the helper is mapped beyond the list heap's
+// one-MiB brk grant.
+make patch_rv_softfp_call(xs: list, at: num, target: num) -> list {
+  hold delta = target - at
+  // Sayanox `/` is floating-point. AUIPC's rounded high immediate must be an
+  // integer, so discard the remainder before dividing; otherwise the low part
+  // collapses to exactly -2048 for every relocation.
+  hold hi_num = delta + 2048
+  hold hi = (hi_num - hi_num % 4096) / 4096
+  hold lo = delta - hi * 4096
+  hold auipc = shl(bit_and(hi, 1048575), 12) + 151
+  xs = set_w(xs, at, auipc)
+  xs = set_w(xs, at + 4, rv_i(lo, 1, 0, 1, 103))
+  give xs
+}
+
+// The RV64IM helper uses the ordinary LP64 integer ABI: a0 is the op code,
+// a1/a2 are the two raw binary64 bit patterns, and the uint64 result returns
+// in a0. The call is patched as AUIPC/JALR so the RX segment can sit beyond the
+// one-MiB brk heap without changing the RV64IM target contract.
+make emit_rv_softfp_eval(op: num, left: num, right: num) -> num {
+  dbl_st[3] = 1
+  code = e_w(code, rv_i(op, 0, 0, 10, 19))
+  code = rv_li32(code, 5, dva_of(left))
+  code = e_w(code, rv_i(0, 5, 3, 11, 3))
+  when right >= 0 {
+    code = rv_li32(code, 5, dva_of(right))
+    code = e_w(code, rv_i(0, 5, 3, 12, 3))
+  } otherwise {
+    code = e_w(code, rv_i(0, 0, 0, 12, 19))
+  }
+  hold site = len(code)
+  code = e_w(code, 151)
+  code = e_w(code, rv_i(0, 1, 0, 1, 103))
+  dbl_calls = push(dbl_calls, site)
+  dbl_calls = push(dbl_calls, 2)
+  when op == 4 {
+    // op 4 reserves one otherwise-impossible NaN payload for modulo faults.
+    // Convert it into the native32 status-1/no-output behavior immediately.
+    code = e_w(code, rv_i(255, 10, 7, 6, 19))
+    code = rv_li32(code, 5, 81)
+    hold low_skip = len(code)
+    code = e_w(code, rv_b_word(0, 5, 6, 1))
+    code = e_w(code, rv_i(32, 10, 5, 6, 19))
+    code = rv_li32(code, 7, 2146959360)
+    hold high_skip = len(code)
+    code = e_w(code, rv_b_word(0, 7, 6, 1))
+    code = e_w(code, rv_i(1, 0, 0, 10, 19))
+    code = e_w(code, rv_i(93, 0, 0, 17, 19))
+    code = e_w(code, 115)
+    hold fault_skip = len(code)
+    code = set_w(code, low_skip, rv_b_word(fault_skip - low_skip, 5, 6, 1))
+    code = set_w(code, high_skip, rv_b_word(fault_skip - high_skip, 7, 6, 1))
+  }
+  give 0
+}
+
+make emit_a64_fp_load(pair: num, dreg: num) -> num {
+  code = a_abs(code, 9, dva_of(pair))
+  code = a_ldr_x(code, 0, 9, 0)
+  code = a_fmov_d_x(code, dreg, 0)
+  give 0
+}
+make emit_a64_fp_store(pair: num, dreg: num) -> num {
+  code = a_fmov_x_d(code, 0, dreg)
+  code = a_abs(code, 9, dva_of(pair))
+  code = a_str_x(code, 0, 9, 0)
+  give 0
+}
+make emit_rv_fp_store(pair: num) -> num {
+  code = rv_li32(code, 5, dva_of(pair))
+  code = e_w(code, rv_s(0, 10, 5, 3))
+  give 0
+}
+
 make emit_exit0(xs: list, arch: num) -> list {
   when arch == 0 {
     xs = e1(xs, 184)
@@ -8005,10 +8426,137 @@ make put_u64(xs: list, v: num) -> list {
   give xs
 }
 
-// ELFCLASS64 two-PT_LOAD container: EM_AARCH64 (183) or EM_RISCV (243).
+// ---- integer-only binary64 helper images --------------------------------
+// These reviewed little-endian RV64IM/AArch64 instruction images are embedded
+// here as hexadecimal words. The RV64IM image uses integer instructions only;
+// the AArch64 image contains the shared integer-only formatter. Internal
+// PC-relative references stay valid when each image is mapped as one
+// executable PT_LOAD.
+// The RV image starts with eval at +0 and format at +0x28c; the AArch64
+// image contains only the integer-only formatter, whose entry is +0x2c4.
+make native32_softfp_hex_value(c: num) -> num {
+  when c >= 48 && c <= 57 { give c - 48 }
+  when c >= 97 && c <= 102 { give c - 87 }
+  hold badhex = fail(1, "invalid embedded soft-float image")
+  give 0
+}
+
+make native32_softfp_blob(ar: num) -> list {
+  hold hex = ""
+  when ar == 2 {
+    dbl_st[3] = 1
+    dbl_st[4] = 0
+    dbl_st[5] = 652
+    dbl_st[6] = 4776
+    hex = concat(hex, "fd010113021134230281302300913c230006049300a006130005041304a6506300c005130c85506300d0051310a40c6300e0051314a4066300f0051316a41463000585130281308302013403018134830301011300001317e283006700200513028546630010051308a40e630020051312a41a63fff0051303f5151300a4c63300058513000605930840006f0030051308a40a630040051310a416630005851300001097ddc080e7000504130004851300001097dcc080e70005059300fff537")
+    hex = concat(hex, "02751513051505131a058063fff0061303f6169300d4146318c5886302b465330680006f00b0051306a40c6300c005130aa41a63fff0051303f5151300a5c5331680006f000585130004859302813083020134030181348303010113000003177ac3006700058513000485930281308302013403018134830301011300001317980300670005851b0281308302013403018134830301011300001317bd43006700058513000485930281308302013403018134830301011300001317a8430067")
+    hex = concat(hex, "0001051300001097e28080e701012583001006138000053704b676630005051b0c80006f000585130004859300001097d74080e7000505930070061300000513068648630050061308c40e630060061308c404630070061308c41863001585930840006f00000513fac58ae3008165830005861bfa0644e301f0061380000537f8b66ee30001350300c126030340069340b686b300d55533060602630010059301f5959306a5e06340a00533f71ff06f0080061300c40e630090061302c40263")
+    hex = concat(hex, "00a0061302c412630025b51301c0006f0015a5130140006f00b0353300c0006ffff585930015b513028130830201340301813483030101130000806701f55593f0058ee380000537f15ff06ff9010113061134230681302304913c2305213823053134230541302303513c237ff006130346161300c576b30005841300c69c6300c5159300c5d59308054663000005130900006f001515930015d9130c05426300000a930c090663008105130009059300001097cbc080e701012503000135b7")
+    hex = concat(hex, "4415859302b505b303f5551341f5d61b00e6561b00c5863302e5959302e5d59300b035b34126561b00b5753340a604b30804ca630004851300001097e68080e70005059300090513000010978b4080e70c00006f02d0051300a400230010051306e006130005866306e006930080006f0690069300a4043300d4002306e00693000584630610069300d400a300059463066006130035051300c401235080006f02d0051300a4002300100a93f2091ee3001a8513015404330300059300b40023")
+    hex = concat(hex, "4e40006f409005331340059302a5f6631340051300001097dcc080e70005059300090513000000976d8080e700050913ecc005134095053300001097da8080e70005059300090513000000976b4080e700050913010099b7026999930009859300001097b00080e7020540630009051300098593000000977c8080e70005091300148493fd9ff06f3ff0099303499993000905130009859300001097ac8080e702055a6301009a37026a1a1300090513000a059300000097648080e700050913")
+    hex = concat(hex, "fff484930009859300001097a98080e7fc054ee300208537c3550513029515930009051300000097618080e7000505930201051300001097af8080e703012583001006130000051308c58463028165830005861bfff0069306d64c6300d60e630340051302a5e66302013503fcc5859300b5153305c0006f02013503001005930345959300b5453300a035330440006f40b5053302013683fff006130330071340b707330010079300a615b3fff5c59300b6f5b300e7963300a6d53300b66863")
+    hex = concat(hex, "00c598630015759300058463001505130005059b000f463723f6061300b67663000185376a0505130071061300110693ccccd737ccd70713020717130f6007930205181302e838330238581302f808b300a885330305051300a60023fff6061300080513fcd61ee3000f453700600813007006130071069323f5051300b535b30020071300b485bb030007930008051300e86e630006c883fff50813fff6061bfff68693fef884e30080006f00100613ffa5869bff50071306d7606300214703")
+    hex = concat(hex, "015406b300e6802300200713001a8a930ce566630154053302e0079300f5002300c764630020061300ca8633002686930206151302055a9300310513015407330005478300f680230016869300150513fee698e308c0006f1605c6630015869b1ac6f463000007130206151340da87b301560633008a85b302055813001585930016051b0107863300260613002108130007079300e8073300074703fee58fa30017871300158593fee694e302e0071300c7863300210793fee58fa300d786b3")
+    hex = concat(hex, "00c404330006c60300c580230015859300168693fe8598e31cc0006f000a86130016051301540ab30650069300da802303e5d71341f5d69b00d5c5b340d586bb0090059302051513002777130205551302b7071300a4053300e500230026051b02d5e063020515130036061b0205551300a405330300071300e500230006051300000613ccccd7b70f600713ccd7879302079793020108130006889302069693020612930016061b02f6b6b30202d2930236d69302e683330113033303030313")
+    hex = concat(hex, "005802b300628023fd15e8e310060c63020616130206561301f1059300c5863300064683020517130015051b0207571300e40733fff6061300d70023feb612e30e40006f015406b30300051302e00713fff0079300a6802300e680a308f58a6340ba85b300158593020595930205da9300268693015405b300a6802300168693feb69ce30700006f00000793015406b30156053b002108130007871300f807b30007c78300f680230017079300168693fef614e306c5e8630155853340c585b3")
+    hex = concat(hex, "00ea87330015051b02059593008707330205d59300b705b3002585930300061300c6802300168693feb69ce30380006f002a8a9b02061693015405b30156053b015406330206d69300d60633002106930006c70300e580230015859300168693fec598e3068130830601340305813483050139030481398304013a0303813a830701011300008067fa01011304113c23048138230491342300058413000504930301051300048593000000976c4080e70181051300040593000000976b4080e7")
+    hex = concat(hex, "0401258300fff537003006930275151318d58c630281260318d608630020051302a5886302a606630010051304a59a6304a6186303c125030241258300a0353300b035b300b5753303f5151315c0006f00a59c630020051300a6186303c125030241260306c51e630020051300a58463000404930344d5130345151312c0006f00a584630004841306a58263001005930004051310b60a63038125830201250304a5da6302013503030136830381358304013703018136030281378302a13c23")
+    hex = concat(hex, "02b13023038125830201250302c1382304f1302300d13c2302e134230300006f00fff537027515130c00006f000405130b80006f030136030181368300a59863fad662e3003696930340006f0036969302a5866340a5853b0400071300e5666300d036b30180006f00a6d7b340a7073300e6953300a036b300d7e6b303c12503024127030036161302e5126300c686330076171302075c63001656130016f69300d666330015859b0240006f40d6063302060a63008616930006ca6300961693")
+    hex = concat(hex, "00161613fff5859bfe06dae3058130830501340304813483060101130000031763c30067000005130581308305013403048134830601011300008067fc01011302113c2302813823000584130005059301810513000000974d8080e70001051300040593000000974c8080e70281260300fff5b700300513027595930ea60663010126830ea682630241250300c1270300fff5b7002007930275959300f61663001007930cf682630010079300f61663002007930af68a6300a7453300200713")
+    hex = concat(hex, "03f5159308e60c6308e68a630010071308e60c6308e68a6301813583020126030001368300812703fff007930017d81302b688b302b6b6b300c706330296d5930016971300b032b3005605bb0312861303f64293005717330058583300c797b300c8d63300e66633fff7c7130107e7b3fff7c79300e8f73300f6f6b300d766b300d036b300c6e63303813083030134030401011300000317504300677ff005130345151300a5e5b30005851303813083030134030401011300008067fc010113")
+    hex = concat(hex, "02113c230281382300058413000505930181051300000097398080e7000105130004059300000097388080e70281260300fff5b700300513027595930ca60e63010126830ca68a630241250300c1270300fff5b7002007930275959300f614630af68c630010079300f614630af6866300a745330020071303f5159308e608630010071308e6846308e608630020061308c684630181328302012583000136830081260303600813001008930378971300d2b7b300f292b340d28333fff00293")
+    hex = concat(hex, "00131313010893b3fff8081300d33e33fffe0e1300de7eb3007e73b341d3033300e3e733fc581ee340c585b30060363340f585bb00c76633038130830301340304010113000003173d4300677ff005130345151300a5e5b300058513038130830301340304010113000080671405066303f5559343f55693fff0061300d5453340d50533001557930400069304000713080784630017d71300011837000118b700e7e733298837832908b8030027589301176733004758930117673300875893")
+    hex = concat(hex, "0117673301075893011767330207589301176733fff747130017589300f8f7b3000118b740f70733010777b30027571301077733000118372888b88300e787332a08378300475813010707330117773302f707330387571303f59593020657930355581340e6863300081c6300e78733ff57071300f7773300e515330640006f00c00693fff0081300b0089340e686b340e888b300f6f2b300f8f7b300100893005816b3fff6c69300d576b300f897b30055553300d7e86300f6986300157693")
+    hex = concat(hex, "00068463001505130355579300f036b3000786630410061340e6063300d555333ff6061300c515130346161300b665b300c5551300a5e53300008067fe01011300113c23000505930001051300000097120080e7010125830010061300b67c63fff0051303f5151301813083020101130000806700000513fec588e3008165830005861bfe0642e303f00513fcb56ae3000135030340061300c5e863fcc5859300b515b300c0006f40b6063300c555b300c1250300050c63fff0051303f51513")
+    hex = concat(hex, "fab564e340b00533fa1ff06f0005d663fff0059303f5959300058513f8dff06f7ff00713fff006930347171300c6d69300e577b30020061300e7966300d577b30607926300e5f7b300e7966300d5f6b304069a6300a5e633001616130406046300a5c63302064063fff006130016569300d5763300d5f5b300b61a63000006130240006f43f555130180006f0005466300b635330080006f00c5b53340a00533001566130006051300008067fff006930015961303f5d71300c6d69303565613")
+    hex = concat(hex, "00d5f5b3000530230005242300e526230005282300060c637ff007130ae618630015b5930035c5930c00006f0a058c6300100613020616130015d693ff4606130a0688630016d713000117b70001183700e6e6b32987b703290837830026d8130106e6b30046d8130106e6b30086d8130106e6b30106d8130106e6b30206d8130106e6b3fff6c6930016d81300e877330001183740e686b300f6f7330026d69300f6f6b3000117b72888380300d706b32a07b7030046d79300f686b30106f6b3")
+    hex = concat(hex, "02e686b30386d69302c0006f00b685b3c01606130015859300b5302300c52423000080670010059300b52823000080670400069300c6873300b6061300c77633c0e0071340d7073300c595b300b5302300e524230000806703f515130c060063c010069302b6cc63bc30069300d5f86300000693c02005930480006fc020069340b686b343e5859300b615b300d6563300b035b300b66633c020059300767713004007930036569300e7ea6300867613000608630040061300c7146300168693")
+    hex = concat(hex, "0356d61300c0363300c585bb4000071300e5ca637ff005930345959300b565330000806700c6d63302060a63c020069300d59a63034656930006966300a66533000080673ff5859300c616130345959300c6561300c5e5b300a5e53300008067fe01011300113c230081382300913423012130233ff0049304050863000504130344949301009937026919130014751300050c630004851300090593000000978e0080e7000504930014541b020400630009051300090593000000978c4080e7")
+    hex = concat(hex, "00050913fc9ff06f0344949300048513018130830101340300813483000139030201011300008067fe01011300113c2300813823009134230121302300060413000584930005051b00000613fffff097db4080e7000509130004851300040593fffff09702c080e700a90533018130830101340300813483000139030201011300008067000000000f0f0f0f0f0f0f0f333333333333333355555555555555550101010101010101")
+  } otherwise {
+    dbl_st[3] = 1
+    dbl_st[4] = 0
+    dbl_st[5] = 708
+    dbl_st[6] = 2388
+    hex = concat(hex, "d10103ffa9034ffe910063e8aa0103f3940001f1910003e8aa1303e0940001eeb9402be9d2efff0871000d3f540001e0b94013ea71000d5f54000180b94027e8b9400feb7100093f540000617100055f540000a07100053f540001017100095f540000c1d2efff08a9434ffeaa0803e0910103ffd65f03c04a0801607100093fd3410008540004e07100095f540004a07100053f54fffea07100055f54fffe60f9400fe8f94003e99280000e92f0000fb94023ebb9400bec9bc87d2aa9434ffe")
+    hex = concat(hex, "0b0b018b9b087d2852800629f257595fd37ff94c9a8905291a8b0561d240152d9ac921ce9acd25ed2a2903efaa0d01cd8a2e010e9ac925088a2d014a92400ded9acd2189aa0a01caf100015faa0801281a9f07e9aa080122910103ff140001cbb24c290817ffffd1d10103ffa9034ffe910063e8aa0103f3940001a7910003e8aa1303e0940001a4b9402be9d2efff0871000d3f540001e0b94013ea71000d5f54000180b94027e8b9400feb7100093f540000617100095f540000a07100053f")
+    hex = concat(hex, "540001017100055f540000c1d2efff08a9434ffeaa0803e0910103ffd65f03c04a0801607100093fd3410008540004807100055f540004407100053f54fffea07100095f54fffe60f9400fe8f94003e9528006cdb94023ebb9400bec5280002eeb09011f1a9f27ea9aca210acb09014fd2e0100ad37ff9ef9acd21d0d10005adeb0901ff9a8933f19a9033f0b10005bfcb1101efaa0a020a54fffee1eb09011fa9434ffe5a0c0161f10001ff1a9f07e8aa080142910103ff14000184b24c2908")
+    hex = concat(hex, "17ffffd4d2effe08ea20011f540000619240cc09b50000a9ea21011f540000a19240cc28b400006852800040d65f03c0aa000028f240f91f540000e0ca000028b7f800e89240f8089240f829eb09011f540000c12a1f03e0d65f03c0937ffc0832000100d65f03c0eb09011f12800008b7f800605a883500d65f03c05a888500d65f03c0d10183fff9001bfea90457f6a9054ff4d2effe08aa0103f3ea20011f540000a19240cc09b7f803c02a1f03e81400001f9240f815b7f805602a1f03f6")
+    hex = concat(hex, "b40005b5910003e8aa1503e094000132b9400be85286882912bfff8a72a000291b097d090b0a012a7100013f1a89414a7200453f13127d497a4019001a9f57e86b080134540004042a1403e09400016aaa0003e1aa1503e097ffff741400002b528005a83900026852800028f100013f52800dc952800d2a8b28426b52800c2c52800ccd1a89014a1a8c012c1a8901a93900016a11000d003900056c3900096914000108528005a85280003639000268b5fffab5110006c05280060838364a68")
+    hex = concat(hex, "140001004b1403e87104d11f540000684b1403e0140000095280268094000146aa0003e1aa1503e097ffff0612802668aa0003f54b1401009400013faa0003e1aa1503e097fffeffaa0003f5d2e8048197ffff8d37f800e0aa1503e0d2e8048197ffff42aa0003f51100069417fffff8aa1503e0d2e7fe0197ffff8336f800e0aa1503e0d2e8048197fffeeeaa0003f55100069417fffff8d2cd4001aa1503e0f2e81f0197fffee7910063e8940000dab9402be87100051faa1f03e854000420")
+    hex = concat(hex, "b94023e93100053f540003cb3100053f540000e07100d13f54000143f9400fe85100d1299ac9210814000016f9400fe8d2e00209eb09011f1a9f07e814000011528006889280000b5280066ccb090108f9400fea4b0901899ac8216b5280002c9ac921899ac825488a2b014beb09017f54000068540000613600004891000508528847e95290d40a52801ecc72a001e972a0002a9100e3ed6b09011f528000a91a88814b529999aa72b9998a2a0b03ee9baa7d6bd363fd6b1b0c396e1100c1ce")
+    hex = concat(hex, "382969aed1000529b100053f54ffff01528847e9aa1f03eb9100e3ec72a001e96b09011f528000e81a9f97ea1a9496899100196df10009bf540003438b0b018dd100056b51000508394015ad7100c1bf54ffff005100192c3100299f540007e28b3641683940e3ec8b36426d9100196a528005cb9100e3ee91002108390001acb24001cc390005ab910009ab3840158df100054a3800156d54ffffa1140000075100192831002d1f540005683940e3ea110006c838364a6a7100013f52800cab")
+    hex = concat(hex, "5280056c528005ad5a8955291100050a38286a6b1a8c41ab7100253f11000900382a4a6b540000a811000d085280060a38204a6a2a0803e0529999aa2a1f03e852801ecb72b9998a910063ec2a0903ed9baa7d29710025bfd363fd291b0b352e1100c1cd3828498d1100050854ffff0834000a88910063e9d10005293868692bf100050838204a6b1100040054ffff811400004c528000282a0803e837f803e91100052b2a1603e06b08017f540005428b080009aa1f03ea9100e3eccb2b4129")
+    hex = concat(hex, "9100092d386a698e9100054aaa0d03e9eb0b015f38206a6e91000400910005ad54ffff21528005ca9100e3ec38204a6a9100066acb0b01088b0b018b3840156cf10005083820694c9100054a54ffff812a0903e01400002b3100053f5285c60a78364a6a540003e02a1603ea4b0902c95280060c11000529b27f014b8b0b026acb09016bb100056b3800154c54ffffc314000015aa1f03eb9100e3ec386b698d9100056beb0b011f38206a6d9100040054ffff616b09011f540002480b0a0289")
+    hex = concat(hex, "4b08012852800609110005087100050838206a699100040054ffffa114000009321f02c98b09026a0b0901009100e3e93840152bf10005083800154b54ffffa1a9454ff4f9401bfea94457f6910183ffd65f03c0d37ffc09d374f80af900011fb900111f2901251f9240cc09340000ea711ffd5f540001a1f100013f528000491a8905291400000fb40001a9d341fd2adac0114a5100314b9acb212912807e2b4b0a016a14000003b24c0129510ffd4af9000109b900090ad65f03c052800029")
+    hex = concat(hex, "b9001109d65f03c0d3410000b4000522310ffc3f540001ec3110f43f12807fa854000082aa1f03e812807fa1140000111110f8294b01010812807fa19ac920499ac82448f100013f1a9f07e9aa09010212000849d343fc487100113f54000088361800827100113f5400004191000508f24b211f1a8104291a9f07ea7110013f5400006bb24c2800d65f03c09aca2508b4000108310ff93f54000061d374fd0ab400006a110ffd29b34c2d28aa000100d65f03c0a9be57fea9014ff434000220")
+    hex = concat(hex, "2a0003f4d2e7fe13d2e80495360000b4aa1303e0aa1503e197fffdbaaa0003f353017e9434000114aa1503e0aa1503e197fffdb4aa0003f53707fed417fffff9d2e7fe13aa1303e0a9414ff4a8c257fed65f03c0")
+  }
+  hold bytes = []
+  hold at = 0
+  while at < len(hex) {
+    hold word = 0
+    hold digit = 0
+    while digit < 8 {
+      word = word * 16 + native32_softfp_hex_value(sx_index(hex, at + digit))
+      digit = digit + 1
+    }
+    bytes = e_w(bytes, word)
+    at = at + 8
+  }
+  give bytes
+}
+// ELFCLASS64 container: two PT_LOADs for ordinary programs, plus a separate
+// RX helper PT_LOAD when a runtime-FP program needs the embedded integer code.
+// The helper is mapped above the list heap's one-MiB brk grant, so neither the
+// first allocator call nor later list growth can overwrite its instructions.
 make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) -> list {
   hold base = 4194304
+  hold helper_blob = []
+  hold helper_len = 0
+  hold helper_file_off = 8192 + len(data)
+  hold helper_vaddr_off = 0
   hold hdr = 176
+  hold phnum = 2
+  when dbl_st[3] == 1 {
+    hold helper_arch = 1
+    when em == 243 { helper_arch = 2 }
+    helper_blob = native32_softfp_blob(helper_arch)
+    helper_len = len(helper_blob)
+    when helper_len != dbl_st[6] {
+      hold badhelper = fail(1, "embedded soft-float helper length does not match the runtime table")
+    }
+    hdr = 232
+    phnum = 3
+    hold frem = helper_file_off % 4096
+    when frem > 0 { helper_file_off = helper_file_off + (4096 - frem) }
+    helper_vaddr_off = 8192 + data_mem + 1052672
+    hold vrem = helper_vaddr_off % 4096
+    when vrem > 0 { helper_vaddr_off = helper_vaddr_off + (4096 - vrem) }
+    // The statically linked RV64IM helper has eight LUI instructions that
+    // address its rounded-up rodata page (link address 0x11000, one page after
+    // its 0x10000 text base). Rebase those integer-only table pointers onto the
+    // helper PT_LOAD here; all other references are PC-relative or constants.
+    when em == 243 {
+      hold rv_rodata_addr = base + helper_vaddr_off + 4096
+      hold rv_rodata_page = rv_rodata_addr / 4096
+      hold rvpatch = 0
+      hold rvpc = 0
+      while rvpc + 3 < helper_len {
+        hold rvword = w_at(helper_blob, rvpc)
+        when bit_and(rvword, 127) == 55 && shr(rvword, 12) == 17 {
+          rvword = rv_rodata_page * 4096 + bit_and(rvword, 4095)
+          helper_blob = set_w(helper_blob, rvpc, rvword)
+          rvpatch = rvpatch + 1
+        }
+        rvpc = rvpc + 4
+      }
+      when rvpatch != 8 {
+        hold badrvrel = fail(1, "embedded RV64IM helper rodata reference count changed")
+      }
+    }
+    dbl_st[7] = helper_vaddr_off
+  }
   hold cn = len(code)
   hold dn = len(data)
   hold img = []
@@ -8030,7 +8578,7 @@ make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) ->
   img = put_u32(img, 0)
   img = put_u16(img, 64)
   img = put_u16(img, 56)
-  img = put_u16(img, 2)
+  img = put_u16(img, phnum)
   img = put_u16(img, 64)
   img = put_u16(img, 0)
   img = put_u16(img, 0)
@@ -8050,6 +8598,16 @@ make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) ->
   img = put_u64(img, dn)
   img = put_u64(img, data_mem)
   img = put_u64(img, 4096)
+  when helper_len > 0 {
+    img = put_u32(img, 1)
+    img = put_u32(img, 5)
+    img = put_u64(img, helper_file_off)
+    img = put_u64(img, base + helper_vaddr_off)
+    img = put_u64(img, base + helper_vaddr_off)
+    img = put_u64(img, helper_len)
+    img = put_u64(img, helper_len)
+    img = put_u64(img, 4096)
+  }
   hold i = 0
   while i < cn {
     img = push(img, code[i])
@@ -8060,6 +8618,14 @@ make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) ->
   while j < dn {
     img = push(img, data[j])
     j = j + 1
+  }
+  when helper_len > 0 {
+    img = put_zeros(img, helper_file_off - len(img))
+    hold hi = 0
+    while hi < helper_len {
+      img = push(img, helper_blob[hi])
+      hi = hi + 1
+    }
   }
   give img
 }
@@ -8427,7 +8993,8 @@ make emit_store_indexed() -> num {
 
 // Read one element of a double list. The checked index leaves the element's
 // address in the accumulator; its two words are copied into a fresh pair.
-// i386 only, like every other double lowering.
+// Double-element lists remain an i386-only aggregate feature; scalar doubles
+// use the target-specific FP paths elsewhere.
 make emit_dbl_list_read(nm: str, idxtext: str) -> num {
   hold eslot = slot_of(names, nm)
   when eslot < 0 {
@@ -8510,6 +9077,14 @@ make emit_store_indexed_pair(pair: num) -> num {
 // [0] 1 once a program has a growth call, [1] the routine's entry, then one
 // call site per push.
 hold lg_st = [0, 0, 0, 0]
+// The allocator's entry, patched into the growth routine's calls.
+hold lg_alloc = 0
+// The two hidden data words' offsets, copied once when they are reserved and
+// passed to both routines so they cannot disagree about where the slots are.
+hold lg_heap_off = 0 - 1
+hold lg_cur_off = 0 - 1
+// The displacement words of those calls, patched once the allocator is placed.
+hold lg_call_sites = [0]
 
 make emit_list_grow_call(cap_slot: num, esize: num) -> num {
   when heap_on == 0 {
@@ -8534,7 +9109,7 @@ make emit_list_grow_call(cap_slot: num, esize: num) -> num {
   give 0
 }
 
-make emit_list_grow_routine(xs: list, ah: num) -> list {
+make emit_list_grow_routine(xs: list, ah: num, hoff: num, coff: num) -> list {
   when ah == 0 {
     // ebp = the capacity word's address; ebx = capacity; edx = length
     xs = e1(xs, 137)
@@ -8556,45 +9131,44 @@ make emit_list_grow_routine(xs: list, ah: num) -> list {
     xs = e1(xs, 139)
     xs = e1(xs, 117)
     xs = e1(xs, 4)
-    // ecx is the element size, set by the call site
-    // mov edi,[cursor] -- the new element area
-    xs = e1(xs, 139)
-    xs = e1(xs, 61)
-    xs = e32(xs, dva_of(heap_cursor_slot))
-    // mov edx,ebx ; shl edx,1 ; mov eax,edx -- the new capacity, kept in eax
+    // ecx is the element size, set by the call site.
+    // mov eax,ebx ; add eax,eax -- the new capacity, twice the old;
+    // mov edx,eax ; imul edx,ecx -- the bytes it needs.
     xs = e1(xs, 137)
-    xs = e1(xs, 218)
-    xs = e1(xs, 209)
-    xs = e1(xs, 226)
+    xs = e1(xs, 216)
+    xs = e1(xs, 1)
+    xs = e1(xs, 192)
     xs = e1(xs, 137)
-    xs = e1(xs, 208)
-    // imul edx,ecx ; add edx,edi -- the end of the new block
+    xs = e1(xs, 194)
     xs = e1(xs, 15)
     xs = e1(xs, 175)
     xs = e1(xs, 209)
-    xs = e1(xs, 1)
-    xs = e1(xs, 250)
-    // cmp edx,heap_end ; ja fault
-    xs = e1(xs, 129)
-    xs = e1(xs, 250)
-    xs = e32(xs, 134520832 + 126976)
-    xs = e1(xs, 15)
-    xs = e1(xs, 135)
-    hold i386_ja = len(xs)
+    // The block comes from the list heap. The allocator takes the request in
+    // edx and answers the block in eax, clobbering ebx/ecx, so save what the
+    // copy needs across the call: push ebx, push ecx, push eax.
+    xs = e1(xs, 83)
+    xs = e1(xs, 81)
+    xs = e1(xs, 80)
+    // call (E8) with the site recorded after the opcode, as emit_call_here
+    // does: patch32 writes the displacement over the four bytes that follow.
+    xs = e1(xs, 232)
+    hold i386_call = len(xs)
     xs = e32(xs, 0)
-    // mov [cursor],edx
-    xs = e1(xs, 137)
-    xs = e1(xs, 21)
-    xs = e32(xs, dva_of(heap_cursor_slot))
-    // mov [ebp+4],edi ; mov [ebp],eax -- pointer and capacity, stored before
-    // the copy because `rep movsb` leaves edi at the end of the new block
-    xs = e1(xs, 137)
-    xs = e1(xs, 125)
-    xs = e1(xs, 4)
+    lg_call_sites = push(lg_call_sites, i386_call)
+    // pop edx (the new capacity) ; pop ecx (the element size) ; pop ebx
+    xs = e1(xs, 90)
+    xs = e1(xs, 89)
+    xs = e1(xs, 91)
+    // mov [ebp+4],eax -- the new element area ; mov [ebp],edx -- the capacity
     xs = e1(xs, 137)
     xs = e1(xs, 69)
+    xs = e1(xs, 4)
+    xs = e1(xs, 137)
+    xs = e1(xs, 85)
     xs = e1(xs, 0)
-    // imul ebx,ecx ; mov ecx,ebx ; rep movsb -- the old block, byte for byte
+    // mov edi,eax ; imul ebx,ecx ; mov ecx,ebx ; rep movsb -- the old block
+    xs = e1(xs, 137)
+    xs = e1(xs, 199)
     xs = e1(xs, 15)
     xs = e1(xs, 175)
     xs = e1(xs, 217)
@@ -8604,70 +9178,89 @@ make emit_list_grow_routine(xs: list, ah: num) -> list {
     xs = e1(xs, 164)
     hold i386_done = len(xs)
     xs = e1(xs, 195)
-    hold i386_fault = len(xs)
-    xs = e1(xs, 184)
-    xs = e32(xs, 1)
-    xs = e1(xs, 187)
-    xs = e32(xs, 1)
-    xs = e1(xs, 205)
-    xs = e1(xs, 128)
     xs = patch32(xs, i386_jne, i386_done - (i386_jne + 4))
-    xs = patch32(xs, i386_ja, i386_fault - (i386_ja + 4))
+    // The allocator is placed after this routine, so the call is patched once
+    // the emit site knows its entry; the displacement is relative to the end
+    // of the call's own four bytes.
+    hold lg_call_base = len(xs) - i386_call
     give xs
   }
   when ah == 2 {
-    // t3 = the capacity word's address; t2 = capacity; t4 = length
+    // Registers, in one place, because the allocator call keeps only what the
+    // frame holds:
+    //   t3 (x28) the descriptor's capacity word, a2 (x12) the element size
+    //   (both from the call site), t2 (x7) capacity, t4 (x29) length.
+    // Everything the copy and the epilogue still need across the allocator
+    // call goes into a 16-byte frame: 0(sp) the old capacity, 4(sp) the new
+    // block's size, 8(sp) the old element area, 12(sp) the descriptor.
     xs = e_w(xs, rv_i(0, 10, 0, 28, 19))
     xs = e_w(xs, rv_i(0, 28, 2, 7, 3))
     xs = e_w(xs, rv_i(8, 28, 2, 29, 3))
+    // bne t4,t2,done -- nothing to do unless the list has filled its block
     hold rv_bne = len(xs)
-    xs = e_w(xs, rv_b_word(0, 7, 29, 1))
+    xs = e_w(xs, rv_b_word(0, 29, 7, 1))
     // lw t1,4(t3) -- the old element area
     xs = e_w(xs, rv_i(4, 28, 2, 6, 3))
-    // a2 is the element size, set by the call site
-    // lw a0,[cursor] -- the new element area; t5 walks it as the destination
-    xs = rv_li32(xs, 5, dva_of(heap_cursor_slot))
-    xs = e_w(xs, rv_i(0, 5, 2, 10, 3))
-    xs = e_w(xs, rv_i(0, 10, 0, 30, 19))
-    // add t4,t2,t2 ; mul t6,t4,a2 ; add t6,t6,a0 -- the new capacity, and the
-    // end of the new block. t4 outlives the copy so it can be stored below.
+    // t4 = t2 + t2 (the new capacity) ; t6 = t4 * a2 (the bytes it needs).
+    // The multiply takes a2, never t3: t3 is still the descriptor.
     xs = e_w(xs, rv_r(0, 7, 7, 0, 29, 51))
     xs = e_w(xs, rv_r(1, 12, 29, 0, 31, 51))
-    xs = e_w(xs, rv_r(0, 10, 31, 0, 31, 51))
-    // bltu heap_end,t6,fault -- a block that ends exactly at the heap end
-    // still fits, as it does on i386 (`ja`) and AArch64 (`b.hi`) and as a
-    // concat whose cursor lands on the last byte does.
-    xs = rv_li32(xs, 11, 4202496 + 126976)
-    hold rv_bltu = len(xs)
-    xs = e_w(xs, rv_b_word(0, 31, 11, 6))
-    // sw t6,[cursor]
-    xs = rv_li32(xs, 5, dva_of(heap_cursor_slot))
-    xs = e_w(xs, rv_s(0, 31, 5, 2))
-    // mul t2,t2,a2 -- the old block's size in bytes
-    xs = e_w(xs, rv_r(1, 12, 7, 0, 7, 51))
+    // The frame goes up before anything is stored -- a store above sp would be
+    // below the allocator's own `sw a0,0(sp)`.
+    xs = e_w(xs, rv_i(0 - 16, 2, 0, 2, 19))
+    xs = e_w(xs, rv_s(0, 7, 2, 2))
+    xs = e_w(xs, rv_s(4, 29, 2, 2))
+    xs = e_w(xs, rv_s(8, 6, 2, 2))
+    xs = e_w(xs, rv_s(12, 28, 2, 2))
+    // a1 = the size the allocator must hand over (t6). `jal` writes ra and ra
+    // is this routine's own return address, so it is parked in s0 (x8) -- the
+    // one register neither the allocator nor the copy loop touches.
+    xs = e_w(xs, rv_r(0, 31, 0, 0, 11, 51))
+    xs = e_w(xs, rv_i(0, 1, 0, 8, 19))
+    hold rv_call = len(xs)
+    xs = e_w(xs, 3596551104)
+    lg_call_sites = push(lg_call_sites, rv_call)
+    // The allocator answered with the new block's address in a0.
+    xs = e_w(xs, rv_i(0, 8, 0, 1, 19))
+    // t5 walks the new block and t4 keeps its start.
+    xs = e_w(xs, rv_i(0, 10, 0, 30, 19))
+    xs = e_w(xs, rv_i(0, 10, 0, 29, 19))
+    // t6 = 4 bytes per element of the old block -- the copy's byte count.
+    // t4 is free now that the block's start is in t5.
+    xs = e_w(xs, rv_i(4, 0, 0, 29, 19))
+    xs = e_w(xs, rv_r(1, 29, 7, 0, 31, 51))
+    // a2 = the old element area, which is what the copy reads from. Its
+    // element size has already been used, so overwriting it is safe.
+    xs = e_w(xs, rv_i(8, 2, 2, 12, 3))
     hold rv_loop = len(xs)
     hold rv_beq = len(xs)
-    xs = e_w(xs, rv_b_word(0, 0, 7, 0))
-    xs = e_w(xs, rv_i(0, 6, 4, 12, 3))
-    xs = e_w(xs, rv_s(0, 12, 30, 0))
-    xs = e_w(xs, rv_i(1, 6, 0, 6, 19))
+    xs = e_w(xs, rv_b_word(0, 0, 31, 0))
+    // lb t1,0(a2) ; sb t1,0(t5) -- one byte, then both pointers advance
+    xs = e_w(xs, rv_i(0, 12, 0, 6, 3))
+    xs = e_w(xs, rv_s(0, 6, 30, 0))
+    xs = e_w(xs, rv_i(1, 12, 0, 12, 19))
     xs = e_w(xs, rv_i(1, 30, 0, 30, 19))
-    xs = e_w(xs, rv_i(0 - 1, 7, 0, 7, 19))
+    xs = e_w(xs, rv_i(0 - 1, 31, 0, 31, 19))
     hold rv_jal = len(xs)
     xs = e_w(xs, rv_j_word(0, 0))
     hold rv_copy = len(xs)
-    // sw a0,4(t3) ; sw t4,0(t3) -- pointer and capacity
+    // The descriptor comes back off the frame: sw a0,4(t3) -- the new block --
+    // and sw t4,0(t3) with t4 = the new capacity, still on the frame because
+    // the copy reused t4. a0 holds the same address t5 started from.
+    xs = e_w(xs, rv_i(12, 2, 2, 28, 3))
+    xs = e_w(xs, rv_i(4, 2, 2, 7, 3))
+    xs = e_w(xs, rv_i(16, 2, 0, 2, 19))
     xs = e_w(xs, rv_s(4, 10, 28, 2))
-    xs = e_w(xs, rv_s(0, 29, 28, 2))
+    xs = e_w(xs, rv_s(0, 7, 28, 2))
     hold rv_done = len(xs)
     xs = e_w(xs, 32871)
     hold rv_fault = len(xs)
     xs = e_w(xs, rv_i(1, 0, 0, 10, 19))
     xs = e_w(xs, rv_i(93, 0, 0, 17, 19))
     xs = e_w(xs, 115)
-    xs = set_w(xs, rv_bne, rv_b_word(rv_done - rv_bne, 7, 29, 1))
-    xs = set_w(xs, rv_bltu, rv_b_word(rv_fault - rv_bltu, 31, 11, 6))
-    xs = set_w(xs, rv_beq, rv_b_word(rv_copy - rv_beq, 0, 7, 0))
+    xs = set_w(xs, rv_bne, rv_b_word(rv_done - rv_bne, 29, 7, 1))
+    hold rv_call_base = len(xs) - rv_call
+    xs = set_w(xs, rv_beq, rv_b_word(rv_copy - rv_beq, 0, 31, 0))
     xs = set_w(xs, rv_jal, rv_j_word(rv_loop - rv_jal, 0))
     give xs
   }
@@ -8681,24 +9274,48 @@ make emit_list_grow_routine(xs: list, ah: num) -> list {
   // ldr w12,[x9,#4] -- the old element area
   xs = e_w(xs, 3107980588)
   // w15 is the element size, set by the call site
-  // ldr w13,[cursor] -- the new element area; w10 keeps it for the store
-  xs = a_abs(xs, 13, dva_of(heap_cursor_slot))
-  xs = e_w(xs, 3107979693)
-  xs = e_w(xs, 705496042)
-  // add w14,w11,w11 ; mul w16,w14,w15 ; add w16,w13,w16 -- the new block's end
+  // add w14,w11,w11 ; mul w16,w14,w15 -- the new capacity, and the size of the
+  // block the allocator must hand over.
   xs = e_w(xs, 185270638)
   xs = e_w(xs, 454000080)
-  xs = e_w(xs, 185598384)
-  // cmp w16,heap_end ; b.hi fault
-  xs = a_abs(xs, 17, 4202496 + 126976)
-  xs = e_w(xs, 1796276767)
-  hold a64_bhi = len(xs)
-  xs = e_w(xs, 1409286152)
-  // str w16,[cursor]
-  xs = a_abs(xs, 9, dva_of(heap_cursor_slot))
-  xs = e_w(xs, 3103785264)
-  // mul w17,w11,w15 -- the old block's size in bytes
+  // mul w17,w11,w15 -- the OLD block's size in bytes, the length of the copy.
+  // It is taken here, before the call, because the allocator uses w11 for its
+  // own heap word and w17 for nothing: every register the copy still needs is
+  // settled by the time the call is made.
   xs = e_w(xs, 453999985)
+  xs = a_mov_w(xs, 1, 16)
+  // The descriptor pointer lives in x9, which the allocator also uses, so it
+  // goes on the stack across the call -- the same save i386 makes with
+  // `push ebx`. The pair is a plain `sub sp,sp,#16` / `str x9,[sp]` and the
+  // matching `ldr x9,[sp]` / `add sp,sp,#16` rather than the pre-indexed form,
+  // because the executor models the unsigned-immediate loads and stores and
+  // the add/subtract immediates it already decodes for the frame code.
+  // Two registers have to survive the allocator call. x9 holds the descriptor
+  // and the allocator overwrites it with its own heap word, so it is parked in
+  // x19; and x30 is the routine's own return address, which `bl` would
+  // overwrite, so it is parked in x20. The allocator is a leaf that changes
+  // only x0, x2, x3, x8, x9, x10, x11 and x30, which is what makes both safe
+  // homes. 0xaa0903f3 is `mov x19,x9`, 0xaa1e03f4 is `mov x20,x30`.
+  xs = e_w(xs, 2852717555)
+  xs = e_w(xs, 2854093812)
+  // bl +0 (0x94000000), the site being the instruction itself: the allocator is
+  // patched in once it is placed.
+  xs = e_w(xs, 2483027968)
+  // AArch64 branch sites are the address of the branch word itself, so the site
+  // is taken before the word is appended, unlike emit_call_here's jump-and-link
+  // helper which records the word after the opcode.
+  hold a64_call = len(xs) - 4
+  lg_call_sites = push(lg_call_sites, a64_call)
+  // The descriptor comes back off the stack here, before the copy, because the
+  // copy needs w13 and w10 and the epilogue's stores need x9. w13 walks the new
+  // block as its destination and w10 keeps its start; both take the allocator's
+  // answer through the W form, which zero-extends the 32-bit block address.
+  // mov x9,x19 ; mov x30,x20 -- both back, the mirrors of the saves above.
+  // 0xaa1303e9 is `mov x9,x19`, 0xaa1403fe is `mov x30,x20`.
+  xs = e_w(xs, 2853372905)
+  xs = e_w(xs, 2853438462)
+  xs = a_mov_w(xs, 13, 0)
+  xs = a_mov_w(xs, 10, 0)
   hold a64_loop = len(xs)
   xs = e_w(xs, 1895825983)
   hold a64_beq = len(xs)
@@ -8711,8 +9328,8 @@ make emit_list_grow_routine(xs: list, ah: num) -> list {
   hold a64_b = len(xs)
   xs = e_w(xs, 335544320)
   hold a64_copy = len(xs)
-  // mov x9,x0 ; str w10,[x9,#4] ; str w14,[x9] -- pointer and capacity
-  xs = e_w(xs, 2852127721)
+  // str w10,[x9,#4] ; str w14,[x9] -- pointer and capacity in the descriptor
+  // that was restored above.
   xs = e_w(xs, 3103786282)
   xs = e_w(xs, 3103785262)
   hold a64_done = len(xs)
@@ -8722,9 +9339,240 @@ make emit_list_grow_routine(xs: list, ah: num) -> list {
   xs = a_movz(xs, 1, 8, 93)
   xs = e_w(xs, 3556769793)
   xs = a_imm19(xs, a64_bne, a64_done - a64_bne)
-  xs = a_imm19(xs, a64_bhi, a64_fault - a64_bhi)
+  hold a64_call_base = len(xs) - a64_call
   xs = a_imm19(xs, a64_beq, a64_copy - a64_beq)
   xs = a_imm26(xs, a64_b, a64_loop - a64_b)
+  give xs
+}
+
+
+// The list heap's allocator: `brk`-based, called from the growth routine when a
+// full block has to move. The request is the size of the new block; the answer
+// is its address, or exit 1 with no output when the request does not fit.
+//
+// The heap is the one grant the image ever asks for: the first request moves
+// the break from the image's own end to that end plus 1 MiB and that is the
+// end of it. 1 MiB holds 262144 four-byte words, and since each growth
+// abandons the block it came from, one list of 32-bit elements reaches 131072
+// elements -- far past the 4096 the shared 60 KiB concat heap allowed -- before
+// the next block no longer fits and the push that needs it exits 1 with no
+// output. That number is a property of this backend, not of the host kernel:
+// i386's `brk` would happily grant more, so the allocator compares the block's
+// end against the break it was given instead of asking for a larger one. A
+// program's out-of-memory answer is therefore the same on every lane, which is
+// what a portable language promise needs. Blocks are bump allocated inside the
+// grant, above the image mapping, so the concat heap and its 60 KiB bound are
+// untouched by all of this.
+//
+// Contract: i386 takes the request in edx and answers the block in eax, the
+// two 64-bit targets take it in a1 and answer in a0. The answer is always the
+// block's address, never a flag.
+//
+// Contract: i386 takes the request in edx and answers the block in eax, the
+// two 64-bit targets take it in a1 and answer in a0. The answer is always the
+// block's address, never a flag.
+make emit_lg_alloc_routine(xs: list, ah: num, hoff: num, coff: num) -> list {
+  when ah == 0 {
+    // cmp dword [heap],0 ; jne have -- the first request raises the break
+    xs = e1(xs, 131)
+    xs = e1(xs, 61)
+    xs = e32(xs, dva_of(hoff))
+    xs = e1(xs, 0)
+    xs = e1(xs, 15)
+    xs = e1(xs, 133)
+    hold i386_have = len(xs)
+    xs = e32(xs, 0)
+    // brk(0) -- the number in eax, the address in ebx -- answers the current
+    // break in eax. ecx keeps it: the first block starts there, and the raise
+    // is measured from it.
+    xs = e1(xs, 184)
+    xs = e32(xs, 45)
+    xs = e1(xs, 49)
+    xs = e1(xs, 219)
+    xs = e1(xs, 205)
+    xs = e1(xs, 128)
+    xs = e1(xs, 137)
+    xs = e1(xs, 193)
+    // ebx = ecx + 1 MiB (the break to ask for), then brk with the NUMBER back
+    // in eax: `mov eax,ebx` would ask for a syscall numbered by the address.
+    xs = e1(xs, 137)
+    xs = e1(xs, 203)
+    xs = e1(xs, 129)
+    xs = e1(xs, 195)
+    xs = e32(xs, 1048576)
+    xs = e1(xs, 184)
+    xs = e32(xs, 45)
+    xs = e1(xs, 205)
+    xs = e1(xs, 128)
+    // cmp eax,ebx (39 D8) ; jne fail -- `brk` answers the new break on success
+    // and the old one on failure, so anything else is out of memory.
+    xs = e1(xs, 57)
+    xs = e1(xs, 216)
+    xs = e1(xs, 15)
+    xs = e1(xs, 133)
+    // the site is the displacement, so it is recorded after both opcode bytes
+    hold i386_nofit = len(xs)
+    xs = e32(xs, 0)
+    // [heap] = eax (the new break) ; [cursor] = ecx (where the first block is)
+    xs = e1(xs, 163)
+    xs = e32(xs, dva_of(hoff))
+    xs = e1(xs, 137)
+    xs = e1(xs, 13)
+    xs = e32(xs, dva_of(coff))
+    hold i386_have2 = len(xs)
+    // have: edi = [cursor] ; eax = edi + edx ; cmp eax,[heap] ; ja grow
+    xs = e1(xs, 139)
+    xs = e1(xs, 61)
+    xs = e32(xs, dva_of(coff))
+    // lea eax,[edi+edx] is 8D 04 17 (modrm 04 -- no base, a SIB follows)
+    xs = e1(xs, 141)
+    xs = e1(xs, 4)
+    xs = e1(xs, 23)
+    // cmp eax,[heap] is 3B 05, the register-source form
+    xs = e1(xs, 59)
+    xs = e1(xs, 5)
+    xs = e32(xs, dva_of(hoff))
+    xs = e1(xs, 15)
+    xs = e1(xs, 135)
+    hold i386_over = len(xs)
+    xs = e32(xs, 0)
+    // fits: [cursor] = eax ; eax = edi (the block) ; ret
+    xs = e1(xs, 163)
+    xs = e32(xs, dva_of(coff))
+    xs = e1(xs, 137)
+    xs = e1(xs, 248)
+    xs = e1(xs, 195)
+    hold i386_fail = len(xs)
+    // exit 1: eax = 1 ; ebx = 1 ; int 0x80
+    xs = e1(xs, 184)
+    xs = e32(xs, 1)
+    xs = e1(xs, 187)
+    xs = e32(xs, 1)
+    xs = e1(xs, 205)
+    xs = e1(xs, 128)
+    xs = patch32(xs, i386_have, i386_have2 - (i386_have + 4))
+    xs = patch32(xs, i386_nofit, i386_fail - (i386_nofit + 4))
+    // A block past the break the first `brk` granted is out of memory: the heap
+    // is exactly that one MiB and is never raised again, so the refusal is a
+    // property of the program rather than of the host kernel.
+    xs = patch32(xs, i386_over, i386_fail - (i386_over + 4))
+    give xs
+  }
+  when ah == 2 {
+    // t3 = the heap word's address (kept in t3 throughout), t4 = cursor,
+    // t5 = spare, a1 = the request in, a0 = the block out. RISC-V puts the
+    // syscall number in a7 and the brk value in a0.
+    xs = rv_li32(xs, 28, dva_of(hoff))
+    xs = e_w(xs, rv_i(0, 28, 2, 6, 3))
+    xs = e_w(xs, rv_i(0, 0, 6, 30, 19))
+    hold rv_have = len(xs)
+    xs = e_w(xs, rv_b_word(0, 6, 30, 1))
+    // brk(0): a7 = 214, a0 = 0. The old break comes back in a0.
+    xs = rv_li32(xs, 17, 214)
+    xs = e_w(xs, rv_i(0, 0, 0, 10, 19))
+    xs = e_w(xs, 115)
+    // a0 is the old break -- the first block starts there, so it goes into the
+    // cursor now, while it is still the value brk(0) answered: the raise below
+    // overwrites a0 with the new break. t4 is spare here.
+    xs = rv_li32(xs, 29, dva_of(coff))
+    xs = e_w(xs, rv_s(0, 10, 29, 2))
+    // a6 = the break to ask for (old + 1 MiB) ; brk(a6) answers it in a0
+    xs = rv_li32(xs, 6, 1048576)
+    xs = e_w(xs, rv_r(0, 6, 10, 0, 6, 51))
+    xs = e_w(xs, rv_i(0, 6, 0, 10, 19))
+    xs = e_w(xs, 115)
+    // bne a0,a6,fail -- the new break must be the one asked for
+    hold rv_nofit = len(xs)
+    xs = e_w(xs, rv_b_word(0, 10, 6, 1))
+    // sw a0,[heap] -- the break the kernel granted.
+    xs = e_w(xs, rv_s(0, 10, 28, 2))
+    hold rv_have2 = len(xs)
+    // have: t5 = [cursor] ; t6 = t5 + a1 ; bgtu t6,[heap],grow
+    xs = rv_li32(xs, 6, dva_of(coff))
+    xs = e_w(xs, rv_i(0, 6, 2, 30, 3))
+    xs = e_w(xs, rv_r(0, 11, 30, 0, 31, 51))
+    xs = e_w(xs, rv_i(0, 28, 2, 6, 3))
+    hold rv_over = len(xs)
+    // bltu t1,t6 -- RISC-V has no `bgtu`, so the operands are swapped: the
+    // branch is taken when the end of the block (t6) is past the break (t1).
+    xs = e_w(xs, rv_b_word(0, 31, 6, 6))
+    // fits: [cursor] = t6 ; a0 = t5 ; ret
+    xs = rv_li32(xs, 6, dva_of(coff))
+    xs = e_w(xs, rv_s(0, 31, 6, 2))
+    xs = e_w(xs, rv_i(0, 30, 0, 10, 19))
+    xs = e_w(xs, 32871)
+    hold rv_fail = len(xs)
+    xs = rv_li32(xs, 10, 1)
+    xs = rv_li32(xs, 17, 93)
+    xs = e_w(xs, 115)
+    xs = set_w(xs, rv_nofit, rv_b_word(rv_fail - rv_nofit, 10, 6, 1))
+    xs = set_w(xs, rv_have, rv_b_word(rv_have2 - rv_have, 6, 30, 1))
+    // A block past the break the first `brk` granted is out of memory: the heap
+    // is exactly that one MiB and is never raised again, so the refusal is a
+    // property of the program rather than of the host kernel.
+    xs = set_w(xs, rv_over, rv_b_word(rv_fail - rv_over, 31, 6, 6))
+    give xs
+  }
+  // AArch64: x9 = the heap word's address (kept), x8 = 214 (brk) throughout,
+  // w1 = the request in and w0 = the block out.
+  xs = a_abs(xs, 9, dva_of(hoff))
+  xs = a_ldr_w(xs, 10, 9, 0)
+  xs = a_cmp_w(xs, 10, 31)
+  hold a_have = len(xs)
+  xs = a_bcond(xs, 1)
+  // brk(0): x0 = 0 ; svc 0 -- the old break lands in x0. x8 has to be rewritten
+  // before every svc: the sim restores only what the syscall itself defines,
+  // and a second svc in a row would run with whatever x8 the last one left.
+  xs = a_movz(xs, 1, 8, 214)
+  xs = a_movz(xs, 0, 0, 0)
+  xs = e_w(xs, 3556769793)
+  // x3 = the old break (the first block's address) ; x2 = x3 + 1 MiB ;
+  // brk(x2) answers the new break in x0
+  xs = a_mov_x(xs, 3, 0)
+  xs = a_abs_x(xs, 2, 1048576)
+  xs = a_add_reg_x(xs, 2, 3, 2)
+  xs = a_mov_x(xs, 0, 2)
+  xs = a_movz(xs, 1, 8, 214)
+  xs = e_w(xs, 3556769793)
+  // cmp w0,w2 ; b.ne fail -- the new break must be the one asked for
+  xs = a_cmp_w(xs, 0, 2)
+  hold a_nofit = len(xs)
+  xs = a_bcond(xs, 1)
+  // str w0,[heap] ; str w3,[cursor] (the old break, where the first block is)
+  // str w0,[heap] -- a_ldr_w/a_str_w take the displacement in FIELD units, so
+  // the word at offset 0 is imm12 = 0.
+  xs = a_str_w(xs, 0, 9, 0)
+  xs = a_abs(xs, 2, dva_of(coff))
+  xs = a_str_w(xs, 3, 2, 0)
+  hold a_have2 = len(xs)
+  // have: x10 = [cursor] ; w3 = w10 + w1 ; cmp w3,w11 (the break) ; b.hi grow.
+  // The cursor's address is reloaded every pass rather than kept in x2: the
+  // grow path builds its 512 KiB constant in x2, and a retry that came back
+  // with x2 clobbered used to read the cursor from address 0.
+  xs = a_abs(xs, 2, dva_of(coff))
+  xs = a_ldr_w(xs, 10, 2, 0)
+  xs = a_add_reg_w(xs, 3, 10, 1)
+  xs = a_ldr_w(xs, 11, 9, 0)
+  // cmp w3,w11 ; b.hi grow -- `a_cmp_w` computes SUBS XZR,Rn,Rm, so the flags
+  // describe Rn - Rm, and `hi` (cond 8, unsigned >) takes the grow path when
+  // the block's end is past the break. rn = w3 (the end), rm = w11 (the break).
+  xs = a_cmp_w(xs, 3, 11)
+  hold a_over = len(xs)
+  xs = a_bcond(xs, 8)
+  // fits: str w3,[cursor] ; w0 = w10 ; ret
+  xs = a_str_w(xs, 3, 2, 0)
+  xs = a_mov_w(xs, 0, 10)
+  xs = e_w(xs, 3596551104)
+  hold a_fail = len(xs)
+  xs = a_movz(xs, 1, 0, 1)
+  xs = a_movz(xs, 1, 8, 93)
+  xs = e_w(xs, 3556769793)
+  xs = a_imm19(xs, a_have, a_have2 - a_have)
+  xs = a_imm19(xs, a_nofit, a_fail - a_nofit)
+  // A block past the break the first `brk` granted is out of memory: the heap
+  // is exactly that one MiB and is never raised again, so the refusal is a
+  // property of the program rather than of the host kernel.
+  xs = a_imm19(xs, a_over, a_fail - a_over)
   give xs
 }
 
@@ -8764,7 +9612,7 @@ make emit_list_append(call: str, assigned: str) -> num {
   hold kind = 3
   when dbl_list_marked(name) == 1 {
     when arch != 0 {
-      hold nodblpush = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+      hold nodblpush = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
     }
     kind = 5
     hold pchecked = emit_checked_index(kind)
@@ -8813,14 +9661,14 @@ make list_index_close(toks: str, open: num, tn: num) -> num {
   give 0 - 1
 }
 
-// The index of a list element or a string byte. A double-valued index is
-// evaluated on the x87 stack and truncated toward zero into a 32-bit word,
-// which is what the C lanes do (`(long)` / `(int)`) before they index; the
-// answer is left in the accumulator like any other integer expression.
+// The index of a list element or a string byte. i386 evaluates a double-valued
+// index on x87 and truncates toward zero into a 32-bit word, matching the C
+// lanes' `(long)` / `(int)` conversion. AArch64/RV64IM still refuse this index
+// context; their scalar runtime-FP support does not imply double-index support.
 make emit_index_expression(text: str) -> num {
   when expr_fp_walk(text) != 0 {
     when arch != 0 {
-      hold noidxfp = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
+      hold noidxfp = fail(1, concat(concat("line ", numstr(lineno)), ": double-valued indices are not supported on this target; native32 supports them only on i386"))
     }
     hold islot = len(data)
     data = put_zeros(data, 4)
@@ -8966,9 +9814,6 @@ make emit_chain_term(ttext: str) -> num {
   // A term that is a double VALUE is true when it is not zero: the same
   // comparison a `when` / `while` condition uses for one.
   when expr_fp_walk(ttext) == 1 {
-    when arch != 0 {
-      hold notruthc = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-    }
     hold fpc = emit_fp_expression(concat(ttext, " != 0.0"), 1)
     give 0
   }
@@ -9095,9 +9940,6 @@ make emit_expression(extext: str) -> num {
     give 0
   }
   when expr_is_fp(extext) != 0 {
-    when arch != 0 {
-      hold nofpexpr = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-    }
     hold fpr = emit_fp_expression(extext, 1)
     give 0
   }
@@ -10199,7 +11041,7 @@ make emit_list_grow_init(nm: str, slot: num) -> num {
   hold esize = 4
   when dbl_list_marked(nm) == 1 {
     when arch != 0 {
-      hold nodblgrow = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+      hold nodblgrow = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
     }
     esize = 8
   }
@@ -10278,7 +11120,7 @@ make emit_list_set(word: str, tail: str) -> num {
   when fn_active >= 0 && dynamic_len < 0 { kind = 4 }
   when dbl_list_marked(word) == 1 {
     when arch != 0 {
-      hold nodblset = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+      hold nodblset = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
     }
     kind = 5
     when fn_active >= 0 && dynamic_len < 0 { kind = 6 }
@@ -10381,17 +11223,14 @@ make emit_statements() -> num {
         extext = str_plus_rewrite_value(extext)
         extext = str_eq_rewrite(extext)
         // `hold x = 1.5` stores a real 8-byte double. The slot layout is the
-        // same (low word, high word) pair a string uses for (pointer, length),
-        // so the 8-byte memory model already exists here: only the kind marker
-        // and the reader are new. i386 only -- AArch64 and RV64IM have no x87
-        // unit, and an explicit refusal beats printing nonsense.
+        // same (low word, high word) pair a string uses for (pointer, length);
+        // the target runtime-FP path supplies the value and the reader uses the
+        // same pair representation. Unsupported aggregate/context uses still
+        // receive their own refusal rather than reinterpreting the slot.
         hold isdbl_hold = 0
         hold dblmag = extext
         when len(extext) > 1 && sx_index(extext, 0) == 45 { dblmag = sub(extext, 1, len(extext)) }
         when is_decimal_literal(dblmag) == 1 {
-          when arch != 0 {
-            hold nodblarch = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
-          }
           isdbl_hold = 1
         }
         hold st_name = first_word(extext)
@@ -10439,14 +11278,11 @@ make emit_statements() -> num {
           extext = ""
         }
         // `hold x = <floating-point expression>`: the target is an 8-byte double
-        // slot and the x87 evaluator publishes the value in a pair.
+        // slot and the target FP path publishes the value in a pair.
         hold isfp_hold = 0
         // A list literal is not an expression here: it keeps its own path, and
         // its own diagnostic for a double element.
         when istext == 0 && iscallstr_hold == 0 && isdbl_hold == 0 && isdblcall_hold == 0 && len(extext) > 0 && sx_index(extext, 0) != 91 && expr_is_fp(extext) == 1 {
-          when arch != 0 {
-            hold nofphold = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-          }
           isfp_hold = 1
           strcall_text = extext
           extext = ""
@@ -10525,9 +11361,6 @@ make emit_statements() -> num {
         // converted with x87 `fild` instead of the later assignment failing.
         hold iswiden_hold = 0
         when istext == 0 && iscallstr_hold == 0 && isdbl_hold == 0 && isdblcall_hold == 0 && isfp_hold == 0 && ischr_hold == 0 && isconcat_hold == 0 && isalias_hold == 0 && len(extext) > 0 && sx_index(extext, 0) != 91 && slot_of(listnames, extext) <= 0 && dbl_var_marked(nm) == 1 {
-          when arch != 0 {
-            hold nowiden = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
-          }
           iswiden_hold = 1
           strcall_text = extext
           extext = ""
@@ -10663,7 +11496,7 @@ make emit_statements() -> num {
         // decided by the whole-program scan, like every other double kind.
         when act == 0 && len(extext) > 0 && sx_index(extext, 0) == 91 && dbl_list_marked(nm) == 1 {
           when arch != 0 {
-            hold nodbllist2 = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported on this target yet; only i386 has a floating-point unit"))
+            hold nodbllist2 = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
           }
           when sx_index(extext, len(extext) - 1) != 93 {
             hold bad_dlist_close = fail(1, concat(concat("line ", numstr(lineno)), ": a list literal must end with ']'"))
@@ -11024,10 +11857,9 @@ make emit_statements() -> num {
           // routine. This is deliberately narrow -- only a bare decimal
           // literal, which is what the tokenizer can carry -- so no expression
           // that used to fold keeps a different shape.
-          // Only i386 carries the %g routine, so only i386 takes this path.
-          // The other two targets keep folding a bare decimal literal at
-          // compile time, which is what they did before this existed and is
-          // why fp_show.sa still compiles on all three.
+          // This particular bare-literal path is retained on i386. AArch64
+          // and RV64IM fold literal-only values at compile time; their target
+          // runtime-FP evaluators handle the supported non-constant forms.
           when act == 0 && arch == 0 && is_decimal_literal(shown) == 1 {
             // Push the value's two words now, at the point in the statement
             // where the expression would have been evaluated, and let the
@@ -11064,14 +11896,14 @@ make emit_statements() -> num {
             hold shown_dbl = emit_show_double_at(shown_slot)
             act = 19
           }
-          // A floating-point EXPRESSION: evaluated on the x87 stack and
-          // formatted by the same `%g` routine. A constant one was already
-          // folded above, and a bare stored double was just handled, so this
-          // only reaches the run-time cases.
-          when act == 0 && expr_is_fp(shown) != 0 {
-            when arch != 0 {
-              hold nofpshow = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-            }
+          // No-call run-time integer arithmetic preserves the C lanes' double
+          // width on every target through the same target-specific FP evaluator.
+          hold show_arith = 0
+          when act == 0 {
+            hold sna = needs_fp_arith(shown)
+            when sna == 1 { show_arith = 1 }
+          }
+          when act == 0 && (expr_is_fp(shown) != 0 || show_arith == 1) {
             hold fpp = emit_fp_expression(shown, 0)
             hold fps = emit_show_double_at(fpp)
             act = 19
@@ -11271,18 +12103,12 @@ make emit_statements() -> num {
           when len(assign_dblmag) > 1 && sx_index(assign_dblmag, 0) == 45 { assign_dblmag = sub(assign_dblmag, 1, len(assign_dblmag)) }
           when assign_alias == 0 && assign_text == 0 && assign_concat == 0 && assign_chr == 0 && assign_callstr == 0 && assign_dblcall == 0 && len(extext) > 0 {
             when is_decimal_literal(assign_dblmag) == 1 {
-              when arch != 0 {
-                hold nodblarch2 = fail(1, concat(concat("line ", numstr(lineno)), ": storing a double is not supported on this target yet; only i386 has a floating-point unit"))
-              }
               assign_dbl = 1
             }
           }
           // `x = <floating-point expression>`: x must already hold a double.
           hold assign_fp = 0
           when assign_text == 0 && assign_callstr == 0 && assign_dblcall == 0 && assign_chr == 0 && assign_concat == 0 && assign_alias == 0 && assign_dbl == 0 && len(extext) > 0 && expr_is_fp(extext) == 1 {
-            when arch != 0 {
-              hold nofpassign = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-            }
             assign_fp = 1
             strcall_text = extext
             extext = ""
@@ -11434,31 +12260,37 @@ make emit_statements() -> num {
     // value is not zero, as in the C lanes; the comparison against 0.0 is the
     // same NaN-aware one every other double comparison uses.
     // A constant condition that holds an integer literal of 2^31 or more is
-    // folded on every target, exactly as a constant `show` is: the two targets
-    // without an x87 unit have no other way to answer it. A condition with a
-    // name, a call or an index in it keeps the paths below, as does one whose
-    // operands do not all fold.
+    // folded on every target, exactly as a constant `show` is. A condition with
+    // a name, a call or an index in it keeps the runtime paths below, and only
+    // the gated scalar-FP contexts are lowered on every target.
     when (act == 7 || act == 8) && fp_has_bigint(extext) == 1 && (expr_fp_walk(extext) != 0 || text_has_logic(extext) == 1) {
       hold cfold = fp_fold_logic(extext, 0)
       when cfold >= 0 {
         extext = numstr(cfold)
       }
     }
-    when (act == 7 || act == 8) && expr_fp_walk(extext) == 1 {
-      when arch != 0 {
-        hold notruthfp = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-      }
-      hold fptruth = emit_fp_expression(concat(extext, " != 0.0"), 1)
+    hold cond_arith = 0
+    when (act == 7 || act == 8) && len(extext) > 0 {
+      hold cna = needs_fp_arith(extext)
+      when cna == 1 { cond_arith = 1 }
+    }
+    when (act == 7 || act == 8) && (expr_fp_walk(extext) == 1 || cond_arith == 1) {
+      // A comparison is already its own truth value. Appending another
+      // comparison would ask the target FP evaluator to lower two comparisons.
+      hold cond_text = fp_strip_outer_parens(extext)
+      hold cond_cmp = expr_has_cmp(extext)
+      when cond_cmp == 0 { cond_text = concat(extext, " != 0.0") }
+      hold fptruth = emit_fp_expression(cond_text, 1)
       extext = ""
     }
     // exit(<double>): the C lanes hand `exit((int)(long)v)` the value truncated
     // toward zero, so a double status is a legal one. A literal-only status is
-    // folded here on every target, exactly as a constant `show` is; any other
-    // double is evaluated on the x87 unit, so only i386 can answer it. The
-    // status is left in the accumulator and extext is emptied, so the action
-    // below has nothing left to evaluate.
-    when act == 32 && expr_fp_walk(extext) != 0 {
-      hold exst_done = 0
+    // folded here on every target, exactly as a constant `show` is; a run-time
+    // status uses the target's scalar-FP path. The status is left in the
+    // accumulator and extext is emptied, so the action below has nothing left
+    // to evaluate.
+  when act == 32 && expr_fp_walk(extext) != 0 {
+        hold exst_done = 0
       when fp_is_foldable(extext) == 1 {
         fp_i = 0
         hold exst_v = fp_parse_sum(extext)
@@ -11492,10 +12324,8 @@ make emit_statements() -> num {
         }
       }
       when exst_done == 0 {
-        when arch != 0 {
-          hold badexitfp2 = fail(1, concat(concat("line ", numstr(lineno)), ": exit of a run-time double needs the x87 unit; only i386 has a floating-point unit"))
-        }
-        // `fistp qword` truncates toward zero into 8 bytes, which is the C
+        // Truncate toward zero into the 64-bit status work slot using the
+        // target's x87, AArch64, or integer-only RV64IM conversion path.
         // lanes' `(long)`; the low word is the `(int)` the kernel is given.
         hold exst_slot = len(data)
         data = put_zeros(data, 8)
@@ -11527,12 +12357,8 @@ make emit_statements() -> num {
       hold chr_value = 0
       hold chr_src = 0
       when chr_acc == 1 && expr_fp_walk(extext) != 0 {
-        // chr(<double expression>): the value is evaluated on the x87 stack and
-        // truncated toward zero into the shared scratch word, which is what the
-        // C lanes' chr does with a double. The accumulator is not involved.
-        when arch != 0 {
-          hold nochrfp3 = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression needs the x87 unit; only i386 has one"))
-        }
+        // chr(<double expression>): truncate toward zero into the shared
+        // scratch word with the target's native FP conversion path.
         when chr_acc_slot < 0 {
           chr_acc_slot = len(data)
           data = put_zeros(data, 4)
@@ -11651,17 +12477,25 @@ make emit_statements() -> num {
       hold dsshow = emit_show_double_at(dbl_retpair())
     }
     // act 30: `hold x = <fp expression>` / `x = <fp expression>`: the pair the
-    // x87 evaluator published is copied into the target's 8-byte slot.
+    // target FP evaluator published is copied into the target's 8-byte slot.
     when act == 30 {
       hold fpx = emit_fp_expression(strcall_text, 0)
       hold fpc = abs_pair_to_frame(fpx, slot)
     }
     // act 31: a 32-bit integer expression stored in a variable that holds a
-    // double. The value is converted with x87 `fild` and the pair is written
-    // into the 8-byte slot.
+    // double. The target's int-to-double path produces a pair for the 8-byte
+    // slot.
     when act == 31 {
-      hold wx = emit_expression(strcall_text)
-      hold wp = emit_int_to_dbl_pair()
+      // An integer expression stored into a slot already typed as double keeps
+      // target-FP precision when the expression itself needs a wider result.
+      hold wparith = needs_fp_arith(strcall_text)
+      hold wp = 0
+      when wparith == 1 {
+        wp = emit_fp_expression(strcall_text, 0)
+      } otherwise {
+        hold wx = emit_expression(strcall_text)
+        wp = emit_int_to_dbl_pair()
+      }
       hold wc = abs_pair_to_frame(wp, slot)
       strcall_text = ""
     }
@@ -13351,7 +14185,7 @@ make emit_io_path_copy(xs: list, ah: num, scratch: num) -> list {
     xs = e_w(xs, rv_i(0, 5, 2, 6, 3))
     xs = rv_li32(xs, 5, io_abs(4))
     xs = e_w(xs, rv_i(0, 5, 2, 7, 3))
-    xs = e_w(xs, rv_i(1023, 0, 0, 28, 19))
+    xs = rv_li32(xs, 28, 1023)
     hold pblt = len(xs)
     xs = e_w(xs, rv_b_word(0, 7, 28, 4))
     xs = rv_li32(xs, 11, scratch)
@@ -13532,6 +14366,8 @@ make io_nr(n: num) -> num {
   when n == 260 { give 114 }
   when n == 22 { give 42 }
   when n == 24 { give 63 }
+  // brk(45) grows the list heap past the image mapping.
+  when n == 45 { give 45 }
   give n
 }
 
@@ -14496,21 +15332,38 @@ make emit_arg_inline(idxtext: str) -> num {
   hold ar_lt = len(code)
   code = a_bcond(code, 11)
   code = a_mov_w(code, 14, 0)
+  // x2 = the entry sp (the argv_slot contents); w1 = argc, read through it.
+  // The entry pointer must not be read into w0: every line below that touches
+  // x0 uses it as an address, and argc is 1 in the usual case, so loading argc
+  // into w0 and then dereferencing x0 read address 1 -- an unmapped fault on
+  // the second argv read.
   code = a_abs(code, 9, dva_of(argv_slot))
-  code = a_ldr_w(code, 0, 9, 0)
-  code = a_ldr_w(code, 1, 0, 0)
+  code = a_ldr_w(code, 2, 9, 0)
+  code = a_ldr_w(code, 1, 2, 0)
   code = a_cmp_w(code, 1, 14)
   hold ar_hs = len(code)
   code = a_bcond(code, 9)
+  // x9 = the address of argv[index]. a_ldr_w's `rn` argument is a *parameter
+  // position*, not a register number -- every emitter is called as
+  // a_ldr_w(xs, rt, rn, imm12) where rn names the function argument -- so
+  // passing 2 here is correct and the W-form load below is what needed the
+  // check: `ldr w1,[x0,#0]` reads argc from [x0], and x0 must not be reused
+  // for the array. Building the address in x9 and loading through it keeps
+  // x0 (the entry sp) intact for the next statement, which reads argc again.
   code = a_add_w(code, 15, 14, 1)
-  code = a_add_lsl3_x(code, 2, 0, 15)
-  code = a_ldr_w(code, 1, 2, 0)
-  code = a_mov_x(code, 3, 1)
+  code = a_add_lsl3_x(code, 9, 2, 15)
+  // LDR X (size 3), not LDR W: an argv entry is a 64-bit pointer slot, and a
+  // W-form load leaves the high half of x3 at zero -- so the walk started from
+  // the entry sp again on every pass, reading argc (1) as a string.
+  code = a_ldr_x(code, 3, 9, 0)
+  // w0 is the byte counter, and the loop ends only at the NUL (the b.eq below):
+  // a string value is a C string on this backend, so there is no separate length
+  // bound to test. This used to open with a `cmp w0,w1 / b.cs` against the
+  // *pointer* in w1 as a length guard; that guard was true on the first pass for
+  // every non-empty string, so the count stayed at 1, and `arg(i)` published a
+  // one-byte span.
   code = a_movz(code, 0, 0, 0)
   hold ar_sl = len(code)
-  code = a_cmp_w(code, 0, 1)
-  hold ar_jb = len(code)
-  code = a_bcond(code, 2)
   code = a_add_reg_x(code, 9, 3, 0)
   code = a_ldrb(code, 2, 9, 0)
   code = a_cmp_w(code, 2, 31)
@@ -14520,7 +15373,6 @@ make emit_arg_inline(idxtext: str) -> num {
   hold ar_back = len(code)
   code = e_w(code, 335544320)
   hold ar_done = len(code)
-  code = a_imm19(code, ar_jb, ar_done - ar_jb)
   code = a_imm19(code, ar_je, ar_done - ar_je)
   code = a_imm26(code, ar_back, ar_sl - ar_back)
   code = a_mov_x(code, 6, 3)
@@ -14783,7 +15635,12 @@ make emit_getenv_inline(namearg: str) -> num {
   hold ge_jne2 = len(code)
   code = a_bcond(code, 1)
   code = a_add_reg_x(code, 8, 4, 6)
-  code = a_add_x(code, 8, 8, 1)
+  // x8 = the value's first byte: the entry pointer plus the index of the '='
+  // plus one. a_add_lsl3_x must carry the `lsl #3` -- the environment is an
+  // array of 64-bit pointers, so the index scales by 8. The plain a_add_x with
+  // an immediate of 1 that used to be here added 1 to the *pointer* instead of
+  // advancing the index, so the published length ran past the string.
+  code = a_add_lsl3_x(code, 8, 8, 1)
   code = a_movz(code, 0, 12, 0)
   hold ge_vl = len(code)
   code = a_add_reg_x(code, 9, 8, 12)
@@ -16719,15 +17576,33 @@ make emit_io_write_routine(xs: list, ah: num) -> list {
   give emit_ret(xs, ah)
 }
 
-// read_file: open, one bounded read into the block's buffer, close, then walk the
-// bytes the read reported and stop at the first NUL, because a string value is a
-// C string on the published backends -- sx_read returns the whole file and every
-// consumer then reads it as text, so the span ends at the first NUL there too.
-// The walk also leaves a newline after the span, which is what a `show` of the
-// result writes as its extra byte. A negative count (a failed open) stops the
-// walk at once, so an unreadable path gives the empty string, exactly as the
-// published backends do.
+// read_file: open, read the descriptor to EOF in 4096-byte chunks straight into
+// the concat bump heap, close, then walk the bytes that arrived and stop at the
+// first NUL, because a string value is a C string on the published backends --
+// sx_read returns the whole file and every consumer then reads it as text, so the
+// span ends at the first NUL there too. The walk also leaves a newline after the
+// span, which is what a `show` of the result writes as its extra byte. A failed
+// open stops the loop at once, so an unreadable path gives the empty string,
+// exactly as the published backends do.
+//
+// Until 2026-12-08 this was one bounded read into the block's 4096-byte buffer,
+// so a longer file read back its first 4096 bytes. The destination is now the
+// bump heap concat already uses: each chunk lands at cursor + count, so the
+// chunks are contiguous without a copy, the result is an ordinary heap span that
+// survives the call -- and so do the bytes of a second read -- and a file larger
+// than the 60 KiB the heap maps is refused the way an oversized concat is, with
+// exit 1 and no output. Nothing is written past the span except the newline the
+// walk leaves at [length]; the bump cursor moves two bytes beyond that, so the
+// next heap write cannot land on it.
+//
+// Registers across the emitted code, per target: i386 esi = destination,
+// edi = bytes so far, eax the chunk just read; AArch64 x13 = destination,
+// x12 = bytes so far, w0 the chunk; RV64IM t3 (x28) = destination, t4 (x29) =
+// bytes so far, a0 the chunk.
 make emit_io_read_routine(xs: list, ah: num) -> list {
+  // A program that reads a file uses the bump heap whether or not it also
+  // concatenates, so the image reserves the 60 KiB the read can grow into.
+  when heap_on == 0 { heap_on = 1 }
   xs = io_ld(xs, ah, io_abs(0))
   xs = io_arg_acc(xs, ah, 1)
   xs = io_arg_imm(xs, ah, 2, 0)
@@ -16735,26 +17610,177 @@ make emit_io_read_routine(xs: list, ah: num) -> list {
   xs = io_arg_imm(xs, ah, 0, 0 - 100)
   xs = io_syscall(xs, ah, 56)
   xs = io_st_acc(xs, ah, io_abs(16))
-  xs = io_arg_imm(xs, ah, 1, io_abs(32))
-  xs = io_arg_imm(xs, ah, 2, 4096)
-  xs = io_ld(xs, ah, io_abs(16))
-  xs = io_arg_acc(xs, ah, 0)
-  xs = io_syscall(xs, ah, 63)
-  xs = io_st_acc(xs, ah, io_abs(20))
+  hold rl = 0
+  when ah == 0 {
+    // mov esi,[cursor] ; xor edi,edi
+    xs = e1(xs, 139)
+    xs = e1(xs, 53)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    xs = e1(xs, 49)
+    xs = e1(xs, 255)
+    rl = len(xs)
+    // read(fd, esi+edi, 4096): mov eax,[fd] ; mov ebx,eax ;
+    // lea ecx,[esi+edi] ; mov edx,4096 ; mov eax,3 ; int 0x80
+    xs = io_ld(xs, ah, io_abs(16))
+    xs = e1(xs, 137)
+    xs = e1(xs, 195)
+    xs = e1(xs, 141)
+    xs = e1(xs, 12)
+    xs = e1(xs, 62)
+    xs = e1(xs, 186)
+    xs = e32(xs, 4096)
+    xs = io_syscall(xs, ah, 63)
+    // mov [got],eax ; cmp eax,4096 ; jl done
+    xs = io_st_acc(xs, ah, io_abs(20))
+    xs = e1(xs, 61)
+    xs = e32(xs, 4096)
+    hold rljl = len(xs)
+    xs = e1(xs, 124)
+    xs = e1(xs, 0)
+    // add edi,4096 ; lea edx,[esi+edi] ; mov [cursor],edx
+    xs = e1(xs, 129)
+    xs = e1(xs, 199)
+    xs = e32(xs, 4096)
+    xs = e1(xs, 141)
+    xs = e1(xs, 84)
+    xs = e1(xs, 62)
+    xs = e1(xs, 2)
+    xs = e1(xs, 137)
+    xs = e1(xs, 21)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    // cmp edx,heap_end-2 ; jbe loop ; exit 1
+    xs = e1(xs, 129)
+    xs = e1(xs, 250)
+    xs = e32(xs, dva_of(126976) - 2)
+    hold rjjbe = len(xs)
+    xs = e1(xs, 118)
+    xs = e1(xs, 0)
+    xs = io_imm(xs, ah, 1)
+    xs = emit_exit_with_acc(xs, ah)
+    hold rlloop = len(xs)
+    xs = e1(xs, 235)
+    xs = e1(xs, 0)
+    hold rldone = len(xs)
+    xs = patch_rel8(xs, rjjbe, rlloop - (rjjbe + 2))
+    xs = patch_rel8(xs, rljl, rldone - (rljl + 2))
+    xs = patch_rel8(xs, rlloop, rl - (rlloop + 2))
+    // done: add edi,eax ; mov [buf],esi ; mov [buf+4],edi
+    xs = e1(xs, 1)
+    xs = e1(xs, 199)
+    xs = e1(xs, 137)
+    xs = e1(xs, 53)
+    xs = e32(xs, io_abs(32))
+    xs = e1(xs, 137)
+    xs = e1(xs, 61)
+    xs = e32(xs, io_abs(36))
+  } otherwise {
+    when ah == 2 {
+      // lw t3,[cursor] ; li t4,0
+      xs = rv_li32(xs, 5, dva_of(heap_cursor_slot))
+      xs = e_w(xs, rv_i(0, 5, 2, 28, 3))
+      xs = e_w(xs, rv_i(0, 0, 0, 29, 19))
+      rl = len(xs)
+      // read(fd, t3+t4, 4096): lw a0,[fd] ; add a1,t3,t4 ; li a2,4096 ; ecall
+      xs = io_ld(xs, ah, io_abs(16))
+      xs = e_w(xs, rv_r(0, 29, 28, 0, 11, 51))
+      xs = rv_li32(xs, 12, 4096)
+      xs = io_syscall(xs, ah, 63)
+      // sw a0,[got] ; li t5,4096 ; blt a0,t5,done
+      xs = io_st_acc(xs, ah, io_abs(20))
+      xs = rv_li32(xs, 30, 4096)
+      hold rblt = len(xs)
+      xs = e_w(xs, rv_b_word(0, 30, 10, 4))
+      // add t4,t4,t5 ; add t5,t3,t4 ; sw t5,[cursor]
+      xs = e_w(xs, rv_r(0, 30, 29, 0, 29, 51))
+      xs = e_w(xs, rv_r(0, 29, 28, 0, 30, 51))
+      xs = rv_li32(xs, 6, dva_of(heap_cursor_slot))
+      xs = e_w(xs, rv_s(0, 30, 6, 2))
+      // li t6,heap_end-2 ; bgeu t6,t5,loop ; exit 1
+      xs = rv_li32(xs, 31, dva_of(126976) - 2)
+      hold rjgeu = len(xs)
+      xs = e_w(xs, rv_b_word(0, 30, 31, 7))
+      xs = io_imm(xs, ah, 1)
+      xs = emit_exit_with_acc(xs, ah)
+      hold rlloop2 = len(xs)
+      xs = e_w(xs, rv_j_word(0, 0))
+      hold rldone2 = len(xs)
+      xs = set_w(xs, rjgeu, rv_b_word(rlloop2 - rjgeu, 30, 31, 7))
+      xs = set_w(xs, rblt, rv_b_word(rldone2 - rblt, 30, 10, 4))
+      xs = set_w(xs, rlloop2, rv_j_word(rl - rlloop2, 0))
+      // done: add t4,t4,a0 ; sw t3,[buf] ; sw t4,[buf+4]
+      xs = e_w(xs, rv_r(0, 10, 29, 0, 29, 51))
+      xs = rv_li32(xs, 5, io_abs(32))
+      xs = e_w(xs, rv_s(0, 28, 5, 2))
+      xs = rv_li32(xs, 5, io_abs(36))
+      xs = e_w(xs, rv_s(0, 29, 5, 2))
+    } otherwise {
+      // ldr w13,[cursor] ; mov w12,#0
+      xs = a_abs(xs, 13, dva_of(heap_cursor_slot))
+      xs = a_ldr_w(xs, 13, 13, 0)
+      xs = a_movz(xs, 0, 12, 0)
+      rl = len(xs)
+      // read(fd, x13+x12, 4096): ldr w0,[fd] ; add x1,x13,x12 ; mov w2,#4096
+      xs = io_ld(xs, ah, io_abs(16))
+      xs = a_add_reg_x(xs, 1, 13, 12)
+      xs = a_movz(xs, 0, 2, 4096)
+      xs = io_syscall(xs, ah, 63)
+      // str w0,[got] ; mov w14,#4096 ; cmp w0,w14 ; b.ne done
+      xs = io_st_acc(xs, ah, io_abs(20))
+      xs = a_movz(xs, 0, 14, 4096)
+      xs = a_cmp_w(xs, 0, 14)
+      hold rne3 = len(xs)
+      xs = a_bcond(xs, 1)
+      // add w12,w12,w14 ; add x9,x13,x12 ; str w9,[cursor]
+      xs = a_add_reg_w(xs, 12, 12, 14)
+      xs = a_add_reg_x(xs, 9, 13, 12)
+      xs = a_abs(xs, 10, dva_of(heap_cursor_slot))
+      xs = a_str_w(xs, 9, 10, 0)
+      // mov x10,#heap_end-2 ; cmp w10,w9 ; b.hs loop ; exit 1
+      xs = a_abs(xs, 10, dva_of(126976) - 2)
+      xs = a_cmp_w(xs, 10, 9)
+      hold rhsb = len(xs)
+      xs = a_bcond(xs, 2)
+      xs = io_imm(xs, ah, 1)
+      xs = emit_exit_with_acc(xs, ah)
+      hold rlloop3 = len(xs)
+      xs = e_w(xs, 335544320)
+      hold rldone3 = len(xs)
+      xs = a_imm19(xs, rhsb, rlloop3 - rhsb)
+      xs = a_imm19(xs, rne3, rldone3 - rne3)
+      xs = a_imm26(xs, rlloop3, rl - rlloop3)
+      // done: add w12,w12,w0 ; str w13,[buf] ; str w12,[buf+4]
+      xs = a_add_reg_w(xs, 12, 12, 0)
+      xs = a_abs(xs, 9, io_abs(32))
+      xs = a_str_w(xs, 13, 9, 0)
+      xs = a_abs(xs, 9, io_abs(36))
+      xs = a_str_w(xs, 12, 9, 0)
+    }
+  }
+  // close(fd), whatever the read reported.
   xs = io_ld(xs, ah, io_abs(16))
   xs = io_arg_acc(xs, ah, 0)
   xs = io_syscall(xs, ah, 57)
+  xs = io_st_acc(xs, ah, io_abs(28))
+  // The bump cursor moves past the span and the two bytes the walk may touch.
   when ah == 0 {
-    // lea esi,[buf] ; xor ecx,ecx ; mov edx,[got]
+    // lea edx,[esi+edi+2] ; mov [cursor],edx
     xs = e1(xs, 141)
+    xs = e1(xs, 84)
+    xs = e1(xs, 62)
+    xs = e1(xs, 2)
+    xs = e1(xs, 137)
+    xs = e1(xs, 21)
+    xs = e32(xs, dva_of(heap_cursor_slot))
+    // lea esi,[buf] ; xor ecx,ecx ; mov edx,[span]
+    xs = e1(xs, 139)
     xs = e1(xs, 53)
     xs = e32(xs, io_abs(32))
     xs = e1(xs, 49)
     xs = e1(xs, 201)
     xs = e1(xs, 139)
     xs = e1(xs, 21)
-    xs = e32(xs, io_abs(20))
-    hold rl = len(xs)
+    xs = e32(xs, io_abs(36))
+    hold rl4 = len(xs)
     // cmp ecx,edx ; jge end ; movzx eax,byte[esi] ; test eax,eax ; jz end
     xs = e1(xs, 59)
     xs = e1(xs, 202)
@@ -16776,30 +17802,37 @@ make emit_io_read_routine(xs: list, ah: num) -> list {
     xs = e1(xs, 235)
     xs = e1(xs, 0)
     hold rend = len(xs)
-    // mov byte[esi],10 ; mov eax,[buf] ; mov [retpair],eax ; mov eax,ecx
+    // mov byte[esi],10 ; mov eax,[buf] ; mov [retpair],eax ; mov eax,ecx ;
+    // mov [retpair+4],eax
     xs = e1(xs, 198)
     xs = e1(xs, 6)
     xs = e1(xs, 10)
-    xs = e1(xs, 184)
+    xs = e1(xs, 161)
     xs = e32(xs, io_abs(32))
     xs = e1(xs, 163)
     xs = e32(xs, dva_of(fn_retpair))
-    xs = e1(xs, 139)
-    xs = e1(xs, 193)
+    xs = e1(xs, 137)
+    xs = e1(xs, 200)
     xs = e1(xs, 163)
     xs = e32(xs, dva_of(fn_retpair) + 4)
     xs = patch_rel8(xs, rge, rend - (rge + 2))
     xs = patch_rel8(xs, rje, rend - (rje + 2))
-    xs = patch_rel8(xs, rjmp, rl - (rjmp + 2))
+    xs = patch_rel8(xs, rjmp, rl4 - (rjmp + 2))
   } otherwise {
     when ah == 2 {
-      // addi x7,x0,lo ; ... the loop runs x7 over the buffer, x15 counts, x9
-      // holds the byte count and x28 the byte under test.
-      xs = rv_li32(xs, 7, io_abs(32))
-      xs = rv_li32(xs, 15, 0)
-      xs = io_ld(xs, ah, io_abs(20))
+      // lw x7,[buf] ; li x15,0 ; lw a0,[span] ; mv x9,a0
+      xs = rv_li32(xs, 5, io_abs(32))
+      xs = e_w(xs, rv_i(0, 5, 2, 7, 3))
+      xs = e_w(xs, rv_i(0, 0, 0, 15, 19))
+      xs = io_ld(xs, ah, io_abs(36))
       xs = e_w(xs, rv_i(0, 10, 0, 9, 19))
-      hold rl2 = len(xs)
+      // The cursor moves past the span and the two bytes the walk may touch.
+      xs = rv_li32(xs, 30, 2)
+      xs = e_w(xs, rv_r(0, 30, 7, 0, 5, 51))
+      xs = e_w(xs, rv_r(0, 9, 5, 0, 5, 51))
+      xs = rv_li32(xs, 6, dva_of(heap_cursor_slot))
+      xs = e_w(xs, rv_s(0, 5, 6, 2))
+      hold rl5 = len(xs)
       // bge x15,x9,end ; lb x28,0(x7) ; beq x28,x0,end
       hold rbge = len(xs)
       xs = e_w(xs, rv_b_word(0, 9, 15, 5))
@@ -16812,48 +17845,58 @@ make emit_io_read_routine(xs: list, ah: num) -> list {
       hold rjmp2 = len(xs)
       xs = e_w(xs, rv_j_word(0, 0))
       hold rend2 = len(xs)
-      // addi x28,x0,10 ; sb x28,0(x7) ; publish (buffer, count)
+      // addi x28,x0,10 ; sb x28,0(x7) ; publish (span, count)
       xs = e_w(xs, rv_i(10, 0, 0, 28, 19))
       xs = e_w(xs, rv_s(0, 28, 7, 0))
-      xs = rv_li32(xs, 10, io_abs(32))
+      xs = rv_li32(xs, 5, io_abs(32))
+      xs = e_w(xs, rv_i(0, 5, 2, 10, 3))
       xs = io_st_acc(xs, ah, dva_of(fn_retpair))
       xs = e_w(xs, rv_i(0, 15, 0, 10, 19))
       xs = io_st_acc(xs, ah, dva_of(fn_retpair) + 4)
       xs = set_w(xs, rbge, rv_b_word(rend2 - rbge, 9, 15, 5))
       xs = set_w(xs, rbeq, rv_b_word(rend2 - rbeq, 0, 28, 0))
-      xs = set_w(xs, rjmp2, rv_j_word(rl2 - rjmp2, 0))
+      xs = set_w(xs, rjmp2, rv_j_word(rl5 - rjmp2, 0))
     } otherwise {
-      // AArch64: x13 walks the buffer, x11 counts, x15 is the byte count and
-      // x12 the byte under test.
-      xs = a_abs(xs, 13, io_abs(32))
+      // ldr w13,[buf] ; mov w11,#0 ; ldr w0,[span] ; mov w15,w0
+      xs = a_abs(xs, 9, io_abs(32))
+      xs = a_ldr_w(xs, 13, 9, 0)
       xs = a_movz(xs, 0, 11, 0)
-      xs = io_ld(xs, ah, io_abs(20))
-      xs = e_w(xs, 2852127727)
-      hold rl3 = len(xs)
+      xs = io_ld(xs, ah, io_abs(36))
+      xs = a_mov_w(xs, 15, 0)
+      // The cursor moves past the span and the two bytes the walk may touch.
+      xs = a_movz(xs, 0, 14, 2)
+      xs = a_add_reg_x(xs, 9, 13, 11)
+      xs = a_add_reg_x(xs, 9, 9, 15)
+      xs = a_add_x(xs, 9, 9, 2)
+      xs = a_abs(xs, 10, dva_of(heap_cursor_slot))
+      xs = a_str_w(xs, 9, 10, 0)
+      hold rl6 = len(xs)
       // cmp w11,w15 ; b.ge end ; ldrb w12,[x13] ; cmp w12,#0 ; b.eq end
-      xs = e_w(xs, 1796145535)
+      xs = a_cmp_w(xs, 11, 15)
       hold rbge3 = len(xs)
-      xs = e_w(xs, 1409286154)
-      xs = e_w(xs, 960496044)
-      xs = e_w(xs, 1895825823)
+      xs = a_bcond(xs, 10)
+      xs = a_ldrb(xs, 12, 13, 0)
+      xs = e_w(xs, 1895825439)
       hold rbeq3 = len(xs)
       xs = e_w(xs, 1409286144)
       // add x13,x13,#1 ; add w11,w11,#1 ; b loop
-      xs = e_w(xs, 2432697773)
-      xs = e_w(xs, 285214059)
+      xs = a_add_x(xs, 13, 13, 1)
+      xs = a_add_w(xs, 11, 11, 1)
       hold rjmp3 = len(xs)
       xs = e_w(xs, 335544320)
       hold rend3 = len(xs)
-      // mov w14,#10 ; strb w14,[x13] ; publish (buffer, count)
-      xs = e_w(xs, 1384120654)
-      xs = e_w(xs, 956301742)
-      xs = io_imm(xs, ah, io_abs(32))
+      // mov w14,#10 ; strb w14,[x13] ; publish (span, count)
+      xs = a_movz(xs, 0, 14, 10)
+      xs = a_strb(xs, 14, 13, 0)
+      // publish the span's pointer, read back out of the block: since 2026-12-08
+      // it points into the bump heap, not at the block's own buffer.
+      xs = io_ld(xs, ah, io_abs(32))
       xs = io_st_acc(xs, ah, dva_of(fn_retpair))
-      xs = e_w(xs, 705364960)
+      xs = a_mov_w(xs, 0, 11)
       xs = io_st_acc(xs, ah, dva_of(fn_retpair) + 4)
       xs = a_imm19(xs, rbge3, rend3 - rbge3)
       xs = a_imm19(xs, rbeq3, rend3 - rbeq3)
-      xs = a_imm26(xs, rjmp3, rl3 - rjmp3)
+      xs = a_imm26(xs, rjmp3, rl6 - rjmp3)
     }
   }
   give emit_ret(xs, ah)
@@ -16890,8 +17933,8 @@ make emit_push_slot(xs: list, ar: num, slot: num) -> list {
     xs = e1(xs, 80)
     give xs
   }
-  // The other two targets never reach this path (a run-time double is refused
-  // there), but the loader keeps the function total.
+  // Kept total for every target even though current non-i386 callers use
+  // target-specific pair loads rather than this i386 push helper.
   give emit_load_var(xs, ar, slot)
 }
 
@@ -17577,14 +18620,47 @@ make fp_g(v: num) -> str {
   give out
 }
 
+// Store the accumulator's low word at an absolute data offset, regardless of
+// whether the current target is i386, AArch64 or RV64IM.
+make emit_store_acc_abs(slot: num) -> num {
+  hold at = len(code)
+  when arch == 0 { fixsite = push(fixsite, at + 1) } otherwise { fixsite = push(fixsite, at) }
+  fixoff = push(fixoff, slot)
+  code = emit_store_global(code, arch)
+  give 0
+}
+
+// Call the integer-only %g routine with one pair and a caller-owned output
+// buffer. Return the character count in the target's integer accumulator.
+make emit_softfp_format_call(pair: num, buf: num) -> num {
+  dbl_st[3] = 1
+  when arch == 1 {
+    code = a_abs(code, 9, dva_of(pair))
+    code = a_ldr_x(code, 0, 9, 0)
+    code = a_abs(code, 1, dva_of(buf))
+    hold site = emit_call_here(1)
+    dbl_calls = push(dbl_calls, site)
+    dbl_calls = push(dbl_calls, 1)
+    give 0
+  }
+  code = rv_li32(code, 5, dva_of(pair))
+  code = e_w(code, rv_i(0, 5, 3, 10, 3))
+  code = rv_li32(code, 11, dva_of(buf))
+  hold site = len(code)
+  code = e_w(code, 151)
+  code = e_w(code, rv_i(0, 1, 0, 1, 103))
+  dbl_calls = push(dbl_calls, site)
+  dbl_calls = push(dbl_calls, 1)
+  give 0
+}
+
 // `show <double>`: pop the high word and the low word into the work area and
-// call the routine, which leaves the line and its length in eax.
-// Reserve the %g work area the first time it is needed: 8 bytes for the value,
-// 8 for the digit buffer, 24 for the line, 8 for scratch, 16 for the two
-// non-finite spellings and 128 for the big-integer buffer. Zeroed, so the
-// data image stays arch-neutral.
+// call the formatter. The work buffer is shared by both show feeders.
+// Reserve 8 bytes for the value, 8 for digits, 24 for output, 8 for scratch,
+// 16 for non-finite spellings and 128 for the formatter's bigint workspace.
 make dbl_reserve() -> num {
   dbl_st[1] = 1
+  when arch != 0 { dbl_st[3] = 1 }
   when dbl_st[0] < 0 {
     dbl_st[0] = len(data)
     // The work area, laid out where the routine reads and writes it: +24 the
@@ -17613,15 +18689,9 @@ make emit_show_double_at(src: num) -> num {
   hold src_lo = src
   hold src_hi = src + 4
   hold hi_loaded = dbl_load_word(src_hi)
-  code = e1(code, 163)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, dbl_st[0] + 28)
+  hold hi_saved = emit_store_acc_abs(dbl_st[0] + 28)
   hold lo_loaded = dbl_load_word(src_lo)
-  code = e1(code, 163)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, dbl_st[0] + 24)
+  hold lo_saved = emit_store_acc_abs(dbl_st[0] + 24)
   // Keep the call off a `give` line: a call in return position whose value is
   // consumed immediately tripped the statement reader once before.
   hold at_len = emit_dbl_format()
@@ -17631,16 +18701,10 @@ make emit_show_double() -> num {
   hold reserved = dbl_reserve()
   // high word
   code = emit_pop_acc(code, arch)
-  code = e1(code, 163)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, dbl_st[0] + 28)
+  hold hi_saved = emit_store_acc_abs(dbl_st[0] + 28)
   // low word
   code = emit_pop_acc(code, arch)
-  code = e1(code, 163)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, dbl_st[0] + 24)
+  hold lo_saved = emit_store_acc_abs(dbl_st[0] + 24)
   hold fmt = emit_dbl_format()
   give fmt
 }
@@ -17649,14 +18713,43 @@ make emit_show_double() -> num {
 // sit at dbl_base + 24: load the qword, call the `%g` routine, write the line
 // it returns. One formatter, two feeders.
 make emit_dbl_format() -> num {
-  // fldl [dbl_base]
+  when arch == 1 {
+    hold formatted = emit_softfp_format_call(dbl_st[0] + 24, dbl_st[0] + 40)
+    // Helper text has no newline. Append one, then write(stdout, buffer, n+1).
+    code = a_mov_w(code, 2, 0)
+    code = a_abs(code, 1, dva_of(dbl_st[0] + 40))
+    code = a_add_reg_x(code, 10, 1, 2)
+    code = a_movz(code, 0, 11, 10)
+    code = a_strb(code, 11, 10, 0)
+    code = a_add_x(code, 2, 2, 1)
+    code = a_movz(code, 0, 0, 1)
+    code = a_movz(code, 1, 8, 64)
+    code = e_w(code, 3556769793)
+    give len(code)
+  }
+  when arch == 2 {
+    hold formatted = emit_softfp_format_call(dbl_st[0] + 24, dbl_st[0] + 40)
+    // Helper text has no newline. Append one, then write(stdout, buffer, n+1).
+    code = e_w(code, rv_i(0, 10, 0, 12, 19))
+    code = rv_li32(code, 11, dva_of(dbl_st[0] + 40))
+    code = e_w(code, rv_r(0, 12, 11, 0, 5, 51))
+    code = rv_li32(code, 6, 10)
+    code = e_w(code, rv_s(0, 6, 5, 0))
+    code = e_w(code, rv_i(1, 12, 0, 12, 19))
+    code = e_w(code, rv_i(1, 0, 0, 10, 19))
+    code = e_w(code, rv_i(64, 0, 0, 17, 19))
+    code = e_w(code, 115)
+    give len(code)
+  }
+  // i386's fldl [dbl_base]
   code = e1(code, 221)
   code = e1(code, 5)
   code = e32(code, 0)
   fixsite = push(fixsite, len(code) - 4)
   fixoff = push(fixoff, dbl_st[0] + 24)
-  // call dtoa -- recorded in dbl_calls, never call_patch
+  // call dtoa -- kind 0 preserves the i386 relative-call patch path.
   dbl_calls = push(dbl_calls, len(code) + 1)
+  dbl_calls = push(dbl_calls, 0)
   code = e1(code, 232)
   code = e32(code, 0)
   // write(1, dbl_base + 40, eax) -- the line and its length come back in eax.
@@ -17878,6 +18971,10 @@ make dbl_expr_is_double(text: str, dv: str) -> num {
   // double expressions too: the scan has to see them before the emitter
   // decides the result kind.
   when text_has_dbl_name(t, dv) == 1 { isdbl = 1 }
+  // Runtime integer arithmetic does not make a general expression double; a
+  // separate guarded rule promotes eligible scalar holds and `give` results.
+  // A foldable expression beyond a 32-bit word is known exactly, however.
+  when isdbl == 0 && fp_is_foldable(t) == 1 && fp_fold_beyond32(t) == 1 { isdbl = 1 }
   when isdbl == 0 { give 0 }
   // A comparison answers 0 or 1, so its value is a 32-bit integer, and so does
   // a `&&` / `||` chain.
@@ -18086,6 +19183,147 @@ make dbl_list_marked(nm: str) -> num {
   give 0
 }
 
+// Does this line call the target function by name?
+make dbl_line_calls_function(line: str, fi: num) -> num {
+  hold fname = nth_field(fn_nametbl, fi)
+  hold fnlen = len(fname)
+  hold n = len(line)
+  hold count = 0
+  hold quoted = 0
+  hold i = 0
+  while i < n {
+    hold c = sx_index(line, i)
+    when quoted == 1 {
+      when c == 92 && i + 1 < n {
+        i = i + 1
+      } otherwise {
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 { quoted = 1 }
+      when c != 34 && i + fnlen <= n && string_eq(sub(line, i, i + fnlen), fname) == 1 {
+        hold left_ok = 1
+        hold right_ok = 1
+        when i > 0 && (is_name_char(sx_index(line, i - 1)) == 1 || sx_index(line, i - 1) == 46) { left_ok = 0 }
+        when i + fnlen < n && is_name_char(sx_index(line, i + fnlen)) == 1 { right_ok = 0 }
+        hold j = i + fnlen
+        while j < n && (sx_index(line, j) == 32 || sx_index(line, j) == 9) { j = j + 1 }
+        when left_ok == 1 && right_ok == 1 && j < n && sx_index(line, j) == 40 { count = count + 1 }
+      }
+    }
+    i = i + 1
+  }
+  give count
+}
+
+// Does `name` have an explicitly declared top-level scalar slot? Follow simple
+// aliases so a string/list/struct binding cannot be mistaken for a numeric
+// destination. Calls that directly produce a string are excluded; numeric
+// scalar initializers (including decimal values and numeric calls) are allowed.
+make dbl_top_level_scalar_slot(name: str, depth: num) -> num {
+  when depth >= 16 || is_bare_name(name) == 0 { give 0 }
+  hold n = len(src)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(src, pos) != 10 {
+      raw = concat(raw, chr(sx_index(src, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "hold ") == 1 {
+      hold rest = trim(sub(line, 5, len(line)))
+      hold target = first_word(rest)
+      hold after = trim(sub(rest, len(target), len(rest)))
+      when string_eq(target, name) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+        hold init = trim(sub(after, 1, len(after)))
+        when len(init) == 0 || sx_index(init, 0) == 91 || is_text_literal(init) == 1 || sx_index(init, 0) == 34 { give 0 }
+        when fp_has_numstr(init) == 1 || str_call_index(init) >= 0 { give 0 }
+        when starts(init, "concat(") == 1 || starts(init, "chr(") == 1 || starts(init, "numstr(") == 1 || starts(init, "read_file(") == 1 || starts(init, "arg(") == 1 || starts(init, "getenv(") == 1 || starts(init, "child_recv(") == 1 || starts(init, "child_line(") == 1 || starts(init, "http_get(") == 1 { give 0 }
+        hold type_name = first_word(init)
+        hold type_tail = trim(sub(init, len(type_name), len(init)))
+        when struct_type_index(type_name) >= 0 && starts(type_tail, "{") == 1 { give 0 }
+        // is_bare_name also admits digit-only tokens, so classify numeric
+        // literals before following a name alias.
+        hold magnitude = init
+        when len(init) > 1 && sx_index(init, 0) == 45 { magnitude = sub(init, 1, len(init)) }
+        when all_digits(magnitude) == 1 || is_decimal_literal(magnitude) == 1 { give 1 }
+        // A direct alias is numeric only if its source is itself a declared
+        // scalar. The depth bound rejects cycles and malformed alias chains.
+        when is_bare_name(init) == 1 {
+          when string_eq(init, name) == 1 { give 0 }
+          give dbl_top_level_scalar_slot(init, depth + 1)
+        }
+        // A selector can name a string field; the statement emitter will give
+        // the more specific type diagnostic rather than widening its caller.
+        hold dot = find_byte(init, 46)
+        when dot > 0 && dot + 1 < len(init) && is_name_char(sx_index(init, dot - 1)) == 1 && is_name_char(sx_index(init, dot + 1)) == 1 && (sx_index(init, dot - 1) < 48 || sx_index(init, dot - 1) > 57 || sx_index(init, dot + 1) < 48 || sx_index(init, dot + 1) > 57) { give 0 }
+        give 1
+      }
+    }
+  }
+  give 0
+}
+
+// Only promote a run-time arithmetic return when every use is either a
+// whole-call `show` or a whole-call stored in a top-level scalar declaration or
+// assignment. The destination's kind is promoted by the next fixed-point scan,
+// so the caller copies the pair into an 8-byte slot instead of reinterpreting
+// it as a word. Function-local stores, list elements, call-mixed expressions
+// and other call-site shapes keep the integer result kind until widened.
+make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
+  when fi < 0 { give 0 }
+  hold seen = 0
+  hold scope = 0
+  while scope <= fn_count {
+    hold text = src
+    when scope > 0 { text = nth_part(fn_bodytbl, scope - 1) }
+    hold n = len(text)
+    hold pos = 0
+    while pos <= n {
+      hold raw = ""
+      while pos < n && sx_index(text, pos) != 10 {
+        raw = concat(raw, chr(sx_index(text, pos)))
+        pos = pos + 1
+      }
+      pos = pos + 1
+      hold line = trim(dbl_strip_comment(raw))
+      when len(line) > 0 && starts(line, "make ") == 0 && dbl_line_calls_function(line, fi) > 0 {
+        hold call_count = dbl_line_calls_function(line, fi)
+        seen = 1
+        when call_count != 1 { give 0 }
+        hold accepted = 0
+        when starts(line, "show ") == 1 {
+          hold show_value = trim(sub(line, 5, len(line)))
+          when dbl_whole_call(show_value) == fi { accepted = 1 }
+        }
+        when starts(line, "hold ") == 1 && scope == 0 {
+          hold rest = trim(sub(line, 5, len(line)))
+          hold nm = first_word(rest)
+          hold after = trim(sub(rest, len(nm), len(rest)))
+          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
+            hold assigned = trim(sub(after, 1, len(after)))
+            when dbl_whole_call(assigned) == fi { accepted = 1 }
+          }
+        }
+        when scope == 0 && starts(line, "hold ") == 0 && starts(line, "show ") == 0 {
+          hold nm = first_word(line)
+          hold after = trim(sub(line, len(nm), len(line)))
+          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
+            hold assigned = trim(sub(after, 1, len(after)))
+            when dbl_whole_call(assigned) == fi { accepted = 1 }
+          }
+        }
+        when accepted == 0 { give 0 }
+      }
+    }
+    scope = scope + 1
+  }
+  when seen == 1 { give 1 }
+  give 0
+}
+
 // Walk one scope's source lines in order: remember which `hold` names take a
 // double and which names are ASSIGNED one, mark the parameters of every call
 // site, and -- inside a body -- mark the function double-returning when a
@@ -18128,6 +19366,17 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
             hold hmark = dbl_scope_mark(sidx, nm, 1)
             changed = 1
           }
+          // A scalar local initialized by no-call run-time arithmetic is also
+          // a double on all targets through their gated FP paths. Keep
+          // comparisons, calls and literal-only expressions on their existing
+          // paths; the latter is already folded by the constant evaluator.
+          // This promotes only the target scalar slot, never a list element or
+          // an integer-returning call result.
+          when sx_index(ex, 0) != 91 && struct_type_index(first_word(ex)) < 0 && text_has_arith_op(ex) == 1 && text_has_any_cmp(ex) == 0 && dbl_expr_is_double(ex, dv) == 0 && needs_fp_arith(ex) == 1 && slot_of(dv, nm) < 0 {
+            dv = concat(dv, concat(concat("|", nm), "=1|"))
+            hold hwmark = dbl_scope_mark(sidx, nm, 1)
+            changed = 1
+          }
           // A list whose elements are doubles: one double-valued literal
           // element makes the whole list a double list (8-byte elements), as
           // in the C lanes where every number is a double. So does an alias of
@@ -18139,6 +19388,9 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
             while lli < lln {
               hold llj = list_element_end(llb, lli)
               hold lpiece = trim(sub(llb, lli, llj))
+              // Run-time integer arithmetic alone does NOT make a list a
+              // double list: its element width is a whole-scope decision, and
+              // recursive list paths are not re-entrant for a dynamic width.
               when len(lpiece) > 0 && dbl_expr_is_double(lpiece, dv) == 1 && slot_of(dv, nm) < 0 {
                 dv = concat(dv, concat(concat("|", nm), "=2|"))
                 hold lmark = dbl_scope_mark(sidx, nm, 2)
@@ -18212,7 +19464,23 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
       }
       when fi >= 0 && starts(line, "give ") == 1 {
         hold gv = trim(sub(line, 5, len(line)))
-        when fn_retstr[fi] == 0 && dbl_expr_is_double(gv, dv) == 1 {
+        // A `give` that mixes arithmetic with a call does not retype the body.
+        // Runtime-FP temporary pairs are static, and one call may re-enter the
+        // body and overwrite the value computed beside it.
+        hold gv_mixed = 0
+        when text_has_call(gv) == 1 && text_has_arith_op(gv) == 1 { gv_mixed = 1 }
+        // Every return site must publish one shape. If another give mixes a
+        // call with arithmetic, keep this one on the same integer path too.
+        when gv_mixed == 0 && body_has_call_give(text) == 1 { gv_mixed = 1 }
+        // A no-call run-time arithmetic give can use the double result ABI on
+        // every target only when every caller consumes the whole call in `show`
+        // or stores it in a top-level scalar slot that inference will widen.
+        hold gv_double = dbl_expr_is_double(gv, dv)
+        when fn_retstr[fi] == 0 && gv_mixed == 0 && gv_double == 0 && text_has_any_cmp(gv) == 0 && needs_fp_arith(gv) == 1 {
+          hold give_call = body_has_any_call_give(text)
+          when give_call == 0 && dbl_call_uses_show_or_top_level_store(fi) == 1 { gv_double = 1 }
+        }
+        when fn_retstr[fi] == 0 && gv_mixed == 0 && gv_double == 1 {
           fn_retstr[fi] = 2
           changed = 1
         }
@@ -18242,26 +19510,11 @@ make dbl_infer() -> num {
   give 0
 }
 
-// A double parameter or result needs the i386 x87 unit and the `%g` routine;
-// the other two targets have neither, so they refuse the program by name
-// rather than emit an image that would print two raw words.
+// Double parameters/results use the same two-word custom ABI as strings. The
+// arithmetic evaluator is target-specific (x87 on i386, FP instructions on
+// AArch64, and the embedded integer-only helper on RV64IM), while the ABI
+// itself is shared by all three images.
 make dbl_check_arch() -> num {
-  when arch == 0 { give 0 }
-  hold fi = 0
-  while fi < fn_count {
-    when fn_retstr[fi] == 2 {
-      hold badret = fail(1, concat(concat("line ", numstr(fn_line[fi])), concat(concat(": '", nth_field(fn_nametbl, fi)), "' returns a double, which is not supported on this target yet; only i386 has a floating-point unit")))
-    }
-    hold row = nth_field(fn_ptypetbl, fi)
-    hold k = 0
-    while k < fn_arity[fi] {
-      when ptype_at(row, k) == 2 {
-        hold badpar = fail(1, concat(concat("line ", numstr(fn_line[fi])), concat(concat(": parameter '", ptype_name(row, k)), concat(concat("' of '", nth_field(fn_nametbl, fi)), "' is a double, which is not supported on this target yet; only i386 has a floating-point unit"))))
-      }
-      k = k + 1
-    }
-    fi = fi + 1
-  }
   give 0
 }
 
@@ -18296,8 +19549,32 @@ make emit_dbl_call(text: str) -> num {
 }
 
 // The accumulator holds a 32-bit integer: convert it to a double in a fresh
-// absolute pair with x87 `fild`/`fstp` and return that pair's offset.
+// absolute pair with the target's int-to-double path and return that offset.
 make emit_int_to_dbl_pair() -> num {
+  when arch == 2 {
+    hold pair = len(data)
+    data = put_zeros(data, 8)
+    dbl_st[3] = 1
+    code = e_w(code, rv_i(0, 10, 0, 11, 19))
+    code = e_w(code, rv_i(13, 0, 0, 10, 19))
+    code = e_w(code, rv_i(0, 0, 0, 12, 19))
+    hold site = len(code)
+    code = e_w(code, 151)
+    code = e_w(code, rv_i(0, 1, 0, 1, 103))
+    dbl_calls = push(dbl_calls, site)
+    dbl_calls = push(dbl_calls, 2)
+    hold saved = emit_rv_fp_store(pair)
+    give pair
+  }
+  when arch == 1 {
+    hold pair = len(data)
+    data = put_zeros(data, 8)
+    code = a_scvtf_w(code, 0, 0)
+    code = a_fmov_x_d(code, 0, 0)
+    code = a_abs(code, 9, dva_of(pair))
+    code = a_str_x(code, 0, 9, 0)
+    give pair
+  }
   hold iw = len(data)
   data = put_zeros(data, 4)
   hold pair = len(data)
@@ -18392,7 +19669,8 @@ make emit_dbl_give(text: str) -> num {
   }
   hold dslot = materialize_dbl_value(text)
   when dslot < 0 {
-    when expr_is_fp(text) == 1 {
+    hold give_arith = needs_fp_arith(text)
+    when expr_is_fp(text) == 1 || give_arith == 1 {
       dslot = emit_fp_expression(text, 0)
     } otherwise {
       hold intdone = emit_expression(text)
@@ -18417,19 +19695,20 @@ make dbl_load_word(src: num) -> num {
 }
 
 
-// ---- floating-point expressions (i386) ---------------------------------------
+// ---- bounded scalar runtime-FP lowering -------------------------------------
 //
-// A Sayanox number is a double, so `a / b`, `x + 1` where `x` holds a double
-// and `1.5 * 2` are ordinary arithmetic. This backend keeps integers in 32-bit
-// words, so an expression whose VALUE is a double is evaluated on the x87 unit
-// instead: every integer operand is converted with `fild`, every double operand
-// is loaded with `fld`, and the result is published in an 8-byte pair the
-// existing readers already understand. A comparison answers 0/1 in the
-// accumulator, because a comparison's value is a number, not a double.
+// Sayanox numbers are doubles, while the established integer path uses 32-bit
+// words. When a gated scalar context needs a double result, the compiler
+// publishes an 8-byte pair; comparisons publish 0/1. The target lowering is
+// x87 on i386, hardware FP on AArch64 and an integer-only software-FP helper on
+// RV64IM. This does not make every expression shape legal: broader composite
+// fixtures, FP terms in logical chains, double-valued indices and double lists
+// remain outside the AArch64/RV64IM guarantee.
 //
-// Only i386 has an x87 unit, so the other two targets refuse these expressions
-// by name. A constant expression is still folded at compile time on every
-// target, exactly as before, so no existing image moves.
+// Literal-only expressions still fold at compile time on every target. The
+// native gates exercise compiler-emitted runtime-FP fixtures under a C-lane
+// output oracle; emulator-only instruction probes do not establish this
+// lowering.
 
 // `fld qword [x]`: push the double at absolute data offset `x`.
 make fp_fld(x: num) -> num {
@@ -18439,6 +19718,62 @@ make fp_fld(x: num) -> num {
   fixsite = push(fixsite, len(code) - 4)
   fixoff = push(fixoff, x)
   give 0
+}
+
+// AArch64 FCVTZS saturates on finite overflow and returns zero for NaN, while
+// the i386 and RV64IM lanes use the signed-indefinite result. Compare the raw
+// magnitude with the exact 2^width boundary first: positive 2^width is invalid,
+// negative -2^width remains representable, and NaN/Inf are above either bound.
+make emit_a64_trunc(pair: num, dst: num, width: num, invalid_trap: num) -> num {
+  code = a_abs(code, 9, dva_of(pair))
+  code = a_ldr_x(code, 0, 9, 0)
+  code = e_w(code, 4043309087)
+  hold sign_site = len(code)
+  code = a_bcond(code, 4)
+  code = a_ubfx_x(code, 2, 0, 0, 63)
+  hold limit = 4746794007248502784
+  when width == 64 { limit = 4890909195324358656 }
+  code = a_mov64_const(code, 3, limit)
+  code = a_cmp_x(code, 2, 3)
+  hold pos_bad_site = len(code)
+  code = a_bcond(code, 2)
+  code = a_fmov_d_x(code, 0, 0)
+  when width == 32 { code = a_fcvtzs_w(code, 0, 0) } otherwise { code = a_fcvtzs_x(code, 0, 0) }
+  hold pos_done_site = len(code)
+  code = e_w(code, 335544320)
+  hold neg_at = len(code)
+  code = a_ubfx_x(code, 2, 0, 0, 63)
+  code = a_mov64_const(code, 3, limit)
+  code = a_cmp_x(code, 2, 3)
+  hold neg_bad_site = len(code)
+  code = a_bcond(code, 8)
+  code = a_fmov_d_x(code, 0, 0)
+  when width == 32 { code = a_fcvtzs_w(code, 0, 0) } otherwise { code = a_fcvtzs_x(code, 0, 0) }
+  hold neg_done_site = len(code)
+  code = e_w(code, 335544320)
+  hold bad_at = len(code)
+  when invalid_trap == 1 {
+    code = a_movz(code, 1, 0, 1)
+    code = a_movz(code, 1, 8, 93)
+    code = e_w(code, 3556769793)
+  } otherwise {
+    when width == 32 {
+      code = a_movz(code, 0, 0, 0)
+      code = a_movk16(code, 0, 0, 32768)
+    } otherwise {
+      code = a_movz(code, 1, 0, 0)
+      code = a_movk_hw(code, 1, 0, 32768, 3)
+    }
+  }
+  hold done_at = len(code)
+  code = a_imm19(code, sign_site, neg_at - sign_site)
+  code = a_imm19(code, pos_bad_site, bad_at - pos_bad_site)
+  code = a_imm19(code, neg_bad_site, bad_at - neg_bad_site)
+  code = a_imm26(code, pos_done_site, done_at - pos_done_site)
+  code = a_imm26(code, neg_done_site, done_at - neg_done_site)
+  code = a_abs(code, 9, dva_of(dst))
+  when width == 32 { code = a_str_w(code, 0, 9, 0) } otherwise { code = a_str_x(code, 0, 9, 0) }
+  give dst
 }
 
 // Truncate the double in the pair `pair` toward zero into the 32-bit slot `dst`
@@ -18464,6 +19799,13 @@ make fp_fld(x: num) -> num {
 // The 0x66 prefix is what makes each immediate 16 bits wide; without it the
 // CPU reads the following instruction's bytes as part of a 32-bit immediate.
 make fp_trunc_pair_to_int(pair: num, dst: num, unmask_invalid: num) -> num {
+  when arch == 2 {
+    hold soft = emit_rv_softfp_eval(14, pair, 0 - 1)
+    code = rv_li32(code, 5, dva_of(dst))
+    code = e_w(code, rv_s(0, 10, 5, 2))
+    give dst
+  }
+  when arch == 1 { give emit_a64_trunc(pair, dst, 32, unmask_invalid) }
   hold cw1 = len(data)
   data = put_zeros(data, 4)
   hold cw2 = len(data)
@@ -18520,6 +19862,13 @@ make fp_trunc_pair_to_int(pair: num, dst: num, unmask_invalid: num) -> num {
 // "integer indefinite" 0x8000000000000000, exactly what the x86-64 `cvttsd2si`
 // behind the C lanes' `(long)` cast leaves in the register.
 make fp_trunc_pair_to_int64(pair: num, dst: num) -> num {
+  when arch == 2 {
+    hold soft = emit_rv_softfp_eval(15, pair, 0 - 1)
+    code = rv_li32(code, 5, dva_of(dst))
+    code = e_w(code, rv_s(0, 10, 5, 3))
+    give dst
+  }
+  when arch == 1 { give emit_a64_trunc(pair, dst, 64, 0) }
   hold cw1 = len(data)
   data = put_zeros(data, 4)
   hold cw2 = len(data)
@@ -18625,15 +19974,15 @@ make fp_status_word(v: num) -> num {
   give low
 }
 
-// Does this expression need the x87 evaluator? 0 = it is a 32-bit integer
-// expression, 1 = its value is a double, 2 = it is a comparison that involves a
-// double, which is evaluated on the x87 stack but answers 0/1.
+// Does this expression need the target runtime-FP evaluator? 0 = 32-bit integer
+// expression, 1 = value is a double, 2 = comparison involving a double that
+// answers 0/1. The caller still applies the bounded context/target eligibility
+// rules before using a result in a store, call, condition or index.
 //
-// The rule is by value, not by text: a decimal literal, a `/`, a name whose
-// slot holds a double and a call of a double-returning make produce doubles; an
-// integer-returning call produces an integer whatever its arguments are, an
-// index is always an integer, and an integer-only comparison stays on the
-// integer path, so no pre-existing image moves.
+// The rule is by value, not by text: a decimal literal, `/`, a double slot or a
+// double-returning call produces a double; an integer-returning call produces
+// an integer whatever its arguments are, and an integer-only comparison stays
+// on the integer path.
 make expr_is_fp(text: str) -> num {
   hold r = expr_fp_walk(text)
   when r == 0 { give 0 }
@@ -18743,6 +20092,17 @@ make fp_copy(a: num) -> num {
 make fp_negate(a: num) -> num {
   hold np = len(data)
   data = put_zeros(data, 8)
+  when arch == 2 {
+    hold soft = emit_rv_softfp_eval(12, a, 0 - 1)
+    hold saved = emit_rv_fp_store(np)
+    give np
+  }
+  when arch == 1 {
+    hold loaded = emit_a64_fp_load(a, 0)
+    code = a_fneg_d(code, 0, 0)
+    hold saved = emit_a64_fp_store(np, 0)
+    give np
+  }
   hold lf = fp_fld(a)
   // fchs
   code = e1(code, 217)
@@ -18780,9 +20140,52 @@ make fp_negate(a: num) -> num {
 // publishes it as a double again. An operand that is not a 32-bit integer --
 // 2^31 or more, an infinity or a NaN -- traps with SIGFPE, and so does a zero
 // divisor, exactly as the integer `%` does.
+make fp_mod_a64(l: num, r: num, np: num) -> num {
+  hold il = len(data)
+  data = put_zeros(data, 8)
+  hold ir = len(data)
+  data = put_zeros(data, 8)
+  hold tl = fp_trunc_pair_to_int64(l, il)
+  hold tr = fp_trunc_pair_to_int64(r, ir)
+  code = a_abs(code, 9, dva_of(il))
+  code = a_ldr_x(code, 0, 9, 0)
+  code = a_abs(code, 9, dva_of(ir))
+  code = a_ldr_x(code, 1, 9, 0)
+  code = a_cmp_x(code, 1, 31)
+  hold zero_site = len(code)
+  code = a_bcond(code, 0)
+  code = e_w(code, 2596342786)
+  code = e_w(code, 2600566848)
+  hold done_site = len(code)
+  code = e_w(code, 335544320)
+  hold bad_at = len(code)
+  code = a_movz(code, 1, 0, 1)
+  code = a_movz(code, 1, 8, 93)
+  code = e_w(code, 3556769793)
+  hold done_at = len(code)
+  code = a_imm19(code, zero_site, bad_at - zero_site)
+  code = a_imm26(code, done_site, done_at - done_site)
+  code = a_scvtf_x(code, 0, 0)
+  hold saved = emit_a64_fp_store(np, 0)
+  give np
+}
+
 make fp_binop(l: num, r: num, op: num) -> num {
   hold np = len(data)
   data = put_zeros(data, 8)
+  when arch == 2 {
+    hold soft = emit_rv_softfp_eval(op, l, r)
+    hold saved = emit_rv_fp_store(np)
+    give np
+  }
+  when arch == 1 {
+    when op == 4 { give fp_mod_a64(l, r, np) }
+    hold left_loaded = emit_a64_fp_load(l, 0)
+    hold right_loaded = emit_a64_fp_load(r, 1)
+    code = a_farith_d(code, op, 0, 0, 1)
+    hold saved = emit_a64_fp_store(np, 0)
+    give np
+  }
   when op == 4 {
     // The C lanes' `%` is `sx_mod`: both operands are cast to `long` -- 64-bit
     // on every lane -- and the C remainder is taken, whose sign follows the
@@ -19128,6 +20531,63 @@ make emit_fp_arith(text: str) -> num {
   give vals[0]
 }
 
+// Compare two binary64 pairs and leave the C-lane 0/1 result in the integer
+// accumulator. AArch64 uses FCMP/CSET; RV64IM calls the integer-only evaluator.
+make emit_fp_compare(l: num, r: num, op: num) -> num {
+  when arch == 2 {
+    hold soft = emit_rv_softfp_eval(op, l, r)
+    give 0
+  }
+  when arch == 1 {
+    hold ll = emit_a64_fp_load(l, 0)
+    hold rr = emit_a64_fp_load(r, 1)
+    code = a_fcmp_d(code, 0, 1)
+    hold cond = 0
+    when op == 6 { cond = 1 }
+    when op == 7 { cond = 11 }
+    when op == 8 { cond = 13 }
+    when op == 9 { cond = 12 }
+    when op == 10 { cond = 10 }
+    code = a_cset(code, 0, cond)
+    when op == 5 || op == 7 || op == 8 {
+      code = a_cset(code, 1, 7)
+      code = e_w(code, 167837696)
+    }
+    when op == 6 {
+      code = a_cset(code, 1, 6)
+      code = e_w(code, 704708608)
+    }
+    give 0
+  }
+  hold lf = fp_fld(l)
+  hold rf = fp_fld(r)
+  code = e1(code, 223)
+  code = e1(code, 241)
+  code = e1(code, 221)
+  code = e1(code, 216)
+  code = e1(code, 122)
+  code = e1(code, 8)
+  hold cc = 148
+  when op == 6 { cc = 149 }
+  when op == 7 { cc = 151 }
+  when op == 8 { cc = 147 }
+  when op == 9 { cc = 146 }
+  when op == 10 { cc = 150 }
+  code = e1(code, 15)
+  code = e1(code, cc)
+  code = e1(code, 192)
+  code = e1(code, 15)
+  code = e1(code, 182)
+  code = e1(code, 192)
+  code = e1(code, 235)
+  code = e1(code, 4)
+  code = e1(code, 49)
+  code = e1(code, 192)
+  code = e1(code, 176)
+  when op == 6 { code = e1(code, 1) } otherwise { code = e1(code, 0) }
+  give 0
+}
+
 // A whole floating-point expression. With want_int == 1 only a comparison is
 // accepted: its 0/1 answer is left in the accumulator and -1 is returned,
 // because a double is not a 32-bit integer. With want_int == 0 the value is
@@ -19185,46 +20645,7 @@ make emit_fp_expression(text: str, want_int: num) -> num {
   hold rtext = arg_token_text(toks, text, cmp_at + 1, tn)
   hold lpair = emit_fp_arith(ltext)
   hold rpair = emit_fp_arith(rtext)
-  hold lf = fp_fld(lpair)
-  hold rf = fp_fld(rpair)
-  // fcomip st0, st1 compares the right side with the left side and pops st0;
-  // fstp st0 pops the left side. The flags are an unsigned compare of right
-  // against left, so `<` is `seta`, `<=` is `setae`, `>` is `setb` and `>=` is
-  // `setbe`.
-  code = e1(code, 223)
-  code = e1(code, 241)
-  code = e1(code, 221)
-  code = e1(code, 216)
-  // An unordered compare (either side is a NaN) sets ZF, PF and CF together.
-  // Every `setcc` here would read that as "equal" or "below", so the parity
-  // flag is tested first: C says a NaN compares false against everything and
-  // `!=` is true. `jp +8` skips the setcc/movzx pair and the short jump.
-  code = e1(code, 122)
-  code = e1(code, 8)
-  hold cc = 148
-  when cmp_op == 6 { cc = 149 }
-  when cmp_op == 7 { cc = 151 }
-  when cmp_op == 8 { cc = 147 }
-  when cmp_op == 9 { cc = 146 }
-  when cmp_op == 10 { cc = 150 }
-  code = e1(code, 15)
-  code = e1(code, cc)
-  code = e1(code, 192)
-  code = e1(code, 15)
-  code = e1(code, 182)
-  code = e1(code, 192)
-  // jmp +4
-  code = e1(code, 235)
-  code = e1(code, 4)
-  // unordered: xor eax, eax ; mov al, 0 or 1
-  code = e1(code, 49)
-  code = e1(code, 192)
-  code = e1(code, 176)
-  when cmp_op == 6 {
-    code = e1(code, 1)
-  } otherwise {
-    code = e1(code, 0)
-  }
+  hold cmp_done = emit_fp_compare(lpair, rpair, cmp_op)
   when want_int == 1 { give 0 - 1 }
   give emit_int_to_dbl_pair()
 }
@@ -20080,9 +21501,10 @@ make run() -> num {
   src = main_only
   src = lift_structs()
   // Which `num` parameters and `-> num` results are doubles is decided by the
-  // whole program before anything is emitted, and a target without an x87 unit
-  // refuses a program that needs one. The builtins are declared after this, so
-  // the scan never sees read_file/write_file/http_get as user functions.
+  // whole program before anything is emitted. Scalar double calls use the
+  // target-specific ABI; unsupported double-list/index contexts fail at their
+  // own named checks. The builtins are declared after this, so the scan never
+  // sees read_file/write_file/http_get as user functions.
   hold dinfer = dbl_infer()
   hold darch = dbl_check_arch()
   hold ioscan = io_scan()
@@ -20223,6 +21645,32 @@ make run() -> num {
     }
   }
 
+  // The list heap's two hidden data words. They are reserved here, after both
+  // walks, for two reasons that only became clear once a fixture pushed from
+  // inside a `make` body (`list_grow_local`):
+  //
+  //  1. `lg_st[0]` is set by the growth *call site*, and a body's growth call
+  //     is only emitted when the bodies are walked above. Reserving before that
+  //     run left `lg_st[0] == 0`, so the words were never reserved at all and
+  //     both routines baked `dva_of(-1)` -- instructions that wrote to
+  //     0x401fff, the last byte of the code window.
+  //  2. `emit_statements()` and the body walk are the only things that append
+  //     to `data`; nothing below this point does, so these stay the last words.
+  //
+  // The image's end is the break the allocator raises from, so they must stay
+  // last: see the note on `lg_heap_slot`. Both routines take the offsets as
+  // arguments rather than reading the globals, because they are emitted at
+  // different points and a value read at one of them has already been seen to
+  // differ from the other by a word.
+  when lg_st[0] == 1 {
+    lg_heap_slot = len(data)
+    data = put_zeros(data, 4)
+    lg_cursor_slot = len(data)
+    data = put_zeros(data, 4)
+    lg_heap_off = lg_heap_slot
+    lg_cur_off = lg_cursor_slot
+  }
+
   // The file-builtin routines, placed after the `make` bodies so a call from a
   // body and a call from the program reach the same code, and behind a jump that
   // skips them into the exit -- the image still ends with the process exit the
@@ -20247,7 +21695,32 @@ make run() -> num {
     code = emit_jmp(code, arch)
     hold lg_skip = len(code) - 4
     lg_st[1] = len(code)
-    code = emit_list_grow_routine(code, arch)
+    code = emit_list_grow_routine(code, arch, lg_heap_off, lg_cur_off)
+    // The allocator follows the growth routine, so a `jmp`/`jal` inside the
+    // growth routine reaches it inside its 21-bit (AArch64) / 20-bit (RV64IM)
+    // range; both are reached only through their patched calls.
+    lg_alloc = len(code)
+    code = emit_lg_alloc_routine(code, arch, lg_heap_off, lg_cur_off)
+    // The growth routine's calls to the allocator, patched now that its entry
+    // is known. On i386 the site points at the call's displacement word, so
+    // the target is relative to the end of that word; the two 64-bit targets
+    // use the same convention as emit_call_here.
+    hold lgc = 1
+    while lgc < len(lg_call_sites) {
+      when arch == 0 {
+        code = patch32(code, lg_call_sites[lgc], lg_alloc - (lg_call_sites[lgc] + 4))
+      }
+      when arch == 1 {
+        // a_imm26 takes the delta from the site to the target, and the site is
+        // the branch word itself (emit_call_here's AArch64 convention), so the
+        // target is `lg_alloc` measured from there.
+        code = a_imm26(code, lg_call_sites[lgc], lg_alloc - lg_call_sites[lgc])
+      }
+      when arch == 2 {
+        code = set_w(code, lg_call_sites[lgc], rv_j_word(lg_alloc - lg_call_sites[lgc], 1))
+      }
+      lgc = lgc + 1
+    }
     code = patch_jmp(code, arch, lg_skip, len(code))
   }
 
@@ -20268,7 +21741,7 @@ make run() -> num {
   // behind a jump so control cannot fall into it. It is reached only by the
   // `call` sites, which are patched just below, once its address is final.
   hold dtoa_at = 0 - 1
-  when dbl_st[1] == 1 {
+  when dbl_st[1] == 1 && arch == 0 {
     code = emit_jmp(code, arch)
     hold dtoa_skip = len(code) - 4
     dtoa_at = len(code)
@@ -20324,13 +21797,46 @@ make run() -> num {
     }
   }
 
-  when dbl_st[1] == 1 {
-    hold dc = 0
-    while dc < len(dbl_calls) {
-      code = patch_call(code, arch, dbl_calls[dc], dtoa_at)
-      dc = dc + 1
+  // The helper's stable function offsets and virtual base are known before its
+  // call sites are patched. Reserve a gap larger than the one-MiB brk grant so
+  // a list allocator can never grow through the RX helper mapping.
+  when arch != 0 && dbl_st[3] == 1 {
+    when arch == 2 {
+      dbl_st[4] = 0
+      dbl_st[5] = 652
+      dbl_st[6] = 4776
+    } otherwise {
+      dbl_st[4] = 0
+      dbl_st[5] = 708
+      dbl_st[6] = 2388
     }
-    code = fix_dtoa(code, dtoa_at, dbl_st[0], arch)
+    hold helper_data_mem = len(data)
+    when heap_on == 1 { helper_data_mem = 126976 }
+    hold helper_offset = 8192 + helper_data_mem + 1052672
+    hold helper_rem = helper_offset % 4096
+    when helper_rem > 0 { helper_offset = helper_offset + (4096 - helper_rem) }
+    dbl_st[7] = helper_offset
+  }
+
+  when len(dbl_calls) > 0 {
+    hold dc = 0
+    while dc + 1 < len(dbl_calls) {
+      hold call_site = dbl_calls[dc]
+      hold call_kind = dbl_calls[dc + 1]
+      when call_kind == 0 {
+        code = patch_call(code, arch, call_site, dtoa_at)
+      } otherwise {
+        hold soft_target = dbl_st[7] - 232 + dbl_st[5]
+        when call_kind == 2 { soft_target = dbl_st[7] - 232 + dbl_st[4] }
+        when arch == 2 {
+          code = patch_rv_softfp_call(code, call_site, soft_target)
+        } otherwise {
+          code = a_imm26(code, call_site, soft_target - call_site)
+        }
+      }
+      dc = dc + 2
+    }
+    when arch == 0 && dbl_st[1] == 1 { code = fix_dtoa(code, dtoa_at, dbl_st[0], arch) }
   }
 
   when dbl_st[2] >= 0 {
@@ -20346,6 +21852,7 @@ make run() -> num {
   hold dva = 134512640 + 8192
   when arch != 0 {
     hdrsz = 176
+    when dbl_st[3] == 1 { hdrsz = 232 }
     dva = 4194304 + 8192
   }
   hold data_mem = len(data)

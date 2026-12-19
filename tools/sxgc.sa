@@ -58,6 +58,47 @@ when len(meta_txt) == 0 {
 }
 hold npc = parse_first_int(meta_txt)
 
+// The standalone collector emitter also needs the native r_die address for
+// its malformed-layout refusal path. Resolve it from the first runtime call
+// whose `call builtin die` is recorded before the collector phase, then verify
+// the matching patch.bin site rather than guessing an offset.
+hold die_log_at = find_sub_str(log_text, "call builtin die")
+when die_log_at < 0 {
+  hold e6d0 = fail_gc(1, "emit log has no runtime r_die call")
+}
+hold die_line_at = die_log_at
+while die_line_at > 0 && sx_index(log_text, die_line_at - 1) != 10 {
+  die_line_at = die_line_at - 1
+}
+hold die_call_at = 0
+hold die_hex_i = 0
+while die_hex_i < 6 {
+  hold die_hex = hex_val(sx_index(log_text, die_line_at + die_hex_i))
+  when die_hex < 0 {
+    hold e6d1 = fail_gc(1, "emit log has an invalid r_die call address")
+  }
+  die_call_at = die_call_at * 16 + die_hex
+  die_hex_i = die_hex_i + 1
+}
+when die_call_at >= gc_start {
+  hold e6d2 = fail_gc(1, "runtime r_die call is not before the collector phase")
+}
+hold die_patch_at = die_call_at + 1 // call opcode is one byte before rel32
+hold die_target = 0 - 1
+hold die_patch_hits = 0
+hold die_patch_i = 0
+while die_patch_i < npc {
+  hold prior_at = read_u32_le(patch_in, die_patch_i * 16)
+  when prior_at == die_patch_at {
+    die_target = read_u32_le(patch_in, die_patch_i * 16 + 8)
+    die_patch_hits = die_patch_hits + 1
+  }
+  die_patch_i = die_patch_i + 1
+}
+when die_patch_hits != 1 {
+  hold e6d3 = fail_gc(1, "cannot resolve the unique runtime r_die patch target")
+}
+
 hold st = make_enc_state(gc_start)
 st = emit_gc_all(st)
 st = emit_gc_full_ext(st)
@@ -126,6 +167,13 @@ while i < npc {
     hold sx_at = enc_call_at(st, c_gc_calls)
     hold sx_bi = enc_call_idx(st, c_gc_calls)
     hold sx_to = st[10 + sx_bi]
+    when sx_bi == 20 {
+      // r_mark's fail-closed path calls the runtime r_die builtin.
+      when to != die_target {
+        hold e11d = fail_gc(1, "collector r_die target does not match the runtime")
+      }
+      sx_to = die_target
+    }
     when sx_at != at || sx_to != to {
       hold e11 = fail_gc(1, "collector call patch mismatch against patch.bin")
     }

@@ -1,15 +1,26 @@
-// R02: the growth bound of an empty-origin list.
+// R02: the growth bound of an empty-origin list, and where it comes from.
 //
-// A list that fills its block moves to a block of twice the size on the 60 KiB
-// concat heap, and the heap is never freed, so one list of 32-bit elements
-// holds 4096 of them: 128 + 256 + ... + 16384 bytes are already spent when the
-// block reaches 4096 elements, and the next block would need 32768 more. The
-// push that needs it exits 1 with no output, like the concat heap and the
-// index bounds. This fixture is that 4097th push; `list_grow.sa` is the
-// positive side.
+// A list that fills its block moves to a block of twice the size, bump
+// allocated inside the list heap, and the list heap is the single 1 MiB `brk`
+// grant the image ever asks for. The doubling walks 128 + 256 + ... + 524288
+// bytes of that grant before the block reaches 131072 elements, which is
+// 524288 of the 1048576 bytes; the push after that needs a block of 1048576
+// more, does not fit, and exits 1 with no output, like the concat heap and the
+// index bounds. So one list of 32-bit elements holds 131072 of them, and the
+// 131073rd push refuses.
+//
+// The bound is the language's, not the host's. i386's `brk` would grant more
+// than a megabyte, so an allocator that asked again would refuse at a number
+// that depends on the machine the image runs on -- and on a Linux host with
+// overcommit it would effectively never refuse at all. The allocator compares
+// the block's end against the break it was given instead of raising it a
+// second time, so this fixture exits 1 with no output on i386, AArch64 and
+// RV64IM alike. This is the negative side; `list_grow.sa` is the positive one,
+// `list_grow_exact.sa` pins the exact-fit edge on the concat heap, and
+// `list_grow_local.sa` grows a list inside a frame.
 hold xs = []
 hold i = 0
-while i < 4097 {
+while i < 131073 {
   push(xs, i)
   i = i + 1
 }

@@ -155,17 +155,17 @@ seed/gen2 churn and native parity fixtures remain required. The optional
 `./sx target test-seed-sanitize` includes this probe as its sixth ASan/UBSan
 fixture; **leak detection remains disabled**, not a leak-free claim.
 
-Focused collector/sanitizer gates and new guarded `./sx ci` passed locally.
-Final acceptance additionally requires both new remote jobs to succeed; follow
-[PR #42 checks and completion evidence](https://github.com/sayan9168/sayanox/pull/42).
-Earlier release success is not acceptance for this change.
+At that dated checkpoint the focused collector/sanitizer gates and guarded
+`./sx ci` passed locally before the
+[PR #42 remote acceptance](https://github.com/sayan9168/sayanox/pull/42).
+Later source or claim changes still require their own fresh guarded CI.
 
 ## 1. gen2-compiled programs: conservative mark & sweep (the default)
 
 Programs compiled by `selfhost/gen2` — and by `gen1_min`, which emits the same
 prelude — link a **non-moving, conservative mark & sweep collector**. The
 collector lives in `selfhost/compiler_min.sa` as part of the emitted prelude,
-so it is exercised by every `make gen2`.
+so it is exercised by every `./sx target gen2`.
 
 ### What is managed
 
@@ -197,7 +197,7 @@ for O(1) "is this a block?" checks.
 | `gc_live()` | bytes currently held by the managed heap | `sx_gc_live` |
 | `gc_runs()` | number of collections so far | `sx_gc_count` |
 
-`make test-gc` compiles a Sayanox program that concatenates in a loop, and
+`./sx target test-gc` compiles a Sayanox program that concatenates in a loop, and
 asserts that the heap stays bounded, that a collection happened, that `gc()`
 runs, and that the surviving string is still intact.
 
@@ -220,10 +220,17 @@ collector was in place (see the table in [`STATUS.md`](STATUS.md)).
 
 ### The native collector
 
-`selfhost/native_aot.c` — the x86-64 direct backend — has a real mark & sweep
-collector, not a bump-only arena. It shares the design of §1 (tracing, so
-cycles are not a problem) but is precise about roots instead of fully
-conservative, because the emitter knows exactly where a heap pointer can live.
+`selfhost/native_aot.sa` and its Sayanox runtime/GC libraries — the x86-64
+direct backend — have a real mark & sweep collector, not a bump-only arena.
+Tracing makes cycles safe. Global roots, generated function-frame roots and
+heap-field layouts are precise, but temporary stack values and unmodelled
+runtime spills remain conservative, so this is not fully precise GC. A shadow
+frame chain carries a descriptor for every active generated `make`; its map
+lists pointer-typed parameters and locals. The collector skips those fixed
+frame ranges during its conservative pass, while scanning transient stack gaps
+and the top-level stack to retain values live across an explicit `gc()` inside
+an expression. The native collector currently accepts only exact payload-start
+pointers; interior pointers are not supported as roots.
 
 **Blocks.** Every value the runtime allocates gets a 32-byte header in front of
 a 16-byte-aligned payload:
@@ -232,9 +239,34 @@ a 16-byte-aligned payload:
   +0   size | FREE   bit 0 marks a free block; bits 1-3 are always 0
   +8   magic         SX_BLK_MAGIC, so a stray integer never looks like a block
   +16  mark / next   mark bit during a collection, free-list link otherwise
-  +24  kind          num / str / list / struct
+  +24  kind/layout descriptor (defined below)
   +32  payload
 ```
+
+The `kind` word is the second argument to the native `r_malloc(size, kind)`;
+it is not the source-language type number. Its checked native contract is:
+
+* `0` — byte string. The payload is a NUL-terminated byte sequence and is a
+  leaf, even when aligned bytes happen to resemble an address.
+* `1` — numeric list. Payload words are `length` at +0, `forward-or-0` at +8,
+  `capacity` at +16 and binary64 elements from +24. Only +8 is a heap edge;
+  `0` is the no-forward sentinel, otherwise +8 points to the next list payload.
+  Numeric elements are leaves.
+* `2 + 4*mask + 262144*count` — struct with 1–16 declared 8-byte fields.
+  Bits 2–17 of the descriptor are the field-pointer bitmap and bits 18–22 are
+  the field count. Payload field `i` is at `+8*i`; compiler-resolved `str`,
+  `list` and `struct` fields set bit `i`, while `num` fields leave it clear.
+  Pointer slots are zeroed before field expressions run, so a collection while
+  a literal is only partly initialized sees safe, declared edges.
+* Kind 3, any unsupported kind, reserved descriptor bits, a count/extent
+  mismatch, or bitmap bits beyond `count` terminates with
+  `sx: unsupported native GC layout`. Empty structs are refused by the
+  compiler because the allocator exposes no payload bytes for a zero-sized
+  object.
+
+The descriptor is emitted from the native compiler's actual field kinds and
+`struct` declaration order. It is not inferred from the separate C-output
+compiler's structures.
 
 **Chunks.** Blocks live in `mmap`ped chunks (64 KiB, or page-rounded `need +
 64 KiB + 4 KiB + header` for a big request). Chunks are linked through their
@@ -247,21 +279,34 @@ when at least 48 bytes are left over; otherwise it hands the block out whole
 (keeping its real size, so the walk stays in step). If nothing fits it bumps
 the cursor of the current chunk, and if that is exhausted it maps a new chunk.
 
-**Roots.** Two sources, both scanned by `r_gc`:
+**Roots.** `r_gc` combines three sources:
 
-* *precise* — a root table at `OFF_ROOTS`, filled in after codegen when the
-  kind of every global is final, listing the data-segment offset of every
+* *precise globals* — a root table at `OFF_ROOTS`, filled in after codegen when
+  the kind of every global is final, listing the data-segment offset of every
   string, list and struct slot plus the literal scratch word;
-* *conservative* — every word in `[rsp, OFF_STKTOP)`. `gc()` is an ordinary
-  call that may sit in the middle of an expression, where a half-built value
-  lives only on the machine stack. A word that merely *looks* like a pointer
-  can delay a reclamation and can never cause a false one, because a candidate
-  is only accepted at an exact payload start behind a matching magic word.
+* *precise function frames* — `OFF_FRAME_TOP` links active generated `make`
+  frames. Each frame stores its previous link at `rbp-8`, its static descriptor
+  at `rbp-16`, and pointer-typed parameters/locals at compiler-assigned slots.
+  The descriptor records the fixed frame size and positive `rbp` distances for
+  every mapped slot. There is no liveness pruning: every pointer-typed slot in
+  an active frame remains a root until that frame returns. `r_gc` marks these
+  slots and excludes the complete fixed frame ranges from the conservative scan;
+* *conservative transient stack* — words in the gaps between mapped frames and
+  the whole top-level stack when no generated frame is active. Expression
+  temporaries, outgoing arguments, runtime spills and saved registers can be
+  live there, including across `gc()` in an expression. A word that merely
+  *looks* like a pointer can delay reclamation but cannot cause false
+  reclamation: candidates must be exact payload starts behind a matching magic
+  word.
 
-Marking recurses into `BK_STRUCT` blocks word by word. Strings are leaves;
-lists contain doubles plus the runtime growth-forward pointer, which is traced
-explicitly. A list-valued struct field is therefore safe: its word marks the
-list header, and list marking retains its backing/growth chain.
+`r_mark` sets the block's mark bit before following any edge, so repeated
+aliases, list-forward chains and any future cyclic object graph terminate.
+Kind 0 strings and numeric words are leaves. Kind 1 follows only the declared
+list-forward field at payload+8, retaining the newest list through any old
+alias. Kind 2 follows only the set bits in its compiler-emitted field map; it
+does not scan numeric fields, string bytes or allocator padding as addresses.
+A list-valued struct field marks the list header, whose forward edge then keeps
+the latest grown list reachable.
 
 **Sweep.** Three passes over every chunk: free unmarked blocks (reclaiming
 their bytes) and coalesce adjacent free runs; hand the runs back to the free
@@ -269,16 +314,17 @@ list; then `munmap` any chunk that is now entirely free and is not the chunk
 the bump cursor lives in — without that, a program whose live set keeps
 growing would keep every chunk it ever mapped.
 
-**Trigger.** `r_gccheck` is emitted at every statement boundary, where the only
-heap pointers are globals and the machine stack, and collects once the bytes
-allocated since the last collection pass `max(2 * live, 64 KiB)`.
+**Trigger.** `r_gccheck` is emitted at every statement boundary and collects
+once the bytes allocated since the last collection pass `max(2 * live, 64 KiB)`.
+At those points the root set is the precise global table, precise mapped
+parameters/locals for active functions, and conservative transient stack gaps.
 
 **Language surface.** `gc()`, `gc_live()` and `gc_runs()` are real on native:
 `gc()` collects now and returns the bytes it reclaimed, `gc_live()` reports the
 bytes the last sweep saw alive (plus whatever has been allocated since), and
 `gc_runs()` counts the collections.
 
-`make test-native-mem` pins that contract:
+`./sx target test-native-mem` pins that contract:
 
 * a string doubled 18 times (262144 bytes, far above one 64 KiB chunk) is
   served whole and its last byte reads back correctly;
@@ -293,10 +339,22 @@ bytes the last sweep saw alive (plus whatever has been allocated since), and
   positive live count;
 * strings, list elements and struct fields still read back correctly after
   30000 allocating iterations, so nothing reachable is reclaimed;
-* `test-list-struct-fields` first grows `p.xs` through an alias, then retains
-  the original field pointer through 6000 allocating iterations, requires
-  `gc_runs() > 0`, and iterates the current list; this pins both the
-  `BK_STRUCT` list-pointer root and the list growth-forward tracing path.
+* `test-list-struct-fields` forces a collection while evaluating the first
+  pointer-field initializer and requires `gc_runs()` to increase from its
+  pre-literal baseline. It then grows `p.xs` through an alias and retains the
+  original field pointer through 6000 allocating iterations, iterates the
+  current list, and checks the string, numeric and nested-struct fields. The
+  metadata probe also decodes the emitted descriptors and asserts the exact
+  bitmaps for `str`, `(num, str)` and `(str, num, list, struct)` layouts. These
+  checks pin early pointer-slot initialization, the struct field map and the
+  list growth-forward path. The same target runs `native_stack_map_gc_test.sa`
+  through recursive collection and frame-chain return, decodes the emitted
+  frame sizes/root offsets, then clears those map root counts in a copied ELF
+  and requires its output to change. Native refusal probes mutate the compiled
+  descriptor and require nonzero exit, the exact fail-closed diagnostic, and
+  empty stdout for an unknown kind, a bitmap bit beyond the field count,
+  zero/oversized counts, reserved bits, and an allocation extent too small for
+  the declared fields; zero-field structs are refused before code generation.
 * a program that genuinely *retains* more than 4 MiB (a string doubled 20
   times, 8 MiB live) still dies with the documented `out of memory` message and
   a non-zero exit status, keeping the output it wrote first.
@@ -315,9 +373,15 @@ bytes the last sweep saw alive (plus whatever has been allocated since), and
   backend diagnostic rather than x86 code with guessed semantics. See the
   Stage-2 slice in [`STATUS.md`](STATUS.md).
 
-### The two seeds, measured
+### Historical seed measurements (before the 2026-10-28 profile)
 
-Both seeds are compilers that emit C with a runtime prelude. `make test-seed-gc`
+The measurements and C implementation names below predate the current seed
+list tracing and metadata compaction above. Preserve them as dated evidence,
+not as the current seed-min lifetime policy.
+
+<!-- historical-commands:start -->
+
+Both seeds are compilers that emit C with a runtime prelude. `./sx target test-seed-gc`
 measures what they actually do, under `ulimit -v` address-space caps (4 MiB is
 the floor for a dynamically linked binary: below it `libc.so.6` itself cannot
 be mapped).
@@ -401,29 +465,26 @@ different format (`8388608` where the other three backends print
 `8.38861e+06`), and a program using `%` needs `-lm` *after* the sources on the
 link line, because `sx_modv` calls `fmod`.
 
-* `selfhost/rc_runtime.h` is the standalone reference-counting experiment
-  exercised by `selfhost/rc_runtime_stress.c`. It is the historical slice that
-  `make gc-test` still checks: a managed string header with a reference count,
-  `sx_rc_retain` / `sx_rc_release`, deterministic release at zero, and no
-  background collector.
-* `selfhost/rc_runtime.h` is the standalone reference-counting experiment
-  exercised by `selfhost/rc_runtime_stress.c`. It is the historical slice that
-  `make gc-test` still checks: a managed string header with a reference count,
-  `sx_rc_retain` / `sx_rc_release`, deterministic release at zero, and no
-  background collector.
+* `selfhost/rc_runtime_stress.sa` is the maintained pure-Sayanox model of the
+  retired C reference-counting experiment. `./sx target gc-test` natively
+  compiles and runs it, checking 2,000 concatenations, deterministic slot reuse
+  and `gc-rc-ok`. The deleted `rc_runtime.h` / `rc_runtime_stress.c` pair is no
+  longer a build input, and this model is not a tracing cycle collector.
+
+<!-- historical-commands:end -->
 
 ## Stress tests
 
 ```sh
-make gc-test         # reference-counting runtime slice (2000 concats, length + ok)
-make test-gc         # gen2 mark & sweep: bounded heap, collections, gc()/gc_live()
-make test-native-mem # native mark & sweep: churn inside a 4 MiB cap, no UAF
-make test-list-struct-fields # seed/native list-field aliases + native GC root probe
-make test-seed-gc    # both seeds: builder + freeing assignment, no-op gc(),
-                     # live-object counts, and what each one does under a cap
-make test-seed-collector # seed-min/gen2/native on one fixture: 4,000,000
-                     # dropped temporaries, a borrowed read and an untouched
-                     # 512 KiB live string, all inside a 64 MiB cap
+./sx target gc-test         # Sayanox reference-counted pool model (2000 concats + reuse)
+./sx target test-gc         # gen2 mark & sweep: bounded heap, collections, gc()/gc_live()
+./sx target test-native-mem # native mark & sweep: churn inside a 4 MiB cap, no UAF
+./sx target test-list-struct-fields # seed/native list-field aliases + native GC root probe
+./sx target test-seed-gc    # seed-min collector counters/churn/caps; full-seed
+                     # no-op gc(), live-object counts and its 64 MiB cap
+./sx target test-seed-collector # 4,000,000-temporary seed/gen2/native parity
+                     # plus metadata compaction/failure probes at O0/O2 and
+                     # ASan+UBSan, with borrowed/live-string retention checks
 ```
 
 `test-seed-gc` also pins gen2's behaviour under address-space pressure: its
@@ -435,10 +496,10 @@ hash table) and `malloc` (sort array, new block); all three sites now exit 1
 with `sx: out of memory`, and the target asserts the three checks are present
 in the generated C.
 
-CI runs these as part of `make test`. Since 2026-10-22 the `.sa -> gen1`
+CI runs these as part of `./sx target test`. Since 2026-10-22 the `.sa -> gen1`
 bootstrap path *does* include a collector: `gen1_min` is a seed-emitted program
 like any other, so it collects while it compiles. The gate that keeps that
-honest is `make true-selfhost` plus `test-seed-bootstrap-budget` — the C it
+honest is `./sx target true-selfhost` plus `test-seed-bootstrap-budget` — the C it
 emits must stay byte-identical to the uncapped gen2 C.
 
 ## What is not implemented
@@ -446,19 +507,29 @@ emits must stay byte-identical to the uncapped gen2 C.
 * No concurrent or incremental collector.
 * No moving/compacting collector.
 * No finalizers or weak references.
-* No cycle problem *for the collector* (tracing reclaims cycles), but the
-  `rc_runtime.h` slice cannot reclaim cycles.
+* No cycle problem *for the tracing collectors* (tracing reclaims cycles); the
+  retired C RC experiment and the maintained `rc_runtime_stress.sa` pool model
+  are not cycle-collecting runtimes.
 * No compacting or generational collector on either backend: blocks never
   move, so a long-running program can fragment.
-* Not every C `malloc` in the compiler tooling is managed.
-* No collector in the **full** seed: its reference counts are measured not to
-  release in loops. `sxc_seed_min` does collect since 2026-10-22, but only
-  builder strings — seed lists (`sx_list` and their element buffers) are plain
-  `malloc` there and are still never freed.
+* Not every allocation made by host leaf tools or outside a generated
+  runtime's managed registry is covered by Sayanox's collector contract.
+* No collector in the compatibility **full** seed (`sxc_seed`): its reference
+  counts are measured not to release in loops. The current `sxc_seed_min`
+  profile does collect builder strings, list headers and backing buffers,
+  including transitive non-string payload edges; roots remain conservative.
 * No heap-threshold tuning knob: gen2's 8 MiB first-collection threshold is a
   constant in the emitted runtime, which is why it needs more address space
   than native for the same churn.
 
+## Historical implementation notes
+
+The dated sections below preserve earlier measurements and commands. Where
+they say a seed list is never freed, a registry never shrinks, or full-language
+self-hosting is not claimed, later sections and [STATUS](STATUS.md) supersede
+them. They are evidence for their dates, not the current boundary.
+
+<!-- historical-commands:start -->
 ### Finite no-GC bootstrap budget and repeatable sanitizers (2026-10-16)
 
 This increment deliberately keeps the seed runtime unchanged: no RC, freelist,
@@ -504,9 +575,10 @@ bounded-heap runtime on the strength of these tests.
 All four required gates passed in order (`doctor`, `true-selfhost`, `gen3`,
 `native-test`), including byte-identical gen3/gen4. Actual combined stdout/stderr:
 [`2026-10-16 seed budget logs`](gate-logs/2026-10-16-seed-budget/).
-`sanitize.log` and `bootstrap-budget.log` record the optional evidence. The new
-recipes use C, make and shell/utilities only; no interpreter was added to the
-bootstrap path. Full-language self-host is still not claimed.
+`sanitize.log` and `bootstrap-budget.log` record the optional evidence. At
+this checkpoint the recipes used generated C, the Makefile and shell utilities;
+the maintained C/Makefile implementation was retired later. Full-language
+self-hosting was not yet claimed at this date.
 
 ### A collector in the bootstrap seed (2026-10-22)
 
@@ -599,3 +671,5 @@ stored strings in heap objects would have to trace them.
 `make test-seed-gc`, `make test-seed-borrow`, `make test-seed-sanitize`,
 `make test-seed-bootstrap-budget`, and above all `make true-selfhost` and
 `make gen3`, which now run the collector inside the bootstrap itself.
+
+<!-- historical-commands:end -->

@@ -78,7 +78,9 @@ and is wired into `test-stdlib-next` for seed-min, gen2 and x86-64 native AOT.
 The full target passed locally on 2026-12-06, including the toolkit on all
 three lanes; an earlier attempt had timed out. This library is not claimed to
 run on `native32`: that backend still has R02 limitations, including
-list parameters/results and runtime floating-point support on AArch64/RV64IM.
+list parameters/results and double-call/list/index support on AArch64/RV64IM
+(whose scalar run-time-FP slice does not make the toolkit's full surface
+native32-compatible).
 
 A separate local integration probe also compared CSV parsing, JSON export and
 exact sums/means/grouping against Python's `csv`, `json` and `decimal` modules;

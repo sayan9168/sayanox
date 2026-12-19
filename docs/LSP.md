@@ -17,9 +17,9 @@ tools/sayanox_lsp < session.txt        # or wire it into an editor
 
 | Method | Support |
 |--------|---------|
-| `initialize` | yes — `textDocumentSync: {openClose: true, change: 2}` (incremental, full replacements still accepted), completion/hover/definition/documentSymbol/references/formatting/workspaceSymbol/diagnostic/rename/signatureHelp/codeAction providers, `positionEncoding: utf-16`, `serverInfo: sayanox-lsp 2.0` |
+| `initialize` | yes — `textDocumentSync: {openClose: true, change: 2}` (incremental, full replacements still accepted), completion/hover/definition/documentSymbol/references/formatting/workspaceSymbol/diagnostic/rename (with prepareRename)/signatureHelp/codeAction providers, `positionEncoding: utf-16`, `serverInfo: sayanox-lsp 2.0` |
 | `initialized` | yes |
-| `textDocument/didOpen` | yes — stores the document in the open-document table (four slots) and publishes diagnostics |
+| `textDocument/didOpen` | yes — stores the document in the open-document table (six slots; a seventh open evicts the oldest) and publishes diagnostics |
 | `textDocument/didChange` | yes — incremental (up to eight `range` + `text` objects, applied in order) and full-text changes; rewrites that document's slot and re-publishes its diagnostics |
 | `textDocument/didClose` | yes — clears that document's slot, publishes empty diagnostics for its URI and stops serving it |
 | `textDocument/publishDiagnostics` | on every open/change |
@@ -28,11 +28,12 @@ tools/sayanox_lsp < session.txt        # or wire it into an editor
 | `textDocument/completion` | keywords/builtins plus lexical document/import symbols and namespaced module members; prefix-filtered user symbols, duplicate labels suppressed |
 | `textDocument/hover` | builtin documentation, a `make` signature, or the variable's declaration |
 | `textDocument/definition` | jumps to the **binder** of the word under the cursor: a parameter or a `hold` in the enclosing function body, else the top-level `make` / `hold` / `struct` line (2026-10-22) |
-| `textDocument/references` | every occurrence of the word under the cursor **in the scope that binds it**: a local or parameter is reported inside its own function body only, a top-level name across **open documents plus eligible workspace disk files**, as `Location[]` with UTF-16 columns that cover the whole word. Words inside string literals and `//` comments are not occurrences. `context.includeDeclaration: false` leaves out the binder; a position that is not on a word answers `[]` |
-| `workspace/symbol` | symbols from open buffers plus a bounded scan of the initialized local folder; case-insensitive substring query. Open buffers override disk copies; queries refresh the disk snapshot. See limits below |
+| `textDocument/references` | (currently scans the first four open buffers directly; see R05) every occurrence of the word under the cursor **in the scope that binds it**: a local or parameter is reported inside its own function body only, a top-level name across **open documents plus eligible workspace disk files**, as `Location[]` with UTF-16 columns that cover the whole word. Words inside string literals and `//` comments are not occurrences. `context.includeDeclaration: false` leaves out the binder; a position that is not on a word answers `[]` |
+| `workspace/symbol` | (currently scans the first four open buffers directly; see R05) symbols from open buffers plus a bounded scan of the initialized local folder; case-insensitive substring query. Open buffers override disk copies; queries refresh the disk snapshot. See limits below |
 | `textDocument/formatting` | the `tools/sxfmt.sa` rule set over the protocol: one whole-buffer `TextEdit`, or `[]` when the document is already formatted |
 | `textDocument/rename` | a `WorkspaceEdit` with the same resolution as references: a local is renamed **inside its own body**, a top-level name in **every open document and every indexed folder file** (declaration included, strings and comments left alone); the new name must be an identifier, otherwise `null` |
-| `textDocument/signatureHelp` | the declaration of the innermost call enclosing the cursor **on the same line, in the same document**, with its parameter list and the argument index the cursor is in; `null` when no declaration is found |
+| `textDocument/signatureHelp` | the declaration and active parameter of the innermost call, including multiline and qualified `alias.fn(...)` calls covered by `test-lsp-ide`; `null` when no declaration is found |
+| `textDocument/prepareRename` | range and placeholder for an identifier when the client negotiates `prepareProvider`; refuses keywords, builtins, numbers, strings and comments |
 | `textDocument/codeAction` | one action, "Format this Sayanox document", carrying the whole-buffer formatting edit; `[]` when the document is already formatted |
 | `workspace/didChangeWatchedFiles` | yes (2026-10-22) — registered with `client/registerCapability` for `**/*.sa` when the client offers dynamic registration; each change re-reads the file and publishes its diagnostics, a delete clears them, and files the client has open are left to `didChange` |
 | `shutdown` / `exit` | yes (EOF also ends the session) |
@@ -95,24 +96,21 @@ nvim.api.nvim_create_autocmd("FileType", {
   `\uXXXX`), a JSON writer with escaping, the document scanner, the diagnostic
   pass, symbols, completion, hover, definition, references, the formatter and
   the framing loop.
-* `tools/sxlsp_probe.sa` pipes six real sessions into the binary —
-  (1) initialize, didOpen, hover, definition, documentSymbol, completion,
-  diagnostic, didChange, shutdown, exit; (2) a closed document; (3) the
-  four-slot cap; (4) references with and without the declaration, plus a
-  non-word position; (5) workspace/symbol and formatting; (6) rename across
-  the open documents, signature help on a two-parameter call, and the format
-  code action (offered, then empty once formatted); (7) incremental sync — the
-  advertised `change: 2` capability, a range replacement, the dropped old
-  identifier, a line deletion and an out-of-range clamp; (8) three change
-  objects in one notification — two replacements and an insertion — and prints
-  one line per verified fact, 47 in all. `./sx target test-lsp` asserts that exact list, and
-  the target is part of the `true-selfhost-min` gate — i.e. the LSP is
-  exercised by `./sx target test`.
-* The server keeps up to **four documents** open. It applies up to eight `range`
-  edits per `didChange` notification, in order, and still accepts full
-  replacements. It advertises
-  UTF-16 positions and converts UTF-8 scanner offsets at the protocol
-  boundary.
+* `tools/sxlsp_probe.sa` drives real framed sessions through initialization,
+  open/change/close, diagnostics, hover, definition, symbols, completion,
+  six-slot eviction, references, formatting, rename, signature help, code
+  actions, incremental edits and malformed frames. `./sx target test-lsp`
+  checks its exact output and is part of the minimum self-hosting acceptance
+  chain; `test-lsp-robust`, `test-lsp-semantic`, `test-lsp-workspace`,
+  `test-lsp-types` and `test-lsp-ide` cover their named extensions.
+* The server keeps up to **six documents** open; a seventh open evicts the
+  oldest slot. It applies up to eight `range` edits per `didChange`
+  notification, in order, and still accepts full replacements. Cross-buffer
+  coverage is not yet uniform: `references` and `workspace/symbol` dispatch
+  currently scan slots 0–3 directly, and some shared lookup helpers still take
+  four overlays. R05 tracks framed slot-5/slot-6 regression coverage rather
+  than claiming uniform six-buffer semantics. Positions are UTF-16 at the
+  protocol boundary.
 
 ## Incremental text sync (2026-10-31)
 
@@ -325,32 +323,28 @@ the gate was confirmed to be discriminating rather than decorative.
 For compiler-backed/incremental analysis work beyond these limits, see
 [REMAINING_WORK](REMAINING_WORK.md). This server is not IDE-complete.
 
-## Module Import Matrix (R05 Gap)
+## Module-aware IDE coverage and remaining R05 gaps
 
-The LSP implementation (`tools/sayanox_lsp.sa`) currently supports:
-- `initialize`, `didOpen`, `didChange`, `didClose`, `publishDiagnostics`,
-  `diagnostic`, `documentSymbol`, `completion`, `hover`, `definition`,
-  `references`, `formatting`, `rename`, `signatureHelp`, `codeAction`,
-  `workspace/symbol`, `workspace/didChangeWatchedFiles`.
+`./sx target test-lsp-ide` is the maintained module-aware protocol gate. It
+pins `prepareRename` negotiation/refusals, namespaced `module ... from`
+diagnostics, cross-file hover and definition (alias, qualified function and
+struct field), struct-return inference, multiline qualified `signatureHelp`
+and lexical block-scope shadowing. `./sx target test-lsp-workspace` separately
+pins the bounded disk index and open-overlay precedence. There is no target
+named `test-lsp-module-matrix`.
 
-**Missing Module Import Matrix Documentation:**
-- Explicit matrix for `module ... from` request support across different
-  backends (C-output vs Native AOT) and IDE plugin reliability.
-- Documentation preview for `docs/LSP.md` changes, published by
-  `.github/workflows/docs.yml`.
-- Verification that `tools/sayanox_lsp.sa` handles `module ... from` imports
-  in the `workspace/symbol` and `references` queries (currently limited to
-  six open buffers and 128-file folder index).
+Still open under R05:
 
-**CI/CD Integration:**
-- The LSP module import matrix belongs to the acceptance chain
-  (`./sx target test-lsp-module-matrix`), never to a deployment recipe.
-- Documentation previews are published by `.github/workflows/docs.yml` on
-  `pull_request` and on `main`; the deployment lives there because an armed
-  `ci.yml` job forbids `node` and `curl` after `./sx ci-guard` runs. See [CI](CI.md).
+- A request-by-request module support matrix and real editor-plugin checks.
+- Uniform five/six-open-buffer coverage for every request and shared lookup
+  helper, with framed negative/eviction controls.
+- Workspace-wide diagnostic push, compiler-grade incremental re-parsing and
+  project-scale indexing/invalidation beyond the six open slots, 128-file
+  manifest and 2 MiB index bounds.
 
-See [REMAINING_WORK.md](REMAINING_WORK.md) for the R05 gap register and
-[STATUS.md](STATUS.md) for the 2026-11-12 decimal negative controls update.
+Documentation rendering and optional Vercel preview deployment live in
+`.github/workflows/docs.yml`, outside guarded acceptance jobs. See [CI](CI.md),
+[REMAINING_WORK](REMAINING_WORK.md) and [STATUS](STATUS.md).
 
 ## References, workspace symbols and formatting (2026-10-13)
 
@@ -422,182 +416,3 @@ the formatter program (`hold x = 1  ` with trailing spaces, a `}` and a `//`
 inside a string literal, a nested block) and asserts the indentation, the
 stripped trailing whitespace and the whole-buffer range, which is what makes
 "the LSP formats like `sxfmt`" a checked claim rather than a comment.
-
-## Bounded local workspace folder index (2026-10-16)
-
-The built server now finds declarations and references in `.sa` files that
-were **never opened**, including subdirectories and more than four disk files.
-This is an on-demand filesystem snapshot index, not a persistent/incremental
-symbol database. Each `workspace/symbol` or `textDocument/references` refreshes
-the manifest and reads eligible disk files. No shell command or external
-indexing service runs.
-
-### Root, overlay and refresh behavior
-
-* `initialize.params.rootUri` selects one local folder. If absent/null/empty,
-  the first `workspaceFolders` URI is used. Only `file:///...` and
-  `file://localhost/...` are accepted; percent escapes are decoded and the
-  root is canonicalized with `realpath`. Invalid escapes, encoded NUL,
-  nonexistent roots and nonlocal/HTTP roots give an empty disk index, without
-  breaking later requests. No root means the prior open-buffer behavior.
-* `workspace/symbol` merges the six open buffers with eligible disk symbols.
-  An exactly matching open URI suppresses its disk copy, so unsaved text wins
-  and a declaration is not duplicated. Matching uses canonical percent-encoded
-  file URIs; alternate URI aliases/symlink spellings are not unified.
-* `references` can take its cursor word from an unopened eligible disk file
-  and search all open buffers plus eligible disk files. Existing UTF-16 range
-  generation and `includeDeclaration` filtering are reused. Closed files are
-  read only—no workspace file edits are made.
-* Closing a buffer restores its disk view for these two methods. A fifth open
-  buffer still evicts one of the four unsaved overlays; its eligible disk copy
-  can then be searched, but unsaved evicted text is not retained.
-* Edits, new files and deletion on disk are observed on the next query, and
-  since 2026-10-22 a client that supports `workspace/didChangeWatchedFiles`
-  also gets diagnostics for a changed file without querying. There is still no
-  background worker and no cancellation. Queries are synchronous and a large
-  folder can be slow.
-* Folder changes after initialization, multiple workspace roots, `rootPath`,
-  remote/virtual filesystems and scanning dependencies outside the selected
-  root are not implemented.
-
-### Actual scan limits
-
-`workspace_manifest` in `tools/sayanox_lsp.sa` walks the folder with the
-Sayanox directory builtins (`read_dir`, `path_kind`, `path_size`,
-`path_real`). The limits are:
-
-* 128 regular `.sa` files; 256 KiB per file; a 2 MiB manifest;
-* depth 16 below the selected root and at most 4,096 names per directory
-  (the `read_dir` cap);
-* no symlink traversal (`lstat`, so kind 3 is skipped); hidden entries and
-  `node_modules`, `build`, `dist`, `target`, `vendor` are skipped; filenames
-  containing CR/LF are skipped by `read_dir`.
-
-Traversal delegates directory ordering to the runtime's `read_dir`; the first
-128 eligible files in the resulting walk form the index. Beyond directory
-collection limits, the subset can depend on filesystem enumeration order.
-Do not rely on a stable cross-platform choice of files in an oversized tree.
-The current Sayanox walk applies the 128-file and 2 MiB manifest caps to the
-finished listing; these are index-size limits, not a total traversal-memory
-or hostile-filesystem guarantee. The 128-file cap test pins the index bound.
-
-Unreadable/oversized/skipped files and files beyond a cap simply do not
-contribute. There is **no truncation/progress notification** yet. These filters are not a total
-process-memory bound, hostile-filesystem sandbox, race-proof symlink defense
-or stable cross-query snapshot: files can change while a query runs.
-
-### Build and test boundary
-
-The current build is `./sx target lsp`: the driver compiles
-`tools/sayanox_lsp.sa` with the source-built native Sayanox compiler, with no
-legacy C-emitter fallback. The folder index and binder are ordinary Sayanox.
-The retired header and generated binder are historical implementation details,
-not current build dependencies. Use the supported driver rather than a deleted
-Makefile or old shell wrapper.
-
-Both `test-lsp` and `test-lsp-robust` now require `test-lsp-workspace`.
-The test client `tools/lsp_workspace_test.sa` is Sayanox too: it spawns the
-server with the language's own `spawn`/`child_send`/`child_line`/`child_recv`/
-`child_close` builtins and reads actual `Content-Length` frames with
-handshakes (no timing sleeps or interpreter). It checks unopened/nested file
-symbols, case-insensitive query, references with/without declarations, URI
-encoding for spaces, more than four disk files, open overlay precedence and
-no duplicates, close fallback, disk edit/delete refresh, first workspace
-folder, invalid/nonlocal roots, symlink/hidden/oversized filtering and the
-128-file cap. Existing protocol, Unicode and four-buffer probes remain.
-Logs: [2026-10-16 workspace LSP](gate-logs/2026-10-16-lsp-workspace/).
-
-### Remaining IDE gaps — still not IDE-complete
-
-*Updated 2026-10-24: `hover`, `definition`, and `signatureHelp` now perform
-static type inference and cross-file resolution across `use "..."` imports,
-open overlays, and unopened indexed workspace `.sa` files (`./sx target test-lsp-types`,
-`tools/lsp_types_test.sa`), including parameter types, cross-file call return
-types, struct field hover/definition (`p.x`), and single-parameter generic
-struct field substitution (`Box<num>.val -> num`).*
-
-What remains open is stated plainly: the analyzer is still a line- and
-brace-oriented scanner rather than the full `gen2` front end. Shadowing inside
-nested `when`/`while` blocks of the same function body is not distinguished
-from the body's own binding, multi-line call expressions are not parsed by
-`signatureHelp`, code actions offer formatting only, and there is no
-workspace-wide diagnostic push beyond watched-file notifications (up to 32 per
-notification). Six open-buffer slots and the 128-file / 256 KiB folder cap
-remain. These improvements do not establish IDE completeness.
-
-## Semantic resolution, folder rename and file watching (2026-10-22)
-
-Three gaps closed in one increment, all in `tools/sayanox_lsp.sa`, all checked
-by `./sx target test-lsp-semantic` (required by `test-lsp` and `test-lsp-robust`).
-
-**Scope.** Five helpers do the work: `brace_delta` reads one line's brace
-balance the way the formatter does (quotes and `//` excluded), `fn_open_line`
-finds the `make` whose body contains a line, `fn_close_line` finds where that
-body ends, `sig_param` tells whether a signature declares a given parameter,
-and `local_decl_line` finds the `hold`/`for`/parameter that binds a name
-inside a body. `top_decl_line` is the other half: the first `make`, `struct`
-or `hold` written at depth 0. Definition answers the local binder when there
-is one and the top-level binder otherwise; references and rename pass the
-body's line range to the scanner, which now also skips words inside string
-literals and comments.
-
-The fixture that pins it declares `total` three times (two function bodies and
-the top level) and `count` twice, and puts both names inside a string and a
-comment. The checks are exact: definition from inside the second body answers
-*its* `hold`, not the first body's; a reference search on a parameter answers
-exactly two locations; a reference search on the local `total` answers exactly
-four, skipping the string, the comment, the other body and the global.
-
-**Folder-wide rename.** `workspace_rename` walks the same bounded folder index
-`workspace/symbol` and `references` use, and adds one `"uri":[edits]` entry per
-indexed file the client does not have open. The gate renames a function
-declared in an open buffer and used twice in a file that was never opened, and
-requires both URIs and all four edits in the one `WorkspaceEdit`.
-
-**File watching.** On `initialized`, when the client's capabilities mention
-`didChangeWatchedFiles`, the server sends `client/registerCapability` for
-`**/*.sa` (kind 7: create, change, delete). A client that does not offer
-dynamic registration is sent nothing, and its session is byte-for-byte what it
-was before. Each `workspace/didChangeWatchedFiles` notification refreshes the
-folder index and publishes diagnostics per changed file: the file is re-read
-from disk, a `type: 3` (deleted) or unreadable file publishes `[]` to clear
-its diagnostics, and a file the client has open is skipped because `didChange`
-already owns it. At most 32 changes are answered per notification, so a branch
-checkout cannot make the server write an unbounded burst of frames. The
-client's reply to the registration request — a body with an `id`, a `result`
-and no `method` — is now ignored instead of answered with `-32600`.
-
-The test client is `tools/lsp_semantic_test.sa`, Sayanox like the folder one,
-driving real framed sessions through `spawn`/`child_send`/`child_line`/`child_recv`. Run
-against the previous server binary it fails on its first check, which is how
-the gate was confirmed to be discriminating rather than decorative.
-
-For compiler-backed/incremental analysis work beyond these limits, see
-[REMAINING_WORK](REMAINING_WORK.md). This server is not IDE-complete.
-
-## Module Import Matrix (R05 Gap)
-
-The LSP implementation (`tools/sayanox_lsp.sa`) currently supports:
-- `initialize`, `didOpen`, `didChange`, `didClose`, `publishDiagnostics`,
-  `diagnostic`, `documentSymbol`, `completion`, `hover`, `definition`,
-  `references`, `formatting`, `rename`, `signatureHelp`, `codeAction`,
-  `workspace/symbol`, `workspace/didChangeWatchedFiles`.
-
-**Missing Module Import Matrix Documentation:**
-- Explicit matrix for `module ... from` request support across different
-  backends (C-output vs Native AOT) and IDE plugin reliability.
-- Documentation preview for `docs/LSP.md` changes, published by
-  `.github/workflows/docs.yml`.
-- Verification that `tools/sayanox_lsp.sa` handles `module ... from` imports
-  in the `workspace/symbol` and `references` queries (currently limited to
-  six open buffers and 128-file folder index).
-
-**CI/CD Integration:**
-- The LSP module import matrix belongs to the acceptance chain
-  (`./sx target test-lsp-module-matrix`), never to a deployment recipe.
-- Documentation previews are published by `.github/workflows/docs.yml` on
-  `pull_request` and on `main`; the deployment lives there because an armed
-  `ci.yml` job forbids `node` and `curl` after `./sx ci-guard` runs. See [CI](CI.md).
-
-See [REMAINING_WORK.md](REMAINING_WORK.md) for the R05 gap register and
-[STATUS.md](STATUS.md) for the 2026-11-12 decimal negative controls update.

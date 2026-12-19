@@ -322,6 +322,88 @@ make parse_uint(s: str) -> num {
   give v
 }
 
+// ---- The list heap arena ---------------------------------------------------
+// The image window ends at 0x424000 and everything above it up to 0x600000 is
+// the arena a program may raise its break into: 1,835,008 bytes, 448 pages.
+// It is *not* loaded eagerly -- a program that grows a list may touch megabytes
+// and img_mem is a Sayanox list -- so it is a sparse side list indexed from
+// sim_brk_base. Only the pages `brk` has granted are mapped; a byte above the
+// break faults, which is what a program that walks past its own block sees.
+hold sim_brk_base = 4341760
+hold sim_brk_end = 6291456
+hold sim_brk_cur = 4341760
+// One optional RX helper PT_LOAD may sit beyond the native32 image's bounded
+// brk grant. Keep it in its own compact byte list instead of treating it as
+// writable heap space or allocating the address gap inside img_mem.
+hold sim_helper_base = 0
+hold sim_helper_flags = 0
+hold sim_helper = []
+// The arena's bytes, grown on demand: sim_arena[i] is the byte at
+// sim_brk_base + i. arena_len tracks how much of it an image has touched.
+hold sim_arena = []
+// The guest program counter of the instruction being executed, kept current by
+// both execution loops so a memory fault can name the instruction that caused
+// it. Without it a refusal reads "unmapped memory access at vaddr 0" and there
+// is no way to tell which load or store got there.
+hold isa_pc = 0
+
+// One past the last mapped byte of the arena: the break rounded up to a page.
+make sim_brk_page_end() -> num {
+  hold rem = rem_u32(sim_brk_cur - sim_brk_base, 4096)
+  when rem == 0 {
+    give sim_brk_cur
+  }
+  give sim_brk_cur + 4096 - rem
+}
+
+// The `brk` syscall: `want` is the address the program asks the break to move
+// to, and the answer is the break the process now has -- the new one when the
+// raise fit inside the arena, the old one when it did not, exactly as Linux
+// answers. 0 asks for the current break without moving it, which is what every
+// allocator does first.
+make sim_brk(want: num) -> num {
+  when want == 0 {
+    give sim_brk_cur
+  }
+  when want < sim_brk_base {
+    give sim_brk_cur
+  }
+  when want > sim_brk_end {
+    give sim_brk_cur
+  }
+  sim_brk_cur = want
+  give want
+}
+
+make arena_get(off: num) -> num {
+  when off < len(sim_arena) {
+    give sim_arena[off]
+  }
+  give 0
+}
+
+make arena_put(off: num, vb: num) -> num {
+  hold i = len(sim_arena)
+  while i <= off {
+    sim_arena = push(sim_arena, 0)
+    i = i + 1
+  }
+  sim_arena[off] = bit_and(vb, 255)
+  give 0
+}
+
+make arena_ld32(off: num) -> num {
+  give arena_get(off) + arena_get(off + 1) * 256 + arena_get(off + 2) * 65536 + arena_get(off + 3) * 16777216
+}
+
+make arena_st32(off: num, u: num) -> num {
+  hold z0 = arena_put(off, bit_and(u, 255))
+  hold z1 = arena_put(off + 1, bit_and(shr(u, 8), 255))
+  hold z2 = arena_put(off + 2, bit_and(shr(u, 16), 255))
+  hold z3 = arena_put(off + 3, bit_and(shr(u, 24), 255))
+  give 0
+}
+
 make u32(v: num) -> num {
   hold r = v % 4294967296
   when r < 0 {
@@ -550,6 +632,59 @@ make a64_shift_operand(lo: num, hi: num, shamt: num, shtype: num, sf: num) -> li
     }
   }
   give [ol, oh]
+}
+
+// Decode the architectural logical-immediate bitmask using an element-sized
+// bit loop. Keeping the mask as two u32 limbs avoids representing any value
+// above 2^53 in the source language's number type.
+make a64_logimm_mask(n: num, immr: num, imms: num, sf: num, out: list) -> num {
+  when sf == 0 && n != 0 {
+    give 0
+  }
+  hold selector = n * 64 + (63 - imms)
+  when selector == 0 {
+    give 0
+  }
+  hold bitlen = 0
+  hold probe = selector
+  while probe >= 2 {
+    probe = probe / 2
+    bitlen = bitlen + 1
+  }
+  when bitlen < 1 || bitlen > 6 || (sf == 0 && bitlen > 5) {
+    give 0
+  }
+  hold esize = 1
+  hold ei = 0
+  while ei < bitlen {
+    esize = esize * 2
+    ei = ei + 1
+  }
+  hold levels = esize - 1
+  hold sbit = bit_and(imms, levels)
+  hold rbit = bit_and(immr, levels)
+  when sbit == levels {
+    give 0
+  }
+  hold width = 32
+  when sf == 1 { width = 64 }
+  hold lo_mask = 0
+  hold hi_mask = 0
+  hold bitpos = 0
+  while bitpos < width {
+    hold elem_pos = (bitpos % esize + rbit) % esize
+    when elem_pos <= sbit {
+      when bitpos < 32 {
+        lo_mask = lo_mask + shl(1, bitpos)
+      } otherwise {
+        hi_mask = hi_mask + shl(1, bitpos - 32)
+      }
+    }
+    bitpos = bitpos + 1
+  }
+  out[0] = u32(lo_mask)
+  out[1] = u32(hi_mask)
+  give 1
 }
 
 make a64_clip(lo: num, hi: num, bits: num, out: list) -> num {
@@ -1067,6 +1202,59 @@ make sltu64(alo: num, ahi: num, blo: num, bhi: num) -> num {
 }
 
 // Scalar IEEE-754 helpers shared by the RV64D and AArch64 scalar-FP decoders.
+make fp64_is_nan(hi: num, lo: num) -> num {
+  hold uhi = u32(hi)
+  hold ulo = u32(lo)
+  hold exp = bit_and(shr(uhi, 20), 2047)
+  hold frac_hi = bit_and(uhi, 1048575)
+  when exp == 2047 && (frac_hi != 0 || ulo != 0) { give 1 }
+  give 0
+}
+
+make fp64_is_inf(hi: num, lo: num) -> num {
+  hold uhi = u32(hi)
+  when bit_and(shr(uhi, 20), 2047) == 2047 && bit_and(uhi, 1048575) == 0 && u32(lo) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make fp64_is_zero(hi: num, lo: num) -> num {
+  when bit_and(u32(hi), 2147483647) == 0 && u32(lo) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// Compare two raw binary64 bit patterns without converting infinities/NaNs
+// through the host number representation. Return 2 for unordered, otherwise
+// -1, 0, or 1.
+make fp64_cmp(ahi: num, alo: num, bhi: num, blo: num) -> num {
+  when fp64_is_nan(ahi, alo) == 1 || fp64_is_nan(bhi, blo) == 1 { give 2 }
+  hold ua = u32(ahi)
+  hold ub = u32(bhi)
+  hold la = u32(alo)
+  hold lb = u32(blo)
+  hold sa = shr(ua, 31)
+  hold sb = shr(ub, 31)
+  hold ma = bit_and(ua, 2147483647)
+  hold mb = bit_and(ub, 2147483647)
+  when ma == 0 && la == 0 && mb == 0 && lb == 0 { give 0 }
+  when sa != sb {
+    when sa == 1 { give -1 }
+    give 1
+  }
+  hold ord = 0
+  when ma < mb { ord = -1 }
+  when ma > mb { ord = 1 }
+  when ma == mb {
+    when la < lb { ord = -1 }
+    when la > lb { ord = 1 }
+  }
+  when sa == 1 { ord = 0 - ord }
+  give ord
+}
+
 make fp64_to_num(hi: num, lo: num) -> num {
   hold uhi = u32(hi)
   hold ulo = u32(lo)
@@ -1116,6 +1304,13 @@ make num_to_fp64(v: num, out_hl: list) -> num {
   while x >= 2.0 && exp < 2047 {
     x = x / 2.0
     exp = exp + 1
+  }
+  // Host arithmetic can overflow to infinity; do not feed it to the mantissa
+  // extraction below, where infinity would otherwise turn into zero.
+  when exp >= 2047 {
+    out_hl[0] = u32(shl(sign, 31) + 2146435072) // signed infinity
+    out_hl[1] = 0
+    give 0
   }
   while x < 1.0 && exp > 1 {
     x = x * 2.0
@@ -1221,6 +1416,7 @@ make rd_u64_lo(bs: list, off: num) -> num {
 // ---- Virtual Memory Model -------------------------------------------------
 // Image window: [0x400000 .. 0x424000) (147,456 bytes; 36 pages of 4096 B)
 //   page_perm[0..35]: bit 1 = R, bit 2 = W, bit 4 = X (matches ELF PF_X=1, PF_W=2, PF_R=4)
+// Optional helper text is mapped separately as RX at its exact PT_LOAD address.
 // Stack window: [0x7FFF0000 .. 0x80000000) (65,536 bytes, RW)
 
 make mem_check(page_perm: list, addr: num, size: num, req_pf: num) -> num {
@@ -1245,6 +1441,33 @@ make mem_check(page_perm: list, addr: num, size: num, req_pf: num) -> num {
     }
     give 1
   }
+  // The optional compiler helper is a separate RX mapping and never part of
+  // the brk arena. Its exact segment bounds are loaded from the ELF header.
+  when sim_helper_base > 0 && addr >= sim_helper_base && last < sim_helper_base + len(sim_helper) {
+    when bit_and(sim_helper_flags, req_pf) != req_pf {
+      hold fh = fail_isa(1, concat("helper memory permission fault at vaddr ", istr(addr)))
+    }
+    give 4
+  }
+  // List-heap arena: 4341760 .. 6291455, RW, as far as `brk` has raised the
+  // break. Below the break it is writable and readable; above it is not
+  // mapped, which is what a program that walks past its own block should see.
+  when addr >= sim_brk_base && last < sim_brk_end {
+    // The permission bits are 1 = execute, 2 = write, 4 = read, the same ELF
+    // PF_* values the loader stores. The arena is data: a fetch faults, reads
+    // and writes do not.
+    when bit_and(req_pf, 1) != 0 {
+      hold fa = fail_isa(1, concat(concat("execution fault on the list heap at vaddr ", istr(addr)), concat(" pc=", istr(isa_pc))))
+    }
+    // The mapping is page-granular, so a byte in the break's own page is
+    // mapped even when it is past the break word itself -- which is exactly
+    // why a bump allocator may write up to a page past what it asked for and
+    // why the allocator never relies on it.
+    when last >= sim_brk_page_end() {
+      hold fb = fail_isa(1, concat(concat("arena above break at vaddr ", istr(addr)), concat(concat(" brk=", istr(sim_brk_cur)), "")))
+    }
+    give 3
+  }
   // Stack window: 2147418112 .. 2147483647 (PF_R | PF_W = 6)
   when addr >= 2147418112 && last < 2147483648 {
     when bit_and(6, req_pf) != req_pf {
@@ -1252,7 +1475,10 @@ make mem_check(page_perm: list, addr: num, size: num, req_pf: num) -> num {
     }
     give 2
   }
-  hold fu = fail_isa(1, concat(concat("unmapped memory access at vaddr ", istr(addr)), concat(" (pc=", concat(istr(isa_pc), ")"))))
+  // One message, from the single place that raises it, naming the instruction:
+  // `unmapped memory access at vaddr N pc=P`. The two unused locals the first
+  // draft of this left behind are gone.
+  hold fu = fail_isa(1, concat(concat("unmapped memory access at vaddr ", istr(addr)), concat(" pc=", istr(isa_pc))))
   give 0
 }
 
@@ -1260,6 +1486,12 @@ make vmem_ld8(img_mem: list, stk_mem: list, page_perm: list, addr: num) -> num {
   hold seg = mem_check(page_perm, addr, 1, 4)
   when seg == 1 {
     give img_mem[addr - 4194304]
+  }
+  when seg == 4 {
+    give sim_helper[addr - sim_helper_base]
+  }
+  when seg == 3 {
+    give arena_get(addr - sim_brk_base)
   }
   give stk_mem[addr - 2147418112]
 }
@@ -1271,6 +1503,10 @@ make vmem_st8(img_mem: list, stk_mem: list, page_perm: list, addr: num, b: num) 
     img_mem[addr - 4194304] = vb
     give 0
   }
+  when seg == 3 {
+    hold zs = arena_put(addr - sim_brk_base, vb)
+    give 0
+  }
   stk_mem[addr - 2147418112] = vb
   give 0
 }
@@ -1280,6 +1516,13 @@ make vmem_ld32(img_mem: list, stk_mem: list, page_perm: list, addr: num, req_pf:
   when seg == 1 {
     hold o = addr - 4194304
     give img_mem[o] + img_mem[o + 1] * 256 + img_mem[o + 2] * 65536 + img_mem[o + 3] * 16777216
+  }
+  when seg == 3 {
+    give arena_ld32(addr - sim_brk_base)
+  }
+  when seg == 4 {
+    hold o = addr - sim_helper_base
+    give sim_helper[o] + sim_helper[o + 1] * 256 + sim_helper[o + 2] * 65536 + sim_helper[o + 3] * 16777216
   }
   hold s = addr - 2147418112
   give stk_mem[s] + stk_mem[s + 1] * 256 + stk_mem[s + 2] * 65536 + stk_mem[s + 3] * 16777216
@@ -1296,6 +1539,10 @@ make vmem_st32(img_mem: list, stk_mem: list, page_perm: list, addr: num, v: num)
     img_mem[o + 3] = bit_and(shr(u, 24), 255)
     give 0
   }
+  when seg == 3 {
+    hold za = arena_st32(addr - sim_brk_base, u)
+    give 0
+  }
   hold s = addr - 2147418112
   stk_mem[s] = bit_and(u, 255)
   stk_mem[s + 1] = bit_and(shr(u, 8), 255)
@@ -1306,6 +1553,18 @@ make vmem_st32(img_mem: list, stk_mem: list, page_perm: list, addr: num, v: num)
 
 make vmem_ld64(img_mem: list, stk_mem: list, page_perm: list, addr: num, req_pf: num, out_hl: list) -> num {
   hold seg = mem_check(page_perm, addr, 8, req_pf)
+  when seg == 3 {
+    hold ao = addr - sim_brk_base
+    out_hl[0] = arena_ld32(ao + 4)
+    out_hl[1] = arena_ld32(ao)
+    give 0
+  }
+  when seg == 4 {
+    hold ao = addr - sim_helper_base
+    out_hl[1] = sim_helper[ao] + sim_helper[ao + 1] * 256 + sim_helper[ao + 2] * 65536 + sim_helper[ao + 3] * 16777216
+    out_hl[0] = sim_helper[ao + 4] + sim_helper[ao + 5] * 256 + sim_helper[ao + 6] * 65536 + sim_helper[ao + 7] * 16777216
+    give 0
+  }
   hold base = addr - 4194304
   when seg == 2 {
     base = addr - 2147418112
@@ -1323,6 +1582,12 @@ make vmem_ld64(img_mem: list, stk_mem: list, page_perm: list, addr: num, req_pf:
 
 make vmem_st64(img_mem: list, stk_mem: list, page_perm: list, addr: num, hi: num, lo: num) -> num {
   hold seg = mem_check(page_perm, addr, 8, 2)
+  when seg == 3 {
+    hold ao = addr - sim_brk_base
+    hold zs0 = arena_st32(ao, lo)
+    hold zs1 = arena_st32(ao + 4, hi)
+    give 0
+  }
   hold base = addr - 4194304
   when seg == 2 {
     base = addr - 2147418112
@@ -1611,7 +1876,8 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
   }
   // x2 = sp = mid-window; init_guest_stack placed the argc/argv/envp words
   // at this address before exec, with push space below it. A forked child
-  // resumes with the parent's saved registers instead.
+  // resumes with the parent's saved registers instead, which is how spawn's
+  // child continues inside the same image.
   when len(start_rlo) > 0 {
     hold sri = 0
     while sri < 32 {
@@ -1630,6 +1896,7 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
     when bit_and(pc, 3) != 0 {
       hold fa = fail_isa(1, concat("RV64 misaligned PC ", istr(pc)))
     }
+    isa_pc = pc
     hold w = vmem_ld32(img_mem, stk_mem, page_perm, pc, 1)
     isa_pc = pc
     steps = steps + 1
@@ -2012,9 +2279,29 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
     // OP-IMM-32 (27)
     when op == 27 {
       hold simm32 = signext(shr(w, 20), 12)
+      hold w1_imm32 = rlo[rs1]
       when f3 == 0 {
-        hold r1_aw = rlo[rs1]
-        hold z_aw = set_rv_s32(rlo, rhi, rd, u32(r1_aw + simm32))
+        hold z_aw = set_rv_s32(rlo, rhi, rd, u32(w1_imm32 + simm32))
+        handled = 1
+      }
+      // OP-IMM-32 shifts always operate on the low 32 bits and then sign-
+      // extend the word result. RV64IM helper code uses these for normalization
+      // and decimal formatting even though the target ISA has no FP extension.
+      hold shamt_imm32 = bit_and(shr(w, 20), 31)
+      when f3 == 1 && f7 == 0 {
+        hold z_slliw = set_rv_s32(rlo, rhi, rd, u32(shl(w1_imm32, shamt_imm32)))
+        handled = 1
+      }
+      when f3 == 5 && f7 == 0 {
+        hold z_srliw = set_rv_s32(rlo, rhi, rd, shr(w1_imm32, shamt_imm32))
+        handled = 1
+      }
+      when f3 == 5 && f7 == 32 {
+        hold w1_hi_imm32 = 0
+        when w1_imm32 >= 2147483648 { w1_hi_imm32 = 4294967295 }
+        hold shift_imm32 = [0, 0]
+        hold z_sraiw = a64_asr(w1_imm32, w1_hi_imm32, shamt_imm32, shift_imm32)
+        hold z_sraiw_sign = set_rv_s32(rlo, rhi, rd, shift_imm32[0])
         handled = 1
       }
     }
@@ -2065,6 +2352,24 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
           r_cy = 1
         }
         hold z_add = set_rv_64(rlo, rhi, rd, r_lo, u32(a1_hi + a2_hi + r_cy))
+        handled = 1
+      }
+      when f7 == 0 && f3 == 1 {
+        hold shv = [0, 0]
+        hold zsh = a64_shl(a1_lo, a1_hi, bit_and(a2_lo, 63), shv)
+        hold z_sll = set_rv_64(rlo, rhi, rd, shv[0], shv[1])
+        handled = 1
+      }
+      when f7 == 0 && f3 == 5 {
+        hold shv2 = [0, 0]
+        hold zshr = a64_shr(a1_lo, a1_hi, bit_and(a2_lo, 63), shv2)
+        hold z_srl = set_rv_64(rlo, rhi, rd, shv2[0], shv2[1])
+        handled = 1
+      }
+      when f7 == 32 && f3 == 5 {
+        hold shv3 = [0, 0]
+        hold zsra = a64_asr(a1_lo, a1_hi, bit_and(a2_lo, 63), shv3)
+        hold z_sra = set_rv_64(rlo, rhi, rd, shv3[0], shv3[1])
         handled = 1
       }
       when f7 == 32 && f3 == 0 {
@@ -2176,6 +2481,14 @@ make exec_rv64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_st
         hold z_wr = set_rv_s32(rlo, rhi, 10, nw)
         handled = 1
       }
+      when sysno == 214 {
+        // brk(0) answers the current break; a raise is honoured up to the
+        // arena's end and refused (the old break comes back) past it, which is
+        // how the allocator learns it is out of memory.
+        hold nb = sim_brk(rlo[10])
+        hold z_brk = set_rv_s32(rlo, rhi, 10, nb)
+        handled = 1
+      }
       when sysno == 22 {
         hold prc = sim_do_pipe(rlo[10], img_mem, stk_mem, page_perm, fd_kind, fd_ring, fd_rmode)
         hold z_pipe = set_rv_s32(rlo, rhi, 10, prc)
@@ -2241,6 +2554,9 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
     f_hi = push(f_hi, 0)
     ri = ri + 1
   }
+  // sp starts at the entry stack init_guest_stack built (argc, argv, envp at
+  // 2147434496, push space below); a forked child resumes with the parent's
+  // saved registers and stack pointer instead.
   hold sp_lo = 2147434496
   when len(start_rlo) > 0 {
     hold ari = 0
@@ -2264,6 +2580,7 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
     when bit_and(pc, 3) != 0 {
       hold fa = fail_isa(1, concat("AArch64 misaligned PC ", istr(pc)))
     }
+    isa_pc = pc
     hold w = vmem_ld32(img_mem, stk_mem, page_perm, pc, 1)
     isa_pc = pc
     steps = steps + 1
@@ -2278,8 +2595,36 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
     hold rn = bit_and(shr(w, 5), 31)
     hold rm = bit_and(shr(w, 16), 31)
 
-    // 1. Move Wide Immediate: MOVZ (top8 == 165) / MOVK (top8 == 229)
-    when top8 == 165 {
+    // 1. Move Wide Immediate: MOVN / MOVZ / MOVK. MOVN complements the selected
+    // 16-bit lane and fills every other bit with ones; W forms permit hw 0/1.
+    when top8 == 37 {
+      hold hw_n = bit_and(shr(w, 21), 3)
+      hold imm16_n = bit_and(shr(w, 5), 65535)
+      when sf == 0 && hw_n >= 2 {
+        hold fmovn = fail_isa(1, "AArch64 MOVN W form has an out-of-range halfword")
+      }
+      hold nlo = 4294967295
+      hold nhi = 4294967295
+      when hw_n == 0 {
+        nlo = 4294967295 - imm16_n
+      }
+      when hw_n == 1 {
+        nlo = 65535 + (65535 - imm16_n) * 65536
+      }
+      when hw_n == 2 && sf == 1 {
+        nhi = 65535 + (65535 - imm16_n) * 65536
+      }
+      when hw_n == 3 && sf == 1 {
+        nhi = 65535 - imm16_n
+      }
+      when sf == 0 {
+        hold znmovn = set_arm_w(rlo, rhi, rd, nlo)
+      } otherwise {
+        hold znmovnx = set_arm_x(rlo, rhi, rd, nlo, nhi)
+      }
+      handled = 1
+    }
+    when handled == 0 && top8 == 165 {
       hold hw_z = bit_and(shr(w, 21), 3)
       hold imm16_z = bit_and(shr(w, 5), 65535)
       hold zlo = 0
@@ -2330,6 +2675,63 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         hold zk1 = set_arm_x(rlo, rhi, rd, klo, khi)
       }
       handled = 1
+    }
+
+    // Logical Immediate: AND/ORR/EOR/ANDS with the rotated, repeated mask
+    // decoded from N:immr:imms. Invalid bitmask encodings are left for the
+    // common illegal-instruction path rather than silently producing zero.
+    when handled == 0 && mid5 == 18 && bit_and(shr(w, 23), 1) == 0 {
+      hold opc_imm = bit_and(shr(w, 29), 3)
+      hold n_imm = bit_and(shr(w, 22), 1)
+      hold r_imm = bit_and(shr(w, 16), 63)
+      hold s_imm = bit_and(shr(w, 10), 63)
+      hold mask_imm = [0, 0]
+      hold mask_ok = a64_logimm_mask(n_imm, r_imm, s_imm, sf, mask_imm)
+      when mask_ok == 1 {
+        hold src_imm_lo = 0
+        hold src_imm_hi = 0
+        when rn < 31 {
+          src_imm_lo = rlo[rn]
+          src_imm_hi = rhi[rn]
+        }
+        when sf == 0 { src_imm_hi = 0 }
+        hold res_imm_lo = 0
+        hold res_imm_hi = 0
+        when opc_imm == 0 {
+          res_imm_lo = bit_and(src_imm_lo, mask_imm[0])
+          res_imm_hi = bit_and(src_imm_hi, mask_imm[1])
+        }
+        when opc_imm == 1 {
+          res_imm_lo = bit_or(src_imm_lo, mask_imm[0])
+          res_imm_hi = bit_or(src_imm_hi, mask_imm[1])
+        }
+        when opc_imm == 2 {
+          res_imm_lo = bit_xor(src_imm_lo, mask_imm[0])
+          res_imm_hi = bit_xor(src_imm_hi, mask_imm[1])
+        }
+        when opc_imm == 3 {
+          res_imm_lo = bit_and(src_imm_lo, mask_imm[0])
+          res_imm_hi = bit_and(src_imm_hi, mask_imm[1])
+          nf = 0
+          when sf == 0 {
+            when res_imm_lo >= 2147483648 { nf = 1 }
+            zf = 0
+            when res_imm_lo == 0 { zf = 1 }
+          } otherwise {
+            when res_imm_hi >= 2147483648 { nf = 1 }
+            zf = 0
+            when res_imm_lo == 0 && res_imm_hi == 0 { zf = 1 }
+          }
+          cf = 0
+          vf = 0
+        }
+        when sf == 0 {
+          hold zimmw = set_arm_w(rlo, rhi, rd, res_imm_lo)
+        } otherwise {
+          hold zimx = set_arm_x(rlo, rhi, rd, res_imm_lo, res_imm_hi)
+        }
+        handled = 1
+      }
     }
 
     // 2. Add/Subtract Immediate (mid5 == 17)
@@ -2462,6 +2864,146 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       handled = 1
     }
 
+    // Add/Subtract Extended Register (UXTB/H/W/X and SXT* forms). Rn may be
+    // SP here, unlike the shifted-register encoding handled below.
+    when handled == 0 && mid5 == 11 && bit_and(shr(w, 21), 1) == 1 && bit_and(shr(w, 22), 3) == 0 {
+      hold ext_sub = bit_and(shr(w, 30), 1)
+      hold ext_flags = bit_and(shr(w, 29), 1)
+      hold ext_opt = bit_and(shr(w, 13), 7)
+      hold ext_sh = bit_and(shr(w, 10), 7)
+      hold ext_nlo = sp_lo
+      hold ext_nhi = 0
+      when rn < 31 {
+        ext_nlo = rlo[rn]
+        ext_nhi = rhi[rn]
+      }
+      hold ext_mlo = 0
+      hold ext_mhi = 0
+      when rm < 31 {
+        ext_mlo = rlo[rm]
+        ext_mhi = rhi[rm]
+      }
+      hold ext_lo = ext_mlo
+      hold ext_hi = ext_mhi
+      when ext_opt == 0 {
+        ext_lo = bit_and(ext_mlo, 255)
+        ext_hi = 0
+      }
+      when ext_opt == 1 {
+        ext_lo = bit_and(ext_mlo, 65535)
+        ext_hi = 0
+      }
+      when ext_opt == 2 {
+        ext_lo = u32(ext_mlo)
+        ext_hi = 0
+      }
+      when ext_opt == 4 {
+        hold ext_s8 = signext(bit_and(ext_mlo, 255), 8)
+        ext_lo = u32(ext_s8)
+        ext_hi = 0
+        when ext_s8 < 0 { ext_hi = 4294967295 }
+      }
+      when ext_opt == 5 {
+        hold ext_s16 = signext(bit_and(ext_mlo, 65535), 16)
+        ext_lo = u32(ext_s16)
+        ext_hi = 0
+        when ext_s16 < 0 { ext_hi = 4294967295 }
+      }
+      when ext_opt == 6 {
+        hold ext_s32 = s32(ext_mlo)
+        ext_lo = u32(ext_s32)
+        ext_hi = 0
+        when ext_s32 < 0 { ext_hi = 4294967295 }
+      }
+      hold ext_shifted = a64_shift_operand(ext_lo, ext_hi, ext_sh, 0, sf)
+      ext_lo = ext_shifted[0]
+      ext_hi = ext_shifted[1]
+      when sf == 0 {
+        hold ext_a = u32(ext_nlo)
+        hold ext_b = u32(ext_lo)
+        hold ext_res = 0
+        when ext_sub == 0 {
+          ext_res = u32(ext_a + ext_b)
+          when ext_flags == 1 {
+            nf = 0
+            when ext_res >= 2147483648 { nf = 1 }
+            zf = 0
+            when ext_res == 0 { zf = 1 }
+            cf = 0
+            when ext_a + ext_b >= 4294967296 { cf = 1 }
+            vf = 0
+            when (s32(ext_a) + s32(ext_b)) != s32(ext_res) { vf = 1 }
+          }
+        } otherwise {
+          ext_res = u32(ext_a - ext_b)
+          when ext_flags == 1 {
+            nf = 0
+            when ext_res >= 2147483648 { nf = 1 }
+            zf = 0
+            when ext_res == 0 { zf = 1 }
+            cf = 0
+            when ext_a >= ext_b { cf = 1 }
+            vf = 0
+            when (s32(ext_a) - s32(ext_b)) != s32(ext_res) { vf = 1 }
+          }
+        }
+        when rd == 31 && ext_flags == 0 { sp_lo = ext_res }
+        otherwise { hold ext_wres = set_arm_w(rlo, rhi, rd, ext_res) }
+      } otherwise {
+        hold ext_res_lo = 0
+        hold ext_res_hi = 0
+        hold ext_carry = 0
+        hold ext_borrow = 0
+        when ext_sub == 0 {
+          ext_res_lo = ext_nlo + ext_lo
+          when ext_res_lo >= 4294967296 {
+            ext_res_lo = ext_res_lo - 4294967296
+            ext_carry = 1
+          }
+          hold ext_hi_sum = ext_nhi + ext_hi + ext_carry
+          when ext_hi_sum >= 4294967296 {
+            ext_hi_sum = ext_hi_sum - 4294967296
+            ext_borrow = 1
+          }
+          ext_res_hi = u32(ext_hi_sum)
+          when ext_flags == 1 {
+            nf = 0
+            when ext_res_hi >= 2147483648 { nf = 1 }
+            zf = 0
+            when ext_res_lo == 0 && ext_res_hi == 0 { zf = 1 }
+            cf = ext_borrow
+            vf = 0
+            when bit_and(bit_xor(ext_nhi, ext_hi), 2147483648) == 0 && bit_and(bit_xor(ext_nhi, ext_res_hi), 2147483648) != 0 { vf = 1 }
+          }
+        } otherwise {
+          ext_res_lo = ext_nlo - ext_lo
+          when ext_res_lo < 0 {
+            ext_res_lo = ext_res_lo + 4294967296
+            ext_borrow = 1
+          }
+          ext_res_hi = ext_nhi - ext_hi - ext_borrow
+          ext_carry = 0
+          when ext_res_hi < 0 {
+            ext_res_hi = ext_res_hi + 4294967296
+            ext_carry = 1
+          }
+          ext_res_hi = u32(ext_res_hi)
+          when ext_flags == 1 {
+            nf = 0
+            when ext_res_hi >= 2147483648 { nf = 1 }
+            zf = 0
+            when ext_res_lo == 0 && ext_res_hi == 0 { zf = 1 }
+            cf = 1 - ext_carry
+            vf = 0
+            when bit_and(bit_xor(ext_nhi, ext_hi), 2147483648) != 0 && bit_and(bit_xor(ext_nhi, ext_res_hi), 2147483648) != 0 { vf = 1 }
+          }
+        }
+        when rd == 31 && ext_flags == 0 { sp_lo = ext_res_lo }
+        otherwise { hold ext_xres = set_arm_x(rlo, rhi, rd, ext_res_lo, ext_res_hi) }
+      }
+      handled = 1
+    }
+
     // 3. Add/Subtract Shifted Register (mid5 == 11, bit 21 == 0)
     when handled == 0 && mid5 == 11 && bit_and(shr(w, 21), 1) == 0 {
       hold is_sub_r = bit_and(shr(w, 30), 1)
@@ -2478,6 +3020,12 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         mlo = rlo[rm]
         mhi = rhi[rm]
       }
+      // The third operand is shifted before the add: shift type in bits 23..22
+      // (0 LSL, 1 LSR, 2 ASR, 3 ROR) and amount in bits 15..10. This path used
+      // to ignore both fields, so `add x9,x2,x15,lsl #3` -- the scale-by-8 of
+      // an index into a 64-bit pointer array -- added the index unshifted and
+      // every argv/envp walk read the wrong slot. `a64_shift_operand` is the
+      // shared helper; it also handles sf=0, where the shift wraps at 32 bits.
       hold shamt_r = bit_and(shr(w, 10), 63)
       hold shtyp_r = bit_and(shr(w, 22), 3)
       hold zmsh = a64_shift_operand(mlo, mhi, shamt_r, shtyp_r, sf)
@@ -2596,9 +3144,34 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       }
       hold shamt_l = bit_and(shr(w, 10), 63)
       hold shtyp_l = bit_and(shr(w, 22), 3)
+      hold log_orig_lo = lm_lo
+      hold log_orig_hi = lm_hi
+      hold log_carry = cf
+      hold log_width = 32
+      when sf == 1 { log_width = 64 }
+      when shamt_l > 0 {
+        hold log_cbit = shamt_l - 1
+        when shtyp_l == 0 { log_cbit = log_width - shamt_l }
+        when shtyp_l == 3 {
+          log_cbit = (shamt_l - 1) % log_width
+        }
+        when log_cbit < 32 {
+          log_carry = bit_and(shr(log_orig_lo, log_cbit), 1)
+        } otherwise {
+          log_carry = bit_and(shr(log_orig_hi, log_cbit - 32), 1)
+        }
+      }
       hold zlsh = a64_shift_operand(lm_lo, lm_hi, shamt_l, shtyp_l, sf)
       lm_lo = zlsh[0]
       lm_hi = zlsh[1]
+      when bit_and(shr(w, 21), 1) == 1 {
+        lm_lo = bit_xor(lm_lo, 4294967295)
+        when sf == 1 {
+          lm_hi = bit_xor(lm_hi, 4294967295)
+        } otherwise {
+          lm_hi = 0
+        }
+      }
       hold lo_out = 0
       hold hi_out = 0
       when opc_l == 0 {
@@ -2621,6 +3194,8 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       when opc_l == 3 {
         lo_out = bit_and(ln_lo, lm_lo)
         hi_out = bit_and(ln_hi, lm_hi)
+        cf = log_carry
+        vf = 0
         when sf == 0 {
           nf = 0
           when lo_out >= 2147483648 {
@@ -2797,10 +3372,257 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       }
     }
 
+    // Conditional Compare (immediate): CCMP/CCMN update NZCV only when the
+    // condition holds; otherwise the four-bit fallback value is installed.
+    when handled == 0 && bit_and(w, 1071647760) == 977274880 {
+      hold cc_cond = bit_and(shr(w, 12), 15)
+      hold cc_nzcv = bit_and(w, 15)
+      when arm_cond_ok(cc_cond, nf, zf, cf, vf) == 0 {
+        nf = bit_and(shr(cc_nzcv, 3), 1)
+        zf = bit_and(shr(cc_nzcv, 2), 1)
+        cf = bit_and(shr(cc_nzcv, 1), 1)
+        vf = bit_and(cc_nzcv, 1)
+      } otherwise {
+        hold cc_a_lo = 0
+        hold cc_a_hi = 0
+        when rn < 31 {
+          cc_a_lo = rlo[rn]
+          cc_a_hi = rhi[rn]
+        }
+        hold cc_imm = bit_and(shr(w, 16), 31)
+        hold cc_sub = bit_and(shr(w, 30), 1)
+        when sf == 0 {
+          hold cc_a = u32(cc_a_lo)
+          hold cc_res = 0
+          when cc_sub == 1 {
+            cc_res = u32(cc_a - cc_imm)
+            cf = 0
+            when cc_a >= cc_imm { cf = 1 }
+            vf = 0
+            when (s32(cc_a) - cc_imm) != s32(cc_res) { vf = 1 }
+          } otherwise {
+            cc_res = u32(cc_a + cc_imm)
+            cf = 0
+            when cc_a + cc_imm >= 4294967296 { cf = 1 }
+            vf = 0
+            when (s32(cc_a) + cc_imm) != s32(cc_res) { vf = 1 }
+          }
+          nf = 0
+          when cc_res >= 2147483648 { nf = 1 }
+          zf = 0
+          when cc_res == 0 { zf = 1 }
+        } otherwise {
+          hold cc_lo = cc_a_lo
+          hold cc_hi = cc_a_hi
+          hold cc_carry = 0
+          hold cc_borrow = 0
+          hold cc_res_lo = 0
+          hold cc_res_hi = 0
+          when cc_sub == 1 {
+            cc_res_lo = cc_lo - cc_imm
+            when cc_res_lo < 0 {
+              cc_res_lo = cc_res_lo + 4294967296
+              cc_borrow = 1
+            }
+            cc_res_hi = u32(cc_hi - cc_borrow)
+            cf = 0
+            when cc_hi > 0 || (cc_hi == 0 && cc_lo >= cc_imm) { cf = 1 }
+            vf = 0
+            when bit_and(bit_xor(cc_hi, 0), bit_and(bit_xor(cc_hi, cc_res_hi), 2147483648)) != 0 { vf = 1 }
+          } otherwise {
+            cc_res_lo = cc_lo + cc_imm
+            when cc_res_lo >= 4294967296 {
+              cc_res_lo = cc_res_lo - 4294967296
+              cc_carry = 1
+            }
+            cc_res_hi = cc_hi + cc_carry
+            cf = 0
+            when cc_res_hi >= 4294967296 {
+              cc_res_hi = cc_res_hi - 4294967296
+              cf = 1
+            }
+            vf = 0
+            when bit_and(bit_xor(cc_hi, cc_res_hi), bit_and(bit_xor(0, cc_res_hi), 2147483648)) != 0 { vf = 1 }
+          }
+          nf = 0
+          when cc_res_hi >= 2147483648 { nf = 1 }
+          zf = 0
+          when cc_res_lo == 0 && cc_res_hi == 0 { zf = 1 }
+        }
+      }
+      handled = 1
+    }
+
+    // CLZ (count leading zeroes), a one-source integer operation used by the
+    // integer-only AArch64 %g helper. Registers are kept as 32-bit limbs, so
+    // the X form checks the high limb first and then adds the low-limb count.
+    when handled == 0 && bit_and(w, 2147482624) == 1522536448 {
+      hold clz_src_lo = 0
+      hold clz_src_hi = 0
+      when rn < 31 {
+        clz_src_lo = rlo[rn]
+        clz_src_hi = rhi[rn]
+      }
+      hold clz_count = 0
+      when sf == 0 {
+        clz_count = 32
+        when clz_src_lo != 0 {
+          clz_count = 0
+          hold clz_mask = 2147483648
+          while bit_and(clz_src_lo, clz_mask) == 0 {
+            clz_count = clz_count + 1
+            clz_mask = shr(clz_mask, 1)
+          }
+        }
+        hold clz_w = set_arm_w(rlo, rhi, rd, clz_count)
+      } otherwise {
+        clz_count = 64
+        when clz_src_hi != 0 {
+          clz_count = 0
+          hold clz_mask = 2147483648
+          while bit_and(clz_src_hi, clz_mask) == 0 {
+            clz_count = clz_count + 1
+            clz_mask = shr(clz_mask, 1)
+          }
+        } otherwise when clz_src_lo != 0 {
+          clz_count = 32
+          hold clz_mask = 2147483648
+          while bit_and(clz_src_lo, clz_mask) == 0 {
+            clz_count = clz_count + 1
+            clz_mask = shr(clz_mask, 1)
+          }
+        }
+        hold clz_x = set_arm_x(rlo, rhi, rd, clz_count, 0)
+      }
+      handled = 1
+    }
+
     // 6. Data-Processing 2-Source: UDIV / SDIV & CSINC (mid5 == 26)
     when handled == 0 && mid5 == 26 {
+      // ADC/ADCS/SBC/SBCS use the incoming C flag as carry-in / inverted
+      // borrow. Their arithmetic remains in 32-bit limbs for the X forms.
+      hold carry_arith_op = bit_and(shr(w, 21), 511)
+      when carry_arith_op == 208 || carry_arith_op == 464 {
+        hold ca_sub = bit_and(shr(w, 30), 1)
+        hold ca_flags = bit_and(shr(w, 29), 1)
+        hold ca_a_lo = 0
+        hold ca_a_hi = 0
+        hold ca_b_lo = 0
+        hold ca_b_hi = 0
+        when rn < 31 {
+          ca_a_lo = rlo[rn]
+          ca_a_hi = rhi[rn]
+        }
+        when rm < 31 {
+          ca_b_lo = rlo[rm]
+          ca_b_hi = rhi[rm]
+        }
+        hold ca_in = cf
+        hold ca_res_lo = 0
+        hold ca_res_hi = 0
+        hold ca_out = 0
+        hold ca_over = 0
+        when sf == 0 {
+          hold ca_a = u32(ca_a_lo)
+          hold ca_b = u32(ca_b_lo)
+          hold ca_value = 0
+          when ca_sub == 0 {
+            ca_value = ca_a + ca_b + ca_in
+            ca_out = 0
+            when ca_value >= 4294967296 {
+              ca_value = ca_value - 4294967296
+              ca_out = 1
+            }
+            ca_over = 0
+            when (s32(ca_a) + s32(ca_b) + ca_in) != s32(ca_value) { ca_over = 1 }
+          } otherwise {
+            hold ca_borrow_in = 1 - ca_in
+            ca_value = ca_a - ca_b - ca_borrow_in
+            ca_out = 1
+            when ca_value < 0 {
+              ca_value = ca_value + 4294967296
+              ca_out = 0
+            }
+            ca_over = 0
+            when (s32(ca_a) - s32(ca_b) - ca_borrow_in) != s32(ca_value) { ca_over = 1 }
+          }
+          ca_res_lo = u32(ca_value)
+        } otherwise {
+          when ca_sub == 0 {
+            hold ca_sum_lo = ca_a_lo + ca_b_lo + ca_in
+            hold ca_carry_lo = 0
+            when ca_sum_lo >= 4294967296 {
+              ca_sum_lo = ca_sum_lo - 4294967296
+              ca_carry_lo = 1
+            }
+            ca_res_lo = ca_sum_lo
+            hold ca_sum_hi = ca_a_hi + ca_b_hi + ca_carry_lo
+            ca_out = 0
+            when ca_sum_hi >= 4294967296 {
+              ca_sum_hi = ca_sum_hi - 4294967296
+              ca_out = 1
+            }
+            ca_res_hi = u32(ca_sum_hi)
+            ca_over = 0
+            when bit_and(bit_xor(ca_a_hi, ca_b_hi), bit_and(bit_xor(ca_a_hi, ca_res_hi), 2147483648)) == 0 && bit_and(bit_xor(ca_a_hi, ca_b_hi), 2147483648) == 0 && bit_and(bit_xor(ca_a_hi, ca_res_hi), 2147483648) != 0 { ca_over = 1 }
+          } otherwise {
+            hold ca_borrow_in64 = 1 - ca_in
+            hold ca_diff_lo = ca_a_lo - ca_b_lo - ca_borrow_in64
+            hold ca_borrow_lo = 0
+            when ca_diff_lo < 0 {
+              ca_diff_lo = ca_diff_lo + 4294967296
+              ca_borrow_lo = 1
+            }
+            ca_res_lo = u32(ca_diff_lo)
+            hold ca_diff_hi = ca_a_hi - ca_b_hi - ca_borrow_lo
+            ca_out = 1
+            when ca_diff_hi < 0 {
+              ca_diff_hi = ca_diff_hi + 4294967296
+              ca_out = 0
+            }
+            ca_res_hi = u32(ca_diff_hi)
+            ca_over = 0
+            when bit_and(bit_xor(ca_a_hi, ca_b_hi), bit_and(bit_xor(ca_a_hi, ca_res_hi), 2147483648)) != 0 { ca_over = 1 }
+          }
+        }
+        when ca_flags == 1 {
+          nf = 0
+          when (sf == 0 && ca_res_lo >= 2147483648) || (sf == 1 && ca_res_hi >= 2147483648) { nf = 1 }
+          zf = 0
+          when ca_res_lo == 0 && (sf == 0 || ca_res_hi == 0) { zf = 1 }
+          cf = ca_out
+          vf = ca_over
+        }
+        when sf == 0 {
+          hold ca_w = set_arm_w(rlo, rhi, rd, ca_res_lo)
+        } otherwise {
+          hold ca_x = set_arm_x(rlo, rhi, rd, ca_res_lo, ca_res_hi)
+        }
+        handled = 1
+      }
+      // Variable shifts LSLV/LSRV/ASRV/RORV share the 2-source encoding
+      // group with integer divide. The shift count is masked to register width.
+      hold vshift_op = bit_and(shr(w, 10), 15)
+      when bit_and(shr(w, 21), 1023) == 214 && vshift_op >= 8 && vshift_op <= 11 {
+        hold vshift_type = bit_and(vshift_op, 3)
+        hold vshift_amt = rlo[rm]
+        when sf == 1 { vshift_amt = bit_and(vshift_amt, 63) }
+        otherwise { vshift_amt = bit_and(vshift_amt, 31) }
+        hold vshift_in = [0, 0]
+        when rn < 31 {
+          vshift_in[0] = rlo[rn]
+          vshift_in[1] = rhi[rn]
+        }
+        hold vshift_out = a64_shift_operand(vshift_in[0], vshift_in[1], vshift_amt, vshift_type, sf)
+        when sf == 0 {
+          hold vshift_w = set_arm_w(rlo, rhi, rd, vshift_out[0])
+        } otherwise {
+          hold vshift_x = set_arm_x(rlo, rhi, rd, vshift_out[0], vshift_out[1])
+        }
+        handled = 1
+      }
       // UDIV / SDIV: bits[30:21] == 0x0D6 (214), bits[15:11] == 1
-      when bit_and(shr(w, 21), 1023) == 214 && bit_and(shr(w, 11), 31) == 1 {
+      when handled == 0 && bit_and(shr(w, 21), 1023) == 214 && bit_and(shr(w, 11), 31) == 1 {
         hold is_sdiv = bit_and(shr(w, 10), 1)
         hold dn = 0
         hold dnh = 0
@@ -3005,17 +3827,231 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         }
         hold res_lo = fv[0]
         hold res_hi = fv[1]
-        // BFM/BFXIL overwrite the whole destination: the extracted field lands at
-        // bit 0 and everything above it is zeroed (only the wrapping form, whose
-        // field spans all register bits, places it at regsize - immr). So nothing
-        // of the old destination survives and no merge is needed - a merge is
-        // what made `bfm x10, x1, #4, #12` keep x10's top bits.
+        // BFM (including BFI/BFXIL aliases) merges the rotated field into the
+        // old destination. The SBFM/UBFM forms above instead replace the whole
+        // destination with the extracted/sign-extended field.
+        when opc_b == 1 {
+          hold old_bfm_lo = 0
+          hold old_bfm_hi = 0
+          when rd < 31 {
+            old_bfm_lo = rlo[rd]
+            old_bfm_hi = rhi[rd]
+          }
+          hold bfm_mask = [0, 0]
+          when imms_b >= immr_b {
+            hold zbfmask = a64_clip(4294967295, 4294967295, fwid, bfm_mask)
+          } otherwise {
+            hold bfm_ones = [0, 0]
+            hold zbfones = a64_clip(4294967295, 4294967295, fwid, bfm_ones)
+            hold bfm_shifted = [0, 0]
+            hold zbfshift = a64_shl(bfm_ones[0], bfm_ones[1], fpos, bfm_shifted)
+            bfm_mask[0] = bfm_shifted[0]
+            bfm_mask[1] = bfm_shifted[1]
+          }
+          res_lo = bit_or(bit_and(old_bfm_lo, bit_xor(bfm_mask[0], 4294967295)), fv[0])
+          res_hi = bit_or(bit_and(old_bfm_hi, bit_xor(bfm_mask[1], 4294967295)), fv[1])
+          when sf == 0 { res_hi = 0 }
+        }
         when sf == 0 {
           hold zf1 = set_arm_w(rlo, rhi, rd, u32(res_lo))
         } otherwise {
           hold zf2 = set_arm_x(rlo, rhi, rd, res_lo, res_hi)
         }
         handled = 1
+      }
+    }
+
+    // Integer load/store pair (STP/LDP and non-temporal variants). The pair
+    // forms cover 32-bit W registers, 64-bit X registers, and LDPSW; SIMD
+    // register pairs are deliberately left unsupported. Modes 01/11 apply
+    // post/pre-index writeback, while 00/10 use the signed scaled offset.
+    when handled == 0 && bit_and(w, 973078528) == 671088640 && bit_and(shr(w, 26), 1) == 0 {
+      hold pair_opc = shr(w, 30)
+      hold pair_load = bit_and(shr(w, 22), 1)
+      hold pair_mode = bit_and(shr(w, 23), 3)
+      hold pair_rt2 = bit_and(shr(w, 10), 31)
+      hold pair_delta = signext(bit_and(shr(w, 15), 127), 7)
+      hold pair_size = 4
+      when pair_opc == 2 { pair_size = 8 }
+      hold pair_valid = 1
+      when pair_opc == 3 { pair_valid = 0 }
+      when pair_opc == 1 && pair_load == 0 { pair_valid = 0 }
+      when pair_valid == 1 {
+        pair_delta = pair_delta * pair_size
+        hold pair_base = sp_lo
+        when rn < 31 { pair_base = rlo[rn] }
+        hold pair_addr = pair_base
+        hold pair_new_base = u32(pair_base + pair_delta)
+        when pair_mode == 1 {
+          // Post-index: access the old base, then write back.
+          pair_addr = pair_base
+        } otherwise when pair_mode == 3 {
+          // Pre-index: write back first and access the updated address.
+          pair_addr = pair_new_base
+        } otherwise {
+          pair_addr = pair_new_base
+        }
+        when pair_load == 0 {
+          hold first_lo = 0
+          hold first_hi = 0
+          hold second_lo = 0
+          hold second_hi = 0
+          when rd < 31 {
+            first_lo = rlo[rd]
+            first_hi = rhi[rd]
+          }
+          when pair_rt2 < 31 {
+            second_lo = rlo[pair_rt2]
+            second_hi = rhi[pair_rt2]
+          }
+          when pair_size == 4 {
+            hold pws0 = vmem_st32(img_mem, stk_mem, page_perm, pair_addr, first_lo)
+            hold pws1 = vmem_st32(img_mem, stk_mem, page_perm, pair_addr + 4, second_lo)
+          } otherwise {
+            hold pxs0 = vmem_st64(img_mem, stk_mem, page_perm, pair_addr, first_hi, first_lo)
+            hold pxs1 = vmem_st64(img_mem, stk_mem, page_perm, pair_addr + 8, second_hi, second_lo)
+          }
+        } otherwise {
+          when pair_size == 4 {
+            hold first_w = vmem_ld32(img_mem, stk_mem, page_perm, pair_addr, 4)
+            hold second_w = vmem_ld32(img_mem, stk_mem, page_perm, pair_addr + 4, 4)
+            when pair_opc == 1 {
+              hold first_signed = signext(first_w, 32)
+              hold first_signed_hi = 0
+              when first_signed < 0 { first_signed_hi = 4294967295 }
+              when rd < 31 { hold plps0 = set_arm_x(rlo, rhi, rd, u32(first_signed), first_signed_hi) }
+              hold second_signed = signext(second_w, 32)
+              hold second_signed_hi = 0
+              when second_signed < 0 { second_signed_hi = 4294967295 }
+              when pair_rt2 < 31 { hold plps1 = set_arm_x(rlo, rhi, pair_rt2, u32(second_signed), second_signed_hi) }
+            } otherwise {
+              when rd < 31 { hold plpw0 = set_arm_w(rlo, rhi, rd, first_w) }
+              when pair_rt2 < 31 { hold plpw1 = set_arm_w(rlo, rhi, pair_rt2, second_w) }
+            }
+          } otherwise {
+            hold first_x = [0, 0]
+            hold second_x = [0, 0]
+            hold plx0 = vmem_ld64(img_mem, stk_mem, page_perm, pair_addr, 4, first_x)
+            hold plx1 = vmem_ld64(img_mem, stk_mem, page_perm, pair_addr + 8, 4, second_x)
+            when rd < 31 { hold plx2 = set_arm_x(rlo, rhi, rd, first_x[1], first_x[0]) }
+            when pair_rt2 < 31 { hold plx3 = set_arm_x(rlo, rhi, pair_rt2, second_x[1], second_x[0]) }
+          }
+        }
+        when pair_mode == 1 || pair_mode == 3 {
+          when rn == 31 {
+            sp_lo = pair_new_base
+          } otherwise {
+            hold pbase_wb = set_arm_x(rlo, rhi, rn, pair_new_base, 0)
+          }
+        }
+        handled = 1
+      }
+    }
+
+    // Unscaled, pre-indexed and post-indexed scalar loads/stores (LDUR/STUR,
+    // LDTR/STTR and the ! / post-index forms). Signed offsets are applied
+    // before or after the transfer according to mode[1:0].
+    when handled == 0 && bit_and(w, 991952896) == 939524096 && bit_and(shr(w, 26), 1) == 0 {
+      hold usz = shr(w, 30)
+      hold uopc = bit_and(shr(w, 22), 3)
+      hold umode = bit_and(shr(w, 10), 3)
+      hold uoff = signext(bit_and(shr(w, 12), 511), 9)
+      hold ubase = sp_lo
+      when rn < 31 { ubase = rlo[rn] }
+      hold unew = u32(ubase + uoff)
+      hold uaddr = unew
+      when umode == 1 { uaddr = ubase }
+      when umode == 3 {
+        when rn == 31 { sp_lo = unew }
+        otherwise { hold ubw0 = set_arm_x(rlo, rhi, rn, unew, 0) }
+      }
+      when usz == 0 && uopc == 0 {
+        hold ustb = 0
+        when rd < 31 { ustb = rlo[rd] }
+        hold zusb = vmem_st8(img_mem, stk_mem, page_perm, uaddr, ustb)
+        handled = 1
+      }
+      when usz == 0 && uopc == 1 {
+        hold uldrb = vmem_ld8(img_mem, stk_mem, page_perm, uaddr)
+        hold zuldrb = set_arm_w(rlo, rhi, rd, uldrb)
+        handled = 1
+      }
+      when usz == 0 && (uopc == 2 || uopc == 3) {
+        hold uldrb_s = signext(vmem_ld8(img_mem, stk_mem, page_perm, uaddr), 8)
+        when uopc == 2 {
+          hold zuldrbx = set_arm_x(rlo, rhi, rd, u32(uldrb_s), 0)
+          when uldrb_s < 0 { hold zuldrbxn = set_arm_x(rlo, rhi, rd, u32(uldrb_s), 4294967295) }
+        } otherwise {
+          hold zuldrbw = set_arm_w(rlo, rhi, rd, u32(uldrb_s))
+        }
+        handled = 1
+      }
+      when usz == 1 && uopc == 0 {
+        hold usth = 0
+        when rd < 31 { usth = rlo[rd] }
+        hold zusth0 = vmem_st8(img_mem, stk_mem, page_perm, uaddr, bit_and(usth, 255))
+        hold zusth1 = vmem_st8(img_mem, stk_mem, page_perm, uaddr + 1, bit_and(shr(usth, 8), 255))
+        handled = 1
+      }
+      when usz == 1 && uopc == 1 {
+        hold uldrh0 = vmem_ld8(img_mem, stk_mem, page_perm, uaddr)
+        hold uldrh1 = vmem_ld8(img_mem, stk_mem, page_perm, uaddr + 1)
+        hold uldrh = uldrh0 + uldrh1 * 256
+        hold zuldrh = set_arm_w(rlo, rhi, rd, uldrh)
+        handled = 1
+      }
+      when usz == 1 && (uopc == 2 || uopc == 3) {
+        hold uldrhs0 = vmem_ld8(img_mem, stk_mem, page_perm, uaddr)
+        hold uldrhs1 = vmem_ld8(img_mem, stk_mem, page_perm, uaddr + 1)
+        hold uldrhs = signext(uldrhs0 + uldrhs1 * 256, 16)
+        when uopc == 2 {
+          hold zuldrhx = set_arm_x(rlo, rhi, rd, u32(uldrhs), 0)
+          when uldrhs < 0 { hold zuldrhxn = set_arm_x(rlo, rhi, rd, u32(uldrhs), 4294967295) }
+        } otherwise {
+          hold zuldrhw = set_arm_w(rlo, rhi, rd, u32(uldrhs))
+        }
+        handled = 1
+      }
+      when usz == 2 && uopc == 0 {
+        hold ustw = 0
+        when rd < 31 { ustw = rlo[rd] }
+        hold zustw = vmem_st32(img_mem, stk_mem, page_perm, uaddr, ustw)
+        handled = 1
+      }
+      when usz == 2 && uopc == 1 {
+        hold uldrw = vmem_ld32(img_mem, stk_mem, page_perm, uaddr, 4)
+        hold zuldrw = set_arm_w(rlo, rhi, rd, uldrw)
+        handled = 1
+      }
+      when usz == 2 && uopc == 2 {
+        hold uldrsw = vmem_ld32(img_mem, stk_mem, page_perm, uaddr, 4)
+        hold uldrswh = 0
+        when uldrsw >= 2147483648 { uldrswh = 4294967295 }
+        hold zuldrsw = set_arm_x(rlo, rhi, rd, uldrsw, uldrswh)
+        handled = 1
+      }
+      when usz == 3 && uopc == 0 {
+        hold ustxlo = 0
+        hold ustxhi = 0
+        when rd < 31 {
+          ustxlo = rlo[rd]
+          ustxhi = rhi[rd]
+        }
+        hold zustx = vmem_st64(img_mem, stk_mem, page_perm, uaddr, ustxhi, ustxlo)
+        handled = 1
+      }
+      when usz == 3 && uopc == 1 {
+        hold uldx = [0, 0]
+        hold zuldx = vmem_ld64(img_mem, stk_mem, page_perm, uaddr, 4, uldx)
+        hold zuldxx = set_arm_x(rlo, rhi, rd, uldx[1], uldx[0])
+        handled = 1
+      }
+      when handled == 0 {
+        hold fuoff = fail_isa(1, concat("AArch64 unallocated unscaled load/store encoding ", istr(w)))
+      }
+      when umode == 1 {
+        when rn == 31 { sp_lo = unew }
+        otherwise { hold ubw1 = set_arm_x(rlo, rhi, rn, unew, 0) }
       }
     }
 
@@ -3060,6 +4096,43 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       handled = 1
     }
 
+    // FCMP Dn, Dm: NZCV follows IEEE-754 ordered/unordered comparison. The
+    // raw-bit helper preserves NaN and signed-zero behavior without routing an
+    // infinity or NaN through the host number representation.
+    when handled == 0 && bit_and(w, 4292934687) == 509616128 {
+      hold f_rm = bit_and(shr(w, 16), 31)
+      hold cmp = fp64_cmp(f_hi[rn], f_lo[rn], f_hi[f_rm], f_lo[f_rm])
+      when cmp == 2 {
+        nf = 0
+        zf = 0
+        cf = 1
+        vf = 1
+      } otherwise when cmp == 0 {
+        nf = 0
+        zf = 1
+        cf = 1
+        vf = 0
+      } otherwise when cmp < 0 {
+        nf = 1
+        zf = 0
+        cf = 0
+        vf = 0
+      } otherwise {
+        nf = 0
+        zf = 0
+        cf = 1
+        vf = 0
+      }
+      handled = 1
+    }
+    // FNEG Dd, Dn toggles only the sign bit, including signed zero and NaNs.
+    when handled == 0 && bit_and(w, 4294966272) == 509689856 {
+      hold f_rn = bit_and(shr(w, 5), 31)
+      f_lo[rd] = f_lo[f_rn]
+      f_hi[rd] = bit_xor(f_hi[f_rn], 2147483648)
+      handled = 1
+    }
+
     // Scalar FP two-source arithmetic: FADD/FSUB/FMUL/FDIV S/D.
     when handled == 0 && shr(w, 24) == 30 && bit_and(shr(w, 21), 1) == 1 && bit_and(shr(w, 10), 3) == 2 {
       hold f_rm = bit_and(shr(w, 16), 31)
@@ -3083,6 +4156,46 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         }
         hold enc = [0, 0]
         hold fe = num_to_fp64(z, enc)
+        // The interpreter's numeric lane cannot represent NaN comparisons
+        // faithfully, so keep binary64 special cases in raw register bits.
+        hold x_sign = bit_and(shr(u32(f_hi[rn]), 31), 1)
+        hold y_sign = bit_and(shr(u32(f_hi[f_rm]), 31), 1)
+        hold x_inf = fp64_is_inf(f_hi[rn], f_lo[rn])
+        hold y_inf = fp64_is_inf(f_hi[f_rm], f_lo[f_rm])
+        hold x_zero = fp64_is_zero(f_hi[rn], f_lo[rn])
+        hold y_zero = fp64_is_zero(f_hi[f_rm], f_lo[f_rm])
+        hold invalid_fp = 0
+        when fp64_is_nan(f_hi[rn], f_lo[rn]) == 1 || fp64_is_nan(f_hi[f_rm], f_lo[f_rm]) == 1 {
+          invalid_fp = 1
+        }
+        when f_op == 2 && x_inf == 1 && y_inf == 1 && x_sign != y_sign { invalid_fp = 1 }
+        when f_op == 3 && x_inf == 1 && y_inf == 1 && x_sign == y_sign { invalid_fp = 1 }
+        when f_op == 0 && ((x_inf == 1 && y_zero == 1) || (x_zero == 1 && y_inf == 1)) { invalid_fp = 1 }
+        when f_op == 1 && ((x_inf == 1 && y_inf == 1) || (x_zero == 1 && y_zero == 1)) { invalid_fp = 1 }
+        hold result_sign = bit_xor(x_sign, y_sign)
+        when f_op == 2 && x_inf == 1 { result_sign = x_sign }
+        when f_op == 2 && x_inf == 0 { result_sign = y_sign }
+        when f_op == 3 && x_inf == 1 { result_sign = x_sign }
+        when f_op == 3 && x_inf == 0 { result_sign = 1 - y_sign }
+        hold fp_inf_result = 0
+        hold fp_zero_result = 0
+        when invalid_fp == 0 && f_op == 0 && (x_inf == 1 || y_inf == 1) { fp_inf_result = 1 }
+        when invalid_fp == 0 && f_op == 1 && x_inf == 1 { fp_inf_result = 1 }
+        when invalid_fp == 0 && f_op == 1 && x_zero == 0 && y_zero == 1 { fp_inf_result = 1 }
+        when invalid_fp == 0 && (f_op == 2 || f_op == 3) && (x_inf == 1 || y_inf == 1) { fp_inf_result = 1 }
+        when invalid_fp == 0 && f_op == 1 && (y_inf == 1 || (x_zero == 1 && y_zero == 0)) { fp_zero_result = 1 }
+        when invalid_fp == 1 {
+          enc[0] = 2146959360 // canonical quiet NaN: 0x7ff80000
+          enc[1] = 0
+        }
+        when fp_inf_result == 1 {
+          enc[0] = u32(shl(result_sign, 31) + 2146435072)
+          enc[1] = 0
+        }
+        when fp_zero_result == 1 {
+          enc[0] = shl(result_sign, 31)
+          enc[1] = 0
+        }
         f_hi[rd] = enc[0]
         f_lo[rd] = enc[1]
         handled = 1
@@ -3146,6 +4259,25 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       handled = 1
     }
 
+    // SCVTF Dd, Wn/Xn: signed integer-to-binary64 conversion used by the
+    // native32 AArch64 FP emitter. Register fields share the common scalar
+    // conversion encoding; bit 31 selects the 32- or 64-bit integer source.
+    when handled == 0 && (bit_and(w, 4294966272) == 509739008 || bit_and(w, 4294966272) == 2657222656) {
+      hold f_rn = bit_and(shr(w, 5), 31)
+      hold iv = 0.0
+      when shr(w, 31) == 0 {
+        iv = s32(rlo[f_rn])
+      } otherwise {
+        hold signed_hi = s32(rhi[f_rn])
+        iv = signed_hi * 4294967296.0 + rlo[f_rn]
+      }
+      hold enc_i2f = [0, 0]
+      hold zi2f = num_to_fp64(iv, enc_i2f)
+      f_hi[rd] = enc_i2f[0]
+      f_lo[rd] = enc_i2f[1]
+      handled = 1
+    }
+
     // FCVTZS / FCVTZU <Wd|Xd>, <Sn|Dn>: convert to an integer toward zero.
     // Field 22:16 says which source width (120/121 double, 56/57 single) and
     // whether the result is unsigned (odd value); bit 31 picks Wd from Xd.
@@ -3202,6 +4334,122 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       }
       handled = 1
     }
+    // Integer register-offset loads/stores. The index register is extended by
+    // option[2:0] and optionally scaled by the transfer size when S is set.
+    when handled == 0 && bit_and(w, 991955968) == 941623296 && bit_and(shr(w, 26), 1) == 0 {
+      hold rsz_reg = shr(w, 30)
+      hold ropc_reg = bit_and(shr(w, 22), 3)
+      hold rrm_reg = bit_and(shr(w, 16), 31)
+      hold ropt_reg = bit_and(shr(w, 13), 7)
+      hold rbase_reg = sp_lo
+      when rn < 31 { rbase_reg = rlo[rn] }
+      hold ridx_lo = 0
+      hold ridx_hi = 0
+      when rrm_reg < 31 {
+        ridx_lo = rlo[rrm_reg]
+        ridx_hi = rhi[rrm_reg]
+      }
+      hold ridx = ridx_lo
+      when ropt_reg == 0 { ridx = bit_and(ridx_lo, 255) }
+      when ropt_reg == 1 { ridx = bit_and(ridx_lo, 65535) }
+      when ropt_reg == 2 { ridx = u32(ridx_lo) }
+      when ropt_reg == 3 { ridx = u32(ridx_lo) }
+      when ropt_reg == 4 { ridx = signext(bit_and(ridx_lo, 255), 8) }
+      when ropt_reg == 5 { ridx = signext(bit_and(ridx_lo, 65535), 16) }
+      when ropt_reg == 6 { ridx = s32(ridx_lo) }
+      when ropt_reg == 7 {
+        when ridx_hi == 0 { ridx = ridx_lo }
+        otherwise when ridx_hi == 4294967295 { ridx = s32(ridx_lo) }
+        otherwise { ridx = ridx_lo + ridx_hi * 4294967296 }
+      }
+      when bit_and(shr(w, 12), 1) == 1 { ridx = ridx * shl(1, rsz_reg) }
+      hold raddr_reg = u32(rbase_reg + ridx)
+      when rsz_reg == 0 && ropc_reg == 0 {
+        hold rsb = 0
+        when rd < 31 { rsb = rlo[rd] }
+        hold zrsb = vmem_st8(img_mem, stk_mem, page_perm, raddr_reg, rsb)
+        handled = 1
+      }
+      when rsz_reg == 0 && ropc_reg == 1 {
+        hold rlb = vmem_ld8(img_mem, stk_mem, page_perm, raddr_reg)
+        hold zrlb = set_arm_w(rlo, rhi, rd, rlb)
+        handled = 1
+      }
+      when rsz_reg == 0 && (ropc_reg == 2 || ropc_reg == 3) {
+        hold rlb_s = signext(vmem_ld8(img_mem, stk_mem, page_perm, raddr_reg), 8)
+        when ropc_reg == 2 {
+          hold rlbx = set_arm_x(rlo, rhi, rd, u32(rlb_s), 0)
+          when rlb_s < 0 { hold rlbxn = set_arm_x(rlo, rhi, rd, u32(rlb_s), 4294967295) }
+        } otherwise {
+          hold rlbb = set_arm_w(rlo, rhi, rd, u32(rlb_s))
+        }
+        handled = 1
+      }
+      when rsz_reg == 1 && ropc_reg == 0 {
+        hold rshv = 0
+        when rd < 31 { rshv = rlo[rd] }
+        hold zrsth0 = vmem_st8(img_mem, stk_mem, page_perm, raddr_reg, bit_and(rshv, 255))
+        hold zrsth1 = vmem_st8(img_mem, stk_mem, page_perm, raddr_reg + 1, bit_and(shr(rshv, 8), 255))
+        handled = 1
+      }
+      when rsz_reg == 1 && ropc_reg == 1 {
+        hold rhl0 = vmem_ld8(img_mem, stk_mem, page_perm, raddr_reg)
+        hold rhl1 = vmem_ld8(img_mem, stk_mem, page_perm, raddr_reg + 1)
+        hold rhlv = rhl0 + rhl1 * 256
+        hold zrlh = set_arm_w(rlo, rhi, rd, rhlv)
+        handled = 1
+      }
+      when rsz_reg == 1 && (ropc_reg == 2 || ropc_reg == 3) {
+        hold rhs0 = vmem_ld8(img_mem, stk_mem, page_perm, raddr_reg)
+        hold rhs1 = vmem_ld8(img_mem, stk_mem, page_perm, raddr_reg + 1)
+        hold rhs = signext(rhs0 + rhs1 * 256, 16)
+        when ropc_reg == 2 {
+          hold zrlhx = set_arm_x(rlo, rhi, rd, u32(rhs), 0)
+          when rhs < 0 { hold zrlhxn = set_arm_x(rlo, rhi, rd, u32(rhs), 4294967295) }
+        } otherwise {
+          hold zrlhw = set_arm_w(rlo, rhi, rd, u32(rhs))
+        }
+        handled = 1
+      }
+      when rsz_reg == 2 && ropc_reg == 0 {
+        hold rsw = 0
+        when rd < 31 { rsw = rlo[rd] }
+        hold zrsw = vmem_st32(img_mem, stk_mem, page_perm, raddr_reg, rsw)
+        handled = 1
+      }
+      when rsz_reg == 2 && ropc_reg == 1 {
+        hold rldw = vmem_ld32(img_mem, stk_mem, page_perm, raddr_reg, 4)
+        hold zrldw = set_arm_w(rlo, rhi, rd, rldw)
+        handled = 1
+      }
+      when rsz_reg == 2 && ropc_reg == 2 {
+        hold rldsw = vmem_ld32(img_mem, stk_mem, page_perm, raddr_reg, 4)
+        hold rldsw_hi = 0
+        when rldsw >= 2147483648 { rldsw_hi = 4294967295 }
+        hold zrldsw = set_arm_x(rlo, rhi, rd, rldsw, rldsw_hi)
+        handled = 1
+      }
+      when rsz_reg == 3 && ropc_reg == 0 {
+        hold rsxlo = 0
+        hold rsxhi = 0
+        when rd < 31 {
+          rsxlo = rlo[rd]
+          rsxhi = rhi[rd]
+        }
+        hold zrsx = vmem_st64(img_mem, stk_mem, page_perm, raddr_reg, rsxhi, rsxlo)
+        handled = 1
+      }
+      when rsz_reg == 3 && ropc_reg == 1 {
+        hold rlx = [0, 0]
+        hold zrldx = vmem_ld64(img_mem, stk_mem, page_perm, raddr_reg, 4, rlx)
+        hold zrldxx = set_arm_x(rlo, rhi, rd, rlx[1], rlx[0])
+        handled = 1
+      }
+      when handled == 0 {
+        hold frreg = fail_isa(1, concat("AArch64 unallocated register-offset load/store encoding ", istr(w)))
+      }
+    }
+
     // Scalar FP unsigned-immediate LDR/STR (S and D registers).
     when handled == 0 && bit_and(shr(w, 24), 59) == 57 && bit_and(shr(w, 26), 1) == 1 {
       hold fsz = shr(w, 30)
@@ -3247,6 +4495,7 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
         base_ls = rlo[rn]
       }
       hold adr_ls = u32(base_ls + off_ls)
+
       when sz_ls == 0 && opc_ls == 0 {
         hold bv_s = 0
         when rd < 31 {
@@ -3409,6 +4658,28 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
       handled = 1
     }
 
+    // Test-bit branches TBZ/TBNZ use a signed imm14 word offset and can test
+    // any bit in an X register; bit 31 of the instruction extends the bit
+    // index to 32..63.
+    when handled == 0 && bit_and(w, 2113929216) == 905969664 {
+      hold tb_reg = bit_and(w, 31)
+      hold tb_bit = bit_and(shr(w, 19), 31) + bit_and(shr(w, 31), 1) * 32
+      hold tb_value = 0
+      when tb_reg < 31 {
+        when tb_bit < 32 {
+          tb_value = bit_and(shr(rlo[tb_reg], tb_bit), 1)
+        } otherwise {
+          tb_value = bit_and(shr(rhi[tb_reg], tb_bit - 32), 1)
+        }
+      }
+      hold tb_nz = bit_and(shr(w, 24), 1)
+      hold tb_imm = signext(bit_and(shr(w, 5), 16383), 14)
+      when (tb_nz == 0 && tb_value == 0) || (tb_nz == 1 && tb_value == 1) {
+        next_pc = pc + tb_imm * 4
+      }
+      handled = 1
+    }
+
     // 10. Conditional Branch B.cond (0x54000000: (w >> 24) == 84 && bit 4 == 0)
     when handled == 0 && shr(w, 24) == 84 && bit_and(shr(w, 4), 1) == 0 {
       hold cond_b = bit_and(w, 15)
@@ -3492,6 +4763,11 @@ make exec_arm64(img_mem: list, stk_mem: list, page_perm: list, entry: num, max_s
           awi = sim_do_write(afd, abuf, acnt, img_mem, stk_mem, page_perm, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, fd_kind, fd_ring, fd_rmode)
         }
         hold zwr = set_arm_x(rlo, rhi, 0, awi, 0)
+        handled = 1
+      }
+      when asys == 214 {
+        hold anb = sim_brk(rlo[0])
+        hold zanb = set_arm_x(rlo, rhi, 0, anb, 0)
         handled = 1
       }
       when asys == 22 {
@@ -3754,6 +5030,9 @@ make main_isa() -> num {
     si = si + 1
   }
 
+  sim_helper_base = 0
+  sim_helper_flags = 0
+  sim_helper = []
   hold loaded_segs = 0
   hold hi = 0
   while hi < phnum {
@@ -3771,24 +5050,39 @@ make main_isa() -> num {
       when pmemsz < pfilesz || poff + pfilesz > nbytes {
         hold fseg = fail_isa(1, "PT_LOAD segment exceeds ELF file bounds")
       }
-      when pvaddr < 4194304 || pvaddr + pmemsz > 4341760 {
-        hold fva = fail_isa(1, "PT_LOAD virtual address outside user image window 0x400000..0x424000")
+      when pvaddr < 4194304 {
+        hold fva = fail_isa(1, "PT_LOAD virtual address below user image window")
       }
-      when pmemsz > 0 {
-        hold pg0 = shr(pvaddr - 4194304, 12)
-        hold pg1 = shr(pvaddr + pmemsz - 1 - 4194304, 12)
-        hold pg = pg0
-        while pg <= pg1 {
-          hold cur_pf = page_perm[pg]
-          hold nxt_pf = bit_or(cur_pf, pflags)
-          page_perm[pg] = nxt_pf
-          pg = pg + 1
+      when pvaddr + pmemsz > 4341760 {
+        when pvaddr < sim_brk_base || pvaddr + pmemsz > sim_brk_end || pflags != 5 || sim_helper_base != 0 {
+          hold fva2 = fail_isa(1, "only one RX helper PT_LOAD is supported outside the user image window")
         }
-      }
-      hold bi = 0
-      while bi < pfilesz {
-        img_mem[pvaddr - 4194304 + bi] = bs[poff + bi]
-        bi = bi + 1
+        sim_helper_base = pvaddr
+        sim_helper_flags = pflags
+        hold bi = 0
+        while bi < pmemsz {
+          hold byte = 0
+          when bi < pfilesz { byte = bs[poff + bi] }
+          sim_helper = push(sim_helper, byte)
+          bi = bi + 1
+        }
+      } otherwise {
+        when pmemsz > 0 {
+          hold pg0 = shr(pvaddr - 4194304, 12)
+          hold pg1 = shr(pvaddr + pmemsz - 1 - 4194304, 12)
+          hold pg = pg0
+          while pg <= pg1 {
+            hold cur_pf = page_perm[pg]
+            hold nxt_pf = bit_or(cur_pf, pflags)
+            page_perm[pg] = nxt_pf
+            pg = pg + 1
+          }
+        }
+        hold bi = 0
+        while bi < pfilesz {
+          img_mem[pvaddr - 4194304 + bi] = bs[poff + bi]
+          bi = bi + 1
+        }
       }
       loaded_segs = loaded_segs + 1
     }
@@ -3841,6 +5135,11 @@ make main_isa() -> num {
   }
   sim_arch = emach
   hold z_igs = init_guest_stack(stk_mem, elf_path)
+  // Every image starts with the break at the end of the image window and an
+  // empty arena: the heap words live in the image itself, so a fresh load must
+  // not inherit a previous run's raise.
+  sim_brk_cur = sim_brk_base
+  sim_arena = []
   when emach == 183 {
     out_bytes = exec_arm64(img_mem, stk_mem, page_perm, entry, max_steps, out_bytes, meta, fd_path_buf, fd_path_len, fd_mode, fd_offset, fd_len, fd_data, [], [], 0, fd_kind, fd_ring, fd_rmode)
   } otherwise {

@@ -1,4 +1,4 @@
-// R02: a double crossing a call boundary (i386).
+// R02: a double crossing a call boundary (all three native32 targets).
 //
 // A `num` parameter is an 8-byte double when a call site passes one, and a
 // `-> num` result is one when a `give` produces one. An integer argument or an
@@ -8,14 +8,10 @@
 // matter.
 //
 // The bodies here move the value only. A double parameter may now be used in
-// arithmetic (`x + 1` is evaluated on the x87 unit), but keeping this fixture
-// to pure moves keeps its image size pinned where the double-call slice left
-// it; fp_expr.sa is the positive fixture for arithmetic on a double parameter.
+// arithmetic (`x + 1` uses the target's run-time FP lowering), and this test
+// keeps double arithmetic in separate fixtures so its output stays focused on
+// argument/result lowering and the shared two-word call ABI.
 make passthru(x: num) -> num {
-  give x
-}
-make showit(x: num) -> num {
-  show x
   give x
 }
 // A double parameter beside a string parameter and an integer one. `n` and `x`
@@ -24,10 +20,7 @@ make mixed(n: num, s: str, depth: num) -> num {
   show n
   show s
   show depth
-  give x_unused(n)
-}
-make x_unused(v: num) -> num {
-  give v
+  give n
 }
 // One body gives a double at one site and an integer at another.
 make pick(flag: num) -> num {

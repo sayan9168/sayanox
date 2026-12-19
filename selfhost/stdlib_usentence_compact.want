@@ -1,0 +1,12 @@
+cases 20
+failures 0
+string failures 0
+class count 15
+class aterm 11
+class format 5
+class bad -1
+bad text -1
+over cap -1
+text count 3
+text second Two! 
+usentence-compact-ok

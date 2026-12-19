@@ -41,33 +41,47 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
 - Logical `&&` and `||`, in a condition and as a value (`show a && b`,
   `hold r = a || b`), on all three targets. Evaluation runs left to right and
   stops as soon as the left operand decides the answer, `&&` binds tighter than
-  `||`, parentheses group, and the answer is 0 or 1. A term is any integer
-  expression or comparison; on i386 it may also be a floating-point comparison
-  or a double value, which is true when it is not zero. `!` is not part of this
-  subset. Fixtures `logic.sa` (condition form, oracle from the C lane) and
-  `logic_value.sa` (value form, oracle from `native_aot`); the AArch64/RV64IM
-  images are executed under `sxisaexec`, so the short-circuit is checked there
-  too.
-- Floating-point expressions on i386: `+ - * / %`, the six comparisons,
-  parentheses and a prefix minus over any mix of double literals, stored
-  doubles, double parameters and results, double list elements and 32-bit
-  integers. An integer operand is converted with x87 `fild`, and the result is
-  the same 8-byte `(low, high)` pair a stored double uses, so it can be shown,
-  held, assigned, passed, returned, compared or used as an index. A variable
-  that is assigned a double anywhere in its scope is a double from its
-  declaration. An expression of literals alone still folds at compile time on
-  all three targets; AArch64 and RV64IM refuse any run-time floating-point
-  expression by name (*"a floating-point expression needs the x87 unit; only
-  i386 has one"*). A decimal literal of any length is converted to the correctly
-  rounded double the C lanes' `strtod` returns — past 15 significant digits or
-  22 decimal places by exact big-integer comparison, ties to even — while
-  `len(<double>)` and `string_eq(<double>, ...)` are refused. Fixtures
-  `fp_expr.sa`, `fp_cmp.sa` and `long_literal.sa`.
+  `||`, parentheses group, and the answer is 0 or 1. A term may be an integer
+  expression or comparison, or a scalar floating-point value/comparison in the
+  supported standalone condition contexts below; FP terms embedded in a
+  compound `&&`/`||` chain are not part of the cross-target guarantee. `!` is
+  not part of this subset. Fixtures `logic.sa` and `logic_value.sa` pin the
+  integer-chain behavior; AArch64/RV64IM images run under `sxisaexec`.
+- Floating-point values have two explicitly bounded target scopes. Literal-only
+  expressions fold at compile time on all three targets, and a decimal literal
+  of any length is converted to the correctly rounded double the C lanes'
+  `strtod` returns — past 15 significant digits or 22 decimal places by exact
+  big-integer comparison, ties to even. On i386, x87 evaluates `+ - * / %`, the
+  six comparisons, parentheses and a prefix minus over any mix of double
+  literals, stored doubles, double parameters/results, double list elements and
+  32-bit integers; the resulting 8-byte `(low, high)` pair can be shown, held,
+  assigned, passed, returned, compared or used as an index. Fixtures
+  `fp_expr.sa`, `fp_cmp.sa` and `long_literal.sa` pin that broader i386 scope.
+- **Selected run-time doubles on all three targets (PR #151; current gate
+  table):** i386 uses x87, AArch64 hardware FP and RV64IM an integer-only
+  software-FP helper. The pinned scalar slice covers arithmetic, comparisons
+  and truth tests; stored/reassigned values; selected double parameter/result
+  call shapes; `chr`, run-time `exit`, `numstr`, and a double as the second
+  `concat` operand. The 14-fixture positive table is
+  `chr_expr_div`, `concat_num_double`, `fp_call`, `fp_call_prop`,
+  `fp_double_arith`, `fp_double_assign_int`, `fp_double_call_arith`,
+  `fp_double_chr`, `fp_double_cond`, `fp_double_condvar`,
+  `fp_double_intvar`, `fp_double_param_arith`, `fp_runtime_smoke`, and
+  `numstr_double`; `fp_stored.sa` and `fp_reassign.sa` are separate oracle
+  cases. `fp_mod_zero.sa` and `exit_double_runtime.sa` also pin their runtime
+  outcomes. Compiler-emitted ELF64 images execute under `sxisaexec` against
+  C-lane oracles. This is not general double parity: AArch64/RV64IM still
+  refuse double-valued indices, double-element lists (including growth and
+  aliases), broad `fp_expr.sa`/`fp_cmp.sa` composites and other uncovered
+  combinations. Those targets support only the tested double-call shapes;
+  i386 retains the broader call/list/index surface. `len(<double>)`,
+  `string_eq(<double>, ...)`, double struct fields and cross-kind uses remain
+  named refusals.
 - `%` follows the C lanes' `sx_mod`: truncating division, the remainder takes
   the sign of the dividend, and a double `%` truncates both operands to 64-bit
   integers first. A divisor of zero, integer or double, exits 1 with no output
   on every target; the C lanes print `division by zero` on stderr and exit 1.
-  Fixtures `mod_zero.sa` (all three targets) and `fp_mod_zero.sa` (i386).
+  Fixtures `mod_zero.sa` and `fp_mod_zero.sa` run on all three targets.
 - A list whose elements are doubles (i386) gives every element an 8-byte pair
   and doubles the index before the checked-index code runs: literal elements,
   computed elements, `push` into a growable list, an indexed store, an alias of
@@ -88,20 +102,25 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   runtime. An out-of-range index exits with status 1. The index expression can
   use the numeric operators supported by this subset.
 - `read_file(PATH)` and `write_file(PATH, TEXT)` reach the target's own Linux
-  syscall ABI (`openat`, one `read` or `write`, `close`, `exit`), so a generated
+  syscall ABI (`openat`, chunked `read` or `write`, `close`, `exit`), so a generated
   image needs no runtime. `PATH` is any string value the text operand accepts --
   a literal, a string variable, a `concat(...)`, a `chr(...)` or a `-> str` call
   -- and a number is refused. A literal is pooled with the NUL the syscall stops
   at; any other value is copied at run time into a 1024-byte scratch in the
   image and NUL-terminated there, and a path of 1024 bytes or more is treated as
   one the kernel cannot open (empty string / 0). `write_file`'s text must be a
-  string, not a number. `read_file` performs
-  one bounded read of 4096 bytes and returns the span up to the first NUL, so a
-  file whose bytes contain a NUL reads back truncated and a file longer than 4096
-  bytes reads back its first 4096; a path that cannot be opened gives the empty
-  string, and `write_file` answers 0 for a failure rather than faulting. Each image
+  string, not a number. `read_file` reads the descriptor to EOF in 4096-byte
+  chunks and returns the span up to the first NUL, so a file whose bytes contain a
+  NUL reads back truncated and a file of any length below the heap's 60 KiB reads
+  back whole (until 2026-12-08 it performed one bounded 4096-byte read, so a
+  longer file lost its tail). The chunks land in the concat bump heap, so the
+  result is an ordinary heap span that survives the call -- and so do the bytes of
+  a second read -- and a file larger than the heap exits 1 with no output exactly
+  like an oversized `concat`. A path that cannot be opened gives the empty string,
+  and `write_file` answers 0 for a failure rather than faulting. Each image
   carries at most one routine per builtin and one lazily reserved 4129-byte data
-  block holding the arguments, the descriptor, the counts and the buffer (plus
+  block holding the arguments, the descriptor, the counts and the payload header
+  the read fills in (plus
   the 1024-byte path scratch, taken only by a program that names a non-literal
   path), so a program that never names a builtin emits neither. See
   [the gate log](gate-logs/2026-11-23-arm64-isa-coverage.md).
@@ -155,15 +174,17 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   1, `exit(0 - 2.9)` is 254 and `exit(3000000000 + 0.5)` is 0, the low byte of
   the 32-bit word the kernel is given. A literal-only status is folded by the
   compiler on every target, so the three targets agree without an x87 unit; a
-  status computed at run time from a variable, a call or a list element is
-  evaluated on the x87 stack and truncated with `fistp qword`, so only i386 can
-  answer it and AArch64/RV64IM refuse it by name. A constant comparison or
-  chain answers 0 or 1 and folds like any other constant. Before this, a
-  fractional literal was read as the high word of its IEEE pattern and the
-  status was whatever that word's low byte happened to be. Fixtures
-  `exit_double.sa` (1), `exit_double_neg.sa` (254), `exit_double_big.sa` (0) and
-  `exit_double_cmp.sa` (1) on all three targets, `exit_double_runtime.sa`
-  (status 4) on i386 and in `refuse_no_x87/` (7 -> 8).
+  status computed at run time from a variable or supported scalar expression is
+  evaluated on the target FP path and truncated toward zero: x87 `fistp qword`
+  on i386, hardware conversion on AArch64 and the integer-only helper on
+  RV64IM. A status that needs an unsupported call/list form is still refused on
+  the non-i386 targets. A constant comparison or chain answers 0 or 1 and folds
+  like any other constant. Before this, a fractional literal was read as the
+  high word of its IEEE pattern and the status was whatever that word's low
+  byte happened to be. Fixtures `exit_double.sa` (1), `exit_double_neg.sa`
+  (254), `exit_double_big.sa` (0) and `exit_double_cmp.sa` (1) run on all three
+  targets; `exit_double_runtime.sa` (status 4) was an i386/`refuse_no_x87` case
+  on 2026-12-05 and is now a cross-target run-time oracle.
 - `concat(STRING_ARG, STRING_ARG)` in a string declaration, an assignment or a
   `show`, where each argument is a previously declared string variable, a
   quoted string literal, a whole `chr(X)` value or another `concat(...)` call. Variables contribute their current runtime byte spans;
@@ -560,15 +581,22 @@ goes through the pointer word, so nothing else changed: the 17th push is an
 ordinary push, elements written before the move are still there, an alias sees
 the move because it shares the descriptor, and a list of doubles grows the same
 way (its element size is passed to the routine). The old block is abandoned --
-the heap is a bump allocator with no free -- so one list of 32-bit elements holds
-4096 of them before the heap is exhausted, and the push that needs a larger block
-exits 1 with no output, like the concat heap and the index bounds. A block that
+the heap is a bump allocator with no free -- and the list heap is the single
+1 MiB `brk` grant the image asks for, so one list of 32-bit elements holds
+131072 of them before the heap is exhausted, and the push that needs a block of
+1048576 more exits 1 with no output, like the concat heap and the index bounds.
+That number is the backend's, not the host's: i386's `brk` would grant more, so
+an allocator that asked for a larger break would refuse at a machine-dependent
+point -- and on a Linux host with overcommit it would effectively never refuse
+at all. The allocator compares the block's end against the break it was given
+instead of raising it a second time, so the out-of-memory answer is the same on
+all three targets. A block that
 ends exactly on the heap's last byte fits, as a `concat` whose cursor lands
 there does. A growable
 list in a frame costs 19 words (16 elements, the name slot and the two new
 descriptor words). Fixtures `list_grow.sa` (past sixteen through both names),
 `list_grow_exact.sa` (the exact fit, on all three targets),
-`fp_list_grow.sa` (doubles, i386) and `list_grow_heap.sa` (the 4097th push);
+`fp_list_grow.sa` (doubles, i386) and `list_grow_heap.sa` (the 131073rd push);
 `list_grow_capacity.sa`, which pinned the 17th push as a fault, is gone. See
 [the gate log](gate-logs/2026-12-05-r02-list-growth.md).
 
@@ -628,24 +656,24 @@ downward and are stored at run time. Each integer element costs one frame word,
 and each i386 double element two, against the same 60-word budget. Top-level literal elements are
 placed in the data image; computed elements and body-local elements emit runtime
 initialization. General dynamic lists and whole-list rebinding remain unsupported by native32.
-Structs are limited to the numeric subset above; general file APIs and garbage
-collection remain unsupported by this compiler, and floating-point expressions
-are i386-only; recursion
-is supported but capped at 64 live frames, so an unbounded recurrence is a
-runtime exit, not a compile-time guarantee. `chr` is accepted as
-a whole string value and as one whole argument of `concat`, `string_eq` and
-`len`, and nowhere else: an argument that is more than an integer literal or a
-numeric variable (`chr(n + 1)`, a signed literal such as `chr(-1)`, `chr("A")`,
-`chr(nope)`) is refused in both positions, and a `string_eq` argument may be a
-variable, a literal, `chr(...)`, a `concat(...)` or a `-> str` call, but not an
-arbitrary string expression. Holding the value first (`hold c = chr(65)`)
-remains the way to use it anywhere else. A `string_eq` inside a `make` body is
-supported (see *String equality inside `make` bodies*).
+Structs have the bounded numeric and string-field support above; whole-struct
+assignment/call results, nested/list fields and the other itemized struct gaps
+remain unsupported. General file APIs and garbage collection remain outside
+this compiler. Run-time FP has the cross-target scalar and selected call slice
+documented above; double lists/indices and broader expression fixtures remain
+i386-only. Recursion is supported but capped at 64 live frames, so an unbounded recurrence is a
+runtime exit, not a compile-time guarantee. `chr(<integer expression>)` works
+in the documented whole-string positions, including `concat`, `string_eq`,
+`len` and string `+`; it is not a general numeric operand. String equality,
+including body and nested forms, follows the later dated sections rather than
+the earlier single-token restriction.
 Cross-type assignment and using a string as a numeric value are rejected. `/`
-and fractional literals are floating-point: an expression of literals alone
-folds on every target and a run-time one is i386-only (see above). An integer
-computed at run time from integers stays 32-bit (see *Target and runtime
-limits*).
+and fractional literals are floating-point: literal-only expressions fold on
+all targets, and the gated scalar runtime-FP contexts use the target paths
+above. Integer-list elements, call-mixed arithmetic and other ineligible call
+shapes retain their documented 32-bit behavior (see *Target and runtime
+limits*). Broader double-valued indices, lists and composite expressions remain
+bounded by the refusals above.
 
 ## Verification
 
@@ -671,16 +699,19 @@ the path held in a variable, copied through another name and built by `concat`
 under `sxisaexec`). The refusals are `refuse/io_num_text.sa`,
 `refuse/io_num_path.sa` and `refuse/io_num_path_var.sa`.
 
-The `http_get.sa` fixture covers the socket builtin on all six execution paths
-(i386 image pinned at 16582 bytes, reviewed AArch64/RV64IM goldens, and
-`http_get.want` as an independent expectation), and runs a live loopback fetch
-against `127.0.0.1:18080/hello.txt` → `hello world` (body only, headers stripped)
-plus `len` 11 and a missing target → empty with `len` 0, which must answer the
-empty string rather than fault. i386 is executed on this host; AArch64/RV64IM are
-checked for deterministic images and reviewed goldens (emulator lacks socket
-syscalls, so the live parity run is i386-only, matching the file-API gate's
-split). URL must be a literal `http://a.b.c.d:port/path`; a variable path or
-non-literal URL is refused at compile time.
+The reviewed `http_get.sa` fixture pins a deterministic 16582-byte i386 image
+and byte-exact AArch64/RV64IM network ELF goldens. Both ISA gates also generate
+a temporary source with an ephemeral loopback port and check a live fetch of
+`/hello.txt` → `hello world` (body only, headers stripped) plus `len` 11 and a
+failed connection → empty with `len` 0 against the independent output
+`hello world\n11\n0\n`. `test-native32` executes that source on seed-min, gen2,
+x86-64 native AOT and the raw-socket i386 image; `test-sxisaexec` additionally
+covers the Portable IR VM and `sxc_native`. Curl-backed host runtimes resolve
+only the harness-private Sayanox loopback transport, ahead of the still-armed
+CI guards. AArch64/RV64IM retain deterministic image and reviewed-golden checks
+because `sxisaexec` intentionally has no socket syscalls. URL must be a literal
+`http://a.b.c.d:port/path`; a variable path or non-literal URL is refused at
+compile time.
 
 The `strcopy.sa` fixture covers the string-value copy on all six execution
 paths (seed-min, gen2, x86-64 native AOT, i386, AArch64, RV64), and its data
@@ -762,21 +793,22 @@ compiler slice, not a claim of complete language or ABI coverage.
 
 ## Target and runtime limits
 
-- Integer values are 32-bit two's complement, and an integer expression whose
-  operands are all integers is evaluated in 32 bits. Literal arithmetic is
-  folded in double precision and agrees with the C lanes (`show 2147483647 + 1`
-  prints `2.14748e+09` on both), but a value computed at run time from integers
-  wraps: `hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the
-  C lanes print `2.14748e+09`, and `n * n * n` for `n = 100000` prints
-  `-1.53049e+09` where they print `1e+15`. A literal of 2^31 or more is not
-  refused: since 2026-12-04 it is a double value, so `hold m = 3000000000`
-  stores it on i386 and `show m` prints `3e+09`, while the two targets without
-  an x87 unit refuse the stored double by name. Printing is not part
-  of that gap any more: since 2026-12-03 a 32-bit integer is *printed* with the
-  C lanes' spelling on all three targets (see *Integer printing* below), so a
-  wrapped value reads as the `%g` form of the 32-bit result, not as its raw
-  digits. Keep computed integer arithmetic in range, or make one operand a
-  double so the expression is evaluated on the x87 unit.
+- **Run-time integer width (2026-12-08, bounded scalar subset on all three
+  targets).** A no-call run-time `+ - * / %` expression used directly by
+  `show` or a numeric `when`/`while` condition preserves the C lanes' double
+  result: x87 on i386, hardware FP on AArch64 and the integer-only helper on
+  RV64IM. Scalar holds initialized or reassigned by no-call arithmetic use the
+  same target FP path. An otherwise-integer `make` may return a double for a
+  no-call arithmetic-only `give` when every call site consumes the whole call
+  in `show` or stores/assigns it directly to a top-level scalar slot, and no
+  return path mixes arithmetic with a call. `fp_int_width.sa` and
+  `fp_int_width_store.sa` check the supported contexts against the C-lane
+  oracle on all three targets; `fp_int_width_scope.sa` pins the intentionally
+  unchanged 32-bit behavior for integer-list elements, call-mixed arithmetic
+  and results from call-mixed/ineligible makes. Other call-site shapes and
+  broader expression contexts remain outside the widening. This is not
+  whole-scope integer retyping; existing double slots retain their established
+  target-specific behavior. See [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -792,7 +824,10 @@ compiler slice, not a claim of complete language or ABI coverage.
   to `8192 - 116` bytes on i386 and `8192 - 176` on the 64-bit targets (the
   backend diagnoses overflow), because the previous one-page ceiling was
   completely consumed (the `streq` image ended exactly at `4096 - 116`). Static
-  strings and globals enlarge the data segment. Data offsets `0..31` are the
+  strings and globals enlarge the data segment. A run-time-FP AArch64/RV64IM
+  image can additionally carry a separate RX helper `PT_LOAD` above the 1 MiB
+  list-heap reservation; `xc_runtime_fp_header` validates that third segment.
+  Data offsets `0..31` are the
   print buffer the integer routine writes into and `32..35` hold the `concat`
   bump pointer, which the
   entry code initialises from the target's own data base, so no data address is
@@ -814,14 +849,18 @@ compiler slice, not a claim of complete language or ABI coverage.
   claims is a refusal, not a skip. The 64-bit divide that used to answer from the
   32-bit path is executed properly now (`a64_div`/`a64_sdiv`, pinned case by case by
   25 generated rows and 15 negative controls; see
-  [the divide gate log](gate-logs/2026-11-23-aarch64-64bit-divide.md)); what is
-  still unsupported is RV64's missing 64-bit `mul`/`mulh`/`div`/`rem`, per-case FP
-  arithmetic probes, and `SMULH`/`UMULH`, which still decode as `MADD`/`SMADDL` and
-  so answer the low half instead of the high one (R20). Note that an integer
+  [the divide gate log](gate-logs/2026-11-23-aarch64-64bit-divide.md)). The
+  remaining R20 evidence gaps are direct per-case rows for RV64
+  `MULHSU`/`DIV`/`REM`/`REMU` (their shared 64-bit routines landed on
+  2026-11-24 alongside `MUL`/`MULH`/`MULHU`/`DIVU`) and per-case scalar-FP
+  arithmetic probes. AArch64 `SMULH`/`UMULH` also decode through the fixed
+  high-multiply path since 2026-11-24; they no longer fall through to
+  `MADD`/`SMADDL`. Note that an integer
   divide is still not reachable from `native32` output: `/` is a double
-  operation in Sayanox, so the backend emits x87 `fdiv` on i386 and refuses it
-  by name on the other two targets, and `sxisaexec` coverage is what makes a
-  hand-written divide image checkable. Integer `%` does emit `idiv` (i386),
+  operation in Sayanox, not an integer divide instruction: the backend emits
+  x87 `fdiv` on i386, hardware FP division on AArch64 and an integer-only
+  soft-float call on RV64IM. Separate `sxisaexec` probes check the integer
+  divide decoders. Integer `%` does emit `idiv` (i386),
   `sdiv`+`msub` (AArch64) and `rem` (RV64IM) with a zero-divisor exit.
 - `tools/sxisaexec.sa` is written in Sayanox and enforces ELF, memory,
   alignment, instruction, syscall, and step-budget checks. See its source and
@@ -984,11 +1023,14 @@ the negate is folded onto 2147483647, which prints the same six digits. Both
 paths share the 32-byte buffer at data + 0. The spelling was checked on 4111
 values per target against a model that matches `printf(\"%g\", (double)i)`
 exactly (the four powers of ten where the form changes, both ends of the 32-bit
-range, the halfway cases, 4000 seeded values). Fixture `int_g_print.sa` (8308
-bytes on all three targets; the oracle is the C lane, asserted in the gate).
-No other image changed size or output, because no other fixture prints an
-integer of 1000000 or more at run time; see
-[the gate log](gate-logs/2026-12-03-r02-int-g-print.md).
+range, the halfway cases, 4000 seeded values). Fixture `int_g_print.sa` is 8656
+bytes on i386 (its run-time subtractions now use the x87 workspace) and 8308 on
+AArch64/RV64IM; the oracle is the C lane, asserted in the gate. The `fp_int_width.sa` and `fp_int_width_store.sa` regressions pin the direct,
+condition, scalar-hold/reassignment and eligible make-return/store cases against
+the C oracle on all three targets. `fp_int_width_scope.sa` verifies that
+integer-list elements and call-mixed arithmetic/results remain 32-bit. The
+ELF64 images use the runtime-FP helper paths and run under `sxisaexec`. See
+[the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
 
 **Integer literals of 2^31 or more landed 2026-12-04.** A literal the 32-bit
 integer path cannot hold is a double value on all three targets, because the C
@@ -1138,28 +1180,28 @@ oracle and have been run on i386 and under the AArch64/RV64IM emulator.
 This does not add floating-point lowering for `(a == b) + 1.5` or make every
 unparenthesised combination legal. See [the gate log](gate-logs/2026-12-06-r02-nested-string-equality.md).
 
-**Still open.** The formatter itself is i386-only; a target without one is
-refused rather than given an image that would be wrong, so a run-time double on
-AArch64 or RV64IM stays a named refusal. **Integer arithmetic beyond 32 bits**
-still needs a tagged result: a value computed at run time from integers wraps
-(`hold n = 2147483647` then `show n + 1` prints `-2.14748e+09` where the C lanes
-print `2.14748e+09`). A literal of 2^31 or more is no longer part of this gap:
-it is a double value, as in the C lanes. A double in a struct field is refused
-by name. A number as the *first* `concat` operand stays refused, because the C
-lanes reject it too; the second position takes one since 2026-12-05. String
-`==` and `!=` are supported as whole expressions or in parenthesised integer
-expression operands, but do not yet cover every expression context.
-a `read_file`
-longer than 4096 bytes; a list larger than the concat heap allows
-(4096 32-bit elements in one list; the push that needs a larger block exits 1,
-where the C lanes reallocate); whole-list rebinding; nested/list struct fields (refused by
-name); a struct as a call result; passing or returning a list; a mark-and-sweep
-collector (R04); and broader ISA support with end-to-end
-parity for each. "General dynamically allocated lists" and "general structs" are
-no longer accurate descriptions of the gap — the specific items above are. Native file I/O landed
-2026-11-23 for the two builtins, has taken any string value as its path since
-2026-12-03, and performs one bounded 4 KiB read; appending, directory listing
-and any larger read are still outside the subset. Do not count emulator-only FP probes as compiler support.
+**Still open.** Runtime-FP formatting and the pinned scalar evaluation/call
+slice are supported on all three targets, but this is not general double parity.
+AArch64/RV64IM still refuse double-valued indices, double-element lists and
+their growth/alias cases, broad `fp_expr.sa`/`fp_cmp.sa` composites and other
+uncovered combinations; only the tested double-call shapes are supported.
+`len(<double>)`, `string_eq(<double>, ...)` and double struct fields remain
+named refusals. The 2026-12-08 integer-width extension preserves the C lanes'
+double result on all three targets for no-call scalar arithmetic used by direct
+`show`/numeric conditions, scalar holds/reassignment, and eligible arithmetic-
+only make results consumed by whole-call `show` or a top-level scalar store.
+`fp_int_width.sa` and `fp_int_width_store.sa` check that subset against the C
+oracle; `fp_int_width_scope.sa` pins integer-list elements, call-mixed
+arithmetic and ineligible make results to the existing 32-bit path. Other
+call-site forms and broader expression contexts remain open. The nine named
+`refuse_no_x87/` controls keep double-valued indices and double-list/growth/
+alias forms as explicit AArch64/RV64IM refusals. A list larger than the
+131072-element list-heap bound, whole-list rebinding, nested/list struct fields,
+struct call results, list parameters/results, a native32 collector and broader
+end-to-end ISA parity remain open. Native file I/O reads files that fit the
+separate 60 KiB concat/read heap; appending, directory listing and larger files
+remain outside the subset. The 1 MiB `brk` grant is the distinct list heap. Do
+not count emulator-only FP probes as compiler support.
 
 The legacy seed/gen2 reference grammar does not accept a spaced `len (` call or
 `len("literal")` directly inside an index. The six-way harness uses

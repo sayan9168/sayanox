@@ -49,58 +49,1175 @@ make xa_absent_list(names: str) -> num {
   give 0
 }
 // Current guides are checked separately from explicitly labelled archives.
-// This catches the regressions found in the audit; it is not a prose theorem.
-make xa_retired_make(text: str) -> num {
+// The controls are executable sentinels, not a theorem about all prose.
+make xa_starts_at(text: str, at: num, part: str) -> num {
+  when at < 0 || at + len(part) > len(text) { give 0 }
+  hold j = 0
+  while j < len(part) {
+    when sx_index(text, at + j) != sx_index(part, j) { give 0 }
+    j = j + 1
+  }
+  give 1
+}
+make xa_count_text(text: str, part: str) -> num {
+  hold count = 0
   hold i = 0
-  hold size = len(text)
-  while i + 5 <= size {
-    when (i == 0 || xa_word(sx_index(text, i - 1)) == 0) && sx_index(text, i) == 109 && string_eq(gl_slice(text, i, i + 5), "make ") == 1 {
-      hold start = i + 5
-      hold end = start
-      while end < size && (xa_word(sx_index(text, end)) == 1 || sx_index(text, end) == 45) { end = end + 1 }
-      hold word = gl_slice(text, start, end)
-      hold old = string_eq(word, "doctor") || string_eq(word, "true-selfhost") || string_eq(word, "true-selfhost-full") || string_eq(word, "gen1") || string_eq(word, "gen2") || string_eq(word, "gen3") || string_eq(word, "native") || string_eq(word, "lsp") || string_eq(word, "selfhost") || string_eq(word, "all-sayanox") || string_eq(word, "test") || string_eq(word, "tools")
-      when len(word) >= 5 && string_eq(gl_slice(word, 0, 5), "test-") == 1 { old = 1 }
-      // `make doctor(n)` is language syntax, not a host build command.
-      when old == 1 {
-        hold declaration = 0
-        hold next = end
-        while next < size && (sx_index(text, next) == 32 || sx_index(text, next) == 9) { next = next + 1 }
-        when next < size && (sx_index(text, next) == 40 || sx_index(text, next) == 60) { declaration = 1 }
-        when declaration == 0 { give 1 }
+  while i + len(part) <= len(text) {
+    when xa_starts_at(text, i, part) == 1 {
+      count = count + 1
+      i = i + len(part)
+    } otherwise { i = i + 1 }
+  }
+  give count
+}
+make xa_last_find(text: str, part: str) -> num {
+  hold found = 0 - 1
+  hold i = 0
+  while i + len(part) <= len(text) {
+    when xa_starts_at(text, i, part) == 1 { found = i }
+    i = i + 1
+  }
+  give found
+}
+make xa_line_count(text: str) -> num {
+  when len(text) == 0 { give 0 }
+  hold count = 0
+  hold i = 0
+  while i < len(text) {
+    when sx_index(text, i) == 10 { count = count + 1 }
+    i = i + 1
+  }
+  when sx_index(text, len(text) - 1) != 10 { count = count + 1 }
+  give count
+}
+make xa_id(n: num) -> str {
+  when n < 10 { give concat("0", gl_istr(n)) }
+  give gl_istr(n)
+}
+make xa_history_labelled(text: str, at: num) -> num {
+  hold begin = at - 1200
+  when begin < 0 { begin = 0 }
+  hold prefix = gl_slice(text, begin, at)
+  give pg_find(prefix, "Historical") >= 0 || pg_find(prefix, "historical") >= 0
+}
+make xa_historical_error(text: str) -> str {
+  hold open = "<!-- historical-commands:start -->"
+  hold close = "<!-- historical-commands:end -->"
+  hold depth = 0
+  hold i = 0
+  while i < len(text) {
+    hold step = 1
+    when sx_index(text, i) == 60 && xa_starts_at(text, i, open) == 1 {
+      when depth == 1 { give "nested historical block" }
+      when xa_history_labelled(text, i) == 0 { give "unlabelled historical block" }
+      depth = 1
+      step = len(open)
+    } otherwise {
+      when sx_index(text, i) == 60 && xa_starts_at(text, i, close) == 1 {
+        when depth == 0 { give "unopened historical block" }
+        depth = 0
+        step = len(close)
       }
     }
+    i = i + step
+  }
+  when depth == 1 { give "unclosed historical block" }
+  give ""
+}
+make xa_inline_history_error(text: str) -> str {
+  hold pos = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold line = gl_slice(text, begin, pos)
+    when pg_find(line, "<!-- historical-command -->") >= 0 {
+      hold from = begin - 400
+      when from < 0 { from = 0 }
+      // Never let the word "historical" inside the marker validate itself.
+      hold marker_at = pg_find(line, "<!-- historical-command -->")
+      hold context = concat(gl_slice(text, from, begin), gl_slice(line, 0, marker_at))
+      hold ok = pg_find(context, "Historical") >= 0 || pg_find(context, "historical") >= 0 || pg_find(context, "deleted") >= 0 || pg_find(context, "retired") >= 0 || pg_find(context, "do not exist") >= 0 || pg_find(context, "does not exist") >= 0 || pg_find(context, "no such") >= 0
+      when ok == 0 { give "invalid inline historical exemption" }
+    }
+    pos = pos + 1
+  }
+  give ""
+}
+make xa_active_text(text: str) -> str {
+  hold open = "<!-- historical-commands:start -->"
+  hold close = "<!-- historical-commands:end -->"
+  when pg_find(text, open) < 0 { give text }
+  hold out = ""
+  hold history = 0
+  hold segment = 0
+  hold pos = 0
+  while pos < len(text) {
+    hold step = 1
+    when history == 0 && xa_starts_at(text, pos, open) == 1 {
+      out = concat(out, gl_slice(text, segment, pos))
+      history = 1
+      step = len(open)
+    } otherwise {
+      when history == 1 && xa_starts_at(text, pos, close) == 1 {
+        history = 0
+        step = len(close)
+        segment = pos + step
+      }
+    }
+    pos = pos + step
+  }
+  when history == 0 { out = concat(out, gl_slice(text, segment, len(text))) }
+  give out
+}
+make xa_upper_meta(word: str) -> num {
+  when len(word) == 0 { give 0 }
+  hold upper = 0
+  hold i = 0
+  while i < len(word) {
+    hold c = sx_index(word, i)
+    when c >= 65 && c <= 90 { upper = 1 }
+    when (c < 65 || c > 90) && (c < 48 || c > 57) && c != 95 { give 0 }
     i = i + 1
+  }
+  give upper
+}
+make xa_generic_declaration(line: str, at: num) -> num {
+  hold i = at + 1
+  hold name = 0
+  while i < len(line) && sx_index(line, i) != 62 {
+    hold c = sx_index(line, i)
+    when (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { name = 1 }
+    when xa_word(c) == 0 && c != 44 && c != 32 && c != 9 { give 0 }
+    i = i + 1
+  }
+  when i >= len(line) || name == 0 { give 0 }
+  i = i + 1
+  while i < len(line) && (sx_index(line, i) == 32 || sx_index(line, i) == 9) { i = i + 1 }
+  give i < len(line) && sx_index(line, i) == 40
+}
+make xa_host_word(word: str) -> num {
+  give string_eq(word, "doctor") == 1 || string_eq(word, "gen1") == 1 || string_eq(word, "gen2") == 1 || string_eq(word, "gen3") == 1 || string_eq(word, "native") == 1 || string_eq(word, "lsp") == 1 || string_eq(word, "selfhost") == 1 || string_eq(word, "tools") == 1 || string_eq(word, "test") == 1 || string_eq(word, "sxfmt") == 1 || string_eq(word, "sxpkg") == 1 || string_eq(word, "stage2") == 1
+}
+make xa_command_position(line: str, at: num, fenced: num) -> num {
+  hold i = at - 1
+  while i >= 0 && (sx_index(line, i) == 32 || sx_index(line, i) == 9) { i = i - 1 }
+  when i < 0 { give fenced }
+  hold c = sx_index(line, i)
+  when c == 96 {
+    hold ticks = 0
+    hold k = 0
+    while k < i {
+      when sx_index(line, k) == 96 { ticks = ticks + 1 }
+      k = k + 1
+    }
+    when ticks % 2 == 0 { give 1 }
+    give 0
+  }
+  when c == 124 {
+    hold before = i - 1
+    while before >= 0 && (sx_index(line, before) == 32 || sx_index(line, before) == 9) { before = before - 1 }
+    when before < 0 { give 0 }
+    give 1
+  }
+  when c == 36 || c == 38 || c == 59 || c == 62 { give 1 }
+  when c == 40 {
+    when i > 0 && sx_index(line, i - 1) == 36 { give 1 }
+    give fenced
+  }
+  when c == 45 || c == 46 { give fenced }
+  hold end = i + 1
+  while i >= 0 && xa_word(sx_index(line, i)) == 1 { i = i - 1 }
+  hold prefix = gl_slice(line, i + 1, end)
+  give string_eq(prefix, "run") == 1 || string_eq(prefix, "Run") == 1 || string_eq(prefix, "use") == 1 || string_eq(prefix, "Use") == 1 || string_eq(prefix, "using") == 1 || string_eq(prefix, "execute") == 1 || string_eq(prefix, "invoke") == 1
+}
+make xa_make_line(line: str, fenced: num) -> num {
+  hold i = 0
+  while i + 4 < len(line) {
+    when sx_index(line, i) == 109 && (i == 0 || xa_word(sx_index(line, i - 1)) == 0) && xa_starts_at(line, i, "make") == 1 && (sx_index(line, i + 4) == 32 || sx_index(line, i + 4) == 9) {
+      hold start = i + 4
+      while start < len(line) && (sx_index(line, start) == 32 || sx_index(line, start) == 9) { start = start + 1 }
+      hold command = xa_command_position(line, i, fenced)
+      when start < len(line) && sx_index(line, start) == 45 && command == 1 { give 1 }
+      hold end = start
+      while end < len(line) && (end > start || xa_word(sx_index(line, end)) == 1) && (xa_word(sx_index(line, end)) == 1 || sx_index(line, end) == 45 || sx_index(line, end) == 47 || sx_index(line, end) == 46) { end = end + 1 }
+      when end > start {
+        hold word = gl_slice(line, start, end)
+        hold next = end
+        while next < len(line) && (sx_index(line, next) == 32 || sx_index(line, next) == 9) { next = next + 1 }
+        hold declaration = 0
+        when next < len(line) && sx_index(line, next) == 40 { declaration = 1 }
+        when next < len(line) && sx_index(line, next) == 60 { declaration = xa_generic_declaration(line, next) }
+        when end == start + 1 && end < len(line) && sx_index(line, end) == 96 { declaration = 1 }
+        when declaration == 0 && xa_upper_meta(word) == 0 {
+          hold special = pg_find(word, "-") >= 0 || pg_find(word, "/") >= 0 || string_eq(word, "stage2") == 1
+          when command == 1 || special == 1 { give 1 }
+          when fenced == 0 && command == 0 && xa_host_word(word) == 1 {
+            hold before = i - 1
+            while before >= 0 && (sx_index(line, before) == 32 || sx_index(line, before) == 9) { before = before - 1 }
+            when before < 0 { give 1 }
+          }
+        }
+      }
+      i = end
+    } otherwise { i = i + 1 }
+  }
+  give 0
+}
+make xa_fence_line(line: str) -> num {
+  hold i = 0
+  while i < len(line) && (sx_index(line, i) == 32 || sx_index(line, i) == 9) { i = i + 1 }
+  give xa_starts_at(line, i, "```") == 1 || xa_starts_at(line, i, "~~~") == 1
+}
+make xa_retired_make(text: str) -> num {
+  hold pos = 0
+  hold fenced = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold line = gl_slice(text, begin, pos)
+    when xa_fence_line(line) == 1 {
+      when fenced == 0 { fenced = 1 } otherwise { fenced = 0 }
+    } otherwise {
+      when pg_find(line, "<!-- historical-command -->") < 0 {
+        when xa_make_line(line, fenced) == 1 { give 1 }
+      }
+    }
+    pos = pos + 1
   }
   give 0
 }
 make xa_current_doc_error(text: str) -> str {
   when len(text) == 0 { give "empty current guide" }
-  when xa_retired_make(text) == 1 { give "retired build command" }
-  when pg_find(text, "C seed-min ->") >= 0 { give "retired seed architecture" }
-  when pg_find(text, "[ ] Full Stage-2 language self-hosting") >= 0 || pg_find(text, "The full Stage-2 language is not self-hosted") >= 0 || pg_find(text, "The repository does not claim full-language self-hosting here") >= 0 { give "stale self-host claim" }
-  when pg_find(text, "native AOT still bump-allocates") >= 0 || pg_find(text, "the missing collector") >= 0 { give "stale collector claim" }
-  when pg_find(text, "with a small in-tree POSIX C filesystem bridge") >= 0 { give "retired LSP bridge" }
-  when pg_find(text, "`selfhost/native_aot.c` emits") >= 0 { give "retired native implementation" }
+  hold history = xa_historical_error(text)
+  when len(history) > 0 { give history }
+  hold inline = xa_inline_history_error(text)
+  when len(inline) > 0 { give inline }
+  hold active = xa_active_text(text)
+  when xa_retired_make(active) == 1 { give "retired build command" }
+  when pg_find(active, "C seed-min ->") >= 0 || pg_find(active, "selfhost/seed/sxc_seed_min.c") >= 0 { give "retired seed architecture" }
+  when pg_find(active, "selfhost/native_aot.c") >= 0 || pg_find(active, "native-AOT path is implemented in C") >= 0 || pg_find(active, "native backend is implemented in C") >= 0 { give "retired native implementation" }
+  when pg_find(active, "[ ] Full Stage-2 language self-hosting") >= 0 || pg_find(active, "The full Stage-2 language is not self-hosted") >= 0 || pg_find(active, "The repository does not claim full-language self-hosting here") >= 0 || pg_find(active, "full Stage-2 experiments are not yet self-hosted") >= 0 || pg_find(active, "Full-language self-host is still not claimed") >= 0 { give "stale self-host claim" }
+  when pg_find(active, "native AOT still bump-allocates") >= 0 || pg_find(active, "the missing collector") >= 0 || pg_find(active, "neither seed has a collector") >= 0 || pg_find(active, "seed *lists* are still") >= 0 || pg_find(active, "`sx_list` headers and their element buffers are plain") >= 0 { give "stale collector claim" }
+  when pg_find(active, "with a small in-tree POSIX C filesystem bridge") >= 0 { give "retired LSP bridge" }
+  when pg_find(active, "Makefile still contains") >= 0 || pg_find(active, "`Makefile` and its inline") >= 0 || pg_find(active, "`Makefile` and POSIX") >= 0 { give "retired Makefile claim" }
+  when pg_find(active, "gen2 has no `exit`") >= 0 || pg_find(active, "language has no exit builtin") >= 0 || pg_find(active, "has no `exit` builtin") >= 0 { give "stale exit-builtin claim" }
+  when pg_find(active, "**Not provided:** public-key signatures") >= 0 || pg_find(active, "a **public-key** signature and a signed *index* still need") >= 0 || pg_find(active, "filesystem/network operations remain thin shell") >= 0 { give "stale package boundary" }
+  when pg_find(active, "all-sayanox` prints what is left") >= 0 || pg_find(active, "all-sayanox` (still exits 1)") >= 0 || pg_find(active, "required honest exit-1 refusal") >= 0 { give "stale source-audit claim" }
+  when pg_find(active, "migration` reports **236 / 236**") >= 0 || pg_find(active, "236/236 original target names") >= 0 || pg_find(active, "All 236 original target names are implemented") >= 0 || pg_find(active, "all 236 baseline targets are implemented") >= 0 || pg_find(active, "168 `./sx target test-*` targets") >= 0 || pg_find(active, "243 / 243 original target names") >= 0 || pg_find(active, "All 243 original target names") >= 0 || pg_find(active, "all 243 baseline targets") >= 0 { give "stale migration count" }
+  when pg_find(active, "exits 1 until the entire original acceptance surface") >= 0 { give "stale CI refusal claim" }
+  when pg_find(active, "184 tracked files") >= 0 || pg_find(active, "The hand-written C — the") >= 0 { give "stale Linguist census" }
+  when pg_find(active, "open-document table (four slots)") >= 0 { give "stale LSP buffer claim" }
+  when pg_find(active, "missing arrays or inferring container types remains open") >= 0 { give "stale JSON creation boundary" }
+  when pg_find(active, "no forward prototype in the generated C") >= 0 { give "stale forward-prototype claim" }
+  when pg_find(active, "| seed-min, gen2, native_aot, gen1_min |") >= 0 { give "stale stdlib backend label" }
+  when pg_find(active, "audit found v1.0.4 behind main") >= 0 { give "stale release baseline" }
+  when pg_find(active, "parser structure and a linear scan still open") >= 0 { give "stale formatter boundary" }
+  when pg_find(active, "The formatter itself is i386-only") >= 0 || pg_find(active, "runtime floating-point expressions are i386-only") >= 0 || pg_find(active, "reads a file of any length below the 1 MiB") >= 0 { give "stale native32 boundary" }
+  when pg_find(active, "Unhackable by design") >= 0 || pg_find(active, "NO Web attack works") >= 0 || pg_find(active, "DEFEATS ALL") >= 0 || pg_find(active, "defeats ALL") >= 0 || pg_find(active, "0 CVE, 0 config") >= 0 || pg_find(active, "Sayanox (0 CVE)") >= 0 { give "unsupported absolute security claim" }
+  when pg_find(active, "50x faster") >= 0 { give "unsupported performance claim" }
+  when pg_find(active, "executes on REAL superconducting hardware") >= 0 { give "unsupported hardware claim" }
+  when pg_find(active, "Every helper is checked\nby a `./sx target` gate") >= 0 { give "unverified stdlib coverage claim" }
+  when pg_find(active, "This file was overwritten during an automated push") >= 0 { give "stale stdlib restoration note" }
   give ""
 }
-make xa_current_docs() -> num {
-  hold files = "README.md\ndocs/BOOTSTRAP.md\ndocs/BOOTSTRAP_ROADMAP.md\ndocs/COMPLETE.md\ndocs/SELFHOST.md\ndocs/TOOLCHAIN.md\ndocs/NATIVE_BOOTSTRAP.md\ndocs/getting-started.md\ndocs/LSP.md\ndocs/REMAINING_WORK.md\ndocs/NATIVE.md\ndocs/NATIVE_IR.md\ndocs/MAKEFILE_MIGRATION.md\n"
-  hold pos = 0
-  while pos < len(files) {
-    hold start = pos
-    while pos < len(files) && sx_index(files, pos) != 10 { pos = pos + 1 }
-    hold path = gl_slice(files, start, pos)
-    pos = pos + 1
-    when path_kind(path) != 1 { give gl_fail(concat("missing current guide: ", path)) }
-    hold error = xa_current_doc_error(read_file(path))
-    when len(error) > 0 { give gl_fail(concat(path, concat(": ", error))) }
+make xa_row_text(section: str, row: str) -> str {
+  hold at = pg_find(section, row)
+  when at < 0 { give "" }
+  hold stop = at
+  while stop < len(section) && sx_index(section, stop) != 10 { stop = stop + 1 }
+  give gl_slice(section, at, stop)
+}
+make xa_stdlib_shape_error(module: str, wired: num, maintained: str, standalone: str) -> str {
+  hold row = concat("| `", concat(module, "` |"))
+  hold mc = xa_count_text(maintained, row)
+  hold sc = xa_count_text(standalone, row)
+  when mc + sc == 0 { give "missing stdlib inventory row" }
+  when mc > 1 || sc > 1 || (mc == 1 && sc == 1) { give "duplicate stdlib inventory row" }
+  when wired == 1 && mc != 1 { give "wired module outside maintained table" }
+  when wired == 0 && sc != 1 { give "standalone module outside standalone table" }
+  when wired == 1 {
+    hold line = xa_row_text(maintained, row)
+    hold mark = xa_last_find(line, " | `")
+    when mark < 0 || string_eq(gl_slice(line, len(line) - 3, len(line)), "` |") == 0 { give "malformed maintained reference cell" }
+  } otherwise {
+    hold line = xa_row_text(standalone, row)
+    hold plain = string_eq(gl_slice(line, len(line) - 7, len(line)), "| — |") == 1
+    hold linked = pg_find(line, "](../examples/") >= 0 && string_eq(gl_slice(line, len(line) - 3, len(line)), ") |") == 1
+    when plain == 0 && linked == 0 { give "malformed standalone example cell" }
   }
+  give ""
+}
+make xa_stdlib_reference(module: str, line: str) -> str {
+  hold mark = xa_last_find(line, " | `")
+  when mark < 0 { give "" }
+  give gl_slice(line, mark + 4, len(line) - 3)
+}
+// Strip a // comment only when it is outside a string. In particular, an
+// unmatched quote inside a comment must not hide a later source line.
+make xa_code_prefix(line: str) -> str {
+  hold quoted = 0
+  hold escaped = 0
+  hold i = 0
+  while i < len(line) {
+    hold c = sx_index(line, i)
+    when quoted == 1 {
+      when escaped == 1 { escaped = 0 } otherwise {
+        when c == 92 { escaped = 1 }
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 { quoted = 1 }
+      when c == 47 && i + 1 < len(line) && sx_index(line, i + 1) == 47 { give gl_slice(line, 0, i) }
+    }
+    i = i + 1
+  }
+  give line
+}
+make xa_stdlib_code_has_import(code: str, module: str) -> num {
+  hold direct = concat("use \"", concat(module, "\""))
+  hold embedded = concat("use \\\"", concat(module, "\\\""))
+  hold i = 0
+  while i < len(code) {
+    when xa_starts_at(code, i, direct) == 1 {
+      when i == 0 { give 1 }
+      hold before = sx_index(code, i - 1)
+      when before == 32 || before == 9 || before == 13 { give 1 }
+    }
+    // Generator libraries embed complete fixture source in a string. Accept
+    // an escaped import only at that source string's start or after its \n;
+    // prose such as "mentions use \"stdlib/x.sa\"" is not an import.
+    when xa_starts_at(code, i, embedded) == 1 {
+      when i > 0 && sx_index(code, i - 1) == 34 { give 1 }
+      when i > 1 && sx_index(code, i - 2) == 92 && sx_index(code, i - 1) == 110 { give 1 }
+    }
+    i = i + 1
+  }
+  give 0
+}
+make xa_stdlib_has_import(text: str, module: str) -> num {
+  hold pos = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold code = xa_code_prefix(gl_slice(text, begin, pos))
+    when xa_stdlib_code_has_import(code, module) == 1 { give 1 }
+    when pos >= len(text) { give 0 }
+    pos = pos + 1
+  }
+  give 0
+}
+make xa_stdlib_any_import(paths: str, module: str) -> num {
+  hold pos = 0
+  while pos < len(paths) {
+    hold begin = pos
+    while pos < len(paths) && sx_index(paths, pos) != 10 { pos = pos + 1 }
+    hold path = gl_slice(paths, begin, pos)
+    when len(path) > 0 && xa_stdlib_has_import(read_file(path), module) == 1 { give 1 }
+    when pos >= len(paths) { give 0 }
+    pos = pos + 1
+  }
+  give 0
+}
+make xa_code_has(text: str, token: str) -> num {
+  hold pos = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold code = xa_code_prefix(gl_slice(text, begin, pos))
+    when pg_find(code, token) >= 0 { give 1 }
+    when pos >= len(text) { give 0 }
+    pos = pos + 1
+  }
+  give 0
+}
+make xa_stdlib_ref_error(module: str, ref: str) -> str {
+  when path_kind(ref) != 1 { give "missing stdlib reference file" }
+  when xa_stdlib_has_import(read_file(ref), module) == 0 { give "stdlib reference does not load module" }
+  give ""
+}
+make xa_stdlib_source_ref_error(module: str, ref: str) -> str {
+  when xa_ends_with(ref, ".sa") == 0 { give "stdlib reference is not Sayanox source" }
+  give xa_stdlib_ref_error(module, ref)
+}
+make xa_stdlib_example(line: str) -> str {
+  hold mark = pg_find(line, "](../examples/")
+  when mark < 0 { give "" }
+  hold start = mark + 14
+  hold stop = start
+  while stop < len(line) && sx_index(line, stop) != 41 { stop = stop + 1 }
+  give concat("examples/", gl_slice(line, start, stop))
+}
+make xa_stdlib_inventory(d: str) -> num {
+  hold listing = kp_join(d, "stdlib-files.txt")
+  // Git discovers the parent repository from the nested no-Makefile workspace;
+  // anchor pathspecs there and emit root-relative names, not ../../../../ names.
+  hold captured = pg_capture("git ls-files --full-name ':(top)stdlib/*.sa'", listing)
+  hold modules = read_file(listing)
+  hold doc = read_file("docs/STDLIB.md")
+  hold mh = "## Modules referenced by maintained acceptance sources"
+  hold sh = "## Standalone and example-only modules"
+  hold dh = "## Detailed module notes"
+  hold mi = pg_find(doc, mh)
+  hold si = pg_find(doc, sh)
+  hold di = pg_find(doc, dh)
+  when mi < 0 || si <= mi || di <= si { give gl_fail("stdlib inventory headings missing or misordered") }
+  hold maintained = gl_slice(doc, mi, si)
+  hold standalone = gl_slice(doc, si, di)
+  hold pos = 0
+  hold wired_count = 0
+  hold plain_count = 0
+  hold total = 0
+  while pos < len(modules) {
+    hold begin = pos
+    while pos < len(modules) && sx_index(modules, pos) != 10 { pos = pos + 1 }
+    hold module = gl_slice(modules, begin, pos)
+    pos = pos + 1
+    when len(module) > 0 {
+      hold candidates_log = kp_join(d, "stdlib-candidates.txt")
+      hold grep_cmd = concat("LC_ALL=C git grep --full-name -l -F ", concat(gl_sh_quote(module), " -- ':(top)tools/*.sa' ':(top)selfhost/*.sa' ':(top)selfhost/**/*.sa' ':(top,exclude)tools/sxaudit_gates_lib.sa'"))
+      hold cmd = concat(concat(grep_cmd, " > "), concat(gl_sh_quote(candidates_log), " 2>/dev/null"))
+      hold rc = run_command(cmd)
+      when rc != 0 && rc != 1 { give gl_fail(concat("stdlib reference audit failed: ", module)) }
+      hold wired = 0
+      when rc == 0 { wired = xa_stdlib_any_import(read_file(candidates_log), module) }
+      hold row = concat("| `", concat(module, "` |"))
+      hold problem = xa_stdlib_shape_error(module, wired, maintained, standalone)
+      when len(problem) > 0 { give gl_fail(concat(module, concat(": ", problem))) }
+      when wired == 1 {
+        hold ref = xa_stdlib_reference(module, xa_row_text(maintained, row))
+        when gl_starts_with(ref, "tools/") == 0 && gl_starts_with(ref, "selfhost/") == 0 { give gl_fail(concat(module, ": reference is not maintained tools/selfhost source")) }
+        hold ref_problem = xa_stdlib_source_ref_error(module, ref)
+        when len(ref_problem) > 0 { give gl_fail(concat(module, concat(": ", concat(ref_problem, concat(": ", ref))))) }
+        wired_count = wired_count + 1
+      } otherwise {
+        hold example = xa_stdlib_example(xa_row_text(standalone, row))
+        when len(example) > 0 {
+          hold ex_problem = xa_stdlib_source_ref_error(module, example)
+          when len(ex_problem) > 0 { give gl_fail(concat(module, concat(": ", concat(ex_problem, concat(": ", example))))) }
+        }
+        plain_count = plain_count + 1
+      }
+      total = total + 1
+    }
+  }
+  when total == 0 { give gl_fail("empty tracked stdlib inventory") }
+  // Import-only coverage is not enough for the large LLM surface: its cited
+  // fixture must execute block/model inference through ep_next's three-lane
+  // loop and reach both terminal frozen-oracle sentinels.
+  hold llm_ref = xa_stdlib_reference("stdlib/llm.sa", xa_row_text(maintained, "| `stdlib/llm.sa` |"))
+  when gl_starts_with(llm_ref, "selfhost/stdlib_") == 0 || xa_ends_with(llm_ref, "_test.sa") == 0 { give gl_fail("llm maintained reference is not a stdlib fixture") }
+  hold llm_source = read_file(llm_ref)
+  when xa_code_has(llm_source, "llm_block(") == 0 || xa_code_has(llm_source, "llm_generate(") == 0 { give gl_fail("llm reference imports without substantive block/model inference") }
+  hold llm_stem = gl_slice(llm_ref, 16, len(llm_ref) - 8)
+  hold llm_oracle = concat(gl_slice(llm_ref, 0, len(llm_ref) - 8), ".want")
+  hold llm_want = read_file(llm_oracle)
+  hold llm_block_end = kp_has(llm_want, "\nllm-block-ok\n")
+  hold llm_model_end = kp_has(llm_want, "\nllm-model-ok\n")
+  hold parity_source = read_file("tools/sxparity_gates_lib.sa")
+  hold llm_wired = kp_has(parity_source, concat("module = \"", concat(llm_stem, "\"")))
+  hold llm_lanes = kp_has(parity_source, "while kind < 3")
+  hold summary = kp_has(doc, concat("There are **", concat(gl_istr(total), "** Sayanox files")))
+  hold wired_summary = kp_has(doc, concat("**", concat(gl_istr(wired_count), " imported by maintained")))
+  hold plain_summary = kp_has(doc, concat("**", concat(gl_istr(plain_count), " standalone/example-only")))
+  show concat("  stdlib inventory: ", concat(gl_istr(total), concat(" tracked; ", concat(gl_istr(wired_count), concat(" maintained references; ", concat(gl_istr(plain_count), " standalone"))))))
+  give 0
+}
+make xa_register_controls(d: str) -> num {
+  hold path = "docs/REMAINING_WORK.md"
+  hold text = read_file(path)
+  hold r07_note = kp_has(text, "**R01 oracle-count reconciliation (2026-12-12):**")
+  hold r02_note = kp_has(text, "**R01 current-boundary correction (2026-12-12):**")
+  hold native_note = pg_contains("docs/NATIVE.md", "**not a pure-min-only prototype**")
+  hold repl_lanes = pg_contains("docs/REPL.md", "`calc-backend: 4`")
+  hold header = "| ID | Project and current state | Required completion evidence |"
+  hold at = pg_find(text, header)
+  hold detail = pg_find(text, "## Detailed register state and acceptance evidence")
+  when at < 0 || detail <= at { give gl_fail("remaining-work summary/detail headings missing") }
+  hold table = gl_slice(text, at, detail)
+  hold lines = xa_line_count(table)
+  when lines != 23 { give gl_fail(concat("remaining-work summary must have 22 rows/header lines plus one separator: ", gl_istr(lines))) }
+  hold pos = 0
+  hold row_index = 0
+  while pos < len(table) {
+    hold begin = pos
+    while pos < len(table) && sx_index(table, pos) != 10 { pos = pos + 1 }
+    hold line = gl_slice(table, begin, pos)
+    pos = pos + 1
+    when row_index >= 2 && row_index < 22 {
+      hold expected = concat("| R", concat(xa_id(row_index - 1), " | "))
+      when gl_starts_with(line, expected) == 0 || xa_count_text(line, "|") != 4 { give gl_fail(concat("malformed remaining-work summary row: ", line)) }
+    }
+    row_index = row_index + 1
+  }
+  hold id = 1
+  while id <= 20 {
+    hold heading = concat("### R", concat(xa_id(id), " — preserved register cell"))
+    when xa_count_text(text, heading) != 1 { give gl_fail(concat("missing/duplicate preserved register cell: ", heading)) }
+    id = id + 1
+  }
+  hold migration_log = kp_join(d, "migration.out")
+  hold migrated = pg_capture("./tools/sxbuild migration", migration_log)
+  hold report = gl_strip_trailing_nl(read_file(migration_log))
+  hold prefix = "Sayanox driver target coverage: "
+  when gl_starts_with(report, prefix) == 0 { give gl_fail("unexpected migration coverage output") }
+  hold ratio = gl_slice(report, len(prefix), len(report))
+  hold documented = pg_contains("docs/MAKEFILE_MIGRATION.md", ratio)
+  hold entry_count = xa_line_count(read_file("bootstrap/sx.sha256"))
+  hold contract_count = xa_line_count(read_file("docs/full-language-v1.sha256"))
+  when entry_count == 0 || contract_count == 0 { give gl_fail("empty integrity manifest") }
+  hold entry_doc = pg_contains("docs/MAKEFILE_MIGRATION.md", concat(gl_istr(entry_count), "-entry-pin"))
+  hold contract_doc = pg_contains("docs/MAKEFILE_MIGRATION.md", concat(gl_istr(contract_count), " records"))
+  give 0
+}
+make xa_stdlib_controls() -> num {
+  hold m = "| `stdlib/tiny.sa` | tiny | `tools/x.sa` |\n"
+  hold s = "| `stdlib/tiny.sa` | tiny | — |\n"
+  hold ok1 = gl_assert_eq_str(xa_stdlib_shape_error("stdlib/tiny.sa", 1, m, ""), "", "maintained stdlib positive control")
+  hold ok2 = gl_assert_eq_str(xa_stdlib_shape_error("stdlib/tiny.sa", 0, "", s), "", "standalone stdlib positive control")
+  hold bad1 = gl_assert_eq_str(xa_stdlib_shape_error("stdlib/tiny.sa", 1, "", ""), "missing stdlib inventory row", "missing stdlib row control")
+  hold bad2 = gl_assert_eq_str(xa_stdlib_shape_error("stdlib/tiny.sa", 1, concat(m, m), ""), "duplicate stdlib inventory row", "duplicate stdlib row control")
+  hold bad3 = gl_assert_eq_str(xa_stdlib_shape_error("stdlib/tiny.sa", 0, m, ""), "standalone module outside standalone table", "wrong stdlib section control")
+  hold bad4 = gl_assert_eq_str(xa_stdlib_shape_error("stdlib/tiny.sa", 1, "| `stdlib/tiny.sa` | no reference |\n", ""), "malformed maintained reference cell", "bad stdlib reference cell control")
+  hold bad5 = gl_assert_eq_str(xa_stdlib_shape_error("stdlib/tiny.sa", 0, "", "| `stdlib/tiny.sa` | bad |\n"), "malformed standalone example cell", "bad stdlib example cell control")
+  hold ref_ok = gl_assert_eq_str(xa_stdlib_ref_error("stdlib/tiny.sa", "selfhost/doc_claim_tests/stdlib_ref_good.txt"), "", "stdlib reference content positive control")
+  hold ref_embedded = gl_assert_eq_num(xa_stdlib_has_import("give \"use \\\"stdlib/tiny.sa\\\"\\n\"", "stdlib/tiny.sa"), 1, "generated fixture import positive control")
+  hold ref_bad = gl_assert_eq_str(xa_stdlib_ref_error("stdlib/tiny.sa", "selfhost/doc_claim_tests/stdlib_ref_bad.txt"), "stdlib reference does not load module", "stdlib reference content negative control")
+  hold ref_comment = gl_assert_eq_str(xa_stdlib_source_ref_error("stdlib/tiny.sa", "selfhost/doc_claim_tests/stdlib_ref_comment_only.sa"), "stdlib reference does not load module", "comment/prose-only Sayanox import negative control")
+  hold ref_doc = gl_assert_eq_str(xa_stdlib_source_ref_error("stdlib/tiny.sa", "selfhost/doc_claim_tests/stdlib_ref_doc_only.md"), "stdlib reference is not Sayanox source", "prose reference cannot create maintained coverage")
+  show "[OK] stdlib inventory controls: 4 positive, 8 negative"
+  give 0
+}
+make xa_ends_with(text: str, part: str) -> num {
+  when len(part) > len(text) { give 0 }
+  give xa_starts_at(text, len(text) - len(part), part)
+}
+make xa_find_from(text: str, part: str, start: num) -> num {
+  hold i = start
+  when i < 0 { i = 0 }
+  while i + len(part) <= len(text) {
+    when xa_starts_at(text, i, part) == 1 { give i }
+    i = i + 1
+  }
+  give 0 - 1
+}
+make xa_grouped(n: num) -> str {
+  hold digits = gl_istr(n)
+  when len(digits) <= 3 { give digits }
+  hold cut = len(digits) % 3
+  when cut == 0 { cut = 3 }
+  hold out = gl_slice(digits, 0, cut)
+  hold i = cut
+  while i < len(digits) {
+    out = concat(out, concat(",", gl_slice(digits, i, i + 3)))
+    i = i + 3
+  }
+  give out
+}
+make xa_prefix_line_count(text: str, prefix: str) -> num {
+  hold pos = 0
+  hold count = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    when gl_starts_with(gl_slice(text, begin, pos), prefix) == 1 { count = count + 1 }
+    pos = pos + 1
+  }
+  give count
+}
+make xa_add_unique(lines: str, item: str) -> str {
+  when len(item) == 0 { give lines }
+  when pg_find(concat("\n", lines), concat("\n", concat(item, "\n"))) >= 0 { give lines }
+  give concat(lines, concat(item, "\n"))
+}
+make xa_sx_top_known(cmd: str) -> num {
+  give string_eq(cmd, "release-plan") == 1 || string_eq(cmd, "release") == 1 || string_eq(cmd, "release-identity") == 1 || string_eq(cmd, "ci-guard") == 1 || string_eq(cmd, "ci-guard-check") == 1 || string_eq(cmd, "verify-entry") == 1 || string_eq(cmd, "ci") == 1 || string_eq(cmd, "migration") == 1 || string_eq(cmd, "target") == 1 || string_eq(cmd, "doctor") == 1 || string_eq(cmd, "inventory") == 1 || string_eq(cmd, "build") == 1 || string_eq(cmd, "native") == 1 || string_eq(cmd, "tool") == 1 || string_eq(cmd, "parity") == 1 || string_eq(cmd, "bootstrap") == 1
+}
+make xa_sx_first(span: str) -> num {
+  hold scan = 0
+  while scan + 4 <= len(span) {
+    hold at = xa_find_from(span, "./sx", scan)
+    when at < 0 { give 0 - 1 }
+    hold after = at + 4
+    when after == len(span) || sx_index(span, after) == 32 || sx_index(span, after) == 9 { give at }
+    scan = after
+  }
+  give 0 - 1
+}
+make xa_sx_space(c: num) -> num { give c == 32 || c == 9 || c == 13 }
+make xa_sx_stop(c: num) -> num {
+  give xa_sx_space(c) == 1 || c == 96 || c == 34 || c == 39 || c == 35 || c == 59 || c == 38 || c == 124 || c == 62 || c == 92 || c == 40 || c == 41
+}
+make xa_sx_token_end(span: str, start: num) -> num {
+  when start < len(span) && sx_index(span, start) == 60 {
+    hold close = xa_find_from(span, ">", start + 1)
+    when close >= 0 { give close + 1 }
+  }
+  hold i = start
+  while i < len(span) && xa_sx_stop(sx_index(span, i)) == 0 { i = i + 1 }
+  give i
+}
+make xa_sx_span_error(span: str) -> str {
+  hold at = xa_sx_first(span)
+  when at < 0 { give "" }
+  hold pos = at + 4
+  while pos < len(span) && xa_sx_space(sx_index(span, pos)) == 1 { pos = pos + 1 }
+  when pos >= len(span) { give "" }
+  hold stop = xa_sx_token_end(span, pos)
+  hold cmd = gl_slice(span, pos, stop)
+  when xa_sx_top_known(cmd) == 0 { give concat("unknown ./sx subcommand: ", cmd) }
+  give ""
+}
+make xa_sx_meta(word: str) -> num {
+  give string_eq(word, "...") == 1 || pg_find(word, "<") >= 0 || pg_find(word, "*") >= 0
+}
+make xa_sx_span_targets(span: str) -> str {
+  hold out = ""
+  hold at = xa_sx_first(span)
+  when at < 0 { give out }
+  hold pos = at + 4
+  while pos < len(span) && xa_sx_space(sx_index(span, pos)) == 1 { pos = pos + 1 }
+  when pos >= len(span) { give out }
+  hold stop = xa_sx_token_end(span, pos)
+  hold cmd = gl_slice(span, pos, stop)
+  pos = stop
+  when string_eq(cmd, "target") == 1 {
+    while pos < len(span) {
+      while pos < len(span) && xa_sx_space(sx_index(span, pos)) == 1 { pos = pos + 1 }
+      when pos >= len(span) { give out }
+      hold c = sx_index(span, pos)
+      when c == 96 || c == 34 || c == 39 || c == 35 || c == 59 || c == 38 || c == 124 || c == 62 || c == 92 || c == 40 || c == 41 { give out }
+      stop = xa_sx_token_end(span, pos)
+      when stop == pos { give out }
+      hold word = gl_slice(span, pos, stop)
+      when xa_sx_meta(word) == 0 { out = xa_add_unique(out, word) }
+      pos = stop
+    }
+  } otherwise {
+    when string_eq(cmd, "tool") == 1 {
+      while pos < len(span) && xa_sx_space(sx_index(span, pos)) == 1 { pos = pos + 1 }
+      stop = xa_sx_token_end(span, pos)
+      hold tool = gl_slice(span, pos, stop)
+      when len(tool) > 0 && xa_sx_meta(tool) == 0 { out = xa_add_unique(out, concat("tools/", tool)) }
+    }
+  }
+  give out
+}
+make xa_sx_doc_scan(path: str, report_only: num) -> str {
+  hold text = xa_active_text(read_file(path))
+  hold targets = ""
+  hold pos = 0
+  hold fenced = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold line = gl_slice(text, begin, pos)
+    pos = pos + 1
+    // A validated inline citation documents a retired spelling; it is not an instruction.
+    when pg_find(line, "<!-- historical-command -->") >= 0 { line = "" }
+    when xa_fence_line(line) == 1 {
+      when fenced == 0 { fenced = 1 } otherwise { fenced = 0 }
+    } otherwise {
+      when fenced == 1 {
+        hold error = xa_sx_span_error(line)
+        when len(error) > 0 {
+          hold diagnostic = concat(path, concat(": ", error))
+          when report_only == 1 { give diagnostic }
+          hold failed = gl_fail(diagnostic)
+          give ""
+        }
+        targets = concat(targets, xa_sx_span_targets(line))
+      } otherwise {
+        hold i = 0
+        while i < len(line) {
+          hold open = xa_find_from(line, "`", i)
+          when open < 0 { i = len(line) } otherwise {
+            hold close = xa_find_from(line, "`", open + 1)
+            when close < 0 { i = len(line) } otherwise {
+              hold span = gl_slice(line, open + 1, close)
+              hold error2 = xa_sx_span_error(span)
+              when len(error2) > 0 {
+                hold diagnostic2 = concat(path, concat(": ", error2))
+                when report_only == 1 { give diagnostic2 }
+                hold failed2 = gl_fail(diagnostic2)
+                give ""
+              }
+              targets = concat(targets, xa_sx_span_targets(span))
+              i = close + 1
+            }
+          }
+        }
+      }
+    }
+  }
+  when report_only == 1 { give "" }
+  give targets
+}
+make xa_sx_doc_targets(path: str) -> str {
+  give xa_sx_doc_scan(path, 0)
+}
+make xa_sx_doc_error(path: str) -> str {
+  give xa_sx_doc_scan(path, 1)
+}
+make xa_merge_targets(into: str, extra: str) -> str {
+  hold out = into
+  hold pos = 0
+  while pos < len(extra) {
+    hold begin = pos
+    while pos < len(extra) && sx_index(extra, pos) != 10 { pos = pos + 1 }
+    out = xa_add_unique(out, gl_slice(extra, begin, pos))
+    pos = pos + 1
+  }
+  give out
+}
+make xa_example_command_targets() -> str {
+  hold out = ""
+  hold names = read_dir("examples")
+  hold pos = 0
+  while pos < len(names) {
+    hold begin = pos
+    while pos < len(names) && sx_index(names, pos) != 10 { pos = pos + 1 }
+    hold name = gl_slice(names, begin, pos)
+    pos = pos + 1
+    hold path = kp_join("examples", name)
+    when len(name) > 3 && xa_ends_with(name, ".sa") == 1 && path_kind(path) == 1 {
+      hold text = read_file(path)
+      hold at = 0
+      while at < len(text) {
+        hold start = at
+        while at < len(text) && sx_index(text, at) != 10 { at = at + 1 }
+        hold line = gl_slice(text, start, at)
+        at = at + 1
+        hold error = xa_sx_span_error(line)
+        when len(error) > 0 {
+          hold failed = gl_fail(concat(path, concat(": ", error)))
+          give ""
+        }
+        out = xa_merge_targets(out, xa_sx_span_targets(line))
+      }
+    }
+  }
+  give out
+}
+make xa_command_controls(d: str, root_targets: str) -> num {
+  hold good_path = "selfhost/doc_claim_tests/sx_commands_good.md"
+  hold good = gl_assert_eq_str(xa_sx_doc_targets(good_path), "test-sxpkg\ntest-sxpkg-transfer-hardening\ntools/sxpkg\n", "documented sx command collection positive control")
+  hold bad_path = "selfhost/doc_claim_tests/sx_commands_bad.md"
+  hold bad = gl_assert_eq_str(xa_sx_doc_error(bad_path), "selfhost/doc_claim_tests/sx_commands_bad.md: unknown ./sx subcommand: definitely-not-a-driver-command", "documented sx command negative control")
+  hold clean_bad = gl_assert_eq_str(xa_sx_doc_error(good_path), "", "documented sx positive command control has no scanner error")
+  hold good_shape = gl_assert_eq_str(xa_current_doc_error(good_path), "", "documented sx control preserves valid inline-history labelling")
+  hold bad_run = gl_assert_eq_str(xa_sx_span_error("./sx run examples/words.sa"), "unknown ./sx subcommand: run", "retired example run-command negative control")
+  hold flags = gl_assert_eq_str(xa_sx_span_targets("./sx target native --debug"), "native\n--debug\n", "target flags are validated as driver arguments, not silently ignored")
+  hold targets = xa_merge_targets(root_targets, xa_sx_doc_targets(good_path))
+  hold required = "test-sxpkg\ntest-sxpkg-transfer-hardening\ntest-docsite\ntest-lsp-ide\ntrue-selfhost-full\ntools/sxpkg\n"
+  when len(xa_merge_targets(targets, required)) != len(targets) { give gl_fail("required documented driver targets were not collected") }
+  hold count = xa_line_count(targets)
+  when count < 100 { give gl_fail(concat("implausibly small documented target/tool inventory: ", gl_istr(count))) }
+  hold cmd = "./sx target"
+  hold pos = 0
+  while pos < len(targets) {
+    hold begin = pos
+    while pos < len(targets) && sx_index(targets, pos) != 10 { pos = pos + 1 }
+    cmd = concat(cmd, concat(" ", gl_sh_quote(gl_slice(targets, begin, pos))))
+    pos = pos + 1
+  }
+  // The root sx entry validates the complete argv before executing its first target.
+  // The final unknown sentinel must therefore be the only rejection, and no
+  // documented target or tool is built/run by this check.
+  cmd = concat(cmd, " __doc_claim_invalid__ >")
+  cmd = concat(cmd, concat(gl_sh_quote(kp_join(d, "sx-preflight.out")), concat(" 2>", gl_sh_quote(kp_join(d, "sx-preflight.err")))))
+  hold rc = run_command(cmd)
+  when rc != 2 { give gl_fail(concat("documented sx target preflight status: ", gl_istr(rc))) }
+  hold expected = "sxbuild: target not migrated (no make fallback): __doc_claim_invalid__\n"
+  when string_eq(read_file(kp_join(d, "sx-preflight.err")), expected) == 0 { give gl_fail(concat("documented sx target preflight rejected a real name: ", read_file(kp_join(d, "sx-preflight.err")))) }
+  hold tool_out = kp_join(d, "sxpkg-root-tool")
+  hold tool_log = kp_join(d, "sxpkg-root-tool.log")
+  hold tool_built = pg_capture(concat("./sx tool sxpkg ", gl_sh_quote(tool_out)), tool_log)
+  when path_kind(tool_out) != 1 { give gl_fail("root ./sx tool sxpkg did not produce its scratch executable") }
+  hold removed_tool = remove_path(tool_out)
+  hold bad_tool_out = kp_join(d, "sx-tool-bad.out")
+  hold bad_tool_err = kp_join(d, "sx-tool-bad.err")
+  hold bad_tool_cmd = concat("./sx tool __doc_claim_invalid__ >", concat(gl_sh_quote(bad_tool_out), concat(" 2>", gl_sh_quote(bad_tool_err))))
+  hold bad_tool_rc = run_command(bad_tool_cmd)
+  when bad_tool_rc != 2 || string_eq(read_file(bad_tool_err), "sxbuild: unknown tool: __doc_claim_invalid__\n") == 0 { give gl_fail("root ./sx tool unknown-name refusal changed") }
+  show concat("  driver commands: ", concat(gl_istr(count), " unique documented targets/tools preflighted through root sx; root tool build/refusal checked"))
+  give 0
+}
+make xa_show_count(text: str) -> num {
+  hold count = 0
+  hold pos = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold first = begin
+    while first < pos && (sx_index(text, first) == 32 || sx_index(text, first) == 9) { first = first + 1 }
+    when xa_starts_at(text, first, "show ") == 1 { count = count + 1 }
+    pos = pos + 1
+  }
+  give count
+}
+make xa_oracle_counts(stem: str) -> list {
+  hold shows = xa_show_count(read_file(concat(stem, "_test.sa")))
+  hold lines = xa_line_count(read_file(concat(stem, ".want")))
+  give [shows, lines]
+}
+make xa_pin_count(doc: str, n: num, suffix: str) -> num {
+  give pg_contains("docs/STDLIB.md", concat("**", concat(xa_grouped(n), suffix)))
+}
+make xa_stdlib_oracle_row(doc: str, fixture: str, oracle: str) -> num {
+  hold rows = xa_show_count(read_file(fixture))
+  hold lines = xa_line_count(read_file(oracle))
+  when rows == 0 || lines == 0 { give gl_fail(concat("empty stdlib oracle control: ", fixture)) }
+  hold expected = concat("| `", concat(fixture, concat("` | ", concat(xa_grouped(rows), concat(" (`", concat(oracle, concat("`, ", concat(xa_grouped(lines), " lines) |"))))))))
+  when pg_find(doc, expected) < 0 { give gl_fail(concat("stale stdlib verification counts; expected row prefix: ", expected)) }
+  hold row_at = pg_find(doc, expected)
+  hold row_end = row_at
+  while row_end < len(doc) && sx_index(doc, row_end) != 10 { row_end = row_end + 1 }
+  hold row = gl_slice(doc, row_at, row_end)
+  when xa_ends_with(row, "| seed-min, gen2, native_aot, sxc_native |") == 0 { give gl_fail(concat("stale four-lane stdlib backend row: ", fixture)) }
+  give 0
+}
+make xa_stdlib_expectation_group(doc: str, pairs: str) -> num {
+  hold total = 0
+  hold pos = 0
+  while pos < len(pairs) {
+    hold begin = pos
+    while pos < len(pairs) && sx_index(pairs, pos) != 124 { pos = pos + 1 }
+    hold fixture = gl_slice(pairs, begin, pos)
+    pos = pos + 1
+    begin = pos
+    while pos < len(pairs) && sx_index(pairs, pos) != 10 { pos = pos + 1 }
+    hold oracle = gl_slice(pairs, begin, pos)
+    pos = pos + 1
+    hold lines = xa_line_count(read_file(oracle))
+    hold expected = concat("| `", concat(fixture, concat("` | ", concat(xa_grouped(lines), " |"))))
+    when lines == 0 || pg_find(doc, expected) < 0 { give gl_fail(concat("stale stdlib expectation row: ", expected)) }
+    hold backends = "seed-min, gen2, sxc_native"
+    when pg_find(fixture, "_compact_test.sa") >= 0 { backends = "seed-min, gen2, native_aot, sxc_native" }
+    hold row = xa_row_text(doc, expected)
+    when xa_ends_with(row, concat("| ", concat(backends, " |"))) == 0 { give gl_fail(concat("stale stdlib expectation backends: ", fixture)) }
+    total = total + lines
+  }
+  give total
+}
+make xa_stdlib_definition_controls(doc: str) -> num {
+  hold modules = "stdlib/ini.sa\nstdlib/store.sa\nstdlib/store_index.sa\nstdlib/store_rel.sa\nstdlib/list_algo.sa\nstdlib/list_util.sa\nstdlib/file_util.sa\nstdlib/hug.sa\n"
+  hold pos = 0
+  while pos < len(modules) {
+    hold begin = pos
+    while pos < len(modules) && sx_index(modules, pos) != 10 { pos = pos + 1 }
+    hold module = gl_slice(modules, begin, pos)
+    pos = pos + 1
+    hold defs = xa_prefix_line_count(read_file(module), "make ")
+    hold line = xa_row_text(doc, concat("| `", concat(module, "` |")))
+    hold claim = concat(gl_istr(defs), " `make` definitions")
+    when defs == 0 || pg_find(line, claim) < 0 { give gl_fail(concat("stale stdlib definition count: ", concat(module, concat(" expects ", claim)))) }
+  }
+  give 0
+}
+make xa_stdlib_expectation_controls(doc: str) -> num {
+  hold width = xa_stdlib_expectation_group(doc, "selfhost/stdlib_ugraph_test.sa|selfhost/stdlib_ugraph.want\nselfhost/stdlib_uwidth_test.sa|selfhost/stdlib_uwidth.want\nselfhost/stdlib_unicode_compact_test.sa|selfhost/stdlib_unicode_compact.want\n")
+  hold words = xa_stdlib_expectation_group(doc, "selfhost/stdlib_uword_test.sa|selfhost/stdlib_uword.want\nselfhost/stdlib_uword_compact_test.sa|selfhost/stdlib_uword_compact.want\n")
+  hold identifiers = xa_stdlib_expectation_group(doc, "selfhost/stdlib_uident_test.sa|selfhost/stdlib_uident.want\nselfhost/stdlib_uident_compact_test.sa|selfhost/stdlib_uident_compact.want\n")
+  hold normalization = xa_stdlib_expectation_group(doc, "selfhost/stdlib_unorm_test.sa|selfhost/stdlib_unorm.want\nselfhost/stdlib_unorm_compact_test.sa|selfhost/stdlib_unorm_compact.want\nselfhost/stdlib_nfkc_test.sa|selfhost/stdlib_nfkc.want\nselfhost/stdlib_nfkc_compact_test.sa|selfhost/stdlib_nfkc_compact.want\n")
+  hold casing = xa_stdlib_expectation_group(doc, "selfhost/stdlib_ucase_test.sa|selfhost/stdlib_ucase.want\nselfhost/stdlib_ucase_compact_test.sa|selfhost/stdlib_ucase_compact.want\n")
+  hold streaming = xa_stdlib_expectation_group(doc, "selfhost/stdlib_csv_stream_test.sa|selfhost/stdlib_csv_stream.want\nselfhost/stdlib_csv_stream_compact_test.sa|selfhost/stdlib_csv_stream_compact.want\n")
+  hold sentence = xa_stdlib_expectation_group(doc, "selfhost/stdlib_usentence_test.sa|selfhost/stdlib_usentence.want\nselfhost/stdlib_usentence_compact_test.sa|selfhost/stdlib_usentence_compact.want\n")
+  hold line_break = xa_stdlib_expectation_group(doc, "selfhost/stdlib_uline_test.sa|selfhost/stdlib_uline.want\nselfhost/stdlib_uline_compact_test.sa|selfhost/stdlib_uline_compact.want\n")
+  hold bidi = xa_stdlib_expectation_group(doc, "selfhost/stdlib_ubidi_test.sa|selfhost/stdlib_ubidi_test.want\nselfhost/stdlib_ubidi_depth_test.sa|selfhost/stdlib_ubidi_depth.want\nselfhost/stdlib_ubidi_compact_test.sa|selfhost/stdlib_ubidi_compact.want\n")
+  hold collation = xa_stdlib_expectation_group(doc, "selfhost/stdlib_uca_test.sa|selfhost/stdlib_uca_test.want\nselfhost/stdlib_uca_depth_test.sa|selfhost/stdlib_uca_depth_test.want\nselfhost/stdlib_uca_compact_test.sa|selfhost/stdlib_uca_compact_test.want\n")
+  hold totals = concat(xa_grouped(width), "\n")
+  totals = concat(totals, concat(xa_grouped(words), "\n"))
+  totals = concat(totals, concat(xa_grouped(identifiers), "\n"))
+  totals = concat(totals, concat(xa_grouped(normalization), "\n"))
+  totals = concat(totals, concat(xa_grouped(casing), "\n"))
+  totals = concat(totals, concat(xa_grouped(streaming), "\n"))
+  totals = concat(totals, concat(xa_grouped(sentence), "\n"))
+  totals = concat(totals, concat(xa_grouped(line_break), "\n"))
+  totals = concat(totals, concat(xa_grouped(bidi), "\n"))
+  totals = concat(totals, concat(xa_grouped(collation), "\n"))
+  hold tpos = 0
+  while tpos < len(totals) {
+    hold tbegin = tpos
+    while tpos < len(totals) && sx_index(totals, tpos) != 10 { tpos = tpos + 1 }
+    hold total_text = gl_slice(totals, tbegin, tpos)
+    tpos = tpos + 1
+    hold total_pin = pg_contains("docs/STDLIB.md", concat("**", concat(total_text, " expectations**")))
+  }
+  give 0
+}
+make xa_stdlib_pack_controls(doc: str) -> num {
+  hold names = "set\nheap\ngraph\nintmath\ntext\nbase32\nnet\ntemplate\nmoney\n"
+  hold pos = 0
+  hold shows = 0
+  hold lines = 0
+  while pos < len(names) {
+    hold begin = pos
+    while pos < len(names) && sx_index(names, pos) != 10 { pos = pos + 1 }
+    hold name = gl_slice(names, begin, pos)
+    pos = pos + 1
+    hold counts = xa_oracle_counts(concat("selfhost/stdlib_library_pack_", name))
+    when counts[0] == 0 || counts[1] < counts[0] { give gl_fail(concat("invalid library-pack oracle counts: ", name)) }
+    shows = shows + counts[0]
+    lines = lines + counts[1]
+  }
+  hold show_pin = xa_pin_count(doc, shows, " `show` assertions**")
+  hold line_pin = xa_pin_count(doc, lines, " oracle lines**")
+  give 0
+}
+make xa_stdlib_misc_oracle_controls(doc: str) -> num {
+  hold utf = xa_oracle_counts("selfhost/stdlib_utf8")
+  hold utext = xa_oracle_counts("selfhost/stdlib_utext")
+  hold utf_pin = xa_pin_count(doc, utf[1] + utext[1], " output expectations**")
+  hold dialect = xa_oracle_counts("selfhost/stdlib_csv_dialect")
+  hold dialect_checks = xa_pin_count(doc, dialect[0] - 1, " checks**")
+  hold dialect_lines = xa_pin_count(doc, dialect[1], " output lines**")
+  hold store = xa_oracle_counts("selfhost/stdlib_store")
+  hold store_shows = xa_pin_count(doc, store[0], " `show` statements**")
+  hold store_lines = xa_pin_count(doc, store[1], " output lines**")
+  hold decimal = xa_oracle_counts("selfhost/stdlib_decimal_mature")
+  hold decimal_checks = xa_pin_count(doc, decimal[0] - 1, " checks**")
+  hold decimal_lines = xa_pin_count(doc, decimal[1], " output lines**")
+  hold regex = xa_oracle_counts("selfhost/stdlib_regex")
+  hold regex_checks = xa_pin_count(doc, regex[0] - 1, " frozen expectations**")
+  hold regex_lines = xa_pin_count(doc, regex[1], " oracle lines**")
+  give 0
+}
+make xa_stdlib_shared_oracle_controls(doc: str) -> num {
+  hold store_index_lines = xa_line_count(read_file("selfhost/stdlib_store_index.want"))
+  hold store_rel_lines = xa_line_count(read_file("selfhost/stdlib_store_rel.want"))
+  hold store_index_pin = pg_contains("docs/STDLIB.md", concat("`selfhost/stdlib_store_index.want` (", concat(gl_istr(store_index_lines), " lines)")))
+  hold store_rel_pin = pg_contains("docs/STDLIB.md", concat("`selfhost/stdlib_store_rel.want` (", concat(gl_istr(store_rel_lines), " lines)")))
+  hold json_source = read_file("selfhost/stdlib_json_boundary_test.sa")
+  hold json_model = pg_find(json_source, "// Portable bounded model JSON:")
+  when json_model < 0 { give gl_fail("JSON boundary model-block marker missing") }
+  hold json_first = xa_show_count(gl_slice(json_source, 0, json_model))
+  hold json_total = xa_show_count(json_source)
+  hold json_lines = xa_line_count(read_file("selfhost/stdlib_json_boundary.want"))
+  hold json_shows = gl_assert_eq_num(json_lines, json_total, "JSON boundary show/oracle line agreement")
+  hold json_first_pin = xa_pin_count(doc, json_first, " assertions**")
+  hold json_later_pin = xa_pin_count(doc, json_total - json_first, " later assertions**")
+  hold json_pin = xa_pin_count(doc, json_lines, " output lines**")
+  hold codec_lines = xa_line_count(read_file("selfhost/stdlib_url.want")) + xa_line_count(read_file("selfhost/stdlib_datetime.want")) + xa_line_count(read_file("selfhost/stdlib_hash.want"))
+  hold codec_pin = pg_contains("docs/STDLIB.md", concat("current complete oracles total **", concat(gl_istr(codec_lines), " lines**")))
+  give 0
+}
+make xa_stdlib_tail_oracle_controls(doc: str) -> num {
+  hold pairs = "selfhost/stdlib_csv_sniff_test.sa|selfhost/stdlib_csv_sniff.want\nselfhost/stdlib_json_put_test.sa|selfhost/stdlib_json_put.want\nselfhost/stdlib_ini_test.sa|selfhost/stdlib_ini.want\nselfhost/stdlib_ini_write_test.sa|selfhost/stdlib_ini_write.want\n"
+  hold pos = 0
+  while pos < len(pairs) {
+    hold begin = pos
+    while pos < len(pairs) && sx_index(pairs, pos) != 124 { pos = pos + 1 }
+    hold fixture = gl_slice(pairs, begin, pos)
+    pos = pos + 1
+    begin = pos
+    while pos < len(pairs) && sx_index(pairs, pos) != 10 { pos = pos + 1 }
+    hold oracle = gl_slice(pairs, begin, pos)
+    pos = pos + 1
+    hold checked = xa_stdlib_oracle_row(doc, fixture, oracle)
+  }
+  give 0
+}
+make xa_stdlib_oracle_controls() -> num {
+  hold grouped = gl_assert_eq_str(xa_grouped(1026), "1,026", "thousands grouping for stdlib oracle counts")
+  hold grouped_large = gl_assert_eq_str(xa_grouped(7107288), "7,107,288", "multi-group byte-count formatting")
+  hold shown = gl_assert_eq_num(xa_show_count("show 1\n  show 2\n// show 3\nhold x = 2\n"), 2, "indented stdlib show-statement counter and comment exclusion")
+  hold unshown = gl_assert_eq_num(xa_show_count("hold x = 1\n"), 0, "show counter negative control")
+  hold doc = read_file("docs/STDLIB.md")
+  hold defs = xa_stdlib_definition_controls(doc)
+  hold expectations = xa_stdlib_expectation_controls(doc)
+  hold pack = xa_stdlib_pack_controls(doc)
+  hold misc = xa_stdlib_misc_oracle_controls(doc)
+  hold shared = xa_stdlib_shared_oracle_controls(doc)
+  hold tail = xa_stdlib_tail_oracle_controls(doc)
+  when pg_find(doc, "gen1_min") >= 0 { give gl_fail("retired gen1_min label remains in current STDLIB backend matrix") }
+  when pg_find(doc, "no forward prototype in the generated C") >= 0 { give gl_fail("stale forward-prototype rule remains in STDLIB") }
+  when pg_find(doc, "Writing nested JSON is still not provided") >= 0 { give gl_fail("stale nested-JSON writer non-goal remains in STDLIB") }
+  give 0
+}
+make xa_tsv_field(line: str, wanted: num) -> str {
+  hold pos = 0
+  hold index = 0
+  while index < wanted {
+    while pos < len(line) && sx_index(line, pos) != 9 { pos = pos + 1 }
+    when pos >= len(line) { give "" }
+    pos = pos + 1
+    index = index + 1
+  }
+  hold start = pos
+  while pos < len(line) && sx_index(line, pos) != 9 { pos = pos + 1 }
+  give gl_slice(line, start, pos)
+}
+make xa_unicode_provenance_controls(d: str) -> num {
+  hold manifest = "selfhost/stdlib_r07_unicode_provenance.tsv"
+  hold text = read_file(manifest)
+  hold expected_names = "selfhost/stdlib_usentence_props.txt\nselfhost/stdlib_usentence_cases.txt\nselfhost/stdlib_uline_derived.txt\nselfhost/stdlib_uline_eaw.txt\nselfhost/stdlib_uline_gc.txt\nselfhost/stdlib_uline_cases.txt\nselfhost/stdlib_uword_emoji.txt\nselfhost/stdlib_ubidi_props.txt\nselfhost/stdlib_ubidi_brackets.txt\nselfhost/stdlib_ubidi_mirror.txt\nselfhost/stdlib_ubidi_unicodedata.txt\nselfhost/stdlib_ubidi_character_test.txt\nselfhost/stdlib_ubidi_test.txt\nselfhost/allkeys.txt\nselfhost/stdlib_uca_non_ignorable.txt\nselfhost/stdlib_uca_shifted.txt\nselfhost/stdlib_uca_proplist.txt\n"
+  hold names = ""
+  hold paths = ""
+  hold expected_blobs = ""
+  hold expected_sha = ""
+  hold rows = 0
+  hold pos = 0
+  while pos < len(text) {
+    hold begin = pos
+    while pos < len(text) && sx_index(text, pos) != 10 { pos = pos + 1 }
+    hold line = gl_slice(text, begin, pos)
+    pos = pos + 1
+    when len(line) > 0 && sx_index(line, 0) != 35 {
+      hold local = xa_tsv_field(line, 0)
+      hold repo = xa_tsv_field(line, 1)
+      hold commit = xa_tsv_field(line, 2)
+      hold upstream = xa_tsv_field(line, 3)
+      hold blob = xa_tsv_field(line, 4)
+      hold bytes = xa_tsv_field(line, 5)
+      hold digest = xa_tsv_field(line, 6)
+      hold extra = xa_tsv_field(line, 7)
+      when path_kind(local) != 1 { give gl_fail(concat("missing Unicode provenance payload: ", local)) }
+      when string_eq(repo, "unicode-org/unicodetools") == 0 { give gl_fail(concat("wrong Unicode provenance repository: ", local)) }
+      when string_eq(commit, "ecd26be2e82be37609090942c14e518e57e905d8") == 0 { give gl_fail(concat("wrong Unicode provenance commit: ", local)) }
+      when pg_find(upstream, "unicodetools/") != 0 || len(blob) != 40 || len(digest) != 64 || len(extra) != 0 { give gl_fail(concat("malformed Unicode provenance row: ", local)) }
+      hold actual_bytes = gl_istr(path_size(local))
+      when string_eq(actual_bytes, bytes) == 0 { give gl_fail(concat("stale Unicode provenance byte count: ", local)) }
+      names = concat(names, concat(local, "\n"))
+      paths = concat(paths, concat(" ", gl_sh_quote(local)))
+      expected_blobs = concat(expected_blobs, concat(blob, "\n"))
+      expected_sha = concat(expected_sha, concat(digest, concat("  ", concat(local, "\n"))))
+      rows = rows + 1
+    }
+  }
+  hold count = gl_assert_eq_num(rows, 17, "Unicode provenance payload count")
+  when string_eq(names, expected_names) == 0 { give gl_fail("Unicode provenance payload set/order drift") }
+  hold blob_path = kp_join(d, "unicode-provenance-blobs.txt")
+  hold blob_rc = pg_capture(concat("git hash-object --", paths), blob_path)
+  hold blob_match = gl_assert_eq_str(read_file(blob_path), expected_blobs, "Unicode payload Git blob provenance")
+  hold sha_path = kp_join(d, "unicode-provenance-sha256.txt")
+  hold sha_rc = pg_capture(concat("sha256sum --", paths), sha_path)
+  hold sha_match = gl_assert_eq_str(read_file(sha_path), expected_sha, "Unicode payload SHA256 provenance")
+  show "  Unicode provenance: 17 first-party payloads match pinned blobs, bytes and SHA256"
+  give 0
+}
+
+make xa_linguist_row(doc: str, label: str, n: num) -> num {
+  hold row = concat("| `", concat(label, concat("` | ", concat(xa_grouped(n), " |"))))
+  when pg_find(doc, row) < 0 { give gl_fail(concat("stale Linguist generated-attribute row: ", row)) }
+  give 0
+}
+make xa_linguist_controls(d: str) -> num {
+  hold tracked_path = kp_join(d, "linguist-tracked.txt")
+  hold captured = pg_capture("git ls-files --full-name ':(top)**'", tracked_path)
+  hold tracked = read_file(tracked_path)
+  hold cmd = "git check-attr linguist-generated --"
+  hold sa_bytes = 0
+  hold pos = 0
+  while pos < len(tracked) {
+    hold begin = pos
+    while pos < len(tracked) && sx_index(tracked, pos) != 10 { pos = pos + 1 }
+    hold name = gl_slice(tracked, begin, pos)
+    pos = pos + 1
+    when len(name) > 0 {
+      cmd = concat(cmd, concat(" ", gl_sh_quote(name)))
+      when xa_ends_with(name, ".sa") == 1 { sa_bytes = sa_bytes + path_size(name) }
+    }
+  }
+  hold attrs_path = kp_join(d, "linguist-attrs.txt")
+  hold attrs_rc = pg_capture(cmd, attrs_path)
+  hold attrs = read_file(attrs_path)
+  hold total = 0
+  hold logs = 0
+  hold b64 = 0
+  hold elfs = 0
+  hold entry = 0
+  pos = 0
+  while pos < len(attrs) {
+    hold begin = pos
+    while pos < len(attrs) && sx_index(attrs, pos) != 10 { pos = pos + 1 }
+    hold line = gl_slice(attrs, begin, pos)
+    pos = pos + 1
+    hold mark = xa_last_find(line, ": linguist-generated: ")
+    when mark >= 0 && string_eq(gl_slice(line, mark + 22, len(line)), "true") == 1 {
+      hold name = gl_slice(line, 0, mark)
+      total = total + 1
+      when xa_ends_with(name, ".log") == 1 { logs = logs + 1 }
+      when xa_ends_with(name, ".b64") == 1 { b64 = b64 + 1 }
+      when xa_ends_with(name, ".elf") == 1 { elfs = elfs + 1 }
+      when string_eq(name, "sx") == 1 { entry = entry + 1 }
+    }
+  }
+  when total != logs + b64 + elfs + entry { give gl_fail("unclassified Linguist generated-attribute census entry") }
+  hold chunks_path = kp_join(d, "linguist-chunks.txt")
+  hold chunks_rc = pg_capture("git ls-files --full-name ':(top)selfhost/compiler_min_gz/*.b64'", chunks_path)
+  hold chunks = xa_line_count(read_file(chunks_path))
+  hold sa_path = kp_join(d, "linguist-sa.txt")
+  hold sa_rc = pg_capture("git ls-files --full-name ':(top)*.sa'", sa_path)
+  hold sa_count = xa_line_count(read_file(sa_path))
+  hold retired_path = kp_join(d, "linguist-retired.txt")
+  hold retired_rc = pg_capture("git ls-files --full-name ':(top)*.c' ':(top)*.h' ':(top)*.sh' ':(top)Makefile'", retired_path)
+  when len(read_file(retired_path)) != 0 { give gl_fail("tracked C/header/shell/Makefile remains in Linguist source census") }
+  hold samples_path = kp_join(d, "linguist-samples.txt")
+  hold samples_rc = pg_capture("git ls-files --full-name ':(top)samples/Sayanox/*.sa'", samples_path)
+  when xa_line_count(read_file(samples_path)) != 6 { give gl_fail("Linguist preparation requires six reviewed local sample candidates") }
+  hold doc = read_file("docs/GITHUB_LANGUAGE.md")
+  hold r1 = xa_linguist_row(doc, ".log", logs)
+  hold r2 = xa_linguist_row(doc, ".b64", b64)
+  hold r3 = xa_linguist_row(doc, "selfhost/compiler_min_gz/*.b64", chunks)
+  hold r4 = xa_linguist_row(doc, ".elf", elfs)
+  hold r5 = xa_linguist_row(doc, "/sx", entry)
+  hold total_row = concat("| **Total** | **", concat(xa_grouped(total), "** |"))
+  when pg_find(doc, total_row) < 0 { give gl_fail("stale Linguist generated-attribute total") }
+  hold attr_pin = pg_contains(".gitattributes", concat("(", concat(gl_istr(chunks), " chunks)")))
+  hold census_pin = pg_contains("docs/LINGUIST.md", concat("**", concat(xa_grouped(sa_count), " tracked `.sa` files**")))
+  hold census_bytes_pin = pg_contains("docs/LINGUIST.md", concat("totalling **", concat(xa_grouped(sa_bytes), " bytes**")))
+  show concat("  Linguist census: ", concat(gl_istr(total), concat(" generated paths; ", concat(gl_istr(chunks), concat(" bundle chunks; ", concat(gl_istr(sa_count), concat(" tracked .sa files; ", concat(xa_grouped(sa_bytes), " bytes"))))))))
+  give 0
+}
+
+make xa_native32_boundary_controls() -> num {
+  hold guide = read_file("docs/NATIVE32.md")
+  hold status = read_file("docs/STATUS.md")
+  hold compiler = read_file("tools/native32.sa")
+  hold gates = read_file("tools/sxisa_gates_lib.sa")
+  hold p1 = kp_has(guide, "**Selected run-time doubles on all three targets (PR #151; current gate")
+  hold p2 = kp_has(guide, "`refuse_no_x87/` controls keep double-valued indices and double-list/growth/")
+  hold p3 = kp_has(guide, "The 1 MiB `brk` grant is the distinct list heap.")
+  hold p4 = kp_has(status, "| Non-i386 FP calls, lists and indices |")
+  hold p5 = kp_has(compiler, "// i386 uses x87, AArch64 hardware FP, and RV64IM an integer-only software-FP")
+  hold p6 = kp_has(gates, "xc_refusals(\"selfhost/native32_tests/refuse\", d, arch, 0, 144)")
+  hold p7 = kp_has(gates, "xc_refusals(\"selfhost/native32_tests/refuse_no_x87\", d, arch, 0, 9)")
+  hold p8 = kp_has(gates, "fp_runtime_smoke\\nnumstr_double\\n")
+  when pg_find(compiler, "floating-point values are a run-time feature of i386 only") >= 0 { give gl_fail("stale native32 compiler-header FP boundary") }
+  when pg_find(guide, "reads a file of any length below the 1 MiB") >= 0 { give gl_fail("read_file heap conflated with the 1 MiB list heap") }
+  show "  native32 boundary: cross-target scalar FP, 144/9 refusals and separate read/list heaps pinned"
+  give 0
+}
+
+make xa_current_docs(d: str) -> num {
+  hold checked_guides = 0
+  hold sx_targets = xa_merge_targets(xa_sx_doc_targets("README.md"), xa_example_command_targets())
+  hold root_error = xa_current_doc_error(read_file("README.md"))
+  when len(root_error) > 0 { give gl_fail(concat("README.md: ", root_error)) }
+  checked_guides = checked_guides + 1
+  hold names = read_dir("docs")
+  hold pos = 0
+  while pos < len(names) {
+    hold start = pos
+    while pos < len(names) && sx_index(names, pos) != 10 { pos = pos + 1 }
+    hold name = gl_slice(names, start, pos)
+    pos = pos + 1
+    hold path = kp_join("docs", name)
+    when len(name) > 3 && string_eq(gl_slice(name, len(name) - 3, len(name)), ".md") == 1 && path_kind(path) == 1 {
+      hold error = xa_current_doc_error(read_file(path))
+      when len(error) > 0 { give gl_fail(concat(path, concat(": ", error))) }
+      checked_guides = checked_guides + 1
+      sx_targets = xa_merge_targets(sx_targets, xa_sx_doc_targets(path))
+    }
+  }
+  when checked_guides < 40 { give gl_fail("implausibly small current-guide inventory") }
   hold positive = "selfhost/doc_claim_tests/current.md"
   hold good = read_file(positive)
   when path_kind(positive) != 1 || len(good) == 0 { give gl_fail("missing current-guide positive control") }
-  when len(xa_current_doc_error(good)) != 0 { give gl_fail("current-guide checker rejects valid commands or Sayanox declarations") }
-  hold cases = "empty|empty current guide\nold_make|retired build command\nold_inline_make|retired build command\nold_c_seed|retired seed architecture\nstale_selfhost|stale self-host claim\nstale_readme|stale self-host claim\nmissing_collector|stale collector claim\nold_bridge|retired LSP bridge\nretired_native|retired native implementation\n"
+  when len(xa_current_doc_error(good)) != 0 { give gl_fail(concat("current-guide checker rejects positive control: ", xa_current_doc_error(good))) }
+  hold inline_positive = read_file("selfhost/doc_claim_tests/valid_inline_history.md")
+  when len(xa_current_doc_error(inline_positive)) != 0 { give gl_fail("current-guide checker rejects labelled inline-history control") }
+  hold cases = "empty|empty current guide\nold_make|retired build command\nold_inline_make|retired build command\nold_c_seed|retired seed architecture\nstale_selfhost|stale self-host claim\nstale_readme|stale self-host claim\nmissing_collector|stale collector claim\nold_bridge|retired LSP bridge\nretired_native|retired native implementation\nold_make_native_test|retired build command\nold_make_sxfmt|retired build command\nold_make_pure_gen2|retired build command\nold_make_redirect|retired build command\nold_c_seed_file|retired seed architecture\nold_native_c_path|retired native implementation\nstale_stage2_experiments|stale self-host claim\nstale_seed_collector|stale collector claim\nstale_exit_builtin|stale exit-builtin claim\nstale_package_pubkey|stale package boundary\nstale_source_audit|stale source-audit claim\nstale_registration|stale migration count\nstale_release|stale release baseline\nstale_formatter|stale formatter boundary\nstale_native32_fp|stale native32 boundary\nabsolute_security|unsupported absolute security claim\nabsolute_performance|unsupported performance claim\nhardware_overclaim|unsupported hardware claim\nstdlib_overcoverage|unverified stdlib coverage claim\nstdlib_restore_note|stale stdlib restoration note\nunlabelled_historical|unlabelled historical block\nunclosed_historical|unclosed historical block\nnested_historical|nested historical block\nunopened_historical|unopened historical block\ninvalid_inline_history|invalid inline historical exemption\nretired_makefile|retired Makefile claim\nretired_package_shell|stale package boundary\nstale_ci_readme|stale CI refusal claim\nstale_linguist|stale Linguist census\nstale_lsp_slots|stale LSP buffer claim\nstale_json_creation|stale JSON creation boundary\nstale_forward_prototype|stale forward-prototype claim\nstale_stdlib_backend|stale stdlib backend label\n"
   pos = 0
   hold checked = 0
   while pos < len(cases) {
@@ -118,11 +1235,19 @@ make xa_current_docs() -> num {
     when string_eq(actual, want) == 0 { give gl_fail(concat(path, concat(": wrong negative-control reason: ", actual))) }
     checked = checked + 1
   }
-  hold count = gl_assert_eq_num(checked, 9, "all current-guide negative controls executed")
+  hold count = gl_assert_eq_num(checked, 42, "all current-guide negative controls executed")
+  hold register = xa_register_controls(d)
+  hold stdlib_controls = xa_stdlib_controls()
+  hold oracle_controls = xa_stdlib_oracle_controls()
+  hold stdlib = xa_stdlib_inventory(d)
+  hold command_controls = xa_command_controls(d, sx_targets)
+  hold unicode_provenance = xa_unicode_provenance_controls(d)
+  hold linguist_controls = xa_linguist_controls(d)
+  hold native32_boundary = xa_native32_boundary_controls()
   hold milestone = xf_pin("docs/COMPLETE.md", "Published-language v1\nC-output self-hosting\nexplicit binary trust inputs\n")
   hold chain = xf_pin("docs/BOOTSTRAP_ROADMAP.md", "bootstrap/sxc_native.bin\n./sx target true-selfhost-full\nIndependent diverse reconstruction\n")
   hold reference = pg_contains("README.md", "docs/REMAINING_WORK.md")
-  show "[OK] current-guide consistency: supported commands, architecture and 9 negative controls (not exhaustive prose verification)"
+  show concat("[OK] current-guide consistency: ", concat(gl_istr(checked_guides), " active guides + labelled history, 42 stale-claim negative controls, driver/register/stdlib/Linguist audits (not exhaustive prose verification)"))
   give 0
 }
 
@@ -134,7 +1259,7 @@ make xa_docs(d: str) -> num {
   // so it cannot silently happen again.
   hold no_literal_nl = pg_not_contains("docs/REMAINING_WORK.md", "\\n")
   hold register_rows = xf_pin("docs/REMAINING_WORK.md", "\n| R01 |\n| R07 |\n| R19 |\n")
-  hold current = xa_current_docs()
+  hold current = xa_current_docs(d)
   hold stage2 = pg_contains("docs/FULL_LANGUAGE_SELFHOST.md", "The Stage-2 host is not in this repository")
   hold files = "selfhost/seed/sxc_seed_min.sa\nselfhost/seed/seed_runtime_lib.sa\nbootstrap/sxc_native.audit\nselfhost/compiler_min.sa\nselfhost/native_aot.sa\ndocs/STATUS.md\ndocs/STDLIB.md\ndocs/ALL_SAYANOX_PHASE.md\n"
   hold pos = 0
@@ -146,9 +1271,9 @@ make xa_docs(d: str) -> num {
     when path_kind(name) != 1 || len(read_file(name)) == 0 { give gl_fail(concat("documented source absent/empty: ", name)) }
   }
   hold link = pg_contains("README.md", "ALL_SAYANOX_PHASE.md")
-  hold phase = xf_pin("docs/ALL_SAYANOX_PHASE.md", "all maintained implementation source\nexplicit binary trust input\nC-output compatibility\ntools/emit_to_ir.sa\n")
+  hold phase = xf_pin("docs/ALL_SAYANOX_PHASE.md", "maintained Sayanox compiler/build/runtime/library core\nexplicit binary trust input\nC-output compatibility\ntools/emit_to_ir.sa\n")
   hold claim = pg_capture("./tools/sxbuild target all-sayanox", kp_join(d, "claim.log"))
-  hold metrics = xf_pin(kp_join(d, "claim.log"), "maintained tracked C/H files: 0\ntracked shell scripts: 0\ntracked Sayanox sources:\ntracked non-Sayanox implementation files: 0\nbuild-driver entry-source lines (tools/sxbuild.sa):\nall maintained implementation source is Sayanox\n")
+  hold metrics = xf_pin(kp_join(d, "claim.log"), "maintained tracked C/H files: 0\ntracked shell scripts: 0\ntracked Sayanox sources:\ntracked non-Sayanox implementation files: 0\nreviewed external support files: 3\nbuild-driver entry-source lines (tools/sxbuild.sa):\nSayanox core source has no unreviewed foreign implementation paths\n")
   // `stage2` must not appear as a runnable placeholder in the new driver.
   hold no_placeholder = xb_fail_command("./tools/sxbuild target stage2", kp_join(d, "stage2.log"), "target not migrated")
   give 0
@@ -161,7 +1286,7 @@ make xa_anchor(d: str) -> num {
   hold binary = pg_contains(kp_join(d, "seed.audit"), "file bootstrap/sxc_native.bin")
   hold pins = pg_command("sha256sum -c bootstrap/native.sha256", "native compiler and transitive source integrity")
   hold retired = xa_absent_list("selfhost/seed/sxc_seed_min.c\nselfhost/seed/sxc_seed_min.audit\nMakefile\n")
-  hold tracked = pg_capture("git ls-files '*.c' '*.h'", kp_join(d, "tracked.txt"))
+  hold tracked = pg_capture("git ls-files --full-name ':(top)*.c' ':(top)*.h'", kp_join(d, "tracked.txt"))
   hold names = read_file(kp_join(d, "tracked.txt"))
   hold pos = 0
   while pos < len(names) {
@@ -278,6 +1403,8 @@ make xa_docsite(d: str) -> num {
     }
   }
   when pages == 0 { give gl_fail("docsite rendered no documents") }
+  hold page_pin = pg_contains("docs/CI.md", concat("**", concat(gl_istr(pages), " current documents**")))
+  hold dated_node_pin = pg_contains("docs/ALL_SAYANOX_PHASE.md", "48 files present at")
   show concat("  docsite rendered documents: ", gl_istr(pages))
   // A second render must be byte-identical: the site is a build artifact.
   hold again = kp_join(dir, "site2")
