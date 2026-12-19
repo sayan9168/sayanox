@@ -1,6 +1,11 @@
 # Status
 
-**R07 current status — Stages 1–2 complete; focused Stages 3–5 acceptance recorded; Stage 6 audit complete on a prospective worktree snapshot; Stage 7 exact-head proof pending.**
+**R07 current status — Stages 1–7 complete at the current head of
+[PR #160](https://github.com/sayan9168/sayanox/pull/160).**
+
+The final Stage 7 proof and current 1,064-file / 8,173,394-byte `.sa` census
+are recorded in [R07_CLOSURE](R07_CLOSURE.md). These acceptance results do not
+establish independent bootstrap trust or close R04.
 
 ## Stage 2 evidence snapshot (completed at checkpoint `3b017b5`)
 
@@ -27,7 +32,7 @@ At that Stage 2 checkpoint, the inventory was **122 = 81 maintained + 41
 standalone** and the source census was **1,051 `.sa` / 8,024,710 bytes**.
 Those figures are historical, not the current prospective-worktree census.
 See [STDLIB](STDLIB.md), [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) and the
-[R07_CLOSURE](R07_CLOSURE.md) ledger for the current stage state and remaining
+[R07_CLOSURE](R07_CLOSURE.md) ledger for the current stage state and completed
 exact-head/hosted proof.
 
 **R07 Stage 1 — December utility promotion (completed increment).**
