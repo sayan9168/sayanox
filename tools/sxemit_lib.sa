@@ -50,8 +50,17 @@ make store_global_em(est: list, st: list, gi: num) -> list {
 
 make load_param_em(est: list, i: num) -> list {
   hold neg1 = 0 - 1
-  hold disp = 0 - 8 * (i + 1)
+  // Each function reserves rbp-8 for the previous GC frame and rbp-16 for
+  // its static map descriptor; parameters therefore begin at rbp-24.
+  hold disp = 0 - 8 * (i + 3)
   give mv_r64m(est, 0, 5, neg1, 0, disp)
+}
+
+make leave_gc_frame_em(est: list) -> list {
+  hold neg1 = 0 - 1
+  est = mv_r64m(est, 11, 5, neg1, 0, 0 - 8)
+  est = mv_m64(est, 12, neg1, 0, 136, 11)
+  give est
 }
 
 make store_scr_em(est: list) -> list {
@@ -1271,12 +1280,67 @@ make emit_prim(src: str, st: list, pool: list, est: list, data: list, depth: num
       hold sb = s_base(sid)
       hold snm = unintern(pool, st[sb])
       hold nf = st[sb + 1]
+      // For a generic instantiation whose type arguments map one-to-one to
+      // fields, the declared field kinds are already exact even if this is
+      // the first literal (for example, a function-local Box<num>). Seed the
+      // layout before allocating: field expressions may collect, and the GC
+      // descriptor must be known before they run.
+      hold gc_type_n = st[sb + 2]
+      when gc_type_n == nf {
+        hold gc_seed_field = 0
+        while gc_seed_field < nf {
+          hold gc_seed_slot = sb + 20 + gc_seed_field
+          when st[gc_seed_slot] < 0 {
+            st[gc_seed_slot] = st[sb + 100 + gc_seed_field]
+            when st[gc_seed_slot] == 3 {
+              st[sb + 36 + gc_seed_field] = st[sb + 108 + gc_seed_field]
+            }
+          }
+          gc_seed_field = gc_seed_field + 1
+        }
+      }
+      when nf < 1 || nf > 16 {
+        hold egc_nf = fail(1, concat(concat("native GC struct '", snm), "' needs 1..16 fields"))
+      }
+      // r_malloc kind 2 carries an exact field map: low two bits are the
+      // layout tag, bits 2..17 are pointer fields, and bits 18..22 are nf.
+      // The declared native field kinds are num (0, leaf), str (1), list (2),
+      // and struct (3); only the latter three are managed-pointer edges.
+      hold gc_mask = 0
+      hold gc_bit = 1
+      hold gc_field = 0
+      while gc_field < nf {
+        hold gc_field_kind = st[sb + 20 + gc_field]
+        when gc_field_kind < 0 || gc_field_kind > 3 {
+          hold egc_kind = fail(1, concat(concat("native GC struct '", snm), "' has an unknown field kind"))
+        }
+        when gc_field_kind != 0 {
+          gc_mask = gc_mask + gc_bit
+        }
+        gc_bit = gc_bit * 2
+        gc_field = gc_field + 1
+      }
+      hold gc_kind = 2 + 4 * gc_mask + 262144 * nf
       est = lit_begin_em(est)
       est = mov_imm64(est, 0, 8 * nf)
       est = mv_rr(est, 7, 0)
-      est = mov_imm64(est, 6, 2)
+      est = mov_imm64(est, 6, gc_kind)
       est = callb(est, 0)
       est = store_scr_em(est)
+      // Free-list payloads are not cleared by r_malloc. Null every declared
+      // pointer slot before evaluating field expressions, since an expression
+      // may collect while the partially built struct is held in the scratch root.
+      hold gc_init_field = 0
+      while gc_init_field < nf {
+        hold gc_init_kind = st[sb + 20 + gc_init_field]
+        when gc_init_kind != 0 {
+          est = load_scr_em(est)
+          est = lea_rm(est, 0, 0, neg1, 0, 8 * gc_init_field)
+          est = mov_imm64(est, 11, 0)
+          est = mv_m64(est, 0, neg1, 0, 0, 11)
+        }
+        gc_init_field = gc_init_field + 1
+      }
       hold cnt = 0
       hold sgo = 1
       while sgo == 1 {
@@ -2184,7 +2248,7 @@ make for_slot_em(st: list, pool: list, nm: str) -> num {
   while j < nparam {
     hold pns = fn_pn_slot(fb, j)
     when pool_eq(pool, st[pns], nm) == 1 {
-      hold p_off = 0 - 8 * (j + 1)
+      hold p_off = 0 - 8 * (j + 3)
       st[n_gb + 3] = p_off
       hold pks = fn_pk_slot(fb, j)
       st[n_gb + 1] = st[pks]
@@ -2197,7 +2261,7 @@ make for_slot_em(st: list, pool: list, nm: str) -> num {
     j = j + 1
   }
   hold nloc = st[33]
-  hold l_off = 0 - 8 * (nparam + 1 + nloc)
+  hold l_off = 0 - 8 * (nparam + 3 + nloc)
   st[n_gb + 3] = l_off
   st[33] = nloc + 1
   give gi
@@ -2448,10 +2512,20 @@ make emit_fn(src: str, st: list, pool: list, est: list, data: list, lp_st: list,
   hold frame_at = here_local(est) - 4
   est = lea_r12_data(est)
 
+  // Link this rbp into the native GC shadow-frame chain. The two fixed
+  // header slots are excluded from source locals; the map displacement is
+  // patched once this function's final local types and frame size are known.
+  est = mv_r64m(est, 11, 12, neg1, 0, 136)
+  est = mv_m64(est, 5, neg1, 0, 0 - 8, 11)
+  est = lea_rm(est, 11, 12, neg1, 0, 128)
+  hold map_disp_at = here_local(est) - 4
+  est = mv_m64(est, 5, neg1, 0, 0 - 16, 11)
+  est = mv_m64(est, 12, neg1, 0, 136, 5)
+
   hold nparam = st[fb + 1]
   hold i = 0
   while i < nparam {
-    hold disp = 0 - 8 * (i + 1)
+    hold disp = 0 - 8 * (i + 3)
     when i < 6 {
       est = mv_m64(est, 5, neg1, 0, disp, argreg_of(i))
     } otherwise {
@@ -2535,15 +2609,60 @@ make emit_fn(src: str, st: list, pool: list, est: list, data: list, lp_st: list,
   st[33] = 0
   est = emit_prog(src, st, pool, est, data, lp_st, 1, 1)
   hold fn_nloc = st[33]
-  hold raw_fr = 8 * (nparam + fn_nloc) + 16
+  hold raw_fr = 8 * (nparam + fn_nloc + 2) + 16
   hold rem_fr = raw_fr % 16
   when rem_fr != 0 {
     raw_fr = raw_fr + (16 - rem_fr)
   }
   est = patch_imm32(est, frame_at, raw_fr)
+
+  // Append an immutable frame descriptor: frame bytes, root count, then
+  // positive rbp-relative distances for pointer-typed parameters and locals.
+  // Numeric slots are intentionally absent so the scanner can skip this
+  // whole frame while retaining conservative scans of transient stack gaps.
+  hold frame_roots = []
+  i = 0
+  while i < nparam {
+    hold param_kind_slot = fn_pk_slot(fb, i)
+    hold param_kind = st[param_kind_slot]
+    when param_kind < 0 || param_kind > 3 {
+      hold ef_map_param = fail(1, concat("unresolved native GC parameter type in make ", fnm))
+    }
+    when param_kind == 1 || param_kind == 2 || param_kind == 3 {
+      frame_roots = push(frame_roots, 8 * (i + 3))
+    }
+    i = i + 1
+  }
+  i = st[32]
+  while i < st[11] {
+    hold local_gb = g_base(i)
+    hold local_kind = st[local_gb + 1]
+    when local_kind < 0 || local_kind > 3 {
+      hold ef_map_local = fail(1, concat("unresolved native GC local type in make ", fnm))
+    }
+    when local_kind == 1 || local_kind == 2 || local_kind == 3 {
+      when st[local_gb + 3] >= 0 {
+        hold ef_map_offset = fail(1, concat("invalid native GC local slot in make ", fnm))
+      }
+      frame_roots = push(frame_roots, 0 - st[local_gb + 3])
+    }
+    i = i + 1
+  }
+  hold map_off = d_next_off(data)
+  data = d_alloc(data, 16 + 8 * len(frame_roots))
+  hold map_w1 = d_put_hl_at(data, map_off, 0, raw_fr)
+  hold map_w2 = d_put_hl_at(data, map_off + 8, 0, len(frame_roots))
+  i = 0
+  while i < len(frame_roots) {
+    hold map_w = d_put_hl_at(data, map_off + 16 + 8 * i, 0, frame_roots[i])
+    i = i + 1
+  }
+  est = patch_imm32(est, map_disp_at, map_off)
+
   st[11] = st[32]
   st[5] = 0 - 1
   est = mov_imm64(est, 0, 0)
+  est = leave_gc_frame_em(est)
   est = leave_ret(est)
   give est
 }
@@ -3228,7 +3347,7 @@ make emit_trial_st(src: str, st: list, pool: list, est: list, data: list, lp_st:
     hold bgi2 = baks[m]
     est = load_global_em(est, st, bgi2)
     when is_p2 == 1 {
-      hold pdisp = 0 - 8 * (vidx2 + 1)
+      hold pdisp = 0 - 8 * (vidx2 + 3)
       est = mv_m64(est, 5, neg1, 0, pdisp, 0)
     } otherwise {
       est = store_global_em(est, st, vidx2)
@@ -3335,7 +3454,7 @@ make emit_prog(src: str, st: list, pool: list, est: list, data: list, lp_st: lis
             st[ngb + 1] = 0 - 1
             st[ngb + 2] = 0 - 1
             hold nloc = st[33]
-            hold l_off2 = 0 - 8 * (cnp + 1 + nloc)
+            hold l_off2 = 0 - 8 * (cnp + 3 + nloc)
             st[ngb + 3] = l_off2
             st[33] = nloc + 1
           }
@@ -3637,6 +3756,7 @@ make emit_prog(src: str, st: list, pool: list, est: list, data: list, lp_st: lis
             hold egv4 = fail(1, concat(concat("give must give struct '", unintern(pool, wrno)), concat(concat("' (got struct '", grsnm), "')")))
           }
         }
+        est = leave_gc_frame_em(est)
         est = leave_ret(est)
         hold es5 = endstmt_st(src, st)
       }
@@ -3696,7 +3816,7 @@ make emit_prog(src: str, st: list, pool: list, est: list, data: list, lp_st: lis
                 hold eas3b = fail(1, concat(concat("assignment to parameter '", w), concat("' must be struct '", concat(unintern(pool, wano), "'"))))
               }
             }
-            hold adisp = 0 - 8 * (pi_a + 1)
+            hold adisp = 0 - 8 * (pi_a + 3)
             est = mv_m64(est, 5, neg1, 0, adisp, 0)
           } otherwise {
             when st[30] == 3 {
@@ -3832,7 +3952,7 @@ make emit_prog(src: str, st: list, pool: list, est: list, data: list, lp_st: lis
                 est = movq_rx(est, 0, 0)
               }
               when pi_ca >= 0 {
-                hold cdisp = 0 - 8 * (pi_ca + 1)
+                hold cdisp = 0 - 8 * (pi_ca + 3)
                 est = mv_m64(est, 5, neg1, 0, cdisp, 0)
               } otherwise {
                 est = store_global_em(est, st, gi_ca)
