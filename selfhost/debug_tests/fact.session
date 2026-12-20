@@ -5,9 +5,9 @@
 # command line is consumed per stop, so "step 3" is followed by whatever the
 # script wants read at the instruction it stopped on.
 #
-# 0x000133 is the source offset prog.ir prints for the recursive call inside
-# fact (`; source-offset 0001c8 -> I102`).
-break src 0x000133
+# 0x00016a is the source offset prog.ir prints for the recursive call inside
+# fact (`; source-offset 00016a -> I71`).
+break src 0x00016a
 run
 where
 bt
@@ -15,7 +15,7 @@ info
 step 3
 where
 reg SP
-delete 46
+delete 53
 info
-break 46
+break 53
 continue

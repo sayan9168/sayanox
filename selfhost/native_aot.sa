@@ -15,7 +15,7 @@
 //   * tools/sxdata_lib.sa     -- rf_block, exact BigInt IEEE-754 f64, data[] & roots
 //   * tools/sxemit_lib.sa     -- phase 3 language-level emitter (EMIT-SEAM)
 //   * tools/sxruntime_lib.sa  -- phase 4 x86-64 runtime builtins (3,521 B)
-//   * tools/sxgc_lib.sa       -- phase 4b x86-64 mark & sweep collector (1,209 B)
+//   * tools/sxgc_lib.sa       -- phase 4b x86-64 mark & sweep collector
 //   * tools/sxlink_lib.sa     -- phase 5 static ELF64 linker
 //   * tools/sxpipeline_lib.sa -- top-level driver wiring phases 1..5
 //

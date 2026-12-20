@@ -1,11 +1,11 @@
 # R07 closure ledger (stdlib depth)
 
-Status: **in progress** on the expanded scope selected for R07. This is the
-execution ledger, not a claim that a stage is complete. A row closes only when
-its implementation, independent positive and negative expectations, documented
-limits, maintained gate wiring and promised backend/platform runs all exist.
-Dated prose in `REMAINING_WORK.md` is historical when it disagrees with the
-current source and this ledger.
+Status: **complete through Stage 7 on the current head of PR #160.** This is the
+execution ledger: each row closes only when its implementation, independent
+positive and negative expectations, documented limits, maintained gate wiring
+and promised backend/platform runs are covered. Dated prose in
+`REMAINING_WORK.md` is historical when it disagrees with the current source and
+this ledger.
 
 Baseline at merged `main` commit `9ed1c1f8e334e63d7257c88629b44529d3dbd7d1`:
 117 stdlib modules (72 maintained, 45 standalone/example-only), 1,028 `.sa`
@@ -17,11 +17,41 @@ files / 7,305,545 bytes, and bootstrap pins 300 / 66 / 1.
 | --- | --- | --- |
 | 1 | Promote `sxlog`, `sxretry`, `sxcli`, `sxbn`; extract the flat `sxcfg` facade so logging does not require configuration dependencies. Repair argv0/indexing, integer domains, persistent logger state, genuine Bengali cardinals and malformed-input behavior. Freeze independent `.want` files, run seed-min, gen2, native_aot and sxc_native, and wire the guarded aggregate. | Complete at `389ca92b`; focused/demo/doc gates and cold guarded CI 598/0 green |
 | 2 | Unicode depth: official UAX #9 bidi, UAX #14 line-break, UAX #29 sentence-break and UCA/DUCET collation payloads; generated bounded tables, explicit normalization/casing/tailoring decisions, full conformance on full backends plus compact four-backend companions. | Complete at code checkpoint `3b017b5`; compact, full aggregate and cold guarded CI 594/0 green |
-| 3 | Durable store: crash/restart persistence, atomic replacement/recovery, explicit transactions/rollback, bounded SQL parser/executor, negative controls and gen2 + full-native filesystem acceptance. | In progress: Linux helper/durability profile is bounded; lock/race, five SIGKILL cuts, and simulated post-rename sync-failure semantics pass; exact Stage 7 proof remains |
-| 4 | Real sockets: public Sayanox socket API backed by genuine kernel operations (not the fixed `sxnet_io_lib` HTTP fixture), explicit platform/refusal matrix, bounded IPv4 loopback stream/datagram acceptance and hostile-I/O controls. | Focused gen2/full-native loopback gate passed; Linux x86-64/Python helper boundary documented; exact Stage 7 proof remains |
-| 5 | Advanced regex and TOML: documented syntax/feature closure, bounded execution, independent cross-implementation oracles, malformed/catastrophic-input controls and four-backend compact coverage. | Latest working-tree `./sx target test-stdlib-r07-stage5` passed after entry verification; exact clean-head/hosted Stage 7 proof remains pending |
-| 6 | Audit every baseline standalone module below: either wire it to the same acceptance standard or explicitly retain it as standalone with a technical reason and honest capability boundary. Reconcile inventory, census, Linguist and pins in contract -> entry order. | Complete on the prospective worktree snapshot: 45/45 dispositions (4 Wire, 41 Retain); inventory, source/Linguist census and contract-before-entry pins reconciled. Exact clean-head/hosted proof remains Stage 7. |
-| 7 | Final proof: every focused gate, cold complete `./sx ci`, `./sx ci-guard-check`, clean tree and successful hosted PR CI/Docs checks on the exact head. | Pending |
+| 3 | Durable store: crash/restart persistence, atomic replacement/recovery, explicit transactions/rollback, bounded SQL parser/executor, negative controls and gen2 + full-native filesystem acceptance. | Complete at PR #160 final proof: Linux helper/durability profile remains bounded; lock/race, five SIGKILL cuts, and simulated post-rename sync-failure semantics pass. |
+| 4 | Real sockets: public Sayanox socket API backed by genuine kernel operations (not the fixed `sxnet_io_lib` HTTP fixture), explicit platform/refusal matrix, bounded IPv4 loopback stream/datagram acceptance and hostile-I/O controls. | Complete at PR #160 final proof: real IPv4 loopback gate passes; the Linux x86-64/Python helper boundary is documented and other OSes/architectures remain unvalidated. |
+| 5 | Advanced regex and TOML: documented syntax/feature closure, bounded execution, independent cross-implementation oracles, malformed/catastrophic-input controls and four-backend compact coverage. | Complete at PR #160 final proof: focused regex/TOML oracle gate passes on all four configured backends; feature and resource boundaries remain explicit. |
+| 6 | Audit every baseline standalone module below: either wire it to the same acceptance standard or explicitly retain it as standalone with a technical reason and honest capability boundary. Reconcile inventory, census, Linguist and pins in contract -> entry order. | Complete at PR #160 final proof: 45/45 dispositions (4 Wire, 41 Retain); inventory, current source/Linguist census and contract-before-entry pins reconciled. |
+| 7 | Final proof: every focused gate, cold complete `./sx ci`, `./sx ci-guard-check`, clean tree and successful hosted PR CI/Docs checks on the exact head. | Complete at the current head of [PR #160](https://github.com/sayan9168/sayanox/pull/160); detailed evidence follows. |
+
+## Stage 7 final proof
+
+The exact-head acceptance recorded above is the current head of
+[PR #160](https://github.com/sayan9168/sayanox/pull/160):
+
+* **Focused gates:** `./sx target test-stdlib-r07-stage5`,
+  `./sx target test-stdlib-r07-sockets`, `./sx target test-doc-claims` and
+  `./sx target test-docsite` pass on the final tree. The socket gate is run
+  outside the poisoned-Python guard; the full `./sx ci` invocation skips only
+  its duplicate socket lane after that focused pass.
+* **Cold full chain and guard:** a fresh detached worktree starts without
+  ignored compiler/test products. From that state, `./sx ci-guard`,
+  `SAYANOX_SKIP_R07_SOCKETS=1 ./sx ci` and the final `./sx ci-guard-check`
+  pass. The CI command itself begins before any build/test target has warmed
+  that worktree.
+* **Hosted exact-head checks:** the PR's `Sayanox entry and migrated
+  acceptance gates`, `Complete original acceptance` (including `./sx ci` and
+  its final `./sx ci-guard-check`) and `Docs` checks pass on this same head.
+  The Docs workflow reports that `VERCEL_TOKEN` is not configured and skips
+  posting a preview URL; this records a green Docs check, not a claim that a
+  Vercel preview was published.
+* **Clean tree and census:** `git status --short` is empty on the final branch
+  worktree; the committed source census is **1,064 `.sa` files / 8,173,394
+  bytes**. The Linguist audit reports 559 generated paths, including 153
+  compiler-bundle chunks.
+
+These results close the defined R07 acceptance scope. They do **not** establish
+independent bootstrap trust or close R04; native-bootstrap checks prove only
+their documented acceptance behavior.
 
 ## Stage 1 evidence snapshot
 
@@ -106,7 +136,7 @@ paths, and the source census was **1,051 `.sa` / 8,024,710 bytes**. The Stage 2
 inventory is **122 = 81 maintained + 41 standalone**. Stage 2 does not close
 stages 3–7.
 
-## Stage 3 implementation checkpoint (not closed)
+## Stage 3 implementation and acceptance snapshot
 
 The worktree now has two Stage 3 modules beyond the existing in-memory store:
 `stdlib/store_persist.sa` implements bounded two-slot generation snapshots,
@@ -176,11 +206,11 @@ slots remain valid, and retrying the old generation-1 transaction refuses.
 This is a controlled return-path seam, **not** injection of a real syncfs error;
 callers must reload and rebase before retrying after any final-sync failure.
 The focused `test-stdlib-store` gate passes these semantics, locks/races, and all
-five SIGKILL cuts on both backends. Stage 3 remains in progress only pending the
-exact-final-head Stage 7 proof; readers still fail closed on malformed state
-and select the prior valid generation when the newest slot is damaged.
+five SIGKILL cuts on both backends. Stage 3 is complete at the final Stage 7
+proof head; readers still fail closed on malformed state and select the prior
+valid generation when the newest slot is damaged.
 
-## Stage 4 implementation snapshot (focused acceptance passed)
+## Stage 4 implementation and acceptance snapshot
 
 `stdlib/net.sa` now exposes a general bounded IPv4 TCP/UDP surface while keeping
 address parsing and CIDR math pure. `net_tcp_connect`, `net_tcp_listen`,
@@ -214,7 +244,8 @@ Both backends produced identical output. The target is included in
 target before arming the job-wide Python guard, then sets
 `SAYANOX_SKIP_R07_SOCKETS=1` only for the duplicate invocation inside guarded
 `./sx ci`; local `test-stdlib-next` and `./sx ci` still run it by default. Stage 4
-remains open only pending the exact-head/hosted Stage 7 proof.
+is complete at the exact-head/hosted Stage 7 proof; other platforms remain
+outside the documented profile.
 
 ## Stage 5 evidence snapshot (focused acceptance passed)
 
@@ -246,14 +277,14 @@ sxc_native against both the oracle and each other. The regex half does the same
 four-backend comparison against its frozen Python `re` oracle and includes its
 catastrophic-input/parser-limit refusals.
 
-The latest working-tree rerun used the refreshed root entry after
+The initial focused rerun used the refreshed root entry after
 `./sx verify-entry`: **`./sx target test-stdlib-r07-stage5` returned `[OK]` in
 24.640 seconds**, exercising the regex and TOML aggregate on all four configured
 backends. The expanded TOML suite additionally checks empty
 document/string/array, LF/CRLF, mixed arrays, signed 64-bit extremes, exact
 1,024-byte string and 64-item array acceptance, over-limit refusals, and
-document/line bounds. This pass is active-worktree evidence, not clean-head or
-hosted acceptance; Stage 7 remains pending.
+document/line bounds. The exact-head hosted acceptance reran this focused gate;
+Stage 5 closes with the final Stage 7 proof.
 
 ## Standalone-module disposition audit
 
@@ -320,7 +351,7 @@ contract.
 
 ### Stage 6 inventory, census and pin-order evidence
 
-The active worktree snapshot contains **136** `stdlib/*.sa` modules: **95**
+The final tracked tree contains **136** `stdlib/*.sa` modules: **95**
 referenced by maintained acceptance sources and **41** standalone/example-only.
 The baseline disposition table is exactly the 41 current standalone rows plus
 the four promoted December modules (`sxbn`, `sxcli`, `sxlog`, `sxretry`), with
@@ -328,9 +359,10 @@ no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
 41 are retained with the source-level technical boundaries above. Retention is
 not acceptance coverage.
 
-The prospective tracked source census at the final R07 closure snapshot is
-**1,088 `.sa` files / 8,318,368 bytes**. The Linguist attribute audit reports **562 generated paths**, including
-152 compiler-bundle chunks; no tracked C/H or shell implementation is present.
+The rechecked tracked source census at the final R07 closure snapshot is
+**1,089 `.sa` files / 8,346,706 bytes**. The Linguist attribute audit reports
+**563 generated paths**, including 153 compiler-bundle chunks; no tracked C/H
+or shell implementation is present.
 The only foreign-language support paths are the two test-only Python oracle
 scripts and the Linux/Python runtime socket relay listed in
 [ONLY_SAYANOX](ONLY_SAYANOX.md). The exact allowlist is reported separately by
@@ -347,9 +379,9 @@ migration check passed. `test-doc-claims` and `test-docsite` both returned
 `[OK]`, and `all-sayanox` reported 0 unreviewed foreign sources / 3 reviewed
 support files.
 
-**Index qualification:** these documentation/source audits were run with a
-throwaway `GIT_INDEX_FILE` populated from the pending non-generated worktree
-snapshot so Git-based counts include the new R07 files. The real index and broad
-worktree were not staged or cleaned. Re-run those Git-census gates after the
-changes are committed; Stage 7 also still requires a clean exact head and hosted
-CI/Docs checks.
+**Final-index qualification:** the initial audits used a throwaway
+`GIT_INDEX_FILE` to include the pending R07 paths. The final changes were then
+reconciled into the real index and committed; `test-doc-claims`, `test-docsite`
+and the focused cached-diff whitespace check passed. The final tracked-tree
+census was recomputed from `HEAD` after that commit. Stage 7's fresh-worktree
+cold CI, guard, clean-tree and exact-head hosted CI/Docs proof is recorded above.

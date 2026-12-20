@@ -33,7 +33,7 @@
 # ---------------------------------------------------------------------------
 # Generated artifacts: base64 chunks of the gzipped bootstrap compiler
 # ---------------------------------------------------------------------------
-# The remaining bundle is selfhost/compiler_min_gz/*.b64 (152 chunks),
+# The remaining bundle is selfhost/compiler_min_gz/*.b64 (153 chunks),
 # the offline copy of selfhost/compiler_min.sa that the restore path falls back
 # to. Everything else in this family was deleted on 2026-10-21 because it
 # restored files that are already in the tree as plaintext: native_src/,

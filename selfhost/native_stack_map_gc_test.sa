@@ -1,0 +1,21 @@
+// Native-GC stack-map regression: active recursive frames keep typed pointer
+// parameters and locals through an explicit collection. Numeric values are not
+// roots, and returning from mapped frames restores the shadow-frame chain.
+make stack_map_recurse(n: num, text: str) -> num {
+  hold scratch: str = concat("s", "m")
+  when n > 0 {
+    give stack_map_recurse(n - 1, text)
+  }
+  hold swept = gc()
+  give len(text) + len(scratch) + swept
+}
+
+make stack_map_drop() -> num {
+  hold dead: str = concat("dead", "frame")
+  give 0
+}
+
+show stack_map_recurse(2, concat("r", "t"))
+hold dropped = stack_map_drop()
+hold after = gc()
+show "frame-chain-returned"
