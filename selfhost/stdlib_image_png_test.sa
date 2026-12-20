@@ -1,0 +1,137 @@
+// selfhost/stdlib_image_png_test.sa -- stdlib/image_png.sa on gen2 and
+// native_aot through ./sx target test-stdlib-image-png. seed-min refuses the
+// module (read_bytes is a late builtin) and the gate pins that refusal.
+//
+// Every PNG fixture is a byte-list literal produced by Python's zlib/struct
+// at review time with CRCs and Adler-32 computed independently: a 2x2 RGBA
+// dynamic-Huffman image, a 3x1 RGB stored-block image, a 1x4 RGB image whose
+// four scanlines use filters 1/2/3/4 (Sub/Up/Avg/Paeth), a palette image and
+// an interlaced image (both refused), plus a flipped-IHDR-CRC copy and a
+// truncated copy.
+
+use "stdlib/image_png.sa"
+
+// Byte list -> space-separated numbers on one line.
+make pt_nums(xs: list) -> str {
+  when len(xs) == 0 {
+    give ""
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(xs) {
+    when i > 0 {
+      out = concat(out, " ")
+    }
+    out = concat(out, pt_istr(xs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make pt_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// --- fixtures ----------------------------------------------------------
+
+// 2x2 RGBA (colour type 6), dynamic-Huffman IDAT, filter 0 on both rows.
+hold pt_rgba = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 21, 73, 68, 65, 84, 120, 218, 99, 248, 207, 192, 240, 31, 8, 27, 24, 192, 244, 255, 255, 14, 0, 63, 24, 7, 186, 146, 164, 95, 37, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+
+// 3x1 RGB (colour type 2), stored-block IDAT (level 0).
+hold pt_rgb = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 1, 8, 2, 0, 0, 0, 148, 130, 131, 227, 0, 0, 0, 21, 73, 68, 65, 84, 120, 1, 1, 10, 0, 245, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 175, 0, 46, 122, 253, 152, 189, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+
+// 1x4 RGB with scanline filters 1, 2, 3, 4 in that order.
+hold pt_filt = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 4, 8, 2, 0, 0, 0, 192, 186, 194, 109, 0, 0, 0, 22, 73, 68, 65, 84, 120, 218, 99, 228, 18, 145, 99, 146, 147, 147, 99, 54, 50, 183, 97, 1, 210, 0, 11, 160, 1, 160, 196, 183, 9, 108, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+
+// 1x1 palette image (colour type 3) -- refused: depth 8 is fine but colour
+// type 3 is out of scope.
+hold pt_pal = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187, 0, 0, 0, 10, 73, 68, 65, 84, 120, 218, 99, 96, 0, 0, 0, 2, 0, 1, 229, 39, 222, 252, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+
+// 1x1 RGB with interlace method 1 -- refused: Adam7 is out of scope.
+hold pt_inter = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 1, 231, 112, 99, 72, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 96, 100, 98, 6, 0, 0, 14, 0, 7, 233, 146, 55, 212, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+
+// --- write the files the API reads -------------------------------------
+hold dir = "selfhost/seed_tests/"
+hold w1 = write_bytes(concat(dir, "pngfix_rgba.bin"), pt_rgba)
+hold w2 = write_bytes(concat(dir, "pngfix_rgb.bin"), pt_rgb)
+hold w3 = write_bytes(concat(dir, "pngfix_filt.bin"), pt_filt)
+hold w4 = write_bytes(concat(dir, "pngfix_pal.bin"), pt_pal)
+hold w5 = write_bytes(concat(dir, "pngfix_inter.bin"), pt_inter)
+show w1
+show w2
+show w3
+show w4
+show w5
+
+// Flip the low CRC byte of the RGBA fixture's IHDR (index 32).
+hold corrupt = []
+hold i = 0
+while i < len(pt_rgba) {
+  hold b = pt_rgba[i]
+  when i == 32 {
+    b = (b + 1) % 256
+  }
+  corrupt = push(corrupt, b)
+  i = i + 1
+}
+hold w6 = write_bytes(concat(dir, "pngfix_corrupt.bin"), corrupt)
+show w6
+
+// Truncated copy: only the first 20 bytes.
+hold piece = []
+hold i = 0
+while i < 20 {
+  piece = push(piece, pt_rgba[i])
+  i = i + 1
+}
+hold w7 = write_bytes(concat(dir, "pngfix_short.bin"), piece)
+show w7
+
+// --- headers -----------------------------------------------------------
+show png_read_header(concat(dir, "pngfix_rgba.bin"))
+show png_read_header(concat(dir, "pngfix_rgb.bin"))
+show png_read_header(concat(dir, "pngfix_filt.bin"))
+show png_read_header(concat(dir, "pngfix_pal.bin"))
+show png_read_header(concat(dir, "pngfix_inter.bin"))
+show png_read_header(concat(dir, "pngfix_corrupt.bin"))
+show png_read_header(concat(dir, "pngfix_short.bin"))
+show png_read_header(concat(dir, "pngfix_missing.bin"))
+show png_dims_max()
+
+// --- pixels ------------------------------------------------------------
+// 2x2 RGBA passes alpha through: red, green(a=128), blue(a=0), white(a=64).
+hold px = png_read_pixels(concat(dir, "pngfix_rgba.bin"))
+show pt_nums(px)
+show len(px)
+
+// 3x1 RGB gains opaque alpha 255 on every pixel.
+hold px = png_read_pixels(concat(dir, "pngfix_rgb.bin"))
+show pt_nums(px)
+show len(px)
+
+// 1x4 RGB, filters 1/2/3/4 recovered back to the raw rows.
+hold px = png_read_pixels(concat(dir, "pngfix_filt.bin"))
+show pt_nums(px)
+show len(px)
+
+// Refusals answer the empty pixel list.
+show len(png_read_pixels(concat(dir, "pngfix_pal.bin")))
+show len(png_read_pixels(concat(dir, "pngfix_corrupt.bin")))
+show len(png_read_pixels(concat(dir, "pngfix_missing.bin")))
+
+// Documented garbage-collected no-op.
+hold px = png_read_pixels(concat(dir, "pngfix_rgba.bin"))
+show png_free_pixels(px)
+show png_free_pixels([])
+
+show "image-png-done"

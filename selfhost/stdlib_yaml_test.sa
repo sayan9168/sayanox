@@ -1,0 +1,68 @@
+// selfhost/stdlib_yaml_test.sa -- stdlib/yaml.sa on seed-min, gen2 and
+// native_aot through ./sx target test-stdlib-yaml.  Packed output, jd_valid
+// on it, path resolutions, then the documented refusals, "yaml-done".
+
+use "stdlib/yaml.sa"
+
+// 1. Plain mapping with scalar values.
+hold d1 = yaml_parse("name: ada\nage: 36\nlang: en\n")
+show d1
+show jd_valid(d1)
+show yaml_get(d1, "name")
+show yaml_get(d1, "age")
+show yaml_get(d1, "missing")
+
+// 2. Nested mapping.
+hold d2 = yaml_parse("server:\n  host: localhost\n  port: 8080\n")
+show d2
+show yaml_get(d2, "server/host")
+show yaml_get(d2, "server/port")
+
+// 3. Sequence of scalars.
+hold d3 = yaml_parse("items:\n  - alpha\n  - beta\n  - gamma\n")
+show d3
+show yaml_get(d3, "items/1")
+
+// 4. Sequence of mappings.
+hold d4 = yaml_parse("people:\n  - name: ada\n  - name: bob\n")
+show d4
+show yaml_get(d4, "people/0/name")
+show yaml_get(d4, "people/1/name")
+
+// 5. Repeated sibling keys become an array (xml_kid_add conversion).
+hold d5 = yaml_parse("k: one\nk: two\nk: three\n")
+show d5
+show yaml_get(d5, "k/2")
+
+// 6. Quoting and comments.
+hold d6 = yaml_parse("a: \"x # y\"\nb: 'it''s'\nc: plain # trailing\n")
+show d6
+show yaml_get(d6, "a")
+show yaml_get(d6, "b")
+show yaml_get(d6, "c")
+
+// 7. Top-level sequence and empty value (null).
+hold d7 = yaml_parse("- one\n- two\n")
+show d7
+hold d8 = yaml_parse("flag:\nnext: x\n")
+show d8
+show yaml_get(d8, "flag")
+
+// 8. Leading document marker is skipped.
+hold d9 = yaml_parse("---\nk: v\n")
+show d9
+show yaml_get(d9, "k")
+
+// 9. Documented refusals: each answers "".
+show yaml_parse("")
+show yaml_parse("a: [1, 2]")
+show yaml_parse("a: &anchor x")
+show yaml_parse("a: !!str x")
+show yaml_parse("a: |\n  block\n")
+show yaml_parse("---\nk: v\n---\nk2: w\n")
+show yaml_parse("a: 1\n\tb: 2\n")
+show yaml_parse("a: 1\n  b: 2\n")
+show yaml_parse("plain scalar at top\n")
+show yaml_get(d1, "a/b/c")
+
+show "yaml-done"

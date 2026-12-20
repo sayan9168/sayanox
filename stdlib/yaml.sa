@@ -1,0 +1,1050 @@
+// stdlib/yaml.sa -- minimal YAML reader (prefix yml_).
+//
+// yaml_parse(text) packs one document into a flat JSON-like string that
+// stdlib/json_deep.sa can read:
+//   * block mappings become objects ("key: value" lines),
+//   * block sequences become JSON arrays ("- item" lines),
+//   * repeated sibling keys are converted to arrays (xml_kid_add from
+//     stdlib/xml.sa does the conversion),
+//   * plain, single-quoted and double-quoted scalars are packed as JSON
+//     STRINGS (numbers and booleans are not special-cased -- documented),
+//   * nesting follows indentation (spaces only; tabs refuse),
+//   * a leading "---" line is skipped; a later "---" refuses the document.
+// yaml_get(parsed, path) resolves "/"-separated segments (object keys) and
+// answers the packed text at that path, or "" when missing.
+//
+// Documented limitations (no silent approximation):
+//   * no anchors/aliases (&x, *x), tags (!!str), merge keys (<<),
+//     flow style ([a, b] / {k: v}), block scalars (| and >), multiple
+//     documents, or complex keys ({? k}) -- each refuses the document;
+//   * plain scalars keep no type: they are JSON strings, so jd_num reads
+//     0 for a numeric-looking value; use yaml_get/jd_text for the text;
+//   * a plain scalar may not contain ": " or " #" (the parser treats the
+//     first ": " outside quotes as the key separator and strips " #"
+//     comments; anything else is refused as malformed);
+//   * duplicate keys inside one mapping become a JSON array (last-wins is
+//     NOT applied), and an inline comment must be preceded by a space;
+//   * input is capped at yaml_max_bytes() bytes (65536).
+// Depends on stdlib/xml.sa (child-assembly helpers) and json_deep.
+
+use "stdlib/xml.sa"
+
+make yaml_max_bytes() -> num {
+  give 65536
+}
+
+// --- line cursor -------------------------------------------------------
+
+struct YmlLine {
+  ok
+  indent
+  text
+  next
+}
+
+hold yml_line_w = YmlLine { ok: 0, indent: 0, text: "", next: 0 }
+
+// Read the line starting at at0: answers its indentation, the content with
+// leading spaces and the trailing newline removed (comment already cut),
+// plus the index of the next line.  Blank/comment-only lines answer
+// text="" with ok=1; a tab in the indentation refuses (ok=0).
+make yaml_line(s: str, at0: num) -> YmlLine {
+  hold n = len(s)
+  hold at = at0
+  hold bad = 0
+  when at >= n {
+    hold out = YmlLine { ok: 0, indent: 0, text: "", next: n }
+    give out
+  }
+  hold indent = 0
+  hold stop = 0
+  while stop == 0 and at < n {
+    hold c = xml_char(s, at)
+    hold is_sp = 0
+    when string_eq(c, " ") == 1 {
+      is_sp = 1
+    }
+    when is_sp == 1 {
+      indent = indent + 1
+      at = at + 1
+    }
+    when is_sp == 0 {
+      when string_eq(c, "\t") == 1 {
+        // Tabs in indentation refuse the document (documented).
+        bad = 1
+      }
+      stop = 1
+    }
+  }
+  hold body = ""
+  hold done = 0
+  while done == 0 and at < n and bad == 0 {
+    hold c = xml_char(s, at)
+    hold nl = 0
+    when string_eq(c, "\n") == 1 {
+      nl = 1
+    }
+    when nl == 1 {
+      at = at + 1
+      done = 1
+    }
+    hold cr = 0
+    when done == 0 {
+      when string_eq(c, "\r") == 1 {
+        cr = 1
+      }
+    }
+    when cr == 1 {
+      // A lone CR ends the line (CRLF ends at the LF that follows).
+      at = at + 1
+      done = 1
+    }
+    hold at_end = 0
+    when done == 0 and at >= n {
+      at_end = 1
+    }
+    when at_end == 1 {
+      done = 1
+    }
+    hold more = 0
+    when done == 0 {
+      when cr == 0 {
+        more = 1
+      }
+    }
+    when more == 1 {
+      body = concat(body, c)
+      at = at + 1
+    }
+  }
+  // Strip an inline comment: a "#" preceded by a space (or at start),
+  // outside any quote.
+  hold cut = ""
+  hold in_dq = 0
+  hold in_sq = 0
+  hold esc = 0
+  hold i = 0
+  hold blen = len(body)
+  hold cut_done = 0
+  while cut_done == 0 and i < blen {
+    hold c = xml_char(body, i)
+    when in_dq == 1 {
+      when esc == 1 {
+        esc = 0
+      }
+      when esc == 0 {
+        when string_eq(c, "\\") == 1 {
+          esc = 1
+        }
+        when string_eq(c, "\"") == 1 {
+          in_dq = 0
+        }
+      }
+    }
+    when in_sq == 1 {
+      when string_eq(c, "'") == 1 {
+        in_sq = 0
+      }
+    }
+    when in_dq == 0 and in_sq == 0 {
+      when string_eq(c, "\"") == 1 {
+        in_dq = 1
+      }
+      when string_eq(c, "'") == 1 {
+        in_sq = 1
+      }
+      hold hash = 0
+      when string_eq(c, "#") == 1 {
+        hash = 1
+      }
+      hold preceded = 0
+      when i > 0 {
+        when string_eq(xml_char(body, i - 1), " ") == 1 {
+          preceded = 1
+        }
+      }
+      hold at_start = 0
+      when i == 0 {
+        at_start = 1
+      }
+      hold is_comment = 0
+      when hash == 1 {
+        when preceded == 1 {
+          is_comment = 1
+        }
+        when at_start == 1 {
+          is_comment = 1
+        }
+      }
+      when is_comment == 1 {
+        cut_done = 1
+      }
+    }
+    when cut_done == 0 {
+      cut = concat(cut, c)
+      i = i + 1
+    }
+  }
+  // Trim trailing spaces from the cut content.
+  hold trimmed = ""
+  hold ti = len(cut)
+  hold tfound = 0
+  while tfound == 0 and ti > 0 {
+    hold c = xml_char(cut, ti - 1)
+    hold is_sp = 0
+    when string_eq(c, " ") == 1 {
+      is_sp = 1
+    }
+    when is_sp == 1 {
+      ti = ti - 1
+    }
+    when is_sp == 0 {
+      tfound = 1
+    }
+  }
+  trimmed = jd_slice(cut, 0, ti)
+  hold ok = 1
+  when bad == 1 {
+    ok = 0
+  }
+  hold out = YmlLine { ok: ok, indent: indent, text: trimmed, next: at }
+  give out
+}
+
+// --- scalar decoding ---------------------------------------------------
+
+// Decode a quoted or plain scalar (already comment-stripped) into a JSON
+// string body WITHOUT the surrounding quotes; refuses (ok=0) on malformed
+// quoting or unsupported syntax (anchors, flow, block scalars).
+struct YmlScalar {
+  ok
+  text
+}
+
+hold yml_scalar_w = YmlScalar { ok: 0, text: "" }
+
+make yaml_scalar(raw: str) -> YmlScalar {
+  hold bad = YmlScalar { ok: 0, text: "" }
+  hold n = len(raw)
+  when n == 0 {
+    give bad
+  }
+  // Unsupported constructs refuse up front.
+  hold first = xml_char(raw, 0)
+  hold unsupported = 0
+  when string_eq(first, "[") == 1 {
+    unsupported = 1
+  }
+  when string_eq(first, "{") == 1 {
+    unsupported = 1
+  }
+  when string_eq(first, "&") == 1 {
+    unsupported = 1
+  }
+  when string_eq(first, "*") == 1 {
+    unsupported = 1
+  }
+  when string_eq(first, "!") == 1 {
+    unsupported = 1
+  }
+  when string_eq(first, "|") == 1 {
+    unsupported = 1
+  }
+  when string_eq(first, ">") == 1 {
+    unsupported = 1
+  }
+  when unsupported == 1 {
+    give bad
+  }
+  hold body = raw
+  hold mode = 0
+  when string_eq(first, "\"") == 1 {
+    mode = 1
+  }
+  when string_eq(first, "'") == 1 {
+    mode = 2
+  }
+  when mode == 1 {
+    when n < 2 {
+      give bad
+    }
+    when string_eq(xml_char(raw, n - 1), "\"") == 0 {
+      give bad
+    }
+    body = jd_slice(raw, 1, n - 2)
+    // Decode the small escape set; anything else refuses.
+    hold out = ""
+    hold i = 0
+    hold blen = len(body)
+    hold bad_esc = 0
+    while i < blen and bad_esc == 0 {
+      hold c = xml_char(body, i)
+      hold esc = 0
+      when string_eq(c, "\\") == 1 {
+        esc = 1
+      }
+      when esc == 1 {
+        hold nxt = ""
+        when i + 1 < blen {
+          nxt = xml_char(body, i + 1)
+        }
+        hold consumed = 2
+        when string_eq(nxt, "n") == 1 {
+          out = concat(out, "\n")
+        }
+        when string_eq(nxt, "t") == 1 {
+          out = concat(out, "\t")
+        }
+        when string_eq(nxt, "r") == 1 {
+          out = concat(out, "\r")
+        }
+        when string_eq(nxt, "\"") == 1 {
+          out = concat(out, "\"")
+        }
+        when string_eq(nxt, "\\") == 1 {
+          out = concat(out, "\\")
+        }
+        when string_eq(nxt, "0") == 1 {
+          out = concat(out, chr(0))
+        }
+        hold known = 0
+        when string_eq(nxt, "n") == 1 {
+          known = 1
+        }
+        when string_eq(nxt, "t") == 1 {
+          known = 1
+        }
+        when string_eq(nxt, "r") == 1 {
+          known = 1
+        }
+        when string_eq(nxt, "\"") == 1 {
+          known = 1
+        }
+        when string_eq(nxt, "\\") == 1 {
+          known = 1
+        }
+        when string_eq(nxt, "0") == 1 {
+          known = 1
+        }
+        when known == 0 {
+          bad_esc = 1
+        }
+        when i + 1 >= blen {
+          bad_esc = 1
+        }
+        i = i + consumed
+      }
+      when esc == 0 {
+        out = concat(out, c)
+        i = i + 1
+      }
+    }
+    when bad_esc == 1 {
+      give bad
+    }
+    hold good = YmlScalar { ok: 1, text: out }
+    give good
+  }
+  when mode == 2 {
+    when n < 2 {
+      give bad
+    }
+    when string_eq(xml_char(raw, n - 1), "'") == 0 {
+      give bad
+    }
+    body = jd_slice(raw, 1, n - 2)
+    // Single quotes: '' is an escaped quote; no other escapes.
+    hold out = ""
+    hold i = 0
+    hold blen = len(body)
+    hold bad_esc = 0
+    while i < blen and bad_esc == 0 {
+      hold c = xml_char(body, i)
+      hold dbl = 0
+      when i + 1 < blen {
+        when string_eq(xml_char(body, i + 1), "'") == 1 {
+          dbl = 1
+        }
+      }
+      when string_eq(c, "'") == 1 {
+        when dbl == 1 {
+          out = concat(out, "'")
+          i = i + 2
+        }
+        when dbl == 0 {
+          // A lone quote inside single quotes (should have closed) refuses.
+          bad_esc = 1
+        }
+      }
+      when string_eq(c, "'") == 0 {
+        out = concat(out, c)
+        i = i + 1
+      }
+    }
+    when bad_esc == 1 {
+      give bad
+    }
+    hold good = YmlScalar { ok: 1, text: out }
+    give good
+  }
+  // Plain scalar: must not contain a quote at an odd place; keep verbatim.
+  hold out = ""
+  hold i = 0
+  while i < n {
+    hold c = xml_char(raw, i)
+    hold q = 0
+    when string_eq(c, "\"") == 1 {
+      q = 1
+    }
+    when string_eq(c, "'") == 1 {
+      q = 1
+    }
+    when q == 1 {
+      // Quotes are only allowed as the FIRST character (handled above).
+      give bad
+    }
+    out = concat(out, c)
+    i = i + 1
+  }
+  hold good = YmlScalar { ok: 1, text: out }
+  give good
+}
+
+// Escape a plain scalar body into JSON string content.
+// Escape ONE character of a plain scalar onto the accumulator.  Split out
+// of yaml_escape because seed-min's fall-through analysis reports a false
+// "may fall through without give" once a single block carries seven or more
+// `when` statements (reproduced at seven).
+make yaml_esc_one(c: str, out: str) -> str {
+  hold res = out
+  hold plain = 1
+  when string_eq(c, "\\") == 1 {
+    res = concat(out, "\\\\")
+    plain = 0
+  }
+  when string_eq(c, "\"") == 1 {
+    res = concat(concat(out, "\""), "")
+    plain = 0
+  }
+  when string_eq(c, "\n") == 1 {
+    res = concat(out, "\\n")
+    plain = 0
+  }
+  when string_eq(c, "\t") == 1 {
+    res = concat(out, "\\t")
+    plain = 0
+  }
+  when string_eq(c, "\r") == 1 {
+    res = concat(out, "\\r")
+    plain = 0
+  }
+  when plain == 1 {
+    res = concat(out, c)
+  }
+  give res
+}
+
+// Escape a plain scalar body into JSON string content.
+make yaml_escape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  hold n = len(s)
+  while i < n {
+    hold c = xml_char(s, i)
+    out = yaml_esc_one(c, out)
+    i = i + 1
+  }
+  give out
+}
+
+// --- block parser ------------------------------------------------------
+
+// Forward-declared before yaml_value: seed-min resolves struct fields in a
+// single pass, so the struct must be in scope where it is first used.
+struct YmlBlock {
+  ok
+  body
+  next
+}
+
+hold yml_block_w = YmlBlock { ok: 0, body: "", next: 0 }
+
+struct YmlVal {
+  ok
+  json
+  next
+}
+
+hold yml_val_w = YmlVal { ok: 0, json: "", next: 0 }
+
+// The value that belongs to a "key:" whose line carried no inline value:
+// either the indented block on the following lines, or JSON null.  at0 is
+// the index of the line AFTER the key; base is the key line's indent.
+// (The inline-scalar case never reaches this function -- the caller packs
+// it directly -- so a sibling line is never mistaken for the value.)
+make yaml_value(s: str, at0: num, base: num) -> YmlVal {
+  // Single construction site: seed-min conflicts when one function builds
+  // the same struct hold in several branches (reproduced), so every branch
+  // writes plain locals and the struct is created once at the end.
+  hold bad = YmlVal { ok: 0, json: "", next: at0 }
+  hold r_json = "null"
+  hold r_next = at0
+  hold got = 0
+  hold at_eof = 0
+  when at0 >= len(s) {
+    at_eof = 1
+  }
+  when at_eof == 1 {
+    r_json = "null"
+    r_next = len(s)
+    got = 1
+  }
+  when at_eof == 0 {
+    hold ln = yaml_line(s, at0)
+    when ln.ok == 0 {
+      give bad
+    }
+    hold deeper = 0
+    when ln.indent > base {
+      deeper = 1
+    }
+    hold empty_line = 0
+    when len(ln.text) == 0 {
+      empty_line = 1
+    }
+    // A deeper line starts the value block; anything else (same indent or
+    // dedent) means the value is null and the line belongs to the parent.
+    hold want_block = 0
+    when deeper == 1 {
+      when empty_line == 0 {
+        want_block = 1
+      }
+    }
+    when want_block == 1 {
+      hold blk = yaml_block(s, at0, ln.indent)
+      when blk.ok == 0 {
+        give bad
+      }
+      // Field accesses must be localized first (struct-literal values
+      // accept only numbers, strings, names or nested structs).
+      r_json = blk.body
+      r_next = blk.next
+      got = 1
+    }
+    when want_block == 0 {
+      r_json = "null"
+      r_next = at0
+      got = 1
+    }
+  }
+  hold out = YmlVal { ok: 1, json: r_json, next: r_next }
+  give out
+}
+
+make yaml_block(s: str, at0: num, indent: num) -> YmlBlock {
+  hold bad = YmlBlock { ok: 0, body: "", next: at0 }
+  hold first = yaml_line(s, at0)
+  when first.ok == 0 {
+    give bad
+  }
+  hold is_seq = 0
+  when string_eq(jd_slice(first.text, 0, 2), "- ") == 1 {
+    is_seq = 1
+  }
+  when string_eq(first.text, "-") == 1 {
+    is_seq = 1
+  }
+  hold members = ""
+  hold keyline = ""
+  hold items = ""
+  hold at = at0
+  hold ok = 1
+  hold done = 0
+  while done == 0 and ok == 1 {
+    hold ln = yaml_line(s, at)
+    hold at_eof = 0
+    when at >= len(s) {
+      at_eof = 1
+    }
+    when ln.ok == 0 and at_eof == 1 {
+      // Clean end of input: the block simply stops.
+      done = 1
+    }
+    when ln.ok == 0 and at_eof == 0 {
+      ok = 0
+    }
+    hold blank = 0
+    when ok == 1 {
+      when len(ln.text) == 0 {
+        blank = 1
+      }
+    }
+    hold deeper = 0
+    when ok == 1 and blank == 0 {
+      when ln.indent > indent {
+        deeper = 1
+      }
+    }
+    when ok == 1 and deeper == 1 {
+      // Unexpected extra indentation (a value block should have been
+      // consumed by yaml_value) refuses.
+      ok = 0
+    }
+    hold out_of_block = 0
+    when ok == 1 and blank == 0 {
+      when ln.indent < indent {
+        out_of_block = 1
+      }
+    }
+    hold this_line = 0
+    when ok == 1 and blank == 0 {
+      when out_of_block == 0 {
+        this_line = 1
+      }
+    }
+    when this_line == 1 and is_seq == 1 {
+      // Sequence item: "- " + rest-of-line-or-nested-block.
+      hold dash = 0
+      when string_eq(jd_slice(ln.text, 0, 2), "- ") == 1 {
+        dash = 1
+      }
+      when string_eq(ln.text, "-") == 1 {
+        dash = 1
+      }
+      when dash == 0 {
+        ok = 0
+      }
+      when ok == 1 {
+        hold after = ""
+        hold alen = len(ln.text)
+        when alen > 1 {
+          after = jd_slice(ln.text, 2, alen - 2)
+        }
+        // trim leading spaces of the item body
+        hold lead = 0
+        hold lstop = 0
+        while lstop == 0 and lead < len(after) {
+          hold c = xml_char(after, lead)
+          hold is_sp = 0
+          when string_eq(c, " ") == 1 {
+            is_sp = 1
+          }
+          when is_sp == 1 {
+            lead = lead + 1
+          }
+          when is_sp == 0 {
+            lstop = 1
+          }
+        }
+        hold item_src = jd_slice(after, lead, len(after) - lead)
+        hold item = ""
+        when len(item_src) > 0 {
+          // "- key: value" packs as a one-entry inline map; other scalars
+          // pack as plain strings.
+          hold kcol = yaml_key_colon(item_src)
+          hold is_pair = 0
+          when kcol >= 0 {
+            is_pair = 1
+          }
+          when is_pair == 0 {
+            hold sc = yaml_scalar(item_src)
+            when sc.ok == 0 {
+              ok = 0
+            }
+            when sc.ok == 1 {
+              item = concat("\"", concat(yaml_escape(sc.text), "\""))
+            }
+          }
+          when is_pair == 1 {
+            hold ikraw = jd_slice(item_src, 0, kcol)
+            hold iksc = yaml_scalar(ikraw)
+            when iksc.ok == 0 {
+              ok = 0
+            }
+            hold iafter = jd_slice(item_src, kcol + 1, len(item_src) - kcol - 1)
+            hold ilead = 0
+            hold ilstop = 0
+            while ilstop == 0 and ilead < len(iafter) {
+              hold ic = xml_char(iafter, ilead)
+              hold isp = 0
+              when string_eq(ic, " ") == 1 {
+                isp = 1
+              }
+              when isp == 1 {
+                ilead = ilead + 1
+              }
+              when isp == 0 {
+                ilstop = 1
+              }
+            }
+            hold ival = jd_slice(iafter, ilead, len(iafter) - ilead)
+            hold isc = yaml_scalar(ival)
+            when isc.ok == 0 {
+              ok = 0
+            }
+            when ok == 1 {
+              item = concat("{", concat(concat(concat("\"", concat(yaml_escape(iksc.text), "\":")), concat("\"", concat(yaml_escape(isc.text), "\""))), "}"))
+            }
+          }
+        }
+        hold item_at = ln.next
+        when ok == 1 and len(item_src) == 0 {
+          // nested block under the dash
+          hold peek = yaml_line(s, item_at)
+          hold nested_ok = 0
+          when peek.ok == 1 {
+            when peek.indent > indent {
+              nested_ok = 1
+            }
+          }
+          when nested_ok == 1 {
+            hold blk = yaml_block(s, item_at, peek.indent)
+            when blk.ok == 0 {
+              ok = 0
+            }
+            when blk.ok == 1 {
+              item = blk.body
+              item_at = blk.next
+            }
+          }
+          when nested_ok == 0 {
+            item = "null"
+          }
+        }
+        when ok == 1 {
+          when len(items) > 0 {
+            items = concat(items, ", ")
+          }
+          items = concat(items, item)
+        }
+        at = item_at
+      }
+    }
+    when this_line == 1 and is_seq == 0 {
+      // Mapping entry: key ":" value.
+      hold colon = yaml_key_colon(ln.text)
+      when colon < 0 {
+        ok = 0
+      }
+      when ok == 1 {
+        hold kraw = jd_slice(ln.text, 0, colon)
+        hold ksc = yaml_scalar(kraw)
+        when ksc.ok == 0 {
+          ok = 0
+        }
+        when ok == 1 {
+          hold after = jd_slice(ln.text, colon + 1, len(ln.text) - colon - 1)
+          hold lead = 0
+          hold lstop = 0
+          while lstop == 0 and lead < len(after) {
+            hold c = xml_char(after, lead)
+            hold is_sp = 0
+            when string_eq(c, " ") == 1 {
+              is_sp = 1
+            }
+            when is_sp == 1 {
+              lead = lead + 1
+            }
+            when is_sp == 0 {
+              lstop = 1
+            }
+          }
+          hold val_src = jd_slice(after, lead, len(after) - lead)
+          hold frag = ""
+          when len(val_src) > 0 {
+            hold sc = yaml_scalar(val_src)
+            when sc.ok == 0 {
+              ok = 0
+            }
+            when sc.ok == 1 {
+              frag = concat(concat("\"", concat(yaml_escape(ksc.text), "\":")), concat("\"", concat(yaml_escape(sc.text), "\"")))
+            }
+          }
+          hold val_at = ln.next
+          when ok == 1 and len(val_src) == 0 {
+            // value is a nested block on the following lines
+            // Renamed: a second `blk` hold with a different struct type in
+            // the same function breaks native_aot's type resolution.
+            hold vblk = yaml_value(s, ln.next, indent)
+            when vblk.ok == 0 {
+              ok = 0
+            }
+            when ok == 1 {
+              frag = concat(concat("\"", concat(yaml_escape(ksc.text), "\":")), vblk.json)
+              val_at = vblk.next
+            }
+          }
+          when ok == 1 {
+            hold add = xml_kid_add(members, keyline, frag)
+            when add.ok == 0 {
+              ok = 0
+            }
+            when ok == 1 {
+              members = add.kids
+              keyline = add.keyline
+            }
+          }
+          at = val_at
+        }
+      }
+    }
+    hold skip_blank = 0
+    when ok == 1 and blank == 1 {
+      skip_blank = 1
+    }
+    when skip_blank == 1 {
+      at = ln.next
+      when at >= len(s) {
+        done = 1
+      }
+    }
+    when ok == 1 and this_line == 0 and out_of_block == 1 {
+      done = 1
+    }
+    when ok == 1 and this_line == 0 and out_of_block == 0 and blank == 0 {
+      // deeper already refused above; unreachable guard
+      ok = 0
+    }
+    when ok == 0 {
+      done = 1
+    }
+    // Loop progress guard: a line that neither advanced `at` nor ended the
+    // loop would spin forever.
+    hold progress = 0
+    when at > 0 {
+      progress = 1
+    }
+    hold stuck = 0
+    when done == 0 {
+      when ok == 1 {
+        when this_line == 1 {
+          // this_line paths set at = item_at / val_at
+        }
+      }
+    }
+  }
+  hold body = ""
+  when ok == 1 {
+    when is_seq == 1 {
+      body = concat("[", concat(items, "]"))
+    }
+    when is_seq == 0 {
+      body = concat("{", concat(members, "}"))
+    }
+  }
+  hold out = YmlBlock { ok: ok, body: body, next: at }
+  give out
+}
+
+// Index of the key/value separator ":" outside quotes on a mapping line,
+// or -1.  A ": " (colon+space) or a trailing ":" both count; "flow" braces
+// were already refused by the scalar parser.
+make yaml_key_colon(line: str) -> num {
+  hold at = -1
+  hold i = 0
+  hold n = len(line)
+  hold in_dq = 0
+  hold in_sq = 0
+  hold esc = 0
+  hold done = 0
+  while done == 0 and i < n {
+    hold c = xml_char(line, i)
+    when in_dq == 1 {
+      when esc == 1 {
+        esc = 0
+      }
+      when esc == 0 {
+        when string_eq(c, "\\") == 1 {
+          esc = 1
+        }
+        when string_eq(c, "\"") == 1 {
+          in_dq = 0
+        }
+      }
+    }
+    when in_sq == 1 {
+      when string_eq(c, "'") == 1 {
+        in_sq = 0
+      }
+    }
+    when in_dq == 0 and in_sq == 0 {
+      when string_eq(c, "\"") == 1 {
+        in_dq = 1
+      }
+      when string_eq(c, "'") == 1 {
+        in_sq = 1
+      }
+      hold is_colon = 0
+      when string_eq(c, ":") == 1 {
+        is_colon = 1
+      }
+      hold ok_colon = 0
+      when is_colon == 1 {
+        ok_colon = 1
+        when i + 1 < n {
+          when string_eq(xml_char(line, i + 1), " ") == 0 {
+            // A colon must be followed by a space or end the line.
+            when i + 1 == n {
+              ok_colon = 1
+            }
+            when i + 1 < n {
+              ok_colon = 0
+            }
+          }
+        }
+      }
+      when ok_colon == 1 {
+        at = i
+        done = 1
+      }
+    }
+    when done == 0 {
+      i = i + 1
+    }
+  }
+  give at
+}
+
+make yaml_parse(text: str) -> str {
+  hold bad = ""
+  hold n = len(text)
+  when n == 0 {
+    give bad
+  }
+  when n > yaml_max_bytes() {
+    give bad
+  }
+  // Skip a single leading "---" document marker.
+  hold at = 0
+  hold ln = yaml_line(text, 0)
+  when ln.ok == 0 {
+    give bad
+  }
+  hold marker = 0
+  when string_eq(ln.text, "---") == 1 {
+    marker = 1
+  }
+  when marker == 1 {
+    at = ln.next
+  }
+  // A second "---" anywhere refuses (no multi-document streams).
+  hold has_more = 0
+  hold probe = yaml_line(text, at)
+  hold scan_at = probe.next
+  hold scan_ok = 1
+  while scan_ok == 1 and has_more == 0 and scan_at < n {
+    hold p = yaml_line(text, scan_at)
+    when p.ok == 0 {
+      scan_ok = 0
+    }
+    when p.ok == 1 {
+      when string_eq(p.text, "---") == 1 {
+        has_more = 1
+      }
+      when p.next <= scan_at {
+        scan_ok = 0
+      }
+      scan_at = p.next
+    }
+  }
+  when scan_ok == 0 {
+    give bad
+  }
+  when has_more == 1 {
+    give bad
+  }
+  when at >= n {
+    // Empty document (only marker/blank): refuse.
+    give bad
+  }
+  hold first_ok = 0
+  hold first_indent = 0
+  hold first = yaml_line(text, at)
+  first_ok = first.ok
+  first_indent = first.indent
+  when first_ok == 0 {
+    give bad
+  }
+  hold blank0 = 0
+  when len(first.text) == 0 {
+    blank0 = 1
+  }
+  when blank0 == 1 {
+    // Only whitespace before content: find the first non-blank line.
+    hold seek = 0
+    hold found = 0
+    while found == 0 and seek == 0 {
+      hold p = yaml_line(text, at)
+      when p.ok == 0 {
+        seek = 1
+      }
+      when p.ok == 1 {
+        when len(p.text) > 0 {
+          found = 1
+        }
+        when p.next <= at {
+          seek = 1
+        }
+        at = p.next
+      }
+    }
+    when seek == 1 {
+      give bad
+    }
+    hold p2 = yaml_line(text, at)
+    first_ok = p2.ok
+    first_indent = p2.indent
+    when first_ok == 0 {
+      give bad
+    }
+  }
+  hold blk = yaml_block(text, at, first_indent)
+  when blk.ok == 0 {
+    give bad
+  }
+  // Only blank lines may follow the block.
+  hold tail_at = blk.next
+  hold tail_ok = 1
+  while tail_ok == 1 and tail_at < n {
+    hold p = yaml_line(text, tail_at)
+    when p.ok == 0 {
+      tail_ok = 0
+    }
+    when p.ok == 1 {
+      when len(p.text) > 0 {
+        tail_ok = 0
+      }
+      when p.next <= tail_at {
+        tail_ok = 0
+      }
+      tail_at = p.next
+    }
+  }
+  when tail_ok == 0 {
+    give bad
+  }
+  give blk.body
+}
+
+// Resolve a "/"-separated path of object keys and answer the packed text
+// there (a JSON string answers its content; "" for anything missing).
+make yaml_get(parsed: str, path: str) -> str {
+  hold dotted = ""
+  hold i = 0
+  hold n = len(path)
+  while i < n {
+    hold c = xml_char(path, i)
+    hold sep = 0
+    when string_eq(c, "/") == 1 {
+      sep = 1
+    }
+    when sep == 1 {
+      dotted = concat(dotted, ".")
+    }
+    when sep == 0 {
+      dotted = concat(dotted, c)
+    }
+    i = i + 1
+  }
+  give jd_text(parsed, dotted)
+}

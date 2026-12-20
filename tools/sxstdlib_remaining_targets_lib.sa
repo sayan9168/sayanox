@@ -7,9 +7,21 @@ make xq_name(index: num) -> str {
   when index == 4 { give "test-native-emit-split" }
   when index == 5 { give "test-seed-bootstrap-budget" }
   when index == 6 { give "test-ci-shape" }
+  when index == 7 { give "test-stdlib-math-adv" }
+  when index == 8 { give "test-stdlib-signal" }
+  when index == 9 { give "test-stdlib-xml" }
+  when index == 10 { give "test-stdlib-yaml" }
+  when index == 11 { give "test-stdlib-toml" }
+  when index == 12 { give "test-stdlib-net" }
+  when index == 13 { give "test-stdlib-thread" }
+  when index == 14 { give "test-stdlib-channel" }
+  when index == 15 { give "test-stdlib-process" }
+  when index == 16 { give "test-stdlib-sqlite" }
+  when index == 17 { give "test-stdlib-image-png" }
+  when index == 18 { give "test-stdlib-http-client" }
   give ""
 }
-make xq_count() -> num { give 7 }
+make xq_count() -> num { give 19 }
 make xq_known(name: str) -> num {
   hold i = 0
   while i < xq_count() {

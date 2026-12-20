@@ -1,0 +1,117 @@
+// stdlib/sqlite.sa -- sqlite3 CLI wrapper (prefix sqlite_).
+//
+// EXTERNAL DEPENDENCY: the `sqlite3` command-line program must be on
+// PATH. sqlite_probe() reports availability and every other function
+// refuses cleanly when it is missing (open/close -> 0, exec -> 0,
+// query -> ""), so programs can branch instead of crashing. There is no
+// C library, no dlopen and no prepared statements: each call runs
+// `sqlite3` once through run_command with stdout captured to a fixed
+// temp file (single-flight: concurrent calls share it). SQL and paths
+// are single-quote wrapped for sh. seed-min refuses run_command
+// (docs/BUILTINS.md) -> gen2/native only.
+//
+//   sqlite_probe()            -> 1 when sqlite3 is runnable, else 0
+//   sqlite_open(path)         -> 1 when the database file was created or
+//                                opened (0 on refusal/absent CLI). The
+//                                "handle" is the path itself: callers
+//                                pass it back to the other functions.
+//   sqlite_exec(db, sql)      -> 1 on success, 0 on error/absence
+//   sqlite_query(db, sql)     -> stdout of the query as a string ("" on
+//                                error/absence); sqlite3 runs in -csv
+//                                mode for query, default mode for exec
+//   sqlite_close(db)          -> 1 when there was anything to close (the
+//                                CLI holds no session, so this only
+//                                validates the path), 0 on absence
+
+// Wrap text in single quotes for sh (embedded ' becomes '').
+make sqlite_shq(s: str) -> str {
+  hold out = "'"
+  hold i = 0
+  hold n = len(s)
+  while i < n {
+    hold c = chr(sx_index(s, i))
+    out = concat(out, c)
+    when string_eq(c, "'") == 1 {
+      out = concat(out, "'")
+    }
+    i = i + 1
+  }
+  give concat(out, "'")
+}
+
+// Is the sqlite3 CLI available? (sh `command -v`, status 0 = yes.)
+make sqlite_probe() -> num {
+  hold status = run_command("command -v sqlite3 >/dev/null 2>&1")
+  when status != 0 {
+    give 0
+  }
+  give 1
+}
+
+// Create/open the database file with an empty command (no-op run).
+make sqlite_open(path: str) -> num {
+  when len(path) == 0 {
+    give 0
+  }
+  when sqlite_probe() == 0 {
+    give 0
+  }
+  hold status = run_command(concat("sqlite3 ", concat(sqlite_shq(path), " ''")))
+  when status != 0 {
+    give 0
+  }
+  give 1
+}
+
+// Run one SQL script; stdout and stderr are swallowed. 1 on success.
+make sqlite_exec(db: str, sql: str) -> num {
+  when len(db) == 0 {
+    give 0
+  }
+  when len(sql) == 0 {
+    give 0
+  }
+  when sqlite_probe() == 0 {
+    give 0
+  }
+  hold cmd = concat("sqlite3 ", concat(sqlite_shq(db), concat(" ", concat(sqlite_shq(sql), " >/dev/null 2>&1"))))
+  hold status = run_command(cmd)
+  when status != 0 {
+    give 0
+  }
+  give 1
+}
+
+// Run one query in -csv mode and return its stdout ("" on error).
+make sqlite_query(db: str, sql: str) -> str {
+  when len(db) == 0 {
+    give ""
+  }
+  when len(sql) == 0 {
+    give ""
+  }
+  when sqlite_probe() == 0 {
+    give ""
+  }
+  hold tmp = "/tmp/sx_sqlite_query.txt"
+  hold cmd = concat("sqlite3 -csv ", concat(sqlite_shq(db), concat(" ", concat(sqlite_shq(sql), concat(" > ", concat(tmp, " 2>/dev/null"))))))
+  hold status = run_command(cmd)
+  when status != 0 {
+    hold missed = run_command(concat("rm -f ", tmp))
+    give ""
+  }
+  hold text = read_file(tmp)
+  hold cleaned = run_command(concat("rm -f ", tmp))
+  give text
+}
+
+// No session to close: validates that there was a path at all.
+make sqlite_close(db: str) -> num {
+  when len(db) == 0 {
+    give 0
+  }
+  when sqlite_probe() == 0 {
+    give 0
+  }
+  give 1
+}
