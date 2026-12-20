@@ -56,6 +56,19 @@ fixture (`selfhost/stdlib_zlib_test.sa`, `zlib-done`).
 * `image_png` is 8-bit RGB/RGBA non-interlaced only; `xml`/`yaml`/`toml` state
   their unsupported constructs in each module header.
 
+Post-merge CI follow-ups (both found by real runner runs, fixed and
+re-verified locally):
+
+* `test-stdlib-sqlite`: CI runners ship the `sqlite3` CLI, so the fixture
+  takes its present branch while the gate expected the absent-branch
+  output. `xq_test_sqlite` now probes `command -v sqlite3` and matches the
+  branch; the present branch also exposed a real module bug —
+  `sqlite_query` returned the CSV row with its trailing newline
+  (`42\n` vs `42`), now stripped in `stdlib/sqlite.sa`. Both gate shapes
+  pass locally: absent against the real environment, present against a
+  dev-time mock `sqlite3` that mirrors the CLI's exit codes and `-csv`
+  output (mock not tracked).
+
 Guard-aware skips (added after the first post-merge CI run failed): guarded
 steps arm `./sx ci-guard` PATH shims that trap `python3` (the stdlib/net
 socket relay) and `curl` (the runtime builtin `http_get`). `test-stdlib-net`

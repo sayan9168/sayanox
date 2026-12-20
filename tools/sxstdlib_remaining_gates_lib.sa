@@ -229,6 +229,15 @@ make xq_test_process(d: str) -> num {
 }
 
 make xq_test_sqlite(d: str) -> num {
+  // The fixture branches on sqlite3 availability (CI runners ship the CLI,
+  // minimal containers may not); match the branch the test will take.
+  hold present = 0
+  when run_command("command -v sqlite3 >/dev/null 2>&1") == 0 {
+    present = 1
+  }
+  when present == 1 {
+    give xq_pos(d, "selfhost/stdlib_sqlite_test.sa", "present.open=1\npresent.exec=1\npresent.query=1\npresent.error-query=1\npresent.close=1\npresent-branch=1\nsqlite-done\n")
+  }
   give xq_pos(d, "selfhost/stdlib_sqlite_test.sa", "absent.open=1\nabsent.exec=1\nabsent.query=1\nabsent.close=1\nabsent-branch=1\nsqlite-done\n")
 }
 
