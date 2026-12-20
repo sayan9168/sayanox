@@ -1,0 +1,853 @@
+sxrepl: session ended
+sxrepl: session ended
+sxrepl: session ended
+[OK] calc-backend: 4 the REPL prints the same answers when built by gen2->cc and by native_aot
+[OK] bench: 7 the compiler report tool times every stage and catches a non-deterministic or disagreeing compiler
+[OK] Sayanox gate: test-sxdiag
+[OK] Sayanox gate: test-gen2-index-expr
+[OK] Sayanox gate: test-for-paren
+[OK] Sayanox gate: test-gen2-index-mod
+[OK] native tool: sxsuite
+[OK] sxsuite generic_struct_limits: 9 precise type-arg + 14 literal-agreement refusals and positive O0/O2 parity (seed/gen2/native; gen3 when available)
+[OK] Sayanox gate: test-generic-struct-limits
+[OK] Sayanox gate: test-generic-structs-nested
+[OK] Sayanox gate: test-struct-field-struct
+[OK] Sayanox gate: test-type-refusals
+[OK] Sayanox gate: test-gen2-expr-lowering
+[OK] Sayanox gate: test-seed-for-untyped
+[OK] Sayanox gate: test-seed-for-fields
+[OK] Sayanox gate: test-native-param-reassign
+[OK] Sayanox gate: test-native-for-functions
+[OK] Sayanox gate: test-native-list-alias
+[OK] Sayanox gate: test-seed-generics
+[OK] Sayanox gate: test-native-generic-local
+[OK] Sayanox gate: test-gen2-forward
+[OK] Sayanox gate: test-gen2-function-scope
+[OK] Sayanox gate: test-gen2-boolean-args
+[OK] Sayanox gate: test-gen2-generic-queue
+[OK] Sayanox gate: test-gen2-list-return
+[OK] Sayanox gate: test-gen2-list-args
+[OK] Sayanox gate: test-gen2-gc-roots
+[OK] Sayanox gate: test-gen2-list-arithmetic
+[OK] native tool: sxdiag
+[OK] return: 14 functions with an unproved return path refused by seed, gen2 and native
+[OK] Sayanox gate: test-return-paths
+[OK] native tool: sxdiag
+[OK] name: 31 unbound names and unknown callees refused with the right diagnostic
+[OK] Sayanox gate: test-name-resolution
+[OK] native tool: sxdiag
+[OK] Sayanox gate: test-inline-runtime
+[OK] inline: 23 invalid inline expressions refused, each with the `inline list arguments` diagnostic
+[OK] Sayanox gate: test-inline-expressions
+[OK] Sayanox gate: test-seed-list-sequence
+[OK] native tool: sxdiag
+[OK] postfix: 7 field/postfix arguments refused by gen2 and by the seed, both with a diagnostic
+[OK] Sayanox gate: test-list-postfix
+[OK] Sayanox gate: test-seed-borrow
+[OK] Sayanox gate: test-gen2-list-struct-fields
+[OK] Sayanox gate: test-list-struct-fields
+[OK] Sayanox gate: test-stdlib-list-search
+[OK] Sayanox gate: test-stdlib-crypto
+[OK] Sayanox gate: test-stdlib-json-deep
+[OK] Sayanox gate: test-stdlib-json-write
+[OK] native tool: sxbuild
+[OK] sxbuild 3-backend parity (seed-min == gen2 == native_aot): selfhost/native_ir_log_test.sa
+[OK] Sayanox gate: test-sxbuild
+[OK] native tool: sxstage2_parity
+  [ok] stage2 parity: selfhost/struct_function_tests/values.sa
+  [ok] stage2 parity: selfhost/struct_function_tests/gc.sa
+  [ok] stage2 parity: selfhost/struct_function_tests/gc_register.sa
+  [ok] stage2 parity: selfhost/interpolation_tests/values.sa
+  [ok] stage2 parity: selfhost/interpolation_tests/import.sa
+  [ok] stage2 parity: selfhost/interpolation_tests/gc.sa
+  [ok] stage2 parity: selfhost/interpolation_tests/escaped.sa
+  [ok] stage2 parity: selfhost/interpolation_tests/struct_integration.sa
+  [ok] stage2 parity: selfhost/full_language_tests/field_expression.sa
+  [ok] stage2 parity: selfhost/full_language_tests/index_call.sa
+  [ok] stage2 parity: selfhost/full_language_tests/string_interpolation.sa
+  [ok] stage2 parity: selfhost/full_language_tests/struct_function.sa
+  [ok] stage2 parity: selfhost/seed_tests/stage2_parity/limit16.sa
+  [ok] stage2 parity: selfhost/full_language_tests/condition_literals.sa
+  [ok] stage2 parity: selfhost/full_language_tests/for_literals.sa
+[OK] stage2 native parity: 15 positive fixtures + 23 refusals verified
+[OK] native tool: sxirexec
+[OK] native tool: emit_to_ir
+[OK] 4-way parity (seed-min == gen2 == native_aot == sxirexec): selfhost/native_ir_log_test.sa
+[OK] 4-way parity (seed-min == gen2 == native_aot == sxirexec): selfhost/stdlib_growth_test.sa
+[OK] 4-way parity (seed-min == gen2 == native_aot == sxirexec): selfhost/stdlib_crypto_test.sa
+[OK] 4-way parity (seed-min == gen2 == native_aot == sxirexec): selfhost/stdlib_json_write_test.sa
+sxirexec: cannot read debugger script: selfhost/debug_tests/no_such.session
+[OK] native tool: sxpkg
+[OK] native tool: sxpkg_pubkey_test
+[OK] stdlib/pubkey.sa 3-way parity: seed-min == gen2 == native_aot
+[OK] public-key verification succeeded with .sec deleted (sync + verify-index + verify-pub + verify)
+[OK] adversarial refusals: tampered main.sa, truncated INDEX, forged pubsig, off-curve key, unpinned key (all exit 1)
+[OK] native tool: lsp_ide_test
+module IDE: clean diagnostics, alias hover, cross-file vc.dot definition, and cross-module struct field p.x resolution
+multiline signatureHelp: 4-line qualified vc.dot call resolved with activeParameter=1
+lexical block scope: inner hold shadows parameter inside block and restores parameter after block closes
+prepareRename: accepts user identifiers and refuses keywords, string literals, and comments
+completion: module members, document symbols, and prefix filtering
+[OK] LSP IDE upgrade: module namespaces, multiline signatureHelp, block-scoped shadowing, and prepareRename verified
+[OK] native tool: sxc_native_test
+[ok] C-free x86-64 ELF64 fixed point: sxc_native_gen2.elf == sxc_native_gen3.elf (753664 bytes)
+[ok] C-free native_aot_pure.elf emits byte-identical ELF64 binaries to ./selfhost/native_aot
+[ok] 100% stdout + exit(37) parity between gen2 and C-free sxc_native_gen3.elf across all extended features
+[ok] 10-param stack struct argument + bare exit(41) verified
+[ok] 16-param stack ABI, +=/-=, path_real, and spawn/child_* process-pipe IPC verified
+[ok] sayanox_lsp, sxpkg, sxdiag, and 20k-line compiler_min.sa compiled C-free with byte-identical C output
+SXC-NATIVE-SELFCOMPILE-OK
+[OK] native tool: sxsuite
+[OK] native tool: emit_to_ir
+[OK] sxsuite stage2_interp (gen2): 5 fixtures O0/O2, 16-hole boundary, and 10 source-diagnostic refusals
+[OK] sxsuite stage2_interp (gen3): 5 fixtures O0/O2, 16-hole boundary, and 10 source-diagnostic refusals
+[OK] sxsuite struct_fn (gen2): 3 fixtures O0/O2 and 14 checked refusals
+[OK] sxsuite struct_fn (gen3): 3 fixtures O0/O2 and 14 checked refusals
+[OK] sxsuite generic_struct_limits: 9 precise type-arg + 14 literal-agreement refusals and positive O0/O2 parity (seed/gen2/native; gen3 when available)
+[OK] sxsuite full_lang_ready (gen2): 19 closure probes verified at O0/O2; 34 checked call/condition/lexical/operator/generic/return/annotation refusals
+[OK] sxsuite full_lang_ready (gen3): 19 closure probes verified at O0/O2; 34 checked call/condition/lexical/operator/generic/return/annotation refusals
+[OK] sxsuite compiler_features: source module/generics/structs verified across 4 C generation artifact(s) + live compiler_text_test parity
+[OK] sxsuite ir_audit: exact IR output, 4096-op dynamic growth, NUL truncation, strict source-offsets, and malformed/backwards refusals
+[OK] sxsuite all: all 6 pure-Sayanox regression suites passed
+[OK] native tool: sxisaexec
+[OK] native tool: native32
+[OK] native tool: sxirexec
+[OK] native tool: emit_to_ir
+[OK] native tool: sxnet_server
+[OK] native tool: sxnet_curl
+[OK] native tool: sxisaexec_test
+[ok] 6-way execution parity verified on expr (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on flow (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on text (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on strcopy (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on streq (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on chr (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on chr_nested (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on concat_expr (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on concat_general (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] http_get live Sayanox-loopback parity (seed == gen2 == x86-64 == IR-VM == sxc_native == i386) + byte-exact AArch64/RV64IM network ELF goldens
+[ok] 6-way execution parity verified on chr_expr (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on concat_len (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on strings (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on len_literals (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] literal native-only spacing/index forms match shared reference and independent oracle
+[ok] 6-way execution parity verified on bg_locals_exact (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on bg_chain3 (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on bg_list_grow (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on bg_strings (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on bg_plain (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on bg_plain_twin (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on struct_string_extra (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on struct_mutation (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on struct_mutation_scope (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on list_grow (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on fn (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on list_call (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on list_index (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on struct_num (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on struct_show (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+min: cannot show struct 'r': field 'name' is a string field
+min: undefined name: missing
+[ok] 6-way execution parity verified on struct_string (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on recursion (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on strfn (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on strrec (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] 6-way execution parity verified on strarity (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] recursion is capped at 64 frames and exits 1 with no output on AArch64 and RV64
+[ok] concat heap exhaustion is bounded and exits 1 on AArch64 and RV64
+[ok] string byte indexing checks bounds on AArch64 and RV64
+[ok] 6-way execution parity verified on isa_deep (seed == gen2 == x86-64 == IR-VM == AArch64 == RV64IM)
+[ok] sxisaexec safety & negative controls verified (bad magic/class/machine, arch mismatch, step budget, illegal opcode)
+[ok] AArch64 + RV64 syscalls: openat/read/write/close and file bytes match
+[ok] IEEE-754 S/D arithmetic + integer conversion executed on AArch64 and RV64 F/D subset
+[ok] AArch64 CLZ, bit field, CSEL, multiply, divide, load/store, scalar FP and branch probes match their expectations
+[ok] sayanox_next 4-construct parity verified across i386, arm64, and riscv64
+SXISAEXEC-PARITY-OK
+[OK] native tool: native32
+[OK] native tool: budget_model
+[ok] @budget: 12 accepted fixtures on three ISAs, 22 refusals, image and IR erasure, pre-existing images intact
+[OK] native tool: sxlsp_probe
+[OK] native tool: sayanox_lsp
+[OK] native tool: sxmod
+[OK] native tool: sxbuild
+[OK] native tool: sxmod_deep_test
+[OK] sxc_native compiled 3-directory diamond module DAG directly to ELF64 (singleton init + qualified struct types)
+[OK] Stage-2 3-way parity (gen2 == native_aot == sxc_native) on diamond_app.sa
+[OK] sxbuild 3-backend parity (seed-min == gen2 == native_aot): selfhost/sxmod_deep_tests/chain_parity.sa
+[OK] sxmod --transitive + sxbuild 4-backend parity (seed-min == gen2 == native_aot == sxc_native) on chain_parity.sa
+[OK] default 2-arg sxmod preserves 1-level refusal contract without --transitive
+[OK] 6 transitive module refusals (cycle, rebind conflict, unknown member, bare alias, shadow alias, use splice) verified on sxmod --transitive and sxc_native
+=== SXMOD-DEEP-OK ===
+[OK] native tool: sxirexec
+[OK] native tool: emit_to_ir
+[OK] Sayanox gate: test-ci-shape
+Killed
+Killed
+Killed
+Killed
+Killed
+Killed
+Killed
+Killed
+Killed
+Killed
+[OK] native tool: sxbuild
+[OK] sxbuild tool docsite -> tools/docsite
+  docsite rendered documents: 52
+[OK] Sayanox evidence audit: test-docsite
+[OK] original native-test body: 36 programs, 22 output oracles, 11 compile refusals, runtime bounds, nested/module/function and stdlib parity
+[OK] Sayanox gate: test-float
+[OK] Sayanox gate: test-parens
+[OK] Sayanox gate: test-push-stmt
+[OK] Sayanox language acceptance: test-native-num
+[OK] Sayanox gate: test-native-io
+[OK] Sayanox memory gate: test-native-mem
+[OK] Sayanox gate: test-stdlib-interpolation
+[OK] Sayanox gate: test-stdlib
+[OK] Sayanox gate: test-stage2-demos
+[OK] Sayanox gate: test-exit-builtin
+[OK] Sayanox gate: test-path-builtins
+[OK] Sayanox gate: test-proc-builtins
+[OK] Sayanox gate: test-comment-quotes
+[OK] Sayanox gate: test-native-primitives
+[OK] native tool: sxbuild
+[OK] stdlib inventory controls: 4 positive, 8 negative
+  stdlib inventory: 136 tracked; 95 maintained references; 41 standalone
+  driver commands: 167 unique documented targets/tools preflighted through root sx; root tool build/refusal checked
+  Unicode provenance: 17 first-party payloads match pinned blobs, bytes and SHA256
+  Linguist census: 562 generated paths; 152 bundle chunks; 1088 tracked .sa files; 8,318,368 bytes
+  native32 boundary: cross-target scalar FP, 144/9 refusals and separate read/list heaps pinned
+[OK] current-guide consistency: 53 active guides + labelled history, 42 stale-claim negative controls, driver/register/stdlib/Linguist audits (not exhaustive prose verification)
+[OK] Sayanox evidence audit: test-doc-claims
+[OK] Sayanox gate: test-gen2-index-expr
+[OK] Sayanox gate: test-gen2-expr-lowering
+[OK] Sayanox gate: test-seed-stage2
+[OK] Sayanox gate: test-seed-limits
+[OK] Sayanox gate: test-seed-assignment
+[OK] Sayanox gate: test-seed-hold-types
+[OK] Sayanox gate: test-seed-for-literals
+[OK] Sayanox gate: test-native-range-live
+[OK] Sayanox gate: test-seed-for-range
+[OK] Sayanox gate: test-seed-for-calls
+[OK] Sayanox gate: test-seed-for-untyped
+[OK] Sayanox gate: test-seed-for-fields
+[OK] Sayanox gate: test-seed-typed-functions
+[OK] Sayanox gate: test-seed-borrow
+[OK] Sayanox gate: test-gen2-list-struct-fields
+[OK] Sayanox gate: test-list-struct-fields
+selfhost/seed_tests/sxgates/test-stage2/s2.c:311:17: warning: '__sx_inline_list' defined but not used [-Wunused-function]
+  311 | static sx_list *__sx_inline_list(sx_list *value){return value;}
+      |                 ^~~~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:310:15: warning: 'sx_read_bytes' defined but not used [-Wunused-function]
+  310 | static double sx_read_bytes(const char *p,sx_list *L){ FILE *f=fopen(p,"rb"); unsigned char buf[8192]; double n=0.0; long i; sx_list *pending=NULL; if(!f) return -1.0; if(!L){ fclose(f); return -1.0; } for(;;){ size_t r=fread(buf,1,sizeof buf,f); if(r==0) break; for(i=0;i<(long)r;i++) pending=sx_lpush(pending,(double)buf[i]); n+=(double)r; } if(ferror(f)){ fclose(f); return -1.0; } if(fclose(f)!=0) return -1.0; if(pending){ for(i=0;i<pending->n;i++) L=sx_lpush(L,pending->d[i]); } return n; }
+      |               ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:309:17: warning: 'sx_bytes_f64' defined but not used [-Wunused-function]
+  309 | static sx_list *sx_bytes_f64(sx_list *L,double v){ unsigned long long b; int i; memcpy(&b,&v,8); for(i=0;i<8;i++) L=sx_lpush(L,(double)(unsigned char)(b>>(8*i))); return L; }
+      |                 ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:308:15: warning: 'sx_write_bytes' defined but not used [-Wunused-function]
+  308 | static double sx_write_bytes(const char *p,sx_list *L){ FILE *f; if(L){ for(long k=0;k<L->n;k++){ if(!(L->d[k]>=0.0 && L->d[k]<=255.0)) return 0.0; } } f=fopen(p,"wb"); unsigned char buf[4096]; size_t n=0; long i; if(!f) return 0.0; if(L){ for(i=0;i<L->n;i++){ double d=L->d[i]; if(!(d>=0.0 && d<=255.0)){ fclose(f); return 0.0; } buf[n++]=(unsigned char)(long)d; if(n==sizeof buf){ if(fwrite(buf,1,n,f)!=n){ fclose(f); return 0.0; } n=0; } } } if(n && fwrite(buf,1,n,f)!=n){ fclose(f); return 0.0; } return fclose(f)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:307:15: warning: 'sx_shr' defined but not used [-Wunused-function]
+  307 | static double sx_shr(double a,double b){ long n=0; if(!(b>=0.0 && b<=63.0)){ fputs("sx: shift count out of range\n",stderr); exit(1); } n=(long)b; return (double)(sx_u64(a) >> n); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:306:15: warning: 'sx_shl' defined but not used [-Wunused-function]
+  306 | static double sx_shl(double a,double b){ long n=0; if(!(b>=0.0 && b<=63.0)){ fputs("sx: shift count out of range\n",stderr); exit(1); } n=(long)b; return (double)(sx_u64(a) << n); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:305:15: warning: 'sx_bit_not' defined but not used [-Wunused-function]
+  305 | static double sx_bit_not(double a){ return (double)(~sx_u64(a)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:304:15: warning: 'sx_bit_xor' defined but not used [-Wunused-function]
+  304 | static double sx_bit_xor(double a,double b){ return (double)(sx_u64(a) ^ sx_u64(b)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:303:15: warning: 'sx_bit_or' defined but not used [-Wunused-function]
+  303 | static double sx_bit_or(double a,double b){ return (double)(sx_u64(a) | sx_u64(b)); }
+      |               ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:302:15: warning: 'sx_bit_and' defined but not used [-Wunused-function]
+  302 | static double sx_bit_and(double a,double b){ return (double)(sx_u64(a) & sx_u64(b)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:298:17: warning: 'sx_lset' defined but not used [-Wunused-function]
+  298 | static sx_list *sx_lset(sx_list *L,double v,double x){ L->d[(long)sx_lset_idx(L,v)]=x; return L; }
+      |                 ^~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:292:15: warning: 'string_eq' defined but not used [-Wunused-function]
+  292 | static double string_eq(const char *a,const char *b){ return strcmp(a,b)==0 ? 1.0 : 0.0; }
+      |               ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:290:15: warning: 'sx_eq' defined but not used [-Wunused-function]
+  290 | static double sx_eq(const char *a,const char *b){ return strcmp(a,b)==0 ? 1.0 : 0.0; }
+      |               ^~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:289:15: warning: 'sx_write' defined but not used [-Wunused-function]
+  289 | static double sx_write(const char *p,const char *s){ FILE *f=fopen(p,"wb"); if(!f) return 0.0; fputs(s,f); return fclose(f)==0?1.0:0.0; }
+      |               ^~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:286:14: warning: '__sx_cat_text' defined but not used [-Wunused-function]
+  286 | static char *__sx_cat_text(const char *v){return (char*)v;}
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:284:14: warning: 'sx_numstr' defined but not used [-Wunused-function]
+  284 | static char *sx_numstr(double v){ char b[64]; snprintf(b,sizeof b,"%g",v); size_t n=strlen(b); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:283:15: warning: 'sx_exit' defined but not used [-Wunused-function]
+  283 | static double sx_exit(double v){ fflush(stdout); exit((int)(long)v); return 0.0; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:282:15: warning: 'sx_flush_out' defined but not used [-Wunused-function]
+  282 | static double sx_flush_out(void){ fflush(stdout); return 1.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:281:15: warning: 'sx_write_out' defined but not used [-Wunused-function]
+  281 | static double sx_write_out(const char *s){ fputs(s,stdout); return 1.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:280:14: warning: 'sx_read_n' defined but not used [-Wunused-function]
+  280 | static char *sx_read_n(double v){ long n=(long)v; if(n<0) return ""; char *b=(char*)sx_gc_alloc(0,(size_t)n+1); size_t rd=fread(b,1,(size_t)n,stdin); b[rd]=0; return b; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:279:14: warning: 'sx_read_line' defined but not used [-Wunused-function]
+  279 | static char *sx_read_line(void){ char b[4096]; if(!fgets(b,sizeof b,stdin)) return ""; size_t n=strlen(b); if(n&&b[n-1]==10) b[n-1]=0; n=strlen(b); if(n&&b[n-1]==13) b[n-1]=0; char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:278:14: warning: 'sx_http' defined but not used [-Wunused-function]
+  278 | static char *sx_http(const char *u){ size_t L=strlen(u); if(L>3000) return ""; if(strncmp(u,"http://",7)&&strncmp(u,"https://",8)) return ""; for(size_t i=0;i<L;i++){ unsigned char c=(unsigned char)u[i]; int ok=(c>=97&&c<=122)||(c>=65&&c<=90)||(c>=48&&c<=57)||(c!=0&&strchr("-._~:/?&=%+#@,;",c)); if(!ok) return ""; } if(sx_http_seen){ struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now); double el=(double)(now.tv_sec-sx_http_last.tv_sec)+(double)(now.tv_nsec-sx_http_last.tv_nsec)/1e9; if(el<1.0){ struct timespec w; w.tv_sec=0; w.tv_nsec=(long)((1.0-el)*1e9); nanosleep(&w,NULL); } } sx_http_seen=1; clock_gettime(CLOCK_MONOTONIC,&sx_http_last); char cmd[4096]; snprintf(cmd,sizeof cmd,"curl -sS -f -m 10 --max-filesize 1000000 -A sayanox-http/0.1 '%s' 2>/dev/null",u); FILE *p=popen(cmd,"r"); if(!p) return ""; char *b=(char*)sx_gc_alloc(0,1000002); size_t rd=fread(b,1,1000001,p); int st=pclose(p); if(st!=0 || rd>1000000) return ""; b[rd]=0; return b; }
+      |              ^~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:275:15: warning: 'sx_remove_path' defined but not used [-Wunused-function]
+  275 | static double sx_remove_path(const char *p){ if(!unlink(p)) return 1.0; return rmdir(p)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:274:15: warning: 'sx_make_link' defined but not used [-Wunused-function]
+  274 | static double sx_make_link(const char *target,const char *path){ return symlink(target,path)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:273:15: warning: 'sx_make_dir' defined but not used [-Wunused-function]
+  273 | static double sx_make_dir(const char *p){ return mkdir(p,0700)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:272:14: warning: 'sx_getenv' defined but not used [-Wunused-function]
+  272 | static char *sx_getenv(const char *n){ const char *v=getenv(n); return v?(char*)v:""; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:271:15: warning: 'sx_run_command' defined but not used [-Wunused-function]
+  271 | static double sx_run_command(const char *cmd){ int st=system(cmd); if(st<0) return -1.0; if(WIFEXITED(st)) return (double)WEXITSTATUS(st); return -1.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:270:15: warning: 'sx_child_close' defined but not used [-Wunused-function]
+  270 | static double sx_child_close(double h){ int i=sx_proc_slot(h); int status=0; pid_t r; if(i<0) return -1.0; close(sx_procs[i].in); do { r=waitpid(sx_procs[i].pid,&status,0); } while(r<0 && errno==EINTR); close(sx_procs[i].out); sx_procs[i].live=0; if(r<0) return -1.0; if(WIFEXITED(status)) return (double)WEXITSTATUS(status); return -1.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:269:14: warning: 'sx_child_line' defined but not used [-Wunused-function]
+  269 | static char *sx_child_line(double h){ int i=sx_proc_slot(h); char buf[4096]; size_t n=0; char *r; if(i<0) return ""; for(;;){ ssize_t rd=read(sx_procs[i].out,buf+n,1); if(rd<=0) break; if(buf[n]==10) break; n+=1; if(n+2>sizeof buf) break; } buf[n]=0; if(n&&buf[n-1]==13) buf[n-1]=0; r=(char*)sx_gc_alloc(0,n+1); memcpy(r,buf,n+1); return r; }
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:268:14: warning: 'sx_child_recv' defined but not used [-Wunused-function]
+  268 | static char *sx_child_recv(double h,double v){ int i=sx_proc_slot(h); long n=(long)v; char *b; size_t got=0; if(i<0||n<0) return ""; b=(char*)sx_gc_alloc(0,(size_t)n+1); while(got<(size_t)n){ ssize_t rd=read(sx_procs[i].out,b+got,(size_t)n-got); if(rd<=0) break; got+=(size_t)rd; } b[got]=0; return b; }
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:267:15: warning: 'sx_child_send' defined but not used [-Wunused-function]
+  267 | static double sx_child_send(double h,const char *s){ int i=sx_proc_slot(h); size_t n=strlen(s),off=0; if(i<0) return 0.0; while(off<n){ ssize_t w=write(sx_procs[i].in,s+off,n-off); if(w<=0) return 0.0; off+=(size_t)w; } return 1.0; }
+      |               ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:266:15: warning: 'sx_spawn' defined but not used [-Wunused-function]
+  266 | static double sx_spawn(const char *path){ int i,pin[2],pout[2]; pid_t pid; signal(SIGPIPE,SIG_IGN); for(i=0;i<8;i++){ if(!sx_procs[i].live) break; } if(i>=8) return 0.0; if(pipe(pin)) return 0.0; if(pipe(pout)){ close(pin[0]);close(pin[1]); return 0.0; } if(fcntl(pin[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(pin[1],F_SETFD,FD_CLOEXEC)<0 || fcntl(pout[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(pout[1],F_SETFD,FD_CLOEXEC)<0){ close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); return 0.0; } pid=fork(); if(pid<0){ close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); return 0.0; } if(pid==0){ dup2(pin[0],0); dup2(pout[1],1); close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); execl(path,path,(char*)0); _exit(127); } close(pin[0]); close(pout[1]); sx_procs[i].pid=pid; sx_procs[i].in=pin[1]; sx_procs[i].out=pout[0]; sx_procs[i].live=1; return (double)(i+1); }
+      |               ^~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:257:14: warning: 'sx_path_real' defined but not used [-Wunused-function]
+  257 | static char *sx_path_real(const char *p){ char b[PATH_MAX]; if(!realpath(p,b)) return ""; size_t n=strlen(b); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:255:15: warning: 'sx_path_size' defined but not used [-Wunused-function]
+  255 | static double sx_path_size(const char *p){ struct stat st; if(lstat(p,&st)||!S_ISREG(st.st_mode)) return 0.0; return (double)st.st_size; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:254:15: warning: 'sx_path_kind' defined but not used [-Wunused-function]
+  254 | static double sx_path_kind(const char *p){ struct stat st; if(lstat(p,&st)) return 0.0; if(S_ISREG(st.st_mode)) return 1.0; if(S_ISDIR(st.st_mode)) return 2.0; return 3.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:253:14: warning: 'sx_read_dir' defined but not used [-Wunused-function]
+  253 | static char *sx_read_dir(const char *p){ DIR *d=opendir(p); if(!d) return ""; size_t cap=4096,n=0; unsigned cnt=0; char *b=(char*)malloc(cap); if(!b){ closedir(d); return ""; } struct dirent *e; while((e=readdir(d)) && cnt<4096){ const char *nm=e->d_name; if(nm[0]==46 && (nm[1]==0 || (nm[1]==46 && nm[2]==0))) continue; size_t L=strlen(nm), i; int bad=0; for(i=0;i<L;i++){ if(nm[i]==10 || nm[i]==13) bad=1; } if(bad) continue; if(n+L+2>cap){ cap*=2; char *nb=(char*)realloc(b,cap); if(!nb){ free(b); closedir(d); return ""; } b=nb; } memcpy(b+n,nm,L); n+=L; b[n++]=10; cnt+=1; if(n>=(4u<<20)) break; } closedir(d); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n); r[n]=0; free(b); return r; }
+      |              ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:249:14: warning: 'sx_read' defined but not used [-Wunused-function]
+  249 | static char *sx_read(const char *p){ FILE *f=fopen(p,"rb"); if(!f) return ""; fseek(f,0,SEEK_END); long sz=ftell(f); fseek(f,0,SEEK_SET); char *b=(char*)sx_gc_alloc(0,(size_t)sz+1); size_t rd=fread(b,1,(size_t)sz,f); b[rd]=0; fclose(f); return b; }
+      |              ^~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:238:14: warning: 'sx_cat' defined but not used [-Wunused-function]
+  238 | static char *sx_cat(const char *a,const char *b){ size_t la=strlen(a), lb=strlen(b); char *r=(char*)sx_gc_alloc(0,la+lb+1); memcpy(r,a,la); memcpy(r+la,b,lb); r[la+lb]=0; return r; }
+      |              ^~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:236:14: warning: 'sx_arg' defined but not used [-Wunused-function]
+  236 | static char *sx_arg(double v){ long i=(long)v; if(i<0||i>=sx_argn) return ""; return sx_argv_p[i]; }
+      |              ^~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:235:15: warning: 'sx_argc' defined but not used [-Wunused-function]
+  235 | static double sx_argc(void){ return (double)sx_argn; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:231:15: warning: 'sx_gc_count' defined but not used [-Wunused-function]
+  231 | static double sx_gc_count(void){ return sx_gc_n; }
+      |               ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:230:15: warning: 'sx_gc_live' defined but not used [-Wunused-function]
+  230 | static double sx_gc_live(void){ return sx_gc_bytes; }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-stage2/s2.c:229:15: warning: 'sx_gc_run' defined but not used [-Wunused-function]
+  229 | static double sx_gc_run(void){ sx_gc_collect(); return sx_gc_freed; }
+      |               ^~~~~~~~~
+[OK] Sayanox language acceptance: test-stage2
+[OK] native tool: sxbuild
+[OK] stdlib inventory controls: 4 positive, 8 negative
+  stdlib inventory: 136 tracked; 95 maintained references; 41 standalone
+  driver commands: 167 unique documented targets/tools preflighted through root sx; root tool build/refusal checked
+  Unicode provenance: 17 first-party payloads match pinned blobs, bytes and SHA256
+  Linguist census: 562 generated paths; 152 bundle chunks; 1088 tracked .sa files; 8,318,368 bytes
+  native32 boundary: cross-target scalar FP, 144/9 refusals and separate read/list heaps pinned
+[OK] current-guide consistency: 53 active guides + labelled history, 42 stale-claim negative controls, driver/register/stdlib/Linguist audits (not exhaustive prose verification)
+[OK] Sayanox evidence audit: test-doc-claims
+[OK] Sayanox gate: test-gen2-index-expr
+[OK] Sayanox gate: test-seed-stage2
+[OK] Sayanox gate: test-seed-for-literals
+[OK] Sayanox gate: test-seed-for-calls
+[OK] Sayanox gate: test-seed-for-untyped
+[OK] Sayanox gate: test-seed-for-fields
+[OK] Sayanox language acceptance: test-for-str
+[OK] Sayanox gate: test-seed-list-budget
+[OK] seed stack roots: O0/O2/ASan+UBSan, including forced fake-stack roots
+[OK] seed metadata: strlen GC/release ABA, shrink/failure/empty-release/numeric-leaf/regrowth at O0/O2 and ASan+UBSan, including forced fake-stack roots
+[OK] Sayanox gate: test-seed-collector
+[OK] Sayanox memory gate: test-seed-gc
+[OK] native tool: sxsuite
+[OK] sxsuite generic_struct_limits: 9 precise type-arg + 14 literal-agreement refusals and positive O0/O2 parity (seed/gen2/native; gen3 when available)
+[OK] Sayanox gate: test-generic-struct-limits
+[OK] Sayanox gate: test-generic-structs-nested
+[OK] Sayanox language acceptance: test-generic-structs
+[OK] Sayanox package acceptance: test-sxpkg-online-local
+[OK] Sayanox package acceptance: test-sxpkg-online-optin
+[OK] Sayanox gate: test-native-emit-split
+[OK] Sayanox IR acceptance: test-native-ir-log
+[OK] Sayanox gate: test-for-paren
+[OK] Sayanox gate: test-gen2-index-mod
+[OK] native tool: sxsuite
+[OK] sxsuite generic_struct_limits: 9 precise type-arg + 14 literal-agreement refusals and positive O0/O2 parity (seed/gen2/native; gen3 when available)
+[OK] Sayanox gate: test-generic-struct-limits
+[OK] Sayanox gate: test-generic-structs-nested
+[OK] Sayanox gate: test-struct-field-struct
+[OK] Sayanox gate: test-type-refusals
+[OK] native tool: emit_to_ir
+[OK] native tool: sxsuite
+[OK] native tool: emit_to_ir
+[OK] sxsuite ir_audit: exact IR output, 4096-op dynamic growth, NUL truncation, strict source-offsets, and malformed/backwards refusals
+[OK] Sayanox IR acceptance: test-native-ir-portable
+=== NATIVE-TEST-OK ===
+[OK] native tool: sxfull
+[OK] published-language v1: complete clause and builtin inventory, source/case pins
+[OK] Sayanox gate: test-comment-quotes
+[OK] Sayanox gate: test-native-range-live
+[OK] Sayanox gate: test-seed-for-range
+[OK] Sayanox gate: test-seed-for-literals
+[OK] Sayanox gate: test-float
+[OK] Sayanox gate: test-mod
+[OK] Sayanox gate: test-prec
+[OK] Sayanox gate: test-parens
+[OK] native tool: sxsuite
+[OK] sxsuite generic_struct_limits: 9 precise type-arg + 14 literal-agreement refusals and positive O0/O2 parity (seed/gen2/native; gen3 when available)
+[OK] Sayanox gate: test-generic-struct-limits
+[OK] Sayanox gate: test-generic-structs-nested
+[OK] Sayanox gate: test-struct-field-struct
+[OK] Sayanox gate: test-type-refusals
+[OK] native tool: sxdiag
+[OK] Sayanox gate: test-seed-typed-functions
+[OK] Sayanox gate: test-gen2-forward
+[OK] Sayanox gate: test-gen2-function-scope
+[OK] Sayanox gate: test-gen2-boolean-args
+[OK] Sayanox gate: test-gen2-list-return
+[OK] Sayanox gate: test-gen2-list-args
+[OK] Sayanox gate: test-gen2-gc-roots
+[OK] Sayanox gate: test-gen2-list-arithmetic
+[OK] return: 14 functions with an unproved return path refused by seed, gen2 and native
+[OK] Sayanox gate: test-return-paths
+[OK] name: 31 unbound names and unknown callees refused with the right diagnostic
+[OK] Sayanox gate: test-name-resolution
+[OK] Sayanox gate: test-inline-runtime
+[OK] inline: 23 invalid inline expressions refused, each with the `inline list arguments` diagnostic
+[OK] Sayanox gate: test-inline-expressions
+[OK] Sayanox gate: test-seed-list-sequence
+[OK] postfix: 7 field/postfix arguments refused by gen2 and by the seed, both with a diagnostic
+[OK] Sayanox gate: test-list-postfix
+[OK] Sayanox gate: test-typed-sig
+[OK] native tool: sxdiag
+[OK] name: 31 unbound names and unknown callees refused with the right diagnostic
+[OK] Sayanox gate: test-name-resolution
+[OK] Sayanox gate: test-gen2-function-scope
+[OK] Sayanox gate: test-gen2-forward
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-when
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-while
+[OK] Sayanox gate: test-cond-string
+[OK] Sayanox gate: test-logic-value
+[OK] native tool: sxdiag
+[OK] return: 14 functions with an unproved return path refused by seed, gen2 and native
+[OK] Sayanox gate: test-return-paths
+[OK] native tool: sxbuild
+[OK] stdlib inventory controls: 4 positive, 8 negative
+  stdlib inventory: 136 tracked; 95 maintained references; 41 standalone
+  driver commands: 167 unique documented targets/tools preflighted through root sx; root tool build/refusal checked
+  Unicode provenance: 17 first-party payloads match pinned blobs, bytes and SHA256
+  Linguist census: 562 generated paths; 152 bundle chunks; 1088 tracked .sa files; 8,318,368 bytes
+  native32 boundary: cross-target scalar FP, 144/9 refusals and separate read/list heaps pinned
+[OK] current-guide consistency: 53 active guides + labelled history, 42 stale-claim negative controls, driver/register/stdlib/Linguist audits (not exhaustive prose verification)
+[OK] Sayanox evidence audit: test-doc-claims
+[OK] Sayanox gate: test-gen2-index-expr
+[OK] Sayanox gate: test-seed-stage2
+[OK] Sayanox gate: test-seed-for-literals
+[OK] Sayanox gate: test-seed-for-calls
+[OK] Sayanox gate: test-seed-for-untyped
+[OK] Sayanox gate: test-seed-for-fields
+[OK] Sayanox language acceptance: test-for-str
+[OK] Sayanox gate: test-for-paren
+[OK] Sayanox gate: test-seed-for-calls
+[OK] Sayanox gate: test-seed-for-fields
+[OK] Sayanox gate: test-native-range-live
+[OK] Sayanox gate: test-fn2
+[OK] native tool: sxsuite
+[OK] native tool: emit_to_ir
+[OK] sxsuite struct_fn (gen2): 3 fixtures O0/O2 and 14 checked refusals
+[OK] sxsuite struct_fn (gen3): 3 fixtures O0/O2 and 14 checked refusals
+[OK] Sayanox gate: test-list-expr
+[OK] Sayanox gate: test-list-paren
+[OK] Sayanox gate: test-gen2-list-return
+[OK] Sayanox gate: test-gen2-list-args
+[OK] Sayanox gate: test-gen2-list-struct-fields
+[OK] Sayanox gate: test-list-struct-fields
+[OK] Sayanox gate: test-inline-runtime
+[OK] native tool: sxdiag
+[OK] Sayanox gate: test-inline-runtime
+[OK] inline: 23 invalid inline expressions refused, each with the `inline list arguments` diagnostic
+[OK] Sayanox gate: test-inline-expressions
+[OK] native tool: sxdiag
+[OK] postfix: 7 field/postfix arguments refused by gen2 and by the seed, both with a diagnostic
+[OK] Sayanox gate: test-list-postfix
+[OK] Sayanox gate: test-struct2
+[OK] Sayanox gate: test-nest
+[OK] Sayanox gate: test-struct-logic
+[OK] Sayanox language acceptance: test-full-language-expr
+[OK] Sayanox gate: test-struct-field-struct
+[OK] Sayanox gate: test-seed-limits
+[OK] Sayanox gate: test-seed-generics
+[OK] Sayanox gate: test-gen2-generic-queue
+selfhost/seed_tests/sxgates/test-generics/tg.c:311:17: warning: '__sx_inline_list' defined but not used [-Wunused-function]
+  311 | static sx_list *__sx_inline_list(sx_list *value){return value;}
+      |                 ^~~~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:310:15: warning: 'sx_read_bytes' defined but not used [-Wunused-function]
+  310 | static double sx_read_bytes(const char *p,sx_list *L){ FILE *f=fopen(p,"rb"); unsigned char buf[8192]; double n=0.0; long i; sx_list *pending=NULL; if(!f) return -1.0; if(!L){ fclose(f); return -1.0; } for(;;){ size_t r=fread(buf,1,sizeof buf,f); if(r==0) break; for(i=0;i<(long)r;i++) pending=sx_lpush(pending,(double)buf[i]); n+=(double)r; } if(ferror(f)){ fclose(f); return -1.0; } if(fclose(f)!=0) return -1.0; if(pending){ for(i=0;i<pending->n;i++) L=sx_lpush(L,pending->d[i]); } return n; }
+      |               ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:309:17: warning: 'sx_bytes_f64' defined but not used [-Wunused-function]
+  309 | static sx_list *sx_bytes_f64(sx_list *L,double v){ unsigned long long b; int i; memcpy(&b,&v,8); for(i=0;i<8;i++) L=sx_lpush(L,(double)(unsigned char)(b>>(8*i))); return L; }
+      |                 ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:308:15: warning: 'sx_write_bytes' defined but not used [-Wunused-function]
+  308 | static double sx_write_bytes(const char *p,sx_list *L){ FILE *f; if(L){ for(long k=0;k<L->n;k++){ if(!(L->d[k]>=0.0 && L->d[k]<=255.0)) return 0.0; } } f=fopen(p,"wb"); unsigned char buf[4096]; size_t n=0; long i; if(!f) return 0.0; if(L){ for(i=0;i<L->n;i++){ double d=L->d[i]; if(!(d>=0.0 && d<=255.0)){ fclose(f); return 0.0; } buf[n++]=(unsigned char)(long)d; if(n==sizeof buf){ if(fwrite(buf,1,n,f)!=n){ fclose(f); return 0.0; } n=0; } } } if(n && fwrite(buf,1,n,f)!=n){ fclose(f); return 0.0; } return fclose(f)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:307:15: warning: 'sx_shr' defined but not used [-Wunused-function]
+  307 | static double sx_shr(double a,double b){ long n=0; if(!(b>=0.0 && b<=63.0)){ fputs("sx: shift count out of range\n",stderr); exit(1); } n=(long)b; return (double)(sx_u64(a) >> n); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:306:15: warning: 'sx_shl' defined but not used [-Wunused-function]
+  306 | static double sx_shl(double a,double b){ long n=0; if(!(b>=0.0 && b<=63.0)){ fputs("sx: shift count out of range\n",stderr); exit(1); } n=(long)b; return (double)(sx_u64(a) << n); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:305:15: warning: 'sx_bit_not' defined but not used [-Wunused-function]
+  305 | static double sx_bit_not(double a){ return (double)(~sx_u64(a)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:304:15: warning: 'sx_bit_xor' defined but not used [-Wunused-function]
+  304 | static double sx_bit_xor(double a,double b){ return (double)(sx_u64(a) ^ sx_u64(b)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:303:15: warning: 'sx_bit_or' defined but not used [-Wunused-function]
+  303 | static double sx_bit_or(double a,double b){ return (double)(sx_u64(a) | sx_u64(b)); }
+      |               ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:302:15: warning: 'sx_bit_and' defined but not used [-Wunused-function]
+  302 | static double sx_bit_and(double a,double b){ return (double)(sx_u64(a) & sx_u64(b)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:298:17: warning: 'sx_lset' defined but not used [-Wunused-function]
+  298 | static sx_list *sx_lset(sx_list *L,double v,double x){ L->d[(long)sx_lset_idx(L,v)]=x; return L; }
+      |                 ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:295:15: warning: 'sx_lget' defined but not used [-Wunused-function]
+  295 | static double sx_lget(sx_list *L,double v){ long i=(long)v; if(!L){fputs("sx: null list",stderr);exit(1);} if(i<0)i+=L->n; if(i<0||i>=L->n){fputs("sx: list index",stderr);exit(1);} return L->d[i]; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:293:15: warning: 'sx_mod' defined but not used [-Wunused-function]
+  293 | static double sx_mod(double a,double b){ long x=(long)a, y=(long)b; if(!y){fputs("division by zero\n",stderr);exit(1);} return (double)(x%y); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:292:15: warning: 'string_eq' defined but not used [-Wunused-function]
+  292 | static double string_eq(const char *a,const char *b){ return strcmp(a,b)==0 ? 1.0 : 0.0; }
+      |               ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:291:15: warning: 'sx_cmp' defined but not used [-Wunused-function]
+  291 | static double sx_cmp(const char *a,const char *b){ return (double)strcmp(a,b); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:290:15: warning: 'sx_eq' defined but not used [-Wunused-function]
+  290 | static double sx_eq(const char *a,const char *b){ return strcmp(a,b)==0 ? 1.0 : 0.0; }
+      |               ^~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:289:15: warning: 'sx_write' defined but not used [-Wunused-function]
+  289 | static double sx_write(const char *p,const char *s){ FILE *f=fopen(p,"wb"); if(!f) return 0.0; fputs(s,f); return fclose(f)==0?1.0:0.0; }
+      |               ^~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:283:15: warning: 'sx_exit' defined but not used [-Wunused-function]
+  283 | static double sx_exit(double v){ fflush(stdout); exit((int)(long)v); return 0.0; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:282:15: warning: 'sx_flush_out' defined but not used [-Wunused-function]
+  282 | static double sx_flush_out(void){ fflush(stdout); return 1.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:281:15: warning: 'sx_write_out' defined but not used [-Wunused-function]
+  281 | static double sx_write_out(const char *s){ fputs(s,stdout); return 1.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:280:14: warning: 'sx_read_n' defined but not used [-Wunused-function]
+  280 | static char *sx_read_n(double v){ long n=(long)v; if(n<0) return ""; char *b=(char*)sx_gc_alloc(0,(size_t)n+1); size_t rd=fread(b,1,(size_t)n,stdin); b[rd]=0; return b; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:279:14: warning: 'sx_read_line' defined but not used [-Wunused-function]
+  279 | static char *sx_read_line(void){ char b[4096]; if(!fgets(b,sizeof b,stdin)) return ""; size_t n=strlen(b); if(n&&b[n-1]==10) b[n-1]=0; n=strlen(b); if(n&&b[n-1]==13) b[n-1]=0; char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:278:14: warning: 'sx_http' defined but not used [-Wunused-function]
+  278 | static char *sx_http(const char *u){ size_t L=strlen(u); if(L>3000) return ""; if(strncmp(u,"http://",7)&&strncmp(u,"https://",8)) return ""; for(size_t i=0;i<L;i++){ unsigned char c=(unsigned char)u[i]; int ok=(c>=97&&c<=122)||(c>=65&&c<=90)||(c>=48&&c<=57)||(c!=0&&strchr("-._~:/?&=%+#@,;",c)); if(!ok) return ""; } if(sx_http_seen){ struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now); double el=(double)(now.tv_sec-sx_http_last.tv_sec)+(double)(now.tv_nsec-sx_http_last.tv_nsec)/1e9; if(el<1.0){ struct timespec w; w.tv_sec=0; w.tv_nsec=(long)((1.0-el)*1e9); nanosleep(&w,NULL); } } sx_http_seen=1; clock_gettime(CLOCK_MONOTONIC,&sx_http_last); char cmd[4096]; snprintf(cmd,sizeof cmd,"curl -sS -f -m 10 --max-filesize 1000000 -A sayanox-http/0.1 '%s' 2>/dev/null",u); FILE *p=popen(cmd,"r"); if(!p) return ""; char *b=(char*)sx_gc_alloc(0,1000002); size_t rd=fread(b,1,1000001,p); int st=pclose(p); if(st!=0 || rd>1000000) return ""; b[rd]=0; return b; }
+      |              ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:275:15: warning: 'sx_remove_path' defined but not used [-Wunused-function]
+  275 | static double sx_remove_path(const char *p){ if(!unlink(p)) return 1.0; return rmdir(p)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:274:15: warning: 'sx_make_link' defined but not used [-Wunused-function]
+  274 | static double sx_make_link(const char *target,const char *path){ return symlink(target,path)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:273:15: warning: 'sx_make_dir' defined but not used [-Wunused-function]
+  273 | static double sx_make_dir(const char *p){ return mkdir(p,0700)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:272:14: warning: 'sx_getenv' defined but not used [-Wunused-function]
+  272 | static char *sx_getenv(const char *n){ const char *v=getenv(n); return v?(char*)v:""; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:271:15: warning: 'sx_run_command' defined but not used [-Wunused-function]
+  271 | static double sx_run_command(const char *cmd){ int st=system(cmd); if(st<0) return -1.0; if(WIFEXITED(st)) return (double)WEXITSTATUS(st); return -1.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:270:15: warning: 'sx_child_close' defined but not used [-Wunused-function]
+  270 | static double sx_child_close(double h){ int i=sx_proc_slot(h); int status=0; pid_t r; if(i<0) return -1.0; close(sx_procs[i].in); do { r=waitpid(sx_procs[i].pid,&status,0); } while(r<0 && errno==EINTR); close(sx_procs[i].out); sx_procs[i].live=0; if(r<0) return -1.0; if(WIFEXITED(status)) return (double)WEXITSTATUS(status); return -1.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:269:14: warning: 'sx_child_line' defined but not used [-Wunused-function]
+  269 | static char *sx_child_line(double h){ int i=sx_proc_slot(h); char buf[4096]; size_t n=0; char *r; if(i<0) return ""; for(;;){ ssize_t rd=read(sx_procs[i].out,buf+n,1); if(rd<=0) break; if(buf[n]==10) break; n+=1; if(n+2>sizeof buf) break; } buf[n]=0; if(n&&buf[n-1]==13) buf[n-1]=0; r=(char*)sx_gc_alloc(0,n+1); memcpy(r,buf,n+1); return r; }
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:268:14: warning: 'sx_child_recv' defined but not used [-Wunused-function]
+  268 | static char *sx_child_recv(double h,double v){ int i=sx_proc_slot(h); long n=(long)v; char *b; size_t got=0; if(i<0||n<0) return ""; b=(char*)sx_gc_alloc(0,(size_t)n+1); while(got<(size_t)n){ ssize_t rd=read(sx_procs[i].out,b+got,(size_t)n-got); if(rd<=0) break; got+=(size_t)rd; } b[got]=0; return b; }
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:267:15: warning: 'sx_child_send' defined but not used [-Wunused-function]
+  267 | static double sx_child_send(double h,const char *s){ int i=sx_proc_slot(h); size_t n=strlen(s),off=0; if(i<0) return 0.0; while(off<n){ ssize_t w=write(sx_procs[i].in,s+off,n-off); if(w<=0) return 0.0; off+=(size_t)w; } return 1.0; }
+      |               ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:266:15: warning: 'sx_spawn' defined but not used [-Wunused-function]
+  266 | static double sx_spawn(const char *path){ int i,pin[2],pout[2]; pid_t pid; signal(SIGPIPE,SIG_IGN); for(i=0;i<8;i++){ if(!sx_procs[i].live) break; } if(i>=8) return 0.0; if(pipe(pin)) return 0.0; if(pipe(pout)){ close(pin[0]);close(pin[1]); return 0.0; } if(fcntl(pin[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(pin[1],F_SETFD,FD_CLOEXEC)<0 || fcntl(pout[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(pout[1],F_SETFD,FD_CLOEXEC)<0){ close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); return 0.0; } pid=fork(); if(pid<0){ close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); return 0.0; } if(pid==0){ dup2(pin[0],0); dup2(pout[1],1); close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); execl(path,path,(char*)0); _exit(127); } close(pin[0]); close(pout[1]); sx_procs[i].pid=pid; sx_procs[i].in=pin[1]; sx_procs[i].out=pout[0]; sx_procs[i].live=1; return (double)(i+1); }
+      |               ^~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:257:14: warning: 'sx_path_real' defined but not used [-Wunused-function]
+  257 | static char *sx_path_real(const char *p){ char b[PATH_MAX]; if(!realpath(p,b)) return ""; size_t n=strlen(b); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:255:15: warning: 'sx_path_size' defined but not used [-Wunused-function]
+  255 | static double sx_path_size(const char *p){ struct stat st; if(lstat(p,&st)||!S_ISREG(st.st_mode)) return 0.0; return (double)st.st_size; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:254:15: warning: 'sx_path_kind' defined but not used [-Wunused-function]
+  254 | static double sx_path_kind(const char *p){ struct stat st; if(lstat(p,&st)) return 0.0; if(S_ISREG(st.st_mode)) return 1.0; if(S_ISDIR(st.st_mode)) return 2.0; return 3.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:253:14: warning: 'sx_read_dir' defined but not used [-Wunused-function]
+  253 | static char *sx_read_dir(const char *p){ DIR *d=opendir(p); if(!d) return ""; size_t cap=4096,n=0; unsigned cnt=0; char *b=(char*)malloc(cap); if(!b){ closedir(d); return ""; } struct dirent *e; while((e=readdir(d)) && cnt<4096){ const char *nm=e->d_name; if(nm[0]==46 && (nm[1]==0 || (nm[1]==46 && nm[2]==0))) continue; size_t L=strlen(nm), i; int bad=0; for(i=0;i<L;i++){ if(nm[i]==10 || nm[i]==13) bad=1; } if(bad) continue; if(n+L+2>cap){ cap*=2; char *nb=(char*)realloc(b,cap); if(!nb){ free(b); closedir(d); return ""; } b=nb; } memcpy(b+n,nm,L); n+=L; b[n++]=10; cnt+=1; if(n>=(4u<<20)) break; } closedir(d); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n); r[n]=0; free(b); return r; }
+      |              ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:249:14: warning: 'sx_read' defined but not used [-Wunused-function]
+  249 | static char *sx_read(const char *p){ FILE *f=fopen(p,"rb"); if(!f) return ""; fseek(f,0,SEEK_END); long sz=ftell(f); fseek(f,0,SEEK_SET); char *b=(char*)sx_gc_alloc(0,(size_t)sz+1); size_t rd=fread(b,1,(size_t)sz,f); b[rd]=0; fclose(f); return b; }
+      |              ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:248:15: warning: 'sx_idx' defined but not used [-Wunused-function]
+  248 | static double sx_idx(const char *s,double v){ long i=(long)v; long L=(long)sx_str_len(s); if(i<0) i=i+L; if(i<0||i>=L){ fputs("sx: string index out of range",stderr); exit(1); } return (double)(unsigned char)s[i]; }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:237:14: warning: 'sx_chr' defined but not used [-Wunused-function]
+  237 | static char *sx_chr(double v){ char *b=(char*)sx_gc_alloc(0,2); b[0]=(char)(long)v; b[1]=0; return b; }
+      |              ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:236:14: warning: 'sx_arg' defined but not used [-Wunused-function]
+  236 | static char *sx_arg(double v){ long i=(long)v; if(i<0||i>=sx_argn) return ""; return sx_argv_p[i]; }
+      |              ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:235:15: warning: 'sx_argc' defined but not used [-Wunused-function]
+  235 | static double sx_argc(void){ return (double)sx_argn; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:231:15: warning: 'sx_gc_count' defined but not used [-Wunused-function]
+  231 | static double sx_gc_count(void){ return sx_gc_n; }
+      |               ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:230:15: warning: 'sx_gc_live' defined but not used [-Wunused-function]
+  230 | static double sx_gc_live(void){ return sx_gc_bytes; }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg.c:229:15: warning: 'sx_gc_run' defined but not used [-Wunused-function]
+  229 | static double sx_gc_run(void){ sx_gc_collect(); return sx_gc_freed; }
+      |               ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:310:15: warning: 'sx_read_bytes' defined but not used [-Wunused-function]
+  310 | static double sx_read_bytes(const char *p,sx_list *L){ FILE *f=fopen(p,"rb"); unsigned char buf[8192]; double n=0.0; long i; sx_list *pending=NULL; if(!f) return -1.0; if(!L){ fclose(f); return -1.0; } for(;;){ size_t r=fread(buf,1,sizeof buf,f); if(r==0) break; for(i=0;i<(long)r;i++) pending=sx_lpush(pending,(double)buf[i]); n+=(double)r; } if(ferror(f)){ fclose(f); return -1.0; } if(fclose(f)!=0) return -1.0; if(pending){ for(i=0;i<pending->n;i++) L=sx_lpush(L,pending->d[i]); } return n; }
+      |               ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:309:17: warning: 'sx_bytes_f64' defined but not used [-Wunused-function]
+  309 | static sx_list *sx_bytes_f64(sx_list *L,double v){ unsigned long long b; int i; memcpy(&b,&v,8); for(i=0;i<8;i++) L=sx_lpush(L,(double)(unsigned char)(b>>(8*i))); return L; }
+      |                 ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:308:15: warning: 'sx_write_bytes' defined but not used [-Wunused-function]
+  308 | static double sx_write_bytes(const char *p,sx_list *L){ FILE *f; if(L){ for(long k=0;k<L->n;k++){ if(!(L->d[k]>=0.0 && L->d[k]<=255.0)) return 0.0; } } f=fopen(p,"wb"); unsigned char buf[4096]; size_t n=0; long i; if(!f) return 0.0; if(L){ for(i=0;i<L->n;i++){ double d=L->d[i]; if(!(d>=0.0 && d<=255.0)){ fclose(f); return 0.0; } buf[n++]=(unsigned char)(long)d; if(n==sizeof buf){ if(fwrite(buf,1,n,f)!=n){ fclose(f); return 0.0; } n=0; } } } if(n && fwrite(buf,1,n,f)!=n){ fclose(f); return 0.0; } return fclose(f)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:307:15: warning: 'sx_shr' defined but not used [-Wunused-function]
+  307 | static double sx_shr(double a,double b){ long n=0; if(!(b>=0.0 && b<=63.0)){ fputs("sx: shift count out of range\n",stderr); exit(1); } n=(long)b; return (double)(sx_u64(a) >> n); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:306:15: warning: 'sx_shl' defined but not used [-Wunused-function]
+  306 | static double sx_shl(double a,double b){ long n=0; if(!(b>=0.0 && b<=63.0)){ fputs("sx: shift count out of range\n",stderr); exit(1); } n=(long)b; return (double)(sx_u64(a) << n); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:305:15: warning: 'sx_bit_not' defined but not used [-Wunused-function]
+  305 | static double sx_bit_not(double a){ return (double)(~sx_u64(a)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:304:15: warning: 'sx_bit_xor' defined but not used [-Wunused-function]
+  304 | static double sx_bit_xor(double a,double b){ return (double)(sx_u64(a) ^ sx_u64(b)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:303:15: warning: 'sx_bit_or' defined but not used [-Wunused-function]
+  303 | static double sx_bit_or(double a,double b){ return (double)(sx_u64(a) | sx_u64(b)); }
+      |               ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:302:15: warning: 'sx_bit_and' defined but not used [-Wunused-function]
+  302 | static double sx_bit_and(double a,double b){ return (double)(sx_u64(a) & sx_u64(b)); }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:298:17: warning: 'sx_lset' defined but not used [-Wunused-function]
+  298 | static sx_list *sx_lset(sx_list *L,double v,double x){ L->d[(long)sx_lset_idx(L,v)]=x; return L; }
+      |                 ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:295:15: warning: 'sx_lget' defined but not used [-Wunused-function]
+  295 | static double sx_lget(sx_list *L,double v){ long i=(long)v; if(!L){fputs("sx: null list",stderr);exit(1);} if(i<0)i+=L->n; if(i<0||i>=L->n){fputs("sx: list index",stderr);exit(1);} return L->d[i]; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:293:15: warning: 'sx_mod' defined but not used [-Wunused-function]
+  293 | static double sx_mod(double a,double b){ long x=(long)a, y=(long)b; if(!y){fputs("division by zero\n",stderr);exit(1);} return (double)(x%y); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:292:15: warning: 'string_eq' defined but not used [-Wunused-function]
+  292 | static double string_eq(const char *a,const char *b){ return strcmp(a,b)==0 ? 1.0 : 0.0; }
+      |               ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:291:15: warning: 'sx_cmp' defined but not used [-Wunused-function]
+  291 | static double sx_cmp(const char *a,const char *b){ return (double)strcmp(a,b); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:290:15: warning: 'sx_eq' defined but not used [-Wunused-function]
+  290 | static double sx_eq(const char *a,const char *b){ return strcmp(a,b)==0 ? 1.0 : 0.0; }
+      |               ^~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:289:15: warning: 'sx_write' defined but not used [-Wunused-function]
+  289 | static double sx_write(const char *p,const char *s){ FILE *f=fopen(p,"wb"); if(!f) return 0.0; fputs(s,f); return fclose(f)==0?1.0:0.0; }
+      |               ^~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:286:14: warning: '__sx_cat_text' defined but not used [-Wunused-function]
+  286 | static char *__sx_cat_text(const char *v){return (char*)v;}
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:284:14: warning: 'sx_numstr' defined but not used [-Wunused-function]
+  284 | static char *sx_numstr(double v){ char b[64]; snprintf(b,sizeof b,"%g",v); size_t n=strlen(b); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:283:15: warning: 'sx_exit' defined but not used [-Wunused-function]
+  283 | static double sx_exit(double v){ fflush(stdout); exit((int)(long)v); return 0.0; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:282:15: warning: 'sx_flush_out' defined but not used [-Wunused-function]
+  282 | static double sx_flush_out(void){ fflush(stdout); return 1.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:281:15: warning: 'sx_write_out' defined but not used [-Wunused-function]
+  281 | static double sx_write_out(const char *s){ fputs(s,stdout); return 1.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:280:14: warning: 'sx_read_n' defined but not used [-Wunused-function]
+  280 | static char *sx_read_n(double v){ long n=(long)v; if(n<0) return ""; char *b=(char*)sx_gc_alloc(0,(size_t)n+1); size_t rd=fread(b,1,(size_t)n,stdin); b[rd]=0; return b; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:279:14: warning: 'sx_read_line' defined but not used [-Wunused-function]
+  279 | static char *sx_read_line(void){ char b[4096]; if(!fgets(b,sizeof b,stdin)) return ""; size_t n=strlen(b); if(n&&b[n-1]==10) b[n-1]=0; n=strlen(b); if(n&&b[n-1]==13) b[n-1]=0; char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:278:14: warning: 'sx_http' defined but not used [-Wunused-function]
+  278 | static char *sx_http(const char *u){ size_t L=strlen(u); if(L>3000) return ""; if(strncmp(u,"http://",7)&&strncmp(u,"https://",8)) return ""; for(size_t i=0;i<L;i++){ unsigned char c=(unsigned char)u[i]; int ok=(c>=97&&c<=122)||(c>=65&&c<=90)||(c>=48&&c<=57)||(c!=0&&strchr("-._~:/?&=%+#@,;",c)); if(!ok) return ""; } if(sx_http_seen){ struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now); double el=(double)(now.tv_sec-sx_http_last.tv_sec)+(double)(now.tv_nsec-sx_http_last.tv_nsec)/1e9; if(el<1.0){ struct timespec w; w.tv_sec=0; w.tv_nsec=(long)((1.0-el)*1e9); nanosleep(&w,NULL); } } sx_http_seen=1; clock_gettime(CLOCK_MONOTONIC,&sx_http_last); char cmd[4096]; snprintf(cmd,sizeof cmd,"curl -sS -f -m 10 --max-filesize 1000000 -A sayanox-http/0.1 '%s' 2>/dev/null",u); FILE *p=popen(cmd,"r"); if(!p) return ""; char *b=(char*)sx_gc_alloc(0,1000002); size_t rd=fread(b,1,1000001,p); int st=pclose(p); if(st!=0 || rd>1000000) return ""; b[rd]=0; return b; }
+      |              ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:275:15: warning: 'sx_remove_path' defined but not used [-Wunused-function]
+  275 | static double sx_remove_path(const char *p){ if(!unlink(p)) return 1.0; return rmdir(p)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:274:15: warning: 'sx_make_link' defined but not used [-Wunused-function]
+  274 | static double sx_make_link(const char *target,const char *path){ return symlink(target,path)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:273:15: warning: 'sx_make_dir' defined but not used [-Wunused-function]
+  273 | static double sx_make_dir(const char *p){ return mkdir(p,0700)==0?1.0:0.0; }
+      |               ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:272:14: warning: 'sx_getenv' defined but not used [-Wunused-function]
+  272 | static char *sx_getenv(const char *n){ const char *v=getenv(n); return v?(char*)v:""; }
+      |              ^~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:271:15: warning: 'sx_run_command' defined but not used [-Wunused-function]
+  271 | static double sx_run_command(const char *cmd){ int st=system(cmd); if(st<0) return -1.0; if(WIFEXITED(st)) return (double)WEXITSTATUS(st); return -1.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:270:15: warning: 'sx_child_close' defined but not used [-Wunused-function]
+  270 | static double sx_child_close(double h){ int i=sx_proc_slot(h); int status=0; pid_t r; if(i<0) return -1.0; close(sx_procs[i].in); do { r=waitpid(sx_procs[i].pid,&status,0); } while(r<0 && errno==EINTR); close(sx_procs[i].out); sx_procs[i].live=0; if(r<0) return -1.0; if(WIFEXITED(status)) return (double)WEXITSTATUS(status); return -1.0; }
+      |               ^~~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:269:14: warning: 'sx_child_line' defined but not used [-Wunused-function]
+  269 | static char *sx_child_line(double h){ int i=sx_proc_slot(h); char buf[4096]; size_t n=0; char *r; if(i<0) return ""; for(;;){ ssize_t rd=read(sx_procs[i].out,buf+n,1); if(rd<=0) break; if(buf[n]==10) break; n+=1; if(n+2>sizeof buf) break; } buf[n]=0; if(n&&buf[n-1]==13) buf[n-1]=0; r=(char*)sx_gc_alloc(0,n+1); memcpy(r,buf,n+1); return r; }
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:268:14: warning: 'sx_child_recv' defined but not used [-Wunused-function]
+  268 | static char *sx_child_recv(double h,double v){ int i=sx_proc_slot(h); long n=(long)v; char *b; size_t got=0; if(i<0||n<0) return ""; b=(char*)sx_gc_alloc(0,(size_t)n+1); while(got<(size_t)n){ ssize_t rd=read(sx_procs[i].out,b+got,(size_t)n-got); if(rd<=0) break; got+=(size_t)rd; } b[got]=0; return b; }
+      |              ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:267:15: warning: 'sx_child_send' defined but not used [-Wunused-function]
+  267 | static double sx_child_send(double h,const char *s){ int i=sx_proc_slot(h); size_t n=strlen(s),off=0; if(i<0) return 0.0; while(off<n){ ssize_t w=write(sx_procs[i].in,s+off,n-off); if(w<=0) return 0.0; off+=(size_t)w; } return 1.0; }
+      |               ^~~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:266:15: warning: 'sx_spawn' defined but not used [-Wunused-function]
+  266 | static double sx_spawn(const char *path){ int i,pin[2],pout[2]; pid_t pid; signal(SIGPIPE,SIG_IGN); for(i=0;i<8;i++){ if(!sx_procs[i].live) break; } if(i>=8) return 0.0; if(pipe(pin)) return 0.0; if(pipe(pout)){ close(pin[0]);close(pin[1]); return 0.0; } if(fcntl(pin[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(pin[1],F_SETFD,FD_CLOEXEC)<0 || fcntl(pout[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(pout[1],F_SETFD,FD_CLOEXEC)<0){ close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); return 0.0; } pid=fork(); if(pid<0){ close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); return 0.0; } if(pid==0){ dup2(pin[0],0); dup2(pout[1],1); close(pin[0]);close(pin[1]);close(pout[0]);close(pout[1]); execl(path,path,(char*)0); _exit(127); } close(pin[0]); close(pout[1]); sx_procs[i].pid=pid; sx_procs[i].in=pin[1]; sx_procs[i].out=pout[0]; sx_procs[i].live=1; return (double)(i+1); }
+      |               ^~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:257:14: warning: 'sx_path_real' defined but not used [-Wunused-function]
+  257 | static char *sx_path_real(const char *p){ char b[PATH_MAX]; if(!realpath(p,b)) return ""; size_t n=strlen(b); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n+1); return r; }
+      |              ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:255:15: warning: 'sx_path_size' defined but not used [-Wunused-function]
+  255 | static double sx_path_size(const char *p){ struct stat st; if(lstat(p,&st)||!S_ISREG(st.st_mode)) return 0.0; return (double)st.st_size; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:254:15: warning: 'sx_path_kind' defined but not used [-Wunused-function]
+  254 | static double sx_path_kind(const char *p){ struct stat st; if(lstat(p,&st)) return 0.0; if(S_ISREG(st.st_mode)) return 1.0; if(S_ISDIR(st.st_mode)) return 2.0; return 3.0; }
+      |               ^~~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:253:14: warning: 'sx_read_dir' defined but not used [-Wunused-function]
+  253 | static char *sx_read_dir(const char *p){ DIR *d=opendir(p); if(!d) return ""; size_t cap=4096,n=0; unsigned cnt=0; char *b=(char*)malloc(cap); if(!b){ closedir(d); return ""; } struct dirent *e; while((e=readdir(d)) && cnt<4096){ const char *nm=e->d_name; if(nm[0]==46 && (nm[1]==0 || (nm[1]==46 && nm[2]==0))) continue; size_t L=strlen(nm), i; int bad=0; for(i=0;i<L;i++){ if(nm[i]==10 || nm[i]==13) bad=1; } if(bad) continue; if(n+L+2>cap){ cap*=2; char *nb=(char*)realloc(b,cap); if(!nb){ free(b); closedir(d); return ""; } b=nb; } memcpy(b+n,nm,L); n+=L; b[n++]=10; cnt+=1; if(n>=(4u<<20)) break; } closedir(d); char *r=(char*)sx_gc_alloc(0,n+1); memcpy(r,b,n); r[n]=0; free(b); return r; }
+      |              ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:249:14: warning: 'sx_read' defined but not used [-Wunused-function]
+  249 | static char *sx_read(const char *p){ FILE *f=fopen(p,"rb"); if(!f) return ""; fseek(f,0,SEEK_END); long sz=ftell(f); fseek(f,0,SEEK_SET); char *b=(char*)sx_gc_alloc(0,(size_t)sz+1); size_t rd=fread(b,1,(size_t)sz,f); b[rd]=0; fclose(f); return b; }
+      |              ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:248:15: warning: 'sx_idx' defined but not used [-Wunused-function]
+  248 | static double sx_idx(const char *s,double v){ long i=(long)v; long L=(long)sx_str_len(s); if(i<0) i=i+L; if(i<0||i>=L){ fputs("sx: string index out of range",stderr); exit(1); } return (double)(unsigned char)s[i]; }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:247:15: warning: 'sx_len' defined but not used [-Wunused-function]
+  247 | static double sx_len(const void *s){ sx_gcb *b = sx_gc_hash_get((char*)s); if (b && b->kind == 1) return (double)((sx_list*)((char*)b + SX_GCH))->n; return (double)sx_str_len((const char*)s); }
+      |               ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:238:14: warning: 'sx_cat' defined but not used [-Wunused-function]
+  238 | static char *sx_cat(const char *a,const char *b){ size_t la=strlen(a), lb=strlen(b); char *r=(char*)sx_gc_alloc(0,la+lb+1); memcpy(r,a,la); memcpy(r+la,b,lb); r[la+lb]=0; return r; }
+      |              ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:237:14: warning: 'sx_chr' defined but not used [-Wunused-function]
+  237 | static char *sx_chr(double v){ char *b=(char*)sx_gc_alloc(0,2); b[0]=(char)(long)v; b[1]=0; return b; }
+      |              ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:236:14: warning: 'sx_arg' defined but not used [-Wunused-function]
+  236 | static char *sx_arg(double v){ long i=(long)v; if(i<0||i>=sx_argn) return ""; return sx_argv_p[i]; }
+      |              ^~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:235:15: warning: 'sx_argc' defined but not used [-Wunused-function]
+  235 | static double sx_argc(void){ return (double)sx_argn; }
+      |               ^~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:231:15: warning: 'sx_gc_count' defined but not used [-Wunused-function]
+  231 | static double sx_gc_count(void){ return sx_gc_n; }
+      |               ^~~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:230:15: warning: 'sx_gc_live' defined but not used [-Wunused-function]
+  230 | static double sx_gc_live(void){ return sx_gc_bytes; }
+      |               ^~~~~~~~~~
+selfhost/seed_tests/sxgates/test-generics/tg_mp.c:229:15: warning: 'sx_gc_run' defined but not used [-Wunused-function]
+  229 | static double sx_gc_run(void){ sx_gc_collect(); return sx_gc_freed; }
+      |               ^~~~~~~~~
+[OK] Sayanox language acceptance: test-generics
+[OK] native tool: sxsuite
+[OK] sxsuite generic_struct_limits: 9 precise type-arg + 14 literal-agreement refusals and positive O0/O2 parity (seed/gen2/native; gen3 when available)
+[OK] Sayanox gate: test-generic-struct-limits
+[OK] Sayanox gate: test-generic-structs-nested
+[OK] Sayanox language acceptance: test-generic-structs
+[OK] Sayanox gate: test-generic-structs-nested
+[OK] native tool: sxsuite
+[OK] sxsuite generic_struct_limits: 9 precise type-arg + 14 literal-agreement refusals and positive O0/O2 parity (seed/gen2/native; gen3 when available)
+[OK] Sayanox gate: test-generic-struct-limits
+[OK] Sayanox gate: test-gen2-generic-queue
+[OK] Sayanox gate: test-gen2-gaps
+[OK] Sayanox gate: test-native-strord
+[OK] native tool: sxsuite
+[OK] native tool: emit_to_ir
+[OK] sxsuite stage2_interp (gen2): 5 fixtures O0/O2, 16-hole boundary, and 10 source-diagnostic refusals
+[OK] sxsuite stage2_interp (gen3): 5 fixtures O0/O2, 16-hole boundary, and 10 source-diagnostic refusals
+[OK] Sayanox gate: test-gen2-logic-builtin
+[OK] Sayanox gate: test-gen2-expr-lowering
+[OK] Sayanox gate: test-use
+[OK] Sayanox gate: test-stdlib-list-search
+[OK] Sayanox gate: test-stdlib-crypto
+[OK] Sayanox gate: test-stdlib-json-deep
+[OK] Sayanox gate: test-stdlib-json-write
+[OK] native tool: sxirexec
+[OK] native tool: emit_to_ir
+[OK] Sayanox gate: test-stdlib-modules
+[OK] Sayanox gate: test-native-io
+[OK] Sayanox gate: test-path-builtins
+[OK] Sayanox gate: test-proc-builtins
+[OK] Sayanox gate: test-read-bytes
+[OK] Sayanox gate: test-native-primitives
+[OK] Sayanox gate: test-exit-builtin
+[OK] native tool: sxnet_server
+[OK] native tool: sxnet_curl
+[OK] native tool: sxnet_test
+[OK] http_get: local GET, scheme/error empty return, injection-safe, gen2 + both seeds + native_aot
+[OK] C-output GC free-pool trimming: O0/O2/ASan+UBSan, including fake-stack roots
+[OK] Sayanox memory gate: test-gc
+[OK] Sayanox gate: test-seed-list-budget
+[OK] seed stack roots: O0/O2/ASan+UBSan, including forced fake-stack roots
+[OK] seed metadata: strlen GC/release ABA, shrink/failure/empty-release/numeric-leaf/regrowth at O0/O2 and ASan+UBSan, including forced fake-stack roots
+[OK] Sayanox gate: test-seed-collector
+[OK] Sayanox memory gate: test-seed-gc
+[OK] Sayanox gate: test-gen2-gc-roots
+bootstrap/sxc_native.bin: OK
+[OK] native Sayanox bootstrap: pinned anchor == source-built fixed point; no C compiler/seed used
+[OK] native tool: sxnative_bootstrap_test
+[OK] native bootstrap: empty compiler workspace and Sayanox seed, no C source, cc/gcc/clang poisons unused, fixed-point parity, corrupt source/anchor refused
+[OK] native tool: sxddc
+[OK] DDC harness controls only: equality, corruption, missing artifact, circular input, child failure, stage2 mismatch, bad digest, evidence preservation and eight returned-evidence recheck controls; NO independent compiler tested
+[OK] Sayanox gate: test-seed-bootstrap-budget
+[OK] native tool: sxrecovery_test
+[OK] cold entry-only recovery: compiler/module exact bytes, no compiler binaries, corrupt bundles refused and sources preserved
+[OK] native tool: sxsuite
+[OK] sxsuite full_lang_ready (gen2): 19 closure probes verified at O0/O2; 34 checked call/condition/lexical/operator/generic/return/annotation refusals
+[OK] sxsuite full_lang_ready (gen3): 19 closure probes verified at O0/O2; 34 checked call/condition/lexical/operator/generic/return/annotation refusals
+[OK] full contract: 76 positive executions + 136 checked C refusals witnessed
+[OK] full builtin signatures: 184 valid C builds; 944 checked arity/kind C refusals
+[OK] full runtime boundaries: 40 checked range failures + 8 failed/oversize HTTP executions; imports: 4 depth-boundary executions + 16 checked refusals
+[OK] full contract: 76 positive executions + 136 checked C refusals witnessed
+[OK] full contract negative controls: missing/duplicate IDs and executions, stale case, bad kind, corrupted pin rejected
+[OK] published-language v1: complete clause and builtin inventory, source/case pins
+=== TRUE-SELFHOST-FULL-V1-OK ===
+[OK] complete original CI acceptance chain and published-language v1 full acceptance
+CI-EXIT=0

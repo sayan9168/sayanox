@@ -1,0 +1,33 @@
+// stdlib/thread.sa -- minimal thread surface (prefix thread_).
+//
+// Documented deviation from a classic thread API: the maintained Sayanox
+// dialect has no function values and no shared address space, so a
+// "thread" is a spawned CHILD PROCESS running an executable path. There
+// is no shared memory, no cancellation and no per-thread state -- only
+// spawn and join. spawn/child_close are refused by seed-min (see
+// docs/BUILTINS.md), so this module runs on gen2/native.
+//
+//   thread_spawn(path) -> tid (handle 1..8), or 0 on failure
+//   thread_join(tid)   -> the child's exit status; -1 for an invalid tid
+//                         (blocks until the child exits and is reaped)
+
+// Start an executable (no arguments -- spawn takes a bare path). The
+// returned tid is a runtime child handle, valid until thread_join.
+make thread_spawn(path: str) -> num {
+  when len(path) == 0 {
+    give 0
+  }
+  give spawn(path)
+}
+
+// Wait for the child and reap it. The runtime answers -1 for a handle
+// that was never spawned.
+make thread_join(tid: num) -> num {
+  when tid < 1 {
+    give 0 - 1
+  }
+  when tid > 8 {
+    give 0 - 1
+  }
+  give child_close(tid)
+}

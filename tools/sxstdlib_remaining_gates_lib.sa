@@ -171,6 +171,83 @@ make xq_ci() -> num {
   give pg_contains(source, "cmd_target(\"native-test\", built)")
 }
 
+
+// --- stdlib batch gates (12 targets: seed-min refusal where the
+// --- module needs spawn/run_command, plus gen2/native positive runs;
+// --- pure modules run all three stages through xr_three).
+
+// Seed-min must refuse the source with the standard unknown-builtin
+// diagnostic; gen2 and native must compile it and match `want` exactly.
+make xq_pos(d: str, source: str, want: str) -> num {
+  hold dir = gl_ensure_dir(d)
+  hold r0 = xr_reject(0, source, concat(d, "/refuse"), "names an unknown")
+  hold c1 = xr_case(1, source, concat(d, "/stage1"), want, xr_strict_flags())
+  hold c2 = xr_case(2, source, concat(d, "/stage2"), want, xr_strict_flags())
+  give 0
+}
+
+make xq_test_math_adv(d: str) -> num {
+  give xr_three("selfhost/stdlib_math_adv_test.sa", d, "4\n2\n2\n6\n11\n-2\n3\n-4\n5\n2.23607\n-1\n2\n0\n0\n1\n1\n0\n0\n1\n2\n2\n58\n64\n139\n154\n3\n2\n1\n4\n3\n6\n0\n0\n2.5\n10\n0\n3\n2.5\n0\n1\n0\n1.11803\n0\nmath-adv-done\n")
+}
+
+make xq_test_signal(d: str) -> num {
+  give xr_three("selfhost/stdlib_signal_test.sa", d, "set.valid=1\nignore.valid=1\nset.zero=1\nset.too-high=1\nset.handler-any=1\nignore.fraction=1\nsignal-done\n")
+}
+
+make xq_test_xml(d: str) -> num {
+  give xr_three("selfhost/stdlib_xml_test.sa", d, "{\"a\":{\"@x\":\"1\",\"b\":[{\"#text\":\"hi\"}, {\"#text\":\"ho\"}]}}\n1\n1\nhi\nho\n\n{\"t\":{\"#text\":\"hello\"}}\nhello\n{\"e\":{\"@a\":\"<&\",\"#text\":\"x>y\"}}\n<&\nx>y\n{\"z\":{\"#text\":\"\"}}\n\n{\"z\":{\"#text\":\"\"}}\n\n{\"r\":{\"#text\":\"ok\"}}\nok\n{\"r\":{\"#text\":\"ok\"}}\nok\n{\"root\":{\"item\":[{\"#text\":\"one\"}, {\"#text\":\"two\"}, {\"#text\":\"three\"}]}}\nthree\n\n\n\n\n\n\n\n\n\n\nxml-done\n")
+}
+
+make xq_test_yaml(d: str) -> num {
+  give xr_three("selfhost/stdlib_yaml_test.sa", d, "{\"name\":\"ada\",\"age\":\"36\",\"lang\":\"en\"}\n1\nada\n36\n\n{\"server\":{\"host\":\"localhost\",\"port\":\"8080\"}}\nlocalhost\n8080\n{\"items\":[\"alpha\", \"beta\", \"gamma\"]}\nbeta\n{\"people\":[{\"name\":\"ada\"}, {\"name\":\"bob\"}]}\nada\nbob\n{\"k\":[\"one\", \"two\", \"three\"]}\nthree\n{\"a\":\"x # y\",\"b\":\"it's\",\"c\":\"plain\"}\nx # y\nit's\nplain\n[\"one\", \"two\"]\n{\"flag\":null,\"next\":\"x\"}\n\n{\"k\":\"v\"}\nv\n\n\n\n\n\n\n\n\n\n\nyaml-done\n")
+}
+
+make xq_test_net(d: str) -> num {
+  give xq_pos(d, "selfhost/stdlib_net_test.sa", "dns.literal=1\ndns.localhost=1\ndns.empty=1\ndns.injection-refused=1\ndns.noanswer=1\ntcp.listen=1\ntcp.connect=1\ntcp.accept=1\ntcp.send=1\ntcp.recv=1\ntcp.reply=1\nrefuse.bad-handle=1\nrefuse.zero-size=1\nrefuse.recv-handle=1\ntcp.close=1\nnet-done\n")
+}
+
+make xq_test_thread(d: str) -> num {
+  give xq_pos(d, "selfhost/stdlib_thread_test.sa", "join.true=1\njoin.false=1\nreuse=1\nspawn.empty=1\njoin.invalid=1\njoin.range=1\nthread-done\n")
+}
+
+make xq_test_channel(d: str) -> num {
+  give xq_pos(d, "selfhost/stdlib_channel_test.sa", "chan.create=1\nround.plain=1\nround.newline=1\nclamp=1\nrefuse.send-handle=1\nrefuse.zero-size=1\nrefuse.recv-handle=1\nchan.close=1\nchannel-done\n")
+}
+
+make xq_test_process(d: str) -> num {
+  give xq_pos(d, "selfhost/stdlib_process_test.sa", "wait.short=1\nkill.long=1\nspawn.empty=1\nwait.invalid=1\nkill.invalid-pid=1\nkill.invalid-sig=1\nkill.missing=1\nprocess-done\n")
+}
+
+make xq_test_sqlite(d: str) -> num {
+  give xq_pos(d, "selfhost/stdlib_sqlite_test.sa", "absent.open=1\nabsent.exec=1\nabsent.query=1\nabsent.close=1\nabsent-branch=1\nsqlite-done\n")
+}
+
+make xq_test_image_png(d: str) -> num {
+  hold p0 = gl_ensure_dir("selfhost/seed_tests")
+  give xq_pos(d, "selfhost/stdlib_image_png_test.sa", "1\n1\n1\n1\n1\n1\n1\n2 2 8 6\n3 1 8 2\n1 4 8 2\n\n\n\n\n\n64\n255 0 0 255 0 255 0 128 0 0 255 0 255 255 255 64\n16\n1 2 3 255 4 5 6 255 7 8 9 255\n12\n10 20 30 255 40 50 60 255 70 80 90 255 100 110 120 255\n16\n0\n0\n0\n1\n1\nimage-png-done\n")
+}
+
+make xq_test_http(d: str) -> num {
+  hold p0 = gl_ensure_dir("selfhost/seed_tests")
+  hold dir = gl_ensure_dir(d)
+  hold r0 = xr_reject(0, "selfhost/stdlib_http_test.sa", concat(d, "/refuse"), "names an unknown")
+  // One loopback helper binary serves every request (gen2 build).
+  hold he = pg_emit_stream(1, "selfhost/stdlib_http_loopback_server.sa", concat(d, "/helper.c"), 0, concat(d, "/helper.emit.log"), concat(d, "/helper.err"))
+  hold hb = gl_compile_c(concat(d, "/helper.c"), concat(d, "/helper"), xr_strict_flags())
+  hold e1 = pg_emit_stream(1, "selfhost/stdlib_http_test.sa", concat(d, "/stage1.c"), 0, concat(d, "/stage1.emit.log"), concat(d, "/stage1.err"))
+  hold b1 = gl_compile_c(concat(d, "/stage1.c"), concat(d, "/stage1"), xr_strict_flags())
+  hold a1 = gl_assert_out(concat(concat("./", concat(d, "/stage1")), concat(" ./", concat(d, "/helper"))), "url.parse=1\nurl.defaults=1\nurl.https-refused=1\nurl.scheme-refused=1\nurl.port-refused=1\nurl.dns-refused=1\nurl.localhost=1\nreq.method=1\nreq.path-refused=1\nhelper.spawn=1\nhelper.port=1\nget.status=1\nget.raw=1\npost.status=1\nbuiltin.get.body=1\nget.https-refused=1\nstatus.junk=1\nhttp-done\n", concat(d, "/stage1.out"))
+  hold e2 = pg_emit_stream(2, "selfhost/stdlib_http_test.sa", concat(d, "/stage2"), 0, concat(d, "/stage2.emit.log"), concat(d, "/stage2.err"))
+  hold a2 = gl_assert_out(concat(concat("./", concat(d, "/stage2")), concat(" ./", concat(d, "/helper"))), "url.parse=1\nurl.defaults=1\nurl.https-refused=1\nurl.scheme-refused=1\nurl.port-refused=1\nurl.dns-refused=1\nurl.localhost=1\nreq.method=1\nreq.path-refused=1\nhelper.spawn=1\nhelper.port=1\nget.status=1\nget.raw=1\npost.status=1\nbuiltin.get.body=1\nget.https-refused=1\nstatus.junk=1\nhttp-done\n", concat(d, "/stage2.out"))
+  give 0
+}
+
+make xq_test_toml(d: str) -> num {
+  hold old = xr_three("selfhost/stdlib_toml_test.sa", concat(d, "/legacy"), read_file("selfhost/stdlib_toml.want"))
+  hold new = xr_three("selfhost/stdlib_toml_json_test.sa", concat(d, "/json"), "toml-json-done\n")
+  give 0
+}
+
 make xq_dispatch(name: str) -> num {
   hold d = concat("selfhost/seed_tests/xq/", name)
   hold clean = gl_clean_dir(d)
@@ -184,6 +261,18 @@ make xq_dispatch(name: str) -> num {
   when string_eq(name, "test-stdlib-growth") == 1 {
     status = xr_three("selfhost/stdlib_growth_test.sa", d, xq_oracle("sg_g2"))
   }
+  when string_eq(name, "test-stdlib-math-adv") == 1 { status = xq_test_math_adv(d) }
+  when string_eq(name, "test-stdlib-signal") == 1 { status = xq_test_signal(d) }
+  when string_eq(name, "test-stdlib-xml") == 1 { status = xq_test_xml(d) }
+  when string_eq(name, "test-stdlib-yaml") == 1 { status = xq_test_yaml(d) }
+  when string_eq(name, "test-stdlib-toml") == 1 { status = xq_test_toml(d) }
+  when string_eq(name, "test-stdlib-net") == 1 { status = xq_test_net(d) }
+  when string_eq(name, "test-stdlib-thread") == 1 { status = xq_test_thread(d) }
+  when string_eq(name, "test-stdlib-channel") == 1 { status = xq_test_channel(d) }
+  when string_eq(name, "test-stdlib-process") == 1 { status = xq_test_process(d) }
+  when string_eq(name, "test-stdlib-sqlite") == 1 { status = xq_test_sqlite(d) }
+  when string_eq(name, "test-stdlib-image-png") == 1 { status = xq_test_image_png(d) }
+  when string_eq(name, "test-stdlib-http-client") == 1 { status = xq_test_http(d) }
   show concat("[OK] Sayanox gate: ", name)
   give status
 }

@@ -345,6 +345,27 @@ parameters/results; nested/list struct fields, double struct fields and struct
 call results; native32 collection; and the remaining x86-64/backend differences.
 Fresh complete guarded CI is required for each new slice; R02 is not closed.
 
+## Local increment: missing stdlib batch (2026-12-19)
+
+`stdlib/` gains twelve modules, each with its own `test-stdlib-*` target:
+`http_client` (HTTP/1.0 `http_get_response`/`http_post_response` over
+`stdlib/net` sockets), `thread` (`thread_spawn`/`thread_join` over `spawn`
+handles), `channel` (framed `chan_send`/`chan_recv` over `/bin/cat`),
+`process` (`process_spawn`/`process_wait`/`process_kill` via `/bin/sh`),
+`signal` (`signal_set`/`signal_ignore` shell-`trap` backends), `sqlite`
+(`sqlite_open`/`exec`/`query`/`close` over the optional `sqlite3` CLI),
+`image_png` (8-bit RGB/RGBA IHDR + IDAT decode with the new `stdlib/zlib`),
+`xml`, `yaml`, `toml` (with a `stdlib/toml_json` JSON bridge), `math_adv`
+(complex/matrix/statistics) and `zlib` (RFC1950/1951 inflate + adler32).
+Pure modules run three-lane identical on seed-min, gen2 and `native_aot`;
+capability modules refuse on seed-min with the unknown-builtin diagnostic and
+match gen2/native. Known limits carried forward as open obligations: no
+TLS/HTTPS (refused), no in-process threads (spawn-handle concurrency), no
+`dlopen` (SQLite needs the `sqlite3` CLI, stubbed when absent), `channel` has
+no poll/timeout or partial reads, `process` cannot capture exit statuses of
+non-child jobs, and `signal` cannot install process-local C handlers. This
+increment does not close R07.
+
 ## Work register
 
 | ID | Project and current state | Required completion evidence |
@@ -355,7 +376,7 @@ Fresh complete guarded CI is required for each new slice; R02 is not closed.
 | R04 | **Precise GC and stronger memory contracts — open** | Add precise root/type maps and exact pointer-bearing field contracts while preserving alias/interior-root behavior, cycles, sanitizers and failure bounds. Conservative collectors already exist. |
 | R05 | **IDE-complete LSP — open; incremental and multi-buffer slices landed** | Complete compiler-semantic reuse, invalidation and project-scale IDE behavior with UTF-16 framed-session tests, negative controls and resource budgets. |
 | R06 | **Language-level modules — open language design** | Specify and implement canonical identities, visibility/exports, qualified binding, caching and cycle policy across functions/types/fields/generics and every promised backend. |
-| R07 | **Stdlib depth — open; R07 Stages 1–2 oracle-gated modules landed** | Deepen data/text/decimal/systems coverage with independent positive/negative oracles and backend matrices. Separately wire or explicitly retain the 41 standalone modules inventoried in [STDLIB](STDLIB.md). |
+| R07 | **Stdlib depth — open; R07 Stages 1–2 oracle-gated modules landed, plus the 2026-12-19 systems/networking/format batch (12 modules)** | Deepen data/text/decimal/systems coverage with independent positive/negative oracles and backend matrices. Separately wire or explicitly retain the 41 standalone modules inventoried in [STDLIB](STDLIB.md). The batch above ships with its own gates; its documented limits (no TLS, spawn-handle threads, optional sqlite3 CLI, no signal handlers) remain open obligations. |
 | R08 | **Package transport, key distribution and crypto assurance — open; security review needed** | Define trust-root distribution, rotation/revocation and downgrade policy; test hostile inputs and obtain independent cryptographic/security review beyond the implemented checksum/HMAC/public-key mechanisms. |
 | R09 | **Broader platforms and hardware — open; execution environments needed** | Implement promised OS/ABI paths and execute on real OS/CPU environments. Emulators and goldens are not hardware certification. |
 | R10 | **Syntax-aware formatter — token mode and linear render landed; parser/Unicode layout open** | Add parser-backed structure and Unicode display-column layout while preserving malformed-source refusals, token/meaning parity, idempotence and performance budgets. |

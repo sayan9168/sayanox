@@ -1,0 +1,393 @@
+// stdlib/image_png.sa -- minimal PNG reader (prefix png_).
+//
+// Scope (documented, tested): 8-bit depth, colour type 2 (RGB) or 6 (RGBA),
+// compression method 0, filter method 0, NO interlacing, dimensions up to
+// png_dims_max() x png_dims_max() (64 x 64). Palette images (colour type 3),
+// bit depths other than 8, interlaced Adam7 data, tRNS/gAMA awareness and
+// APNG are refused with the documented empty result, never approximated.
+//
+// API:
+//   * png_read_header(path) -> str. Reads the file with read_bytes and
+//     answers "<width> <height> <bitdepth> <colortype>" (space separated,
+//     e.g. "2 2 8 6") after checking the 8-byte signature, the IHDR CRC and
+//     every IHDR rule above. Any refusal (missing file, bad signature, bad
+//     CRC, unsupported shape, dimensions over 64) answers "".
+//   * png_read_pixels(path) -> list. Full decode to RAW RGBA bytes, four
+//     numbers per pixel in row-major order: RGB rows gain alpha 255. A
+//     refusal answers []. Failures covered: everything the header refuses,
+//     missing/empty IDAT, non-contiguous structure, unknown critical chunks,
+//     a trailing IEND mismatch, Adler-32/Huffman corruption (via
+//     stdlib/zlib.sa), scanline length mismatches and unknown filter types.
+//   * png_free_pixels(ptr) -> num. Sayanox is garbage-collected, so there is
+//     nothing to free: the argument is accepted for API compatibility and 1
+//     is answered. No memory is released because none needs to be.
+// The module depends on stdlib/zlib.sa (pure DEFLATE) and the read_bytes
+// builtin, which seed-min refuses -- ./sx target test-stdlib-image-png pins
+// that refusal and runs the decode fixtures on gen2 and native_aot.
+// CRITICAL/ancillary chunk handling: IHDR, IDAT, IEND are parsed; a PLTE in
+// an RGB/RGBA file is refused; other ancillary chunks are skipped without
+// interpretation.
+
+use "stdlib/zlib.sa"
+
+make png_dims_max() -> num {
+  give 64
+}
+
+make png_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make png_div(a: num, b: num) -> num {
+  hold r = a % b
+  give (a - r) / b
+}
+
+make png_slice(data: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  hold stop = b
+  when stop > len(data) {
+    stop = len(data)
+  }
+  while i < stop {
+    out = push(out, data[i])
+    i = i + 1
+  }
+  give out
+}
+
+make png_u32(data: list, i: num) -> num {
+  when i + 4 > len(data) {
+    give 0 - 1
+  }
+  give data[i] * 16777216 + data[i + 1] * 65536 + data[i + 2] * 256 + data[i + 3]
+}
+
+// The four chunk-type bytes as a string (types are always ASCII).
+make png_type(data: list, i: num) -> str {
+  when i + 4 > len(data) {
+    give ""
+  }
+  give concat(concat(chr(data[i]), chr(data[i + 1])), concat(chr(data[i + 2]), chr(data[i + 3])))
+}
+
+make png_sig_ok(data: list) -> num {
+  hold want = [137, 80, 78, 71, 13, 10, 26, 10]
+  when len(data) < 8 {
+    give 0
+  }
+  hold i = 0
+  while i < 8 {
+    when data[i] != want[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+struct PngHead {
+  ok
+  width
+  height
+  color
+  idat
+  iend
+}
+
+hold png_no_bytes = []
+hold png_head_w = PngHead { ok: 0, width: 0, height: 0, color: 0, idat: png_no_bytes, iend: 0 }
+
+// Walk every chunk once: validates IHDR (and its CRC), concatenates IDAT
+// payloads in file order, refuses PLTE outside palettes and unknown critical
+// chunks, and requires IEND to be the final chunk.
+make png_walk(data: list) -> PngHead {
+  hold none = []
+  hold bad = PngHead { ok: 0, width: 0, height: 0, color: 0, idat: none, iend: 0 }
+  when png_sig_ok(data) == 0 {
+    give bad
+  }
+  hold at = 8
+  hold seen_ihdr = 0
+  hold seen_iend = 0
+  hold seen_idat = 0
+  hold idat = []
+  hold w = 0
+  hold h = 0
+  hold color = 0
+  while seen_iend == 0 {
+    when at + 12 > len(data) {
+      give bad
+    }
+    hold ln = png_u32(data, at)
+    when ln < 0 or ln + 12 > len(data) - at {
+      give bad
+    }
+    hold typ = png_type(data, at + 4)
+    when len(typ) != 4 {
+      give bad
+    }
+    // CRC covers type + data.
+    hold body = png_slice(data, at + 4, at + 8 + ln)
+    when png_u32(data, at + 8 + ln) != zlib_crc32(body) {
+      give bad
+    }
+    when seen_ihdr == 0 {
+      when string_eq(typ, "IHDR") == 0 or ln != 13 {
+        give bad
+      }
+      w = png_u32(data, at + 8)
+      h = png_u32(data, at + 12)
+      hold depth = data[at + 16]
+      color = data[at + 17]
+      hold comp = data[at + 18]
+      hold filt = data[at + 19]
+      hold inter = data[at + 20]
+      // Precomputed flags: multi-term when conditions with calls were observed
+      // to evaluate differently from the same expression bound to a hold on
+      // gen2 (png bring-up), so the whens test simple numerics only.
+      hold mx = png_dims_max()
+      hold bad_dims = 0
+      when w < 1 {
+        bad_dims = 1
+      }
+      when h < 1 {
+        bad_dims = 1
+      }
+      when w > mx {
+        bad_dims = 1
+      }
+      when h > mx {
+        bad_dims = 1
+      }
+      when bad_dims == 1 {
+        give bad
+      }
+      hold bad_shape = 0
+      when depth != 8 {
+        bad_shape = 1
+      }
+      when color != 2 and color != 6 {
+        bad_shape = 1
+      }
+      when comp != 0 {
+        bad_shape = 1
+      }
+      when filt != 0 {
+        bad_shape = 1
+      }
+      when inter != 0 {
+        bad_shape = 1
+      }
+      when bad_shape == 1 {
+        give bad
+      }
+      seen_ihdr = 1
+      at = at + 12 + ln
+    } otherwise {
+      // Exclusive chain: each known chunk either advances `at` once here or
+      // refuses; unknown critical chunks refuse; ancillary chunks skip.
+      when string_eq(typ, "IHDR") == 1 {
+        give bad
+      } otherwise {
+        when string_eq(typ, "IEND") == 1 {
+          when ln != 0 {
+            give bad
+          }
+          seen_iend = 1
+          at = at + 12 + ln
+        } otherwise {
+          when string_eq(typ, "IDAT") == 1 {
+            seen_idat = 1
+            hold part = png_slice(data, at + 8, at + 8 + ln)
+            hold i = 0
+            while i < len(part) {
+              idat = push(idat, part[i])
+              i = i + 1
+            }
+            at = at + 12 + ln
+          } otherwise {
+            when string_eq(typ, "PLTE") == 1 {
+              // Palettes are refused up front; PLTE in RGB/RGBA is invalid.
+              give bad
+            } otherwise {
+              // Critical chunk (uppercase first byte) that is not one of the
+              // four known types is refused; ancillary chunks are skipped.
+              when data[at + 4] >= 65 and data[at + 4] <= 90 {
+                give bad
+              }
+              at = at + 12 + ln
+            }
+          }
+        }
+      }
+    }
+  }
+  when at != len(data) {
+    give bad
+  }
+  when seen_idat == 0 or len(idat) == 0 {
+    give bad
+  }
+  hold out = PngHead { ok: 1, width: w, height: h, color: color, idat: idat, iend: 1 }
+  give out
+}
+
+make png_read_header(path: str) -> str {
+  hold data = []
+  hold n = read_bytes(path, data)
+  when n < 8 {
+    give ""
+  }
+  hold head = png_walk(data)
+  when head.ok == 0 {
+    give ""
+  }
+  give concat(concat(png_istr(head.width), concat(" ", png_istr(head.height))), concat(concat(" 8 ", png_istr(head.color)), ""))
+}
+
+// Paeth predictor (RFC 2083) over plain integers.
+make png_paeth(a: num, b: num, c: num) -> num {
+  hold p = a + b - c
+  hold pa = p - a
+  when pa < 0 {
+    pa = 0 - pa
+  }
+  hold pb = p - b
+  when pb < 0 {
+    pb = 0 - pb
+  }
+  hold pc = p - c
+  when pc < 0 {
+    pc = 0 - pc
+  }
+  when pa <= pb and pa <= pc {
+    give a
+  }
+  when pb <= pc {
+    give b
+  }
+  give c
+}
+
+make png_read_pixels(path: str) -> list {
+  hold empty = []
+  hold data = []
+  hold n = read_bytes(path, data)
+  when n < 8 {
+    give empty
+  }
+  hold head = png_walk(data)
+  when head.ok == 0 {
+    give empty
+  }
+  hold raw = zlib_inflate(head.idat)
+  when len(raw) == 0 {
+    give empty
+  }
+  hold w = head.width
+  hold h = head.height
+  hold bpp = 3
+  when head.color == 6 {
+    bpp = 4
+  }
+  hold stride = w * bpp
+  when len(raw) != h * (stride + 1) {
+    give empty
+  }
+  hold out = []
+  hold prev = []
+  hold p = 0
+  hold r = 0
+  while r < h {
+    hold filt = raw[p]
+    p = p + 1
+    hold line = []
+    hold i = 0
+    while i < stride {
+      line = push(line, 0)
+      i = i + 1
+    }
+    hold i = 0
+    while i < stride {
+      hold x = raw[p + i]
+      hold a = 0
+      when i >= bpp {
+        a = line[i - bpp]
+      }
+      hold b = 0
+      when r > 0 {
+        b = prev[i]
+      }
+      hold c = 0
+      when r > 0 and i >= bpp {
+        c = prev[i - bpp]
+      }
+      hold pred = 0
+      when filt == 1 {
+        pred = a
+      }
+      when filt == 2 {
+        pred = b
+      }
+      when filt == 3 {
+        pred = png_div(a + b, 2)
+      }
+      when filt == 4 {
+        pred = png_paeth(a, b, c)
+      }
+      when filt > 4 {
+        give empty
+      }
+      hold nv = x + pred
+      when nv >= 256 {
+        nv = nv - 256
+      }
+      line[i] = nv
+      i = i + 1
+    }
+    // Emit RGBA for this row: colour 6 passes alpha through, colour 2
+    // gains an opaque 255.
+    hold i = 0
+    while i < w {
+      when head.color == 6 {
+        out = push(out, line[i * 4])
+        out = push(out, line[i * 4 + 1])
+        out = push(out, line[i * 4 + 2])
+        out = push(out, line[i * 4 + 3])
+      }
+      when head.color == 2 {
+        out = push(out, line[i * 3])
+        out = push(out, line[i * 3 + 1])
+        out = push(out, line[i * 3 + 2])
+        out = push(out, 255)
+      }
+      i = i + 1
+    }
+    when len(out) > png_dims_max() * png_dims_max() * 4 {
+      give empty
+    }
+    prev = line
+    p = p + stride
+    r = r + 1
+  }
+  give out
+}
+
+// Documented no-op: the pixel list is garbage-collected, so accepting the
+// reference and answering 1 is the whole contract.
+make png_free_pixels(ptr: list) -> num {
+  hold n = len(ptr)
+  give 1
+}

@@ -1,0 +1,157 @@
+// Self-host test: the socket_* wrappers and dns_resolve on top of the
+// process-backed relay (gen2/native; seed-min refuses spawn/getenv).
+use "stdlib/net.sa"
+
+hold fails = 0
+hold ok = 0
+
+// --- dns_resolve statics --------------------------------------------------
+ok = 0
+when string_eq(dns_resolve("127.0.0.1"), "127.0.0.1") == 1 {
+  ok = 1
+}
+fails = fails + (1 - ok)
+show concat("dns.literal=", net_istr(ok))
+
+ok = 0
+when string_eq(dns_resolve("localhost"), "127.0.0.1") == 1 {
+  ok = 1
+}
+fails = fails + (1 - ok)
+show concat("dns.localhost=", net_istr(ok))
+
+ok = 0
+when string_eq(dns_resolve(""), "") == 1 {
+  ok = 1
+}
+fails = fails + (1 - ok)
+show concat("dns.empty=", net_istr(ok))
+
+// Shell metacharacters are refused before any command is built.
+ok = 0
+when string_eq(dns_resolve("127.0.0.1;touch dns_injected"), "") == 1 {
+  ok = 1
+}
+fails = fails + (1 - ok)
+show concat("dns.injection-refused=", net_istr(ok))
+
+// .invalid never resolves; with or without getent the answer is "".
+ok = 0
+when string_eq(dns_resolve("no-such-host.invalid"), "") == 1 {
+  ok = 1
+}
+fails = fails + (1 - ok)
+show concat("dns.noanswer=", net_istr(ok))
+
+// --- socket_* loopback echo ----------------------------------------------
+hold listener = net_tcp_listen("127.0.0.1", 0)
+hold listen_ok = 0
+when len(listener) == 2 {
+  listen_ok = 1
+}
+show concat("tcp.listen=", net_istr(listen_ok))
+fails = fails + (1 - listen_ok)
+
+hold server = 0
+hold port = 0
+when listen_ok == 1 {
+  server = listener[0]
+  port = listener[1]
+}
+
+hold client = socket_connect("127.0.0.1", port)
+show concat("tcp.connect=", net_istr(client > 0))
+when client <= 0 {
+  fails = fails + 1
+}
+
+hold accepted = 0
+when client > 0 {
+  accepted = net_tcp_accept(server)
+}
+show concat("tcp.accept=", net_istr(accepted))
+when accepted != 1 {
+  fails = fails + 1
+}
+
+// socket_send honours the size argument: only the first 8 bytes go out.
+hold sent = 0
+when accepted == 1 {
+  sent = socket_send(client, "ping-12345", 8)
+}
+show concat("tcp.send=", net_istr(sent == 8))
+when sent != 8 {
+  fails = fails + 1
+}
+
+hold got = ""
+when accepted == 1 {
+  got = socket_recv(server, 64)
+}
+ok = 0
+when string_eq(got, "ping-123") == 1 {
+  ok = 1
+}
+show concat("tcp.recv=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Server replies; the client reads through socket_recv.
+hold reply_sent = 0
+when accepted == 1 {
+  reply_sent = net_socket_send(server, "pong")
+}
+hold reply = ""
+when reply_sent == 4 {
+  reply = socket_recv(client, 64)
+}
+ok = 0
+when string_eq(reply, "pong") == 1 {
+  ok = 1
+}
+show concat("tcp.reply=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Refusals: bad handle, zero size, oversized recv.
+ok = 0
+when socket_send(0, "x", 1) == 0 - 1 {
+  ok = 1
+}
+show concat("refuse.bad-handle=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+ok = 0
+when socket_send(client, "x", 0) == 0 - 1 {
+  ok = 1
+}
+show concat("refuse.zero-size=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+ok = 0
+when string_eq(socket_recv(0, 64), "") == 1 {
+  ok = 1
+}
+show concat("refuse.recv-handle=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+hold closed_client = socket_close(client)
+hold closed_server = socket_close(server)
+hold both_closed = closed_client == 1 and closed_server == 1
+show concat("tcp.close=", net_istr(both_closed))
+when closed_client != 1 {
+  fails = fails + 1
+}
+when closed_server != 1 {
+  fails = fails + 1
+}
+
+when fails == 0 {
+  show "net-done"
+}

@@ -320,7 +320,7 @@ contract.
 
 ### Stage 6 inventory, census and pin-order evidence
 
-The active worktree snapshot contains **125** `stdlib/*.sa` modules: **84**
+The active worktree snapshot contains **136** `stdlib/*.sa` modules: **95**
 referenced by maintained acceptance sources and **41** standalone/example-only.
 The baseline disposition table is exactly the 41 current standalone rows plus
 the four promoted December modules (`sxbn`, `sxcli`, `sxlog`, `sxretry`), with
@@ -329,7 +329,7 @@ no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
 not acceptance coverage.
 
 The prospective tracked source census at the final R07 closure snapshot is
-**1,063 `.sa` files / 8,145,056 bytes**. The Linguist attribute audit reports **558 generated paths**, including
+**1,088 `.sa` files / 8,318,368 bytes**. The Linguist attribute audit reports **562 generated paths**, including
 152 compiler-bundle chunks; no tracked C/H or shell implementation is present.
 The only foreign-language support paths are the two test-only Python oracle
 scripts and the Linux/Python runtime socket relay listed in

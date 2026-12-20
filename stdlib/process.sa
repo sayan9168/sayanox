@@ -1,0 +1,181 @@
+// stdlib/process.sa -- external process control via /bin/sh (prefix
+// process_).
+//
+// All three functions build shell command lines and run them with the
+// run_command builtin (sh -c, inherited stdout). Consequences, all
+// documented: command lines are SHELL-INTERPRETED (callers must not pass
+// untrusted text), stdout of spawned jobs leaks to this process's stdout
+// unless the caller redirects, and a fixed pidfile makes process_spawn
+// single-flight (concurrent spawns overwrite each other's pidfile).
+// seed-min refuses run_command (docs/BUILTINS.md) -> gen2/native only.
+//
+//   process_spawn(cmd, args) -> pid (>0), or -1 on failure. Starts
+//                               `cmd args` in the background and records
+//                               its pid; the job is reparented when the
+//                               short-lived shell exits.
+//   process_wait(pid)        -> 0 once the pid is gone (bounded poll,
+//                               about five seconds), -1 for pid <= 0 or
+//                               on timeout while it is still alive.
+//                               Exit status is NOT captured (the job is
+//                               not our child); 0 means "no longer
+//                               running".
+//   process_kill(pid, sig)   -> 1 when the signal was delivered, 0
+//                               otherwise (invalid pid/sig or kill(1)
+//                               failure).
+
+// Decimal text for a non-negative integer (seed-min has no numstr).
+make process_istr(n: num) -> str {
+  when n < 0 {
+    give "-"
+  }
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  hold go = 1
+  while go == 1 {
+    when v == 0 {
+      go = 0
+    }
+    when go == 1 {
+      hold d = v % 10
+      hold digit = chr(48 + d)
+      out = concat(digit, out)
+      v = v - d
+      v = v / 10
+    }
+  }
+  give out
+}
+
+// Decimal text -> number, -1 when empty or non-digit.
+make process_atoi(s: str) -> num {
+  hold n = len(s)
+  when n == 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  hold acc = 0
+  hold ok = 1
+  hold go = 1
+  while go == 1 {
+    when i >= n {
+      go = 0
+    }
+    when go == 1 {
+      hold c = sx_index(s, i)
+      // Stop at the first non-digit: pidfiles end with a newline.
+      when c < 48 {
+        go = 0
+      }
+      when go == 1 {
+        when c > 57 {
+          go = 0
+        }
+      }
+      when go == 1 {
+        acc = acc * 10
+        hold d = c - 48
+        acc = acc + d
+        i = i + 1
+      }
+    }
+  }
+  when acc == 0 {
+    when i == 0 {
+      give 0 - 1
+    }
+  }
+  give acc
+}
+
+// Wrap text in single quotes for sh (embedded ' becomes '').
+make process_shq(s: str) -> str {
+  hold out = "'"
+  hold i = 0
+  hold n = len(s)
+  while i < n {
+    hold c = chr(sx_index(s, i))
+    out = concat(out, c)
+    when string_eq(c, "'") == 1 {
+      out = concat(out, "'")
+    }
+    i = i + 1
+  }
+  give concat(out, "'")
+}
+
+// Start `cmd args` in the background; return its pid or -1. Single-flight
+// pidfile: /tmp/sx_process_spawn.pid (see header).
+make process_spawn(cmd: str, args: str) -> num {
+  when len(cmd) == 0 {
+    give 0 - 1
+  }
+  hold line = cmd
+  when len(args) > 0 {
+    line = concat(line, concat(" ", args))
+  }
+  hold pidfile = "/tmp/sx_process_spawn.pid"
+  hold script = concat(line, concat(" & echo $! > ", pidfile))
+  hold status = run_command(script)
+  when status != 0 {
+    give 0 - 1
+  }
+  hold text = read_file(pidfile)
+  hold pid = process_atoi(text)
+  hold cleaned = run_command(concat("rm -f ", pidfile))
+  when pid < 1 {
+    give 0 - 1
+  }
+  give pid
+}
+
+// Bounded poll: 50 tries of `sleep 0.1; kill -0 <pid>`.
+make process_wait(pid: num) -> num {
+  when pid < 1 {
+    give 0 - 1
+  }
+  hold ptext = process_istr(pid)
+  hold probe = concat("sleep 0.1; kill -0 ", concat(ptext, " 2>/dev/null"))
+  hold tries = 0
+  hold still = 1
+  hold go = 1
+  while go == 1 {
+    when tries >= 50 {
+      go = 0
+    }
+    when go == 1 {
+      hold st = run_command(probe)
+      when st != 0 {
+        still = 0
+        go = 0
+      }
+      tries = tries + 1
+    }
+  }
+  when still == 1 {
+    give 0 - 1
+  }
+  give 0
+}
+
+// Send `sig` to `pid` through kill(1).
+make process_kill(pid: num, sig: num) -> num {
+  when pid < 1 {
+    give 0
+  }
+  when sig < 1 {
+    give 0
+  }
+  when sig > 64 {
+    give 0
+  }
+  hold ptext = process_istr(pid)
+  hold stext = process_istr(sig)
+  hold status = run_command(concat("kill -s ", concat(stext, concat(" ", ptext))))
+  when status != 0 {
+    give 0
+  }
+  give 1
+}

@@ -1,0 +1,1058 @@
+// stdlib/xml.sa -- minimal XML reader (prefix xml_).
+//
+// xml_parse(text) packs one document into a flat JSON-like string that
+// stdlib/json_deep.sa can read: elements become objects whose keys are the
+// tag names, attributes are keys prefixed with "@", text content is the key
+// "#text", and repeated sibling tags become JSON arrays.  Example:
+//
+//   <a x="1"><b>hi</b><b>ho</b></a>
+//     -> {"a":{"@x":"1","b":[{"#text":"hi"},{"#text":"ho"}]}}
+//
+// xml_get(parsed, path) answers text reachable from an element path such as
+// "a/b/0/b/1" (zero-based index for repeated tags).  The path is resolved
+// first as given (so an attribute path like "a/@x" works), and then as the
+// element's "#text" child; a path that does not resolve answers "".
+//
+// Documented limitations (no silent approximation):
+//   * no DOCTYPE, processing instructions or comments in content (an XML
+//     declaration `<?xml ...?>` before the root is skipped);
+//   * no namespaces (a prefix is ordinary text in the tag name);
+//   * no CDATA sections; only the five predefined entities are decoded
+//     (&amp; &lt; &gt; &quot; &apos;), any other "&..." is refused;
+//   * attributes must use double quotes; text is kept verbatim;
+//   * a malformed document (unbalanced tags, junk after the root, stray
+//     "<" or ">") answers "" from xml_parse, and "" from xml_get on any
+//     path that does not resolve;
+//   * input is capped at xml_max_bytes() bytes (65536).
+// The module depends only on stdlib/json_deep.sa helpers and runs on
+// seed-min, gen2 and native_aot (./sx target test-stdlib-xml pins it).
+
+use "stdlib/json_deep.sa"
+
+make xml_max_bytes() -> num {
+  give 65536
+}
+
+make xml_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// One character at index i (jd_slice takes (start, length)).
+make xml_char(s: str, i: num) -> str {
+  give jd_slice(s, i, 1)
+}
+
+// Decode the five predefined entities; any other "&..." is refused with "".
+make xml_decode(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  hold n = len(s)
+  hold bad = 0
+  while i < n and bad == 0 {
+    hold c = xml_char(s, i)
+    hold amp = 0
+    when string_eq(c, "&") == 1 {
+      amp = 1
+    }
+    hold handled = 0
+    when amp == 1 {
+      hold hit = 0
+      when i + 5 <= n {
+        when string_eq(jd_slice(s, i, 5), "&amp;") == 1 {
+          out = concat(out, "&")
+          i = i + 5
+          hit = 1
+        }
+      }
+      when hit == 0 and i + 4 <= n {
+        when string_eq(jd_slice(s, i, 4), "&lt;") == 1 {
+          out = concat(out, "<")
+          i = i + 4
+          hit = 1
+        }
+      }
+      when hit == 0 and i + 4 <= n {
+        when string_eq(jd_slice(s, i, 4), "&gt;") == 1 {
+          out = concat(out, ">")
+          i = i + 4
+          hit = 1
+        }
+      }
+      when hit == 0 and i + 6 <= n {
+        when string_eq(jd_slice(s, i, 6), "&quot;") == 1 {
+          out = concat(out, "\"")
+          i = i + 6
+          hit = 1
+        }
+      }
+      when hit == 0 and i + 6 <= n {
+        when string_eq(jd_slice(s, i, 6), "&apos;") == 1 {
+          out = concat(out, "'")
+          i = i + 6
+          hit = 1
+        }
+      }
+      when hit == 0 {
+        bad = 1
+      }
+      when hit == 1 {
+        handled = 1
+      }
+    }
+    when amp == 0 {
+      out = concat(out, c)
+      i = i + 1
+    }
+    when amp == 1 and handled == 0 {
+      // unreachable when bad==1 (loop exits)
+      i = i + 1
+    }
+  }
+  when bad == 1 {
+    give ""
+  }
+  give out
+}
+
+// --- child assembly helpers -------------------------------------------
+
+// 1 when needle occurs in hay, else 0 (both plain strings).
+make xml_contains(hay: str, needle: str) -> num {
+  hold hn = len(hay)
+  hold nd = len(needle)
+  hold found = 0
+  hold room = 0
+  when hn >= nd {
+    when nd > 0 {
+      room = 1
+    }
+  }
+  when room == 1 {
+    hold i = 0
+    while i + nd <= hn and found == 0 {
+      hold hit = 1
+      hold j = 0
+      while j < nd and hit == 1 {
+        when string_eq(jd_slice(hay, i + j, 1), jd_slice(needle, j, 1)) == 0 {
+          hit = 0
+        }
+        j = j + 1
+      }
+      when hit == 1 {
+        found = 1
+      }
+      when hit == 0 {
+        i = i + 1
+      }
+    }
+  }
+  give found
+}
+
+// Index of the LAST occurrence of needle in hay, or -1.
+make xml_rfind(hay: str, needle: str) -> num {
+  hold hn = len(hay)
+  hold nd = len(needle)
+  hold at = -1
+  hold room = 0
+  when hn >= nd {
+    when nd > 0 {
+      room = 1
+    }
+  }
+  when room == 1 {
+    hold i = hn - nd
+    while i >= 0 and at < 0 {
+      hold hit = 1
+      hold j = 0
+      while j < nd and hit == 1 {
+        when string_eq(jd_slice(hay, i + j, 1), jd_slice(needle, j, 1)) == 0 {
+          hit = 0
+        }
+        j = j + 1
+      }
+      when hit == 1 {
+        at = i
+      }
+      when hit == 0 {
+        i = i - 1
+      }
+    }
+  }
+  give at
+}
+
+// End index (one past the last character) of the JSON value starting at
+// vstart: strings are skipped verbatim, containers matched by brace depth.
+// Answers -1 when the value never closes.
+make xml_value_end(v: str, vstart: num) -> num {
+  hold n = len(v)
+  hold i = vstart
+  hold depth = 0
+  hold in_str = 0
+  hold esc = 0
+  hold done = 0
+  hold at = -1
+  hold first = xml_char(v, vstart)
+  hold is_str = 0
+  when string_eq(first, "\"") == 1 {
+    is_str = 1
+  }
+  // String value: run to the closing quote (escapes honoured).
+  while done == 0 and is_str == 1 and i < n {
+    hold c = xml_char(v, i)
+    when in_str == 1 {
+      when esc == 1 {
+        esc = 0
+      }
+      when esc == 0 {
+        when string_eq(c, "\\") == 1 {
+          esc = 1
+        }
+        when string_eq(c, "\"") == 1 {
+          in_str = 0
+        }
+      }
+    } otherwise {
+      when string_eq(c, "\"") == 1 {
+        in_str = 1
+      }
+    }
+    i = i + 1
+    when in_str == 0 {
+      when i > vstart {
+        at = i
+        done = 1
+      }
+    }
+  }
+  // Container value: brace depth (strings skipped).
+  when done == 0 and is_str == 0 {
+    when string_eq(first, "{") == 0 {
+      when string_eq(first, "[") == 0 {
+        // Bare word / number / null: run to the value separator.
+        hold j = i
+        while done == 0 and j < n {
+          hold c = xml_char(v, j)
+          hold sep = 0
+          when string_eq(c, ",") == 1 {
+            sep = 1
+          }
+          when string_eq(c, "}") == 1 {
+            sep = 1
+          }
+          when string_eq(c, "]") == 1 {
+            sep = 1
+          }
+          when sep == 1 {
+            at = j
+            done = 1
+          }
+          when sep == 0 {
+            j = j + 1
+          }
+        }
+        when done == 0 {
+          at = n
+          done = 1
+        }
+      }
+    }
+  }
+  while done == 0 and i < n {
+    hold c = xml_char(v, i)
+    when in_str == 1 {
+      when esc == 1 {
+        esc = 0
+      }
+      when esc == 0 {
+        when string_eq(c, "\\") == 1 {
+          esc = 1
+        }
+        when string_eq(c, "\"") == 1 {
+          in_str = 0
+        }
+      }
+    } otherwise {
+      // Exclusive: a quote OPENS the string and must not also run the
+      // container checks in the same iteration (that double-toggle bug made
+      // every value look unterminated).
+      when string_eq(c, "\"") == 1 {
+        in_str = 1
+      } otherwise {
+        when string_eq(c, "{") == 1 {
+          depth = depth + 1
+        }
+        when string_eq(c, "[") == 1 {
+          depth = depth + 1
+        }
+        when string_eq(c, "}") == 1 {
+          depth = depth - 1
+        }
+        when string_eq(c, "]") == 1 {
+          depth = depth - 1
+        }
+        when depth == 0 {
+          at = i + 1
+          done = 1
+        }
+      }
+    }
+    i = i + 1
+  }
+  give at
+}
+
+// Append one ""key":value" child to the packed member string, converting
+// a repeated key into a JSON array (the last occurrence wins the search).
+// keyline is a newline-separated record of keys already present (tag names
+// cannot contain a newline).  Answers a struct with the updated pair.
+struct XmlKid {
+  ok
+  kids
+  keyline
+}
+
+hold xml_kid_w = XmlKid { ok: 0, kids: "", keyline: "" }
+
+make xml_kid_add(kids: str, keyline: str, frag: str) -> XmlKid {
+  // frag is ""key":value"; the key is the leading quoted token.
+  hold key = ""
+  hold ok = 1
+  hold i = 1
+  hold flen = len(frag)
+  hold done = 0
+  while done == 0 and i < flen {
+    hold c = xml_char(frag, i)
+    when string_eq(c, "\"") == 1 {
+      done = 1
+    }
+    when done == 0 {
+      key = concat(key, c)
+      i = i + 1
+    }
+  }
+  hold token = concat(key, "\n")
+  hold present = xml_contains(keyline, token)
+  hold out_kids = kids
+  hold out_line = keyline
+  when present == 0 {
+    when len(out_kids) > 0 {
+      out_kids = concat(out_kids, ",")
+    }
+    out_kids = concat(out_kids, frag)
+    out_line = concat(out_line, token)
+  }
+  when present == 1 {
+    // Locate the previous value for this key and splice it into an array.
+    hold needle = concat(concat("\"", concat(key, "\":")), "")
+    hold idx = xml_rfind(out_kids, needle)
+    when idx < 0 {
+      ok = 0
+    }
+    when ok == 1 {
+      hold vstart = idx + len(needle)
+      hold vend = xml_value_end(out_kids, vstart)
+      when vend < 0 {
+        ok = 0
+      }
+      when ok == 1 {
+        // Only the VALUE of the new fragment enters the array; its key
+        // prefix is dropped ("k":{a},{b} not "k":{a},"k":{b}).
+        hold fv = jd_slice(frag, len(needle), len(frag) - len(needle))
+        hold head = jd_slice(out_kids, 0, vstart)
+        hold tail = jd_slice(out_kids, vend, len(out_kids) - vend)
+        hold first = xml_char(out_kids, vstart)
+        // Only a JSON array value is spliced in place; objects, strings and
+        // bare words are wrapped into a fresh array.
+        hold is_arr = 0
+        when string_eq(first, "[") == 1 {
+          is_arr = 1
+        }
+        when is_arr == 0 {
+          // "k":value + new value -> "k":[value, new value]
+          hold inner = jd_slice(out_kids, vstart, vend - vstart)
+          hold wrapped = concat(concat(head, concat("[", inner)), concat(", ", concat(fv, concat("]", tail))))
+          out_kids = wrapped
+        }
+        when is_arr == 1 {
+          // Already an array: splice before the existing closing bracket
+          // (the value already starts with "[", so no bracket is added).
+          hold inner = jd_slice(out_kids, vstart, vend - vstart)
+          hold ilen = len(inner)
+          // drop the trailing "]" from inner
+          hold body = jd_slice(inner, 0, ilen - 1)
+          hold wrapped = concat(concat(head, body), concat(", ", concat(fv, concat("]", tail))))
+          out_kids = wrapped
+        }
+      }
+    }
+  }
+  hold out = XmlKid { ok: ok, kids: out_kids, keyline: out_line }
+  give out
+}
+
+// --- parser state ------------------------------------------------------
+
+struct XmlState {
+  ok
+  at
+  text
+}
+
+hold xml_state_w = XmlState { ok: 0, at: 0, text: "" }
+
+// Skip leading spaces, comments and `<?...?>` declarations; DOCTYPE and
+// other `<!...` declarations refuse.  Answers the index of the first
+// content character (or len(s) at end of input).
+make xml_skip(s: str) -> XmlState {
+  hold n = len(s)
+  hold at = 0
+  hold ok = 1
+  hold done = 0
+  while done == 0 and ok == 1 {
+    hold consumed = 0
+    when at < n {
+      hold c = xml_char(s, at)
+      hold sp = 0
+      when string_eq(c, " ") == 1 {
+        sp = 1
+      }
+      when string_eq(c, "\t") == 1 {
+        sp = 1
+      }
+      when string_eq(c, "\n") == 1 {
+        sp = 1
+      }
+      when string_eq(c, "\r") == 1 {
+        sp = 1
+      }
+      when sp == 1 {
+        at = at + 1
+        consumed = 1
+      }
+    }
+    hold is_comment = 0
+    when consumed == 0 and at + 4 <= n {
+      when string_eq(jd_slice(s, at, 4), "<!--") == 1 {
+        is_comment = 1
+      }
+    }
+    when is_comment == 1 {
+      hold stop = 0
+      hold j = at + 4
+      while stop == 0 and j + 3 <= n {
+        when string_eq(jd_slice(s, j, 3), "-->") == 1 {
+          stop = 1
+        }
+        when stop == 0 {
+          j = j + 1
+        }
+      }
+      when stop == 0 {
+        ok = 0
+      }
+      when stop == 1 {
+        at = j + 3
+        consumed = 1
+      }
+    }
+    hold is_pi = 0
+    when consumed == 0 and at + 2 <= n {
+      when string_eq(jd_slice(s, at, 2), "<?") == 1 {
+        is_pi = 1
+      }
+    }
+    when is_pi == 1 {
+      hold stop = 0
+      hold j = at + 2
+      while stop == 0 and j + 2 <= n {
+        when string_eq(jd_slice(s, j, 2), "?>") == 1 {
+          stop = 1
+        }
+        when stop == 0 {
+          j = j + 1
+        }
+      }
+      when stop == 0 {
+        ok = 0
+      }
+      when stop == 1 {
+        at = j + 2
+        consumed = 1
+      }
+    }
+    hold is_decl = 0
+    when consumed == 0 and at + 2 <= n {
+      when string_eq(jd_slice(s, at, 2), "<!") == 1 {
+        is_decl = 1
+      }
+    }
+    when is_decl == 1 {
+      // DOCTYPE and friends are refused (documented).
+      ok = 0
+    }
+    hold nothing = 0
+    when consumed == 0 {
+      nothing = 1
+    }
+    when nothing == 1 {
+      done = 1
+    }
+  }
+  hold out = XmlState { ok: ok, at: at, text: "" }
+  give out
+}
+
+// Read a name up to one of the terminator characters.
+make xml_read_name(s: str, at0: num) -> XmlState {
+  hold n = len(s)
+  hold at = at0
+  hold out = ""
+  hold ok = 0
+  hold done = 0
+  while done == 0 and at < n {
+    hold c = xml_char(s, at)
+    hold stop = 0
+    when string_eq(c, " ") == 1 {
+      stop = 1
+    }
+    when string_eq(c, ">") == 1 {
+      stop = 1
+    }
+    when string_eq(c, "/") == 1 {
+      stop = 1
+    }
+    when string_eq(c, "=") == 1 {
+      stop = 1
+    }
+    when string_eq(c, "\t") == 1 {
+      stop = 1
+    }
+    when string_eq(c, "\n") == 1 {
+      stop = 1
+    }
+    when string_eq(c, "\r") == 1 {
+      stop = 1
+    }
+    when string_eq(c, "<") == 1 {
+      stop = 1
+    }
+    when string_eq(c, "\"") == 1 {
+      stop = 1
+    }
+    when stop == 1 {
+      done = 1
+    }
+    when stop == 0 {
+      out = concat(out, c)
+      at = at + 1
+    }
+  }
+  when len(out) > 0 {
+    ok = 1
+  }
+  hold st = XmlState { ok: ok, at: at, text: out }
+  give st
+}
+
+// Parse an attribute list; positions the cursor just past the closing ">".
+// Answers the accumulated attribute JSON fragment ("" when none) or ok=0.
+make xml_attrs(s: str, at0: num) -> XmlState {
+  hold n = len(s)
+  hold at = at0
+  hold frag = ""
+  hold ok = 1
+  hold done = 0
+  while done == 0 and ok == 1 {
+    // Refuse running off the end before the tag closes.
+    when at >= n {
+      ok = 0
+    }
+    hold sp = 0
+    when ok == 1 and at < n {
+      hold c = xml_char(s, at)
+      when string_eq(c, " ") == 1 {
+        sp = 1
+      }
+      when string_eq(c, "\t") == 1 {
+        sp = 1
+      }
+      when string_eq(c, "\n") == 1 {
+        sp = 1
+      }
+      when string_eq(c, "\r") == 1 {
+        sp = 1
+      }
+    }
+    when sp == 1 {
+      at = at + 1
+    }
+    hold gt = 0
+    when ok == 1 and sp == 0 and at < n {
+      when string_eq(xml_char(s, at), ">") == 1 {
+        gt = 1
+      }
+    }
+    when gt == 1 {
+      done = 1
+      at = at + 1
+    }
+    hold closing = 0
+    when ok == 1 and sp == 0 and gt == 0 and at + 1 < n {
+      when string_eq(jd_slice(s, at, 2), "/>") == 1 {
+        closing = 1
+      }
+    }
+    when closing == 1 {
+      done = 1
+      at = at + 2
+    }
+    hold want_name = 0
+    when ok == 1 and done == 0 and sp == 0 {
+      want_name = 1
+    }
+    when want_name == 1 {
+      hold nm = xml_read_name(s, at)
+      when nm.ok == 0 {
+        ok = 0
+      }
+      when nm.ok == 1 {
+        at = nm.at
+        hold eq = 0
+        when at < n {
+          when string_eq(xml_char(s, at), "=") == 1 {
+            eq = 1
+          }
+        }
+        when eq == 0 {
+          ok = 0
+        }
+        when eq == 1 {
+          at = at + 1
+          hold is_q = 0
+          when at < n {
+            when string_eq(xml_char(s, at), "\"") == 1 {
+              is_q = 1
+            }
+          }
+          when is_q == 0 {
+            // Attributes must use double quotes (documented).
+            ok = 0
+          }
+          when is_q == 1 {
+            at = at + 1
+            hold v = ""
+            hold stop = 0
+            while stop == 0 and at < n {
+              hold c = xml_char(s, at)
+              when string_eq(c, "\"") == 1 {
+                stop = 1
+              }
+              when stop == 0 {
+                v = concat(v, c)
+                at = at + 1
+              }
+            }
+            when stop == 0 {
+              ok = 0
+            }
+            when stop == 1 {
+              at = at + 1
+              hold dec = xml_decode(v)
+              hold dec_bad = 0
+              when len(v) > 0 {
+                when string_eq(dec, "") == 1 {
+                  dec_bad = 1
+                }
+              }
+              when dec_bad == 1 {
+                ok = 0
+              }
+              when ok == 1 {
+                // Duplicate attribute names are refused (XML forbids them).
+                hold akey = concat("\"@", concat(nm.text, "\":"))
+                hold seen = xml_contains(frag, akey)
+                when seen == 1 {
+                  ok = 0
+                }
+                when ok == 1 {
+                  when len(frag) > 0 {
+                    frag = concat(frag, ",")
+                  }
+                  frag = concat(frag, concat(concat("\"@", concat(nm.text, "\":")), concat("\"", concat(dec, "\""))))
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  hold out = XmlState { ok: ok, at: at, text: frag }
+  give out
+}
+
+// Parse one element (open tag, children, matching close tag) starting at
+// at0.  Answers the fragment "\"name\":{...}" or ok=0.
+make xml_element(s: str, at0: num) -> XmlState {
+  hold n = len(s)
+  hold at = at0
+  hold ok = 1
+  hold name = ""
+  hold open = 0
+  when at + 1 <= n {
+    when string_eq(xml_char(s, at), "<") == 1 {
+      open = 1
+    }
+  }
+  when open == 0 {
+    ok = 0
+  }
+  hold slash = 0
+  when ok == 1 and at + 1 < n {
+    when string_eq(xml_char(s, at + 1), "/") == 1 {
+      slash = 1
+    }
+  }
+  when slash == 1 {
+    // A closing tag where an element was expected.
+    ok = 0
+  }
+  hold qmark = 0
+  when ok == 1 and at + 1 < n {
+    when string_eq(xml_char(s, at + 1), "?") == 1 {
+      qmark = 1
+    }
+  }
+  when qmark == 1 {
+    // Processing instructions inside content are refused (documented).
+    ok = 0
+  }
+  hold decl = 0
+  when ok == 1 and at + 2 <= n {
+    when string_eq(jd_slice(s, at + 1, 2), "!") == 1 {
+      decl = 1
+    }
+  }
+  when decl == 1 {
+    ok = 0
+  }
+  // Struct-returning calls are bound once (native_aot refuses reassigning a
+  // struct hold), so their fields are copied into plain locals.
+  hold nm_ok = 0
+  hold nm_at = at
+  hold nm_text = ""
+  when ok == 1 {
+    hold nm = xml_read_name(s, at + 1)
+    nm_ok = nm.ok
+    nm_at = nm.at
+    nm_text = nm.text
+    when nm_ok == 0 {
+      ok = 0
+    }
+    when nm_ok == 1 {
+      at = nm_at
+      name = nm_text
+    }
+  }
+  hold at_ok = 0
+  hold at_at = at
+  hold at_frag = ""
+  when ok == 1 {
+    hold attrs = xml_attrs(s, at)
+    at_ok = attrs.ok
+    at_at = attrs.at
+    at_frag = attrs.text
+    when at_ok == 0 {
+      ok = 0
+    }
+    when at_ok == 1 {
+      at = at_at
+    }
+  }
+  // Detect the self-closing form: the two characters just consumed.
+  hold selfclose = 0
+  when ok == 1 and at >= 2 {
+    when string_eq(jd_slice(s, at - 2, 2), "/>") == 1 {
+      selfclose = 1
+    }
+  }
+  hold kids = ""
+  hold keyline = ""
+  when ok == 1 and selfclose == 0 {
+    hold textbuf = ""
+    hold done = 0
+    while done == 0 and ok == 1 {
+      when at >= n {
+        ok = 0
+      }
+      hold c = ""
+      when at < n {
+        c = xml_char(s, at)
+      }
+      hold is_lt = 0
+      when string_eq(c, "<") == 1 {
+        is_lt = 1
+      }
+      hold closing = 0
+      when is_lt == 1 and at + 1 < n {
+        when string_eq(jd_slice(s, at, 2), "</") == 1 {
+          closing = 1
+        }
+      }
+      when closing == 1 {
+        hold cn = xml_read_name(s, at + 2)
+        hold cn_ok = 0
+        when cn.ok == 1 {
+          cn_ok = 1
+        }
+        hold same = 0
+        when cn_ok == 1 {
+          when string_eq(cn.text, name) == 1 {
+            same = 1
+          }
+        }
+        hold gt_ok = 0
+        when cn_ok == 1 and cn.at < n {
+          when string_eq(xml_char(s, cn.at), ">") == 1 {
+            gt_ok = 1
+          }
+        }
+        when cn_ok == 0 {
+          ok = 0
+        }
+        when cn_ok == 1 and same == 0 {
+          ok = 0
+        }
+        when cn_ok == 1 and same == 1 and gt_ok == 0 {
+          ok = 0
+        }
+        when cn_ok == 1 and same == 1 and gt_ok == 1 {
+          at = cn.at + 1
+          done = 1
+        }
+      }
+      hold nested = 0
+      when is_lt == 1 and closing == 0 {
+        nested = 1
+      }
+      when nested == 1 {
+        when at + 2 <= n {
+          when string_eq(jd_slice(s, at, 2), "<!") == 1 {
+            nested = 0
+            ok = 0
+          }
+        }
+        when at + 2 <= n {
+          when string_eq(jd_slice(s, at, 2), "<?") == 1 {
+            nested = 0
+            ok = 0
+          }
+        }
+      }
+      when nested == 1 {
+        hold sub = xml_element(s, at)
+        when sub.ok == 0 {
+          ok = 0
+        }
+        when sub.ok == 1 {
+          at = sub.at
+          when len(textbuf) > 0 {
+            // Text before this child becomes the "#text" member alongside
+            // the children.  A SECOND text run (mixed content interleaved
+            // with children) is refused -- documented limitation.
+            hold tdec = xml_decode(textbuf)
+            hold tbad = 0
+            when string_eq(tdec, "") == 1 {
+              tbad = 1
+            }
+            when tbad == 1 {
+              ok = 0
+            }
+            when tbad == 0 {
+              hold tfrag = concat("\"#text\":", concat("\"", concat(tdec, "\"")))
+              hold again = xml_contains(keyline, "#text\n")
+              when again == 1 {
+                ok = 0
+              }
+              when ok == 1 {
+                hold fresh = xml_kid_add(kids, keyline, tfrag)
+                when fresh.ok == 0 {
+                  ok = 0
+                }
+                when fresh.ok == 1 {
+                  kids = fresh.kids
+                  keyline = fresh.keyline
+                }
+              }
+            }
+            textbuf = ""
+          }
+          when ok == 1 {
+            // sub.text is already the "\"name\":{...}" fragment; repeated
+            // sibling tags are converted to a JSON array by xml_kid_add.
+            hold fresh = xml_kid_add(kids, keyline, sub.text)
+            when fresh.ok == 0 {
+              ok = 0
+            }
+            when fresh.ok == 1 {
+              kids = fresh.kids
+              keyline = fresh.keyline
+            }
+          }
+        }
+      }
+      hold plain = 0
+      when done == 0 and ok == 1 and is_lt == 0 {
+        plain = 1
+      }
+      when plain == 1 {
+        textbuf = concat(textbuf, c)
+        at = at + 1
+      }
+      // A "<" that is neither a close tag nor the start of a child (after
+      // the nested checks above set ok=0) would spin forever; the ok flag
+      // always ends the loop in that case.
+    }
+    when ok == 1 {
+      when len(textbuf) > 0 {
+        hold tdec = xml_decode(textbuf)
+        hold tbad = 0
+        when string_eq(tdec, "") == 1 {
+          tbad = 1
+        }
+        when tbad == 1 {
+          ok = 0
+        }
+        when tbad == 0 {
+          hold tfrag = concat("\"#text\":", concat("\"", concat(tdec, "\"")))
+          hold again = xml_contains(keyline, "#text\n")
+          when again == 1 {
+            // A second text run is refused (documented).
+            ok = 0
+          }
+          when ok == 1 {
+            hold fresh = xml_kid_add(kids, keyline, tfrag)
+            when fresh.ok == 0 {
+              ok = 0
+            }
+            when fresh.ok == 1 {
+              kids = fresh.kids
+              keyline = fresh.keyline
+            }
+          }
+        }
+      }
+    }
+  }
+  hold body = ""
+  when ok == 1 {
+    hold has_kids = 0
+    when len(kids) > 0 {
+      has_kids = 1
+    }
+    hold has_attrs = 0
+    when len(at_frag) > 0 {
+      has_attrs = 1
+    }
+    when has_kids == 1 and has_attrs == 1 {
+      body = concat(concat(at_frag, ","), kids)
+    }
+    when has_kids == 1 and has_attrs == 0 {
+      body = kids
+    }
+    when has_kids == 0 and has_attrs == 1 {
+      body = at_frag
+    }
+    when has_kids == 0 and has_attrs == 0 {
+      body = "\"#text\":\"\""
+    }
+  }
+  hold frag = ""
+  when ok == 1 {
+    frag = concat(concat("\"", concat(name, "\":{")), concat(body, "}"))
+  }
+  hold out = XmlState { ok: ok, at: at, text: frag }
+  give out
+}
+
+make xml_parse(text: str) -> str {
+  hold bad = ""
+  hold n = len(text)
+  when n < 3 {
+    give bad
+  }
+  when n > xml_max_bytes() {
+    give bad
+  }
+  hold st = xml_skip(text)
+  when st.ok == 0 {
+    give bad
+  }
+  hold el = xml_element(text, st.at)
+  when el.ok == 0 {
+    give bad
+  }
+  // Only whitespace may follow the root element.
+  hold tail = xml_skip(jd_slice(text, el.at, n - el.at))
+  when tail.ok == 0 {
+    give bad
+  }
+  hold at_end = 0
+  when tail.at >= len(jd_slice(text, el.at, n - el.at)) {
+    at_end = 1
+  }
+  when at_end == 0 {
+    give bad
+  }
+  // The root fragment is "\"name\":{...}"; wrap it in one object.
+  hold root = concat("{", concat(el.text, "}"))
+  give root
+}
+
+// Resolve an element/attribute path (segments separated by "/") and answer
+// its text: first the value the path points at directly (attribute keys
+// work here), else the "#text" member of the element it points at.
+make xml_get(parsed: str, path: str) -> str {
+  // Convert "a/b/0" to the json_deep dotted form "a.b.0".
+  hold dotted = ""
+  hold i = 0
+  hold n = len(path)
+  while i < n {
+    hold c = xml_char(path, i)
+    hold sep = 0
+    when string_eq(c, "/") == 1 {
+      sep = 1
+    }
+    when sep == 1 {
+      dotted = concat(dotted, ".")
+    }
+    when sep == 0 {
+      dotted = concat(dotted, c)
+    }
+    i = i + 1
+  }
+  hold direct = jd_text(parsed, dotted)
+  when len(direct) > 0 {
+    give direct
+  }
+  hold txt = ""
+  when len(dotted) > 0 {
+    txt = jd_text(parsed, concat(dotted, ".#text"))
+  }
+  when len(dotted) == 0 {
+    txt = jd_text(parsed, "#text")
+  }
+  give txt
+}

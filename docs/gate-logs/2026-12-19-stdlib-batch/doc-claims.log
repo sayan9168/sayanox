@@ -1,0 +1,11 @@
+[OK] native tool: sxgates
+[OK] native tool: sxbuild
+[OK] stdlib inventory controls: 4 positive, 8 negative
+  stdlib inventory: 136 tracked; 95 maintained references; 41 standalone
+  driver commands: 167 unique documented targets/tools preflighted through root sx; root tool build/refusal checked
+  Unicode provenance: 17 first-party payloads match pinned blobs, bytes and SHA256
+  Linguist census: 562 generated paths; 152 bundle chunks; 1088 tracked .sa files; 8,318,368 bytes
+  native32 boundary: cross-target scalar FP, 144/9 refusals and separate read/list heaps pinned
+[OK] current-guide consistency: 53 active guides + labelled history, 42 stale-claim negative controls, driver/register/stdlib/Linguist audits (not exhaustive prose verification)
+[OK] Sayanox evidence audit: test-doc-claims
+[OK] sxbuild target: test-doc-claims

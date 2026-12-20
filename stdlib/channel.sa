@@ -1,0 +1,147 @@
+// stdlib/channel.sa -- message channel over a spawned /bin/cat pipe
+// (prefix chan_).
+//
+// chan_create spawns /bin/cat as the byte relay; messages are length
+// framed ("<size>\n" + payload) so payloads may contain newlines. The
+// relay only works while the child is alive; at most eight channels
+// exist at once because that is the runtime's child limit. seed-min
+// refuses spawn/child_* (docs/BUILTINS.md) -> gen2/native only.
+//
+//   chan_create()             -> channel handle (0 on failure)
+//   chan_send(ch, data, size) -> 1 on success, 0 on failure; sends the
+//                                first `size` bytes of data (clamped to
+//                                its length)
+//   chan_recv(ch, buf, size)  -> the next message as a string, or "" on
+//                                failure/EOF. `buf` and `size` are
+//                                accepted for API shape only: messages
+//                                are read whole (documented limitation,
+//                                no partial reads)
+//   chan_close(ch)            -> cat's exit status after stdin closes
+
+// Decimal text for a non-negative integer (seed-min has no numstr).
+make chan_istr(n: num) -> str {
+  when n < 0 {
+    give "-"
+  }
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  hold go = 1
+  while go == 1 {
+    when v == 0 {
+      go = 0
+    }
+    when go == 1 {
+      hold d = v % 10
+      hold digit = chr(48 + d)
+      out = concat(digit, out)
+      v = v - d
+      v = v / 10
+    }
+  }
+  give out
+}
+
+// Decimal text -> number, -1 when empty or non-digit.
+make chan_atoi(s: str) -> num {
+  hold n = len(s)
+  when n == 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  hold acc = 0
+  hold ok = 1
+  hold go = 1
+  while go == 1 {
+    when i >= n {
+      go = 0
+    }
+    when go == 1 {
+      hold c = sx_index(s, i)
+      when c < 48 {
+        ok = 0
+        go = 0
+      }
+      when go == 1 {
+        when c > 57 {
+          ok = 0
+          go = 0
+        }
+      }
+      when go == 1 {
+        acc = acc * 10
+        hold d = c - 48
+        acc = acc + d
+        i = i + 1
+      }
+    }
+  }
+  when ok == 0 {
+    give 0 - 1
+  }
+  give acc
+}
+
+// Spawn the /bin/cat relay. Absolute path: spawn takes no PATH search.
+make chan_create() -> num {
+  give spawn("/bin/cat")
+}
+
+// Send one framed message (first `size` bytes of data).
+make chan_send(ch: num, data: str, size: num) -> num {
+  when ch < 1 {
+    give 0
+  }
+  when ch > 8 {
+    give 0
+  }
+  when size <= 0 {
+    give 0
+  }
+  hold n = size
+  hold dlen = len(data)
+  when n > dlen {
+    n = dlen
+  }
+  hold payload = ""
+  hold i = 0
+  while i < n {
+    hold c = chr(sx_index(data, i))
+    payload = concat(payload, c)
+    i = i + 1
+  }
+  hold frame = concat(chan_istr(n), concat("\n", payload))
+  give child_send(ch, frame)
+}
+
+// Receive one whole message. buf/size are shape-only (see header).
+make chan_recv(ch: num, buf: str, size: num) -> str {
+  when ch < 1 {
+    give ""
+  }
+  when ch > 8 {
+    give ""
+  }
+  hold header = child_line(ch)
+  hold n = chan_atoi(header)
+  when n < 0 {
+    give ""
+  }
+  when n == 0 {
+    give ""
+  }
+  give child_recv(ch, n)
+}
+
+// Close stdin; cat flushes and exits, giving its status.
+make chan_close(ch: num) -> num {
+  when ch < 1 {
+    give 0 - 1
+  }
+  when ch > 8 {
+    give 0 - 1
+  }
+  give child_close(ch)
+}

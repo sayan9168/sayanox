@@ -14,7 +14,12 @@
 // Explicitly unsupported and refused: multiline strings/arrays, dotted or
 // quoted keys/tables, arrays of tables, inline tables, floats, dates/times,
 // radix-prefixed integers, integer separators, and TOML local-time syntax. The
-// table is functional: parse returns a packed CSV table with columns
+// table is functional: `toml_to_json` converts it into a JSON object string
+// (string values quoted, integers/booleans as literals, arrays as JSON
+// arrays) that `json_deep` can query, and `toml_parse_json` parses text
+// straight to that JSON; both return `""` on refusal. The JSON form puts
+// root-level keys at the top level and each `[section]` under its name (a
+// root key colliding with a section name is refused). parse returns a packed CSV table with columns
 // section/key/type/value. Scalar values are strings; `toml_array_at` and
 // `toml_array_type` access array members. `toml_write` emits canonical LF text.
 // This byte-string library is NUL-free, so TOML U+0000 escapes are refused.
@@ -22,6 +27,7 @@
 use "stdlib/csv.sa"
 use "stdlib/csv_table.sa"
 use "stdlib/utf8.sa"
+use "stdlib/json_util.sa"
 
 make toml_max_bytes() -> num {
   give 65536
@@ -973,4 +979,589 @@ make toml_write(table: str) -> str {
     i = i + 1
   }
   give out
+}
+
+
+// --- JSON bridge --------------------------------------------------------
+
+// One entry value -> its JSON text (strings quoted+escaped, integers and
+// booleans verbatim, arrays as JSON arrays). Refused kinds give "".
+// NOTE: every loop below avoids compound `and`/`or` conditions on purpose:
+// seed-min miscompiles some of them once a program grows (reproduced), so
+// each condition gets its own guard with an explicit skip of the body.
+make toml_json_value(kind: str, value: str) -> str {
+  when string_eq(kind, "string") == 1 {
+    give concat("\"", concat(j_escape(value), "\""))
+  }
+  when string_eq(kind, "integer") == 1 {
+    give value
+  }
+  when string_eq(kind, "boolean") == 1 {
+    give value
+  }
+  when string_eq(kind, "array") == 1 {
+    hold n = toml_pack_count(value)
+    when n < 0 {
+      give ""
+    }
+    hold out = "["
+    hold i = 0
+    hold ok = 1
+    hold go = 1
+    while go == 1 {
+      when i >= n {
+        go = 0
+      }
+      when ok == 0 {
+        go = 0
+      }
+      when go == 1 {
+        hold pair = toml_pack_at(value, i)
+        hold ek = toml_pack_at(pair, 0)
+        hold ev = toml_pack_at(pair, 1)
+        hold piece = toml_json_value(ek, ev)
+        when len(piece) == 0 {
+          ok = 0
+        }
+        when ok == 1 {
+          when i > 0 {
+            out = concat(out, ", ")
+          }
+          out = concat(out, piece)
+        }
+        i = i + 1
+      }
+    }
+    when ok == 0 {
+      give ""
+    }
+    give concat(out, "]")
+  }
+  give ""
+}
+
+// Convert a parsed packed table (""/"!" -> "") into a JSON object string.
+// Two passes, no state machine: first the ordered unique section names,
+// then one body per group (root keys first, at the top level), finally the
+// section objects are appended with toml_kid_add (duplicate keys inside
+// one object become arrays). The assembly helpers below are a
+// self-contained copy of the XML module's child assembly: seed-min
+// miscompiles later compound conditions once any struct-returning
+// function is compiled into the program (reproduced with the XML module's
+// struct-returning kid-add breaking toml_line_end), so this module stays
+// struct-free and returns the two updated fields as a packed CSV row.
+make toml_to_json(table: str) -> str {
+  when len(table) == 0 {
+    give ""
+  }
+  when string_eq(table, "!") == 1 {
+    give ""
+  }
+  hold rows = ct_row_count(table)
+  when rows < 2 {
+    give ""
+  }
+  // Pass 1: ordered unique non-root section names (root section "" is
+  // handled separately and never enters this list).
+  hold sec_names = ""
+  hold i = 1
+  hold collecting = 1
+  while collecting == 1 {
+    when i >= rows {
+      collecting = 0
+    }
+    when collecting == 1 {
+      hold sec = ct_cell(table, i, 0)
+      hold is_root = 0
+      when string_eq(sec, "") == 1 {
+        is_root = 1
+      }
+      // Dedup by exact csv field compare: a \n-suffixed needle never
+      // matches csv_push fields (reproduced), so scan the list instead.
+      hold dup = 0
+      when is_root == 0 {
+        hold c = 0
+        hold cgo = 1
+        while cgo == 1 {
+          hold cn = csv_count(sec_names)
+          when c >= cn {
+            cgo = 0
+          }
+          when cgo == 1 {
+            when string_eq(csv_at(sec_names, c), sec) == 1 {
+              dup = 1
+              cgo = 0
+            }
+            c = c + 1
+          }
+        }
+      }
+      when is_root == 0 {
+        when dup == 0 {
+          sec_names = csv_push(sec_names, sec)
+        }
+      }
+      i = i + 1
+    }
+  }
+  // Pass 2a: root-level body (rows whose section is "").
+  hold root_body = ""
+  hold root_keys = ""
+  hold j = 1
+  hold rooting = 1
+  while rooting == 1 {
+    when j >= rows {
+      rooting = 0
+    }
+    when rooting == 1 {
+      hold sec = ct_cell(table, j, 0)
+      when string_eq(sec, "") == 1 {
+        hold key = ct_cell(table, j, 1)
+        hold kind = ct_cell(table, j, 2)
+        hold value = ct_cell(table, j, 3)
+        hold piece = toml_json_value(kind, value)
+        when len(piece) == 0 {
+          give ""
+        }
+        hold kpart = concat(key, "\":")
+        hold open_q = concat("\"", kpart)
+        hold frag = concat(open_q, piece)
+        hold updated = toml_kid_add(root_body, root_keys, frag)
+        when len(updated) == 0 {
+          give ""
+        }
+        root_body = csv_at(updated, 0)
+        root_keys = csv_at(updated, 1)
+      }
+      j = j + 1
+    }
+  }
+  // Pass 2b: one body per section, then append it as an object member.
+  hold members = root_body
+  hold keyline = root_keys
+  hold sn = csv_count(sec_names)
+  hold k = 0
+  hold adding = 1
+  while adding == 1 {
+    when k >= sn {
+      adding = 0
+    }
+    when adding == 1 {
+      hold sname = csv_at(sec_names, k)
+      hold sbody = ""
+      hold skeys = ""
+      hold r = 1
+      hold scanning = 1
+      while scanning == 1 {
+        when r >= rows {
+          scanning = 0
+        }
+        when scanning == 1 {
+          hold sec = ct_cell(table, r, 0)
+          when string_eq(sec, sname) == 1 {
+            hold key = ct_cell(table, r, 1)
+            hold kind = ct_cell(table, r, 2)
+            hold value = ct_cell(table, r, 3)
+            hold piece = toml_json_value(kind, value)
+            when len(piece) == 0 {
+              give ""
+            }
+            hold kpart = concat(key, "\":")
+            hold open_q = concat("\"", kpart)
+            hold frag = concat(open_q, piece)
+            hold updated = toml_kid_add(sbody, skeys, frag)
+            when len(updated) == 0 {
+              give ""
+            }
+            sbody = csv_at(updated, 0)
+            skeys = csv_at(updated, 1)
+          }
+          r = r + 1
+        }
+      }
+      // Root keys and section names share one namespace: a collision would
+      // silently produce an array, so it is refused instead.
+      when toml_contains(keyline, concat(sname, "\n")) == 1 {
+        give ""
+      }
+      hold spart = concat(sname, "\":")
+      hold open_q2 = concat("\"", spart)
+      hold brace_in = concat("{", sbody)
+      hold brace_out = concat(brace_in, "}")
+      hold sfrag = concat(open_q2, brace_out)
+      hold updated2 = toml_kid_add(members, keyline, sfrag)
+      when len(updated2) == 0 {
+        give ""
+      }
+      members = csv_at(updated2, 0)
+      keyline = csv_at(updated2, 1)
+      k = k + 1
+    }
+  }
+  give concat("{", concat(members, "}"))
+}
+
+// Parse TOML text straight to the json_deep-consumable object form ("" on
+// refusal) -- toml_parse + toml_to_json in one call.
+make toml_parse_json(text: str) -> str {
+  give toml_to_json(toml_parse(text))
+}
+
+// --- JSON assembly (self-contained; see the note in toml_to_json) --------
+
+make toml_char(s: str, i: num) -> str {
+  give toml_sub(s, i, i + 1)
+}
+
+make toml_contains(hay: str, needle: str) -> num {
+  hold hn = len(hay)
+  hold nd = len(needle)
+  hold found = 0
+  hold room = 0
+  when hn >= nd {
+    when nd > 0 {
+      room = 1
+    }
+  }
+  when room == 1 {
+    hold i = 0
+    hold go = 1
+    while go == 1 {
+      hold limit = i + nd
+      when limit > hn {
+        go = 0
+      }
+      when found == 1 {
+        go = 0
+      }
+      when go == 1 {
+        hold hit = 1
+        hold j = 0
+        hold jgo = 1
+        while jgo == 1 {
+          when j >= nd {
+            jgo = 0
+          }
+          when hit == 0 {
+            jgo = 0
+          }
+          when jgo == 1 {
+            when string_eq(toml_sub(hay, i + j, i + j + 1), toml_sub(needle, j, j + 1)) == 0 {
+              hit = 0
+            }
+            j = j + 1
+          }
+        }
+        when hit == 1 {
+          found = 1
+        }
+        when hit == 0 {
+          i = i + 1
+        }
+      }
+    }
+  }
+  give found
+}
+
+// Index of the LAST occurrence of needle in hay, or -1.
+make toml_rfind(hay: str, needle: str) -> num {
+  hold hn = len(hay)
+  hold nd = len(needle)
+  hold at = -1
+  hold room = 0
+  when hn >= nd {
+    when nd > 0 {
+      room = 1
+    }
+  }
+  when room == 1 {
+    hold i = hn - nd
+    hold go = 1
+    while go == 1 {
+      when i < 0 {
+        go = 0
+      }
+      when at >= 0 {
+        go = 0
+      }
+      when go == 1 {
+        hold hit = 1
+        hold j = 0
+        hold jgo = 1
+        while jgo == 1 {
+          when j >= nd {
+            jgo = 0
+          }
+          when hit == 0 {
+            jgo = 0
+          }
+          when jgo == 1 {
+            when string_eq(toml_sub(hay, i + j, i + j + 1), toml_sub(needle, j, j + 1)) == 0 {
+              hit = 0
+            }
+            j = j + 1
+          }
+        }
+        when hit == 1 {
+          at = i
+        }
+        when hit == 0 {
+          i = i - 1
+        }
+      }
+    }
+  }
+  give at
+}
+
+// End index (one past the last character) of the JSON value starting at
+// vstart: strings run to the closing quote, containers by brace depth and
+// bare words to the next separator. -1 when the value never closes.
+make toml_value_end(v: str, vstart: num) -> num {
+  hold n = len(v)
+  hold i = vstart
+  hold depth = 0
+  hold in_str = 0
+  hold esc = 0
+  hold done = 0
+  hold at = -1
+  hold first = toml_char(v, vstart)
+  hold is_str = 0
+  when string_eq(first, "\"") == 1 {
+    is_str = 1
+  }
+  // String value: run to the closing quote (escapes honoured).
+  hold sgo = 1
+  while sgo == 1 {
+    when done == 1 {
+      sgo = 0
+    }
+    when is_str == 0 {
+      sgo = 0
+    }
+    when i >= n {
+      sgo = 0
+    }
+    when sgo == 1 {
+      hold c = toml_char(v, i)
+      when in_str == 1 {
+        when esc == 1 {
+          esc = 0
+        }
+        when esc == 0 {
+          when string_eq(c, "\\") == 1 {
+            esc = 1
+          }
+          when string_eq(c, "\"") == 1 {
+            in_str = 0
+          }
+        }
+      } otherwise {
+        when string_eq(c, "\"") == 1 {
+          in_str = 1
+        }
+      }
+      i = i + 1
+      when in_str == 0 {
+        when i > vstart {
+          at = i
+          done = 1
+        }
+      }
+    }
+  }
+  // Container / bare-word value.
+  hold cgo = 1
+  while cgo == 1 {
+    when done == 1 {
+      cgo = 0
+    }
+    when is_str == 1 {
+      cgo = 0
+    }
+    when cgo == 1 {
+      when string_eq(first, "{") == 1 {
+        cgo = 0
+      }
+    }
+    when cgo == 1 {
+      when string_eq(first, "[") == 1 {
+        cgo = 0
+      }
+    }
+    when cgo == 1 {
+      // Bare word / number / null: run to the value separator.
+      hold j = i
+      hold jgo = 1
+      while jgo == 1 {
+        when j >= n {
+          jgo = 0
+          at = n
+          done = 1
+        }
+        when jgo == 1 {
+          hold c = toml_char(v, j)
+          hold sep = 0
+          when string_eq(c, ",") == 1 {
+            sep = 1
+          }
+          when string_eq(c, "}") == 1 {
+            sep = 1
+          }
+          when string_eq(c, "]") == 1 {
+            sep = 1
+          }
+          when sep == 1 {
+            at = j
+            done = 1
+            jgo = 0
+          }
+          when sep == 0 {
+            j = j + 1
+          }
+        }
+      }
+      cgo = 0
+    }
+  }
+  // Container value: brace depth (strings skipped).
+  hold dgo = 1
+  while dgo == 1 {
+    when done == 1 {
+      dgo = 0
+    }
+    when i >= n {
+      dgo = 0
+    }
+    when dgo == 1 {
+      hold c = toml_char(v, i)
+      when in_str == 1 {
+        when esc == 1 {
+          esc = 0
+        }
+        when esc == 0 {
+          when string_eq(c, "\\") == 1 {
+            esc = 1
+          }
+          when string_eq(c, "\"") == 1 {
+            in_str = 0
+          }
+        }
+      } otherwise {
+        // Exclusive: a quote OPENS the string and must not also run the
+        // container checks in the same iteration.
+        when string_eq(c, "\"") == 1 {
+          in_str = 1
+        } otherwise {
+          when string_eq(c, "{") == 1 {
+            depth = depth + 1
+          }
+          when string_eq(c, "[") == 1 {
+            depth = depth + 1
+          }
+          when string_eq(c, "}") == 1 {
+            depth = depth - 1
+          }
+          when string_eq(c, "]") == 1 {
+            depth = depth - 1
+          }
+          when depth == 0 {
+            at = i + 1
+            done = 1
+          }
+        }
+      }
+      i = i + 1
+    }
+  }
+  give at
+}
+
+// Append one "\"key\":value\" child to the packed member string, turning
+// a repeated key into a JSON array. Returns a packed CSV row of the two
+// updated fields (members, keyline), or "" on refusal. Struct-free on
+// purpose (seed-min constraint, see toml_to_json).
+make toml_kid_add(kids: str, keyline: str, frag: str) -> str {
+  hold key = ""
+  hold ok = 1
+  hold i = 1
+  hold flen = len(frag)
+  hold done = 0
+  hold scanning = 1
+  while scanning == 1 {
+    when done == 1 {
+      scanning = 0
+    }
+    when i >= flen {
+      scanning = 0
+      done = 1
+    }
+    when scanning == 1 {
+      hold c = toml_char(frag, i)
+      when string_eq(c, "\"") == 1 {
+        done = 1
+      }
+      when done == 0 {
+        key = concat(key, c)
+        i = i + 1
+      }
+    }
+  }
+  hold token = concat(key, "\n")
+  hold present = toml_contains(keyline, token)
+  hold out_kids = kids
+  hold out_line = keyline
+  when present == 0 {
+    when len(out_kids) > 0 {
+      out_kids = concat(out_kids, ",")
+    }
+    out_kids = concat(out_kids, frag)
+    out_line = concat(out_line, token)
+  }
+  when present == 1 {
+    hold kpart = concat(key, "\":")
+    hold open_q = concat("\"", kpart)
+    hold needle = concat(open_q, "")
+    hold idx = toml_rfind(out_kids, needle)
+    when idx < 0 {
+      ok = 0
+    }
+    when ok == 1 {
+      hold nlen = len(needle)
+      hold vstart = idx + nlen
+      hold vend = toml_value_end(out_kids, vstart)
+      when vend < 0 {
+        ok = 0
+      }
+      when ok == 1 {
+        hold flen2 = len(frag)
+        hold fv = toml_sub(frag, nlen, flen2)
+        hold head = toml_sub(out_kids, 0, vstart)
+        hold tail = toml_sub(out_kids, vend, len(out_kids))
+        hold first = toml_char(out_kids, vstart)
+        hold is_arr = 0
+        when string_eq(first, "}") == 1 {
+          is_arr = 1
+        }
+        when is_arr == 0 {
+          hold inner = toml_sub(out_kids, vstart, vend)
+          hold wrapped = concat(concat(head, concat("[", inner)), concat(",", concat(fv, concat("]", tail))))
+          out_kids = wrapped
+        }
+        when is_arr == 1 {
+          hold inner = toml_sub(out_kids, vstart, vend)
+          hold ilen = len(inner)
+          hold last = ilen - 1
+          hold body = toml_sub(inner, 0, last)
+          hold wrapped = concat(concat(head, body), concat(",", concat(fv, concat("]", tail))))
+          out_kids = wrapped
+        }
+      }
+    }
+  }
+  when ok == 0 {
+    give ""
+  }
+  give csv_push(csv_push("", out_kids), out_line)
 }

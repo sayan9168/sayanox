@@ -1,0 +1,120 @@
+// Self-host test: stdlib/channel.sa framed messages over /bin/cat
+// (gen2/native -- seed-min refuses spawn/child_*).
+use "stdlib/channel.sa"
+
+
+make istr(v: num) -> str {
+  when v == 1 {
+    give "1"
+  }
+  give "0"
+}
+
+hold fails = 0
+hold ok = 0
+
+hold ch = chan_create()
+show concat("chan.create=", istr(ch > 0))
+when ch <= 0 {
+  fails = fails + 1
+}
+
+// Plain message.
+hold s1 = 0
+when ch > 0 {
+  s1 = chan_send(ch, "hello", 5)
+}
+hold r1 = ""
+when s1 == 1 {
+  r1 = chan_recv(ch, "", 64)
+}
+ok = 0
+when string_eq(r1, "hello") == 1 {
+  ok = 1
+}
+show concat("round.plain=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Payload with an embedded newline (length framing is what makes this
+// work with a plain cat pipe).
+hold s2 = 0
+when ch > 0 {
+  s2 = chan_send(ch, "a\nb", 3)
+}
+hold r2 = ""
+when s2 == 1 {
+  r2 = chan_recv(ch, "", 64)
+}
+ok = 0
+when string_eq(r2, "a\nb") == 1 {
+  ok = 1
+}
+show concat("round.newline=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// size larger than data is clamped to the data length.
+hold s3 = 0
+when ch > 0 {
+  s3 = chan_send(ch, "xy", 99)
+}
+hold r3 = ""
+when s3 == 1 {
+  r3 = chan_recv(ch, "", 64)
+}
+ok = 0
+when string_eq(r3, "xy") == 1 {
+  ok = 1
+}
+show concat("clamp=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Refusals: bad handle on send/recv/close, zero size.
+ok = 0
+when chan_send(0, "x", 1) == 0 {
+  ok = 1
+}
+show concat("refuse.send-handle=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when chan_send(ch, "x", 0) == 0 {
+  ok = 1
+}
+show concat("refuse.zero-size=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when string_eq(chan_recv(0, "", 8), "") == 1 {
+  ok = 1
+}
+show concat("refuse.recv-handle=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+hold closed = 0
+when ch > 0 {
+  closed = chan_close(ch)
+}
+ok = 0
+when closed == 0 {
+  ok = 1
+}
+show concat("chan.close=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+when fails == 0 {
+  show "channel-done"
+}

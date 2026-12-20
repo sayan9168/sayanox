@@ -1,0 +1,69 @@
+// selfhost/stdlib_xml_test.sa -- stdlib/xml.sa on seed-min, gen2 and
+// native_aot through ./sx target test-stdlib-xml.  Every case is a pinned
+// value: the packed JSON from xml_parse, jd_valid on it, and xml_get
+// resolutions, then the documented refusals, then "xml-done".
+
+use "stdlib/xml.sa"
+
+// 1. Elements, attributes, repeated tags (array), nested text.
+hold doc1 = "<a x=\"1\"><b>hi</b><b>ho</b></a>"
+hold p1 = xml_parse(doc1)
+show p1
+show jd_valid(p1)
+show xml_get(p1, "a/@x")
+show xml_get(p1, "a/b/0")
+show xml_get(p1, "a/b/1")
+show xml_get(p1, "a/b/9")
+
+// 2. Plain text element and attribute entity decoding.
+hold p2 = xml_parse("<t>hello</t>")
+show p2
+show xml_get(p2, "t")
+
+hold p3 = xml_parse("<e a=\"&lt;&amp;\">x&gt;y</e>")
+show p3
+show xml_get(p3, "e/@a")
+show xml_get(p3, "e")
+
+// 3. Self-closing and empty elements.
+hold p4 = xml_parse("<z/>")
+show p4
+show xml_get(p4, "z")
+
+hold p5 = xml_parse("<z></z>")
+show p5
+show xml_get(p5, "z")
+
+// 4. Skipped prologue: comment and XML declaration before the root.
+hold p6 = xml_parse("<!-- note -->\n<r>ok</r>")
+show p6
+show xml_get(p6, "r")
+
+hold p7 = xml_parse("<?xml version=\"1.0\"?><r>ok</r>")
+show p7
+show xml_get(p7, "r")
+
+// 5. Deeper nesting with an array in the middle.
+hold p8 = xml_parse("<root><item>one</item><item>two</item><item>three</item></root>")
+show p8
+show xml_get(p8, "root/item/2")
+show xml_get(p8, "root/item")
+
+// 6. Documented refusals: each answers "".
+show xml_parse("<a>")
+show xml_parse("<a></b>")
+show xml_parse("<a>extra</a>junk")
+show xml_parse("plain text")
+show xml_parse("<a x='1'/>")
+show xml_parse("<a>&unknown;</a>")
+show xml_parse("<!DOCTYPE html><a/>")
+show xml_get(p1, "a/b/1/missing")
+
+// 7. Size cap refuses oversized input.
+hold big = "x"
+while len(big) <= 65536 {
+  big = concat(big, big)
+}
+show xml_parse(big)
+
+show "xml-done"

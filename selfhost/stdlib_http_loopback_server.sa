@@ -1,0 +1,29 @@
+// One-shot HTTP/1.1 loopback server used by selfhost/stdlib_http_test.sa.
+// Binds 127.0.0.1:0, prints one "PORT <n>" line (flushed), serves exactly
+// one request with a canned response and exits. Compiled once (gen2) and
+// spawned by the test, mirroring selfhost/proc_frame_server.sa.
+use "stdlib/net.sa"
+
+hold listener = net_tcp_listen("127.0.0.1", 0)
+hold listen_ok = 0
+when len(listener) == 2 {
+  listen_ok = 1
+}
+when listen_ok == 0 {
+  show "PORT 0"
+  hold z0 = flush_out()
+}
+when listen_ok == 1 {
+  hold server = listener[0]
+  hold port = listener[1]
+  show concat("PORT ", net_istr(port))
+  hold z1 = flush_out()
+  hold accepted = net_tcp_accept(server)
+  when accepted == 1 {
+    // Drain the request (status line + headers + optional body).
+    hold req = net_socket_recv(server, 4096)
+    hold resp = concat("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", "hello")
+    hold sent = net_socket_send(server, resp)
+  }
+  hold closed = net_socket_close(server)
+}

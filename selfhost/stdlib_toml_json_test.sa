@@ -1,0 +1,81 @@
+// Self-host test: the TOML JSON bridge -- toml_parse_json / toml_to_json
+// produce json_deep-consumable objects; refusals produce "".
+use "stdlib/json_deep.sa"
+use "stdlib/toml.sa"
+
+make check(label: str, got: str, want: str) -> num {
+  when string_eq(got, want) == 0 {
+    show concat("FAIL ", label)
+    show got
+    show want
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// Values are checked one by one: seed-min refuses string literals inside
+// parenthesized expressions, so each result lands in a hold first.
+hold t1 = toml_parse_json("title = \"T\"\n\n[owner]\nname = \"Ada\"\nage = 36\nactive = true\n")
+hold ok = 0
+when jd_valid(t1) == 0 {
+  show "FAIL t1 not valid json"
+  fails = fails + 1
+}
+ok = check("t1.title", jd_text(t1, "title"), "T")
+fails = fails + (1 - ok)
+ok = check("t1.owner.name", jd_text(t1, "owner.name"), "Ada")
+fails = fails + (1 - ok)
+ok = check("t1.owner.age", jd_raw(t1, "owner.age"), "36")
+fails = fails + (1 - ok)
+ok = check("t1.owner.active", jd_raw(t1, "owner.active"), "true")
+fails = fails + (1 - ok)
+ok = check("t1.age type", jd_type(t1, "owner.age"), "number")
+fails = fails + (1 - ok)
+
+// --- t2: arrays ----------------------------------------------------------
+hold t2 = toml_parse_json("nums = [1, 2, 3]\nstrs = [\"a\", \"b\"]\n")
+when jd_valid(t2) == 0 {
+  show "FAIL t2 not valid json"
+  fails = fails + 1
+}
+ok = check("t2.nums1", jd_raw(t2, "nums.1"), "2")
+fails = fails + (1 - ok)
+ok = check("t2.nums0", jd_raw(t2, "nums.0"), "1")
+fails = fails + (1 - ok)
+ok = check("t2.strs1", jd_text(t2, "strs.1"), "b")
+fails = fails + (1 - ok)
+
+// --- t3: two tables + string escapes ------------------------------------
+hold t3 = toml_parse_json("[a]\nx = \"p\\\"q\"\n\n[b]\ny = -7\n")
+when jd_valid(t3) == 0 {
+  show "FAIL t3 not valid json"
+  fails = fails + 1
+}
+ok = check("t3.a.x", jd_text(t3, "a.x"), "p\"q")
+fails = fails + (1 - ok)
+ok = check("t3.b.y", jd_raw(t3, "b.y"), "-7")
+fails = fails + (1 - ok)
+
+// --- t4: root key colliding with a table name is refused ----------------
+ok = check("t4 collision", toml_parse_json("sec = 1\n[sec]\nx = 2\n"), "")
+fails = fails + (1 - ok)
+
+// --- t5: parse refusals propagate as "" ---------------------------------
+ok = check("t5 bad", toml_parse_json("no equals sign here\n"), "")
+fails = fails + (1 - ok)
+ok = check("t5 multi", toml_parse_json("k = \"\"\"multi\"\"\"\n"), "")
+fails = fails + (1 - ok)
+ok = check("t5 empty", toml_parse_json(""), "")
+fails = fails + (1 - ok)
+
+// --- t6: toml_to_json on failure inputs ---------------------------------
+ok = check("t6 bang", toml_to_json("!"), "")
+fails = fails + (1 - ok)
+ok = check("t6 none", toml_to_json(""), "")
+fails = fails + (1 - ok)
+
+when fails == 0 {
+  show "toml-json-done"
+}
