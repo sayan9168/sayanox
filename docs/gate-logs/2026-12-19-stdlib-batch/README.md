@@ -56,6 +56,15 @@ fixture (`selfhost/stdlib_zlib_test.sa`, `zlib-done`).
 * `image_png` is 8-bit RGB/RGBA non-interlaced only; `xml`/`yaml`/`toml` state
   their unsupported constructs in each module header.
 
+Guard-aware skips (added after the first post-merge CI run failed): guarded
+steps arm `./sx ci-guard` PATH shims that trap `python3` (the stdlib/net
+socket relay) and `curl` (the runtime builtin `http_get`). `test-stdlib-net`
+and `test-stdlib-http-client` honour `SAYANOX_SKIP_R07_SOCKETS=1` exactly
+like the parity gates — CI runs their dns/parse-only shape, while unguarded
+local runs keep the full socket/loopback coverage. The guarded simulation
+above re-runs the whole aggregate with the guard armed: 24/24 gates green
+and `ci-guard-check` reports no forbidden invocation.
+
 No compiler source changed for this batch; registration lives in
 `tools/sxstdlib_remaining_targets_lib.sa` / `tools/sxstdlib_remaining_gates_lib.sa`
 and the entry/manifest pins were refreshed with `./sx tool sxbuild`.

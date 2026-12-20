@@ -44,6 +44,18 @@ fails = fails + (1 - ok)
 show concat("dns.noanswer=", net_istr(ok))
 
 // --- socket_* loopback echo ----------------------------------------------
+// The TCP echo section needs the Python socket relay
+// (tools/sxnet_socket_relay.py). Guarded CI steps arm a python3 PATH shim
+// (./sx ci-guard) that records any invocation as forbidden, so honour the
+// repo-wide SAYANOX_SKIP_R07_SOCKETS switch exactly like the parity gates
+// and cover the relay only in unguarded runs (local/backends).
+hold skip_sockets = 0
+when string_eq(getenv("SAYANOX_SKIP_R07_SOCKETS"), "1") == 1 {
+  skip_sockets = 1
+}
+when skip_sockets == 1 {
+  show "tcp.skip=1"
+} otherwise {
 hold listener = net_tcp_listen("127.0.0.1", 0)
 hold listen_ok = 0
 when len(listener) == 2 {
@@ -150,6 +162,7 @@ when closed_client != 1 {
 }
 when closed_server != 1 {
   fails = fails + 1
+}
 }
 
 when fails == 0 {

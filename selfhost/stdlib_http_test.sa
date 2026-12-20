@@ -126,6 +126,19 @@ when ok != 1 {
 }
 
 // --- loopback GET / POST -------------------------------------------------
+// The loopback section spawns the helper (which binds through the Python
+// socket relay) and calls the runtime builtin http_get, which is backed by
+// popen("curl") in the emitted C runtime. Both tools are trapped by the
+// armed CI guard shims (./sx ci-guard), so honour the repo-wide
+// SAYANOX_SKIP_R07_SOCKETS switch exactly like the parity gates; the pure
+// URL/request/refusal rows above and below still run everywhere.
+hold skip_loopback = 0
+when string_eq(getenv("SAYANOX_SKIP_R07_SOCKETS"), "1") == 1 {
+  skip_loopback = 1
+}
+when skip_loopback == 1 {
+  show "loopback.skip=1"
+} otherwise {
 hold helper = arg(1)
 hold h = spawn(helper)
 show concat("helper.spawn=", net_istr(h > 0))
@@ -217,6 +230,7 @@ when ok != 1 {
   fails = fails + 1
 }
 hold helper3_closed = child_close(h3)
+}
 
 // --- refusals ------------------------------------------------------------
 ok = 0

@@ -203,6 +203,16 @@ make xq_test_yaml(d: str) -> num {
 }
 
 make xq_test_net(d: str) -> num {
+  // Guarded CI steps arm the python3 shim (./sx ci-guard), which the socket
+  // relay would trip; SAYANOX_SKIP_R07_SOCKETS switches the test to its
+  // dns-only shape, matching the parity-gate convention.
+  hold skip = 0
+  when string_eq(getenv("SAYANOX_SKIP_R07_SOCKETS"), "1") == 1 {
+    skip = 1
+  }
+  when skip == 1 {
+    give xq_pos(d, "selfhost/stdlib_net_test.sa", "dns.literal=1\ndns.localhost=1\ndns.empty=1\ndns.injection-refused=1\ndns.noanswer=1\ntcp.skip=1\nnet-done\n")
+  }
   give xq_pos(d, "selfhost/stdlib_net_test.sa", "dns.literal=1\ndns.localhost=1\ndns.empty=1\ndns.injection-refused=1\ndns.noanswer=1\ntcp.listen=1\ntcp.connect=1\ntcp.accept=1\ntcp.send=1\ntcp.recv=1\ntcp.reply=1\nrefuse.bad-handle=1\nrefuse.zero-size=1\nrefuse.recv-handle=1\ntcp.close=1\nnet-done\n")
 }
 
@@ -228,6 +238,17 @@ make xq_test_image_png(d: str) -> num {
 }
 
 make xq_test_http(d: str) -> num {
+  // Guarded CI steps trap python3 (socket relay) and curl (runtime builtin
+  // http_get); SAYANOX_SKIP_R07_SOCKETS switches the fixture to its pure
+  // parse/refusal shape, matching the parity-gate convention.
+  hold want = "url.parse=1\nurl.defaults=1\nurl.https-refused=1\nurl.scheme-refused=1\nurl.port-refused=1\nurl.dns-refused=1\nurl.localhost=1\nreq.method=1\nreq.path-refused=1\nhelper.spawn=1\nhelper.port=1\nget.status=1\nget.raw=1\npost.status=1\nbuiltin.get.body=1\nget.https-refused=1\nstatus.junk=1\nhttp-done\n"
+  hold skip = 0
+  when string_eq(getenv("SAYANOX_SKIP_R07_SOCKETS"), "1") == 1 {
+    skip = 1
+  }
+  when skip == 1 {
+    want = "url.parse=1\nurl.defaults=1\nurl.https-refused=1\nurl.scheme-refused=1\nurl.port-refused=1\nurl.dns-refused=1\nurl.localhost=1\nreq.method=1\nreq.path-refused=1\nloopback.skip=1\nget.https-refused=1\nstatus.junk=1\nhttp-done\n"
+  }
   hold p0 = gl_ensure_dir("selfhost/seed_tests")
   hold dir = gl_ensure_dir(d)
   hold r0 = xr_reject(0, "selfhost/stdlib_http_test.sa", concat(d, "/refuse"), "names an unknown")
@@ -236,9 +257,9 @@ make xq_test_http(d: str) -> num {
   hold hb = gl_compile_c(concat(d, "/helper.c"), concat(d, "/helper"), xr_strict_flags())
   hold e1 = pg_emit_stream(1, "selfhost/stdlib_http_test.sa", concat(d, "/stage1.c"), 0, concat(d, "/stage1.emit.log"), concat(d, "/stage1.err"))
   hold b1 = gl_compile_c(concat(d, "/stage1.c"), concat(d, "/stage1"), xr_strict_flags())
-  hold a1 = gl_assert_out(concat(concat("./", concat(d, "/stage1")), concat(" ./", concat(d, "/helper"))), "url.parse=1\nurl.defaults=1\nurl.https-refused=1\nurl.scheme-refused=1\nurl.port-refused=1\nurl.dns-refused=1\nurl.localhost=1\nreq.method=1\nreq.path-refused=1\nhelper.spawn=1\nhelper.port=1\nget.status=1\nget.raw=1\npost.status=1\nbuiltin.get.body=1\nget.https-refused=1\nstatus.junk=1\nhttp-done\n", concat(d, "/stage1.out"))
+  hold a1 = gl_assert_out(concat(concat("./", concat(d, "/stage1")), concat(" ./", concat(d, "/helper"))), want, concat(d, "/stage1.out"))
   hold e2 = pg_emit_stream(2, "selfhost/stdlib_http_test.sa", concat(d, "/stage2"), 0, concat(d, "/stage2.emit.log"), concat(d, "/stage2.err"))
-  hold a2 = gl_assert_out(concat(concat("./", concat(d, "/stage2")), concat(" ./", concat(d, "/helper"))), "url.parse=1\nurl.defaults=1\nurl.https-refused=1\nurl.scheme-refused=1\nurl.port-refused=1\nurl.dns-refused=1\nurl.localhost=1\nreq.method=1\nreq.path-refused=1\nhelper.spawn=1\nhelper.port=1\nget.status=1\nget.raw=1\npost.status=1\nbuiltin.get.body=1\nget.https-refused=1\nstatus.junk=1\nhttp-done\n", concat(d, "/stage2.out"))
+  hold a2 = gl_assert_out(concat(concat("./", concat(d, "/stage2")), concat(" ./", concat(d, "/helper"))), want, concat(d, "/stage2.out"))
   give 0
 }
 
