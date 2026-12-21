@@ -8805,6 +8805,18 @@ make emit_checked_index(kind: num) -> num {
               code = e_w(code, 185336204)
               when kind == 1 || kind == 3 { code = e_w(code, 2332819786) }
               when kind == 2 || kind == 4 { code = e_w(code, 3406561610) }
+              // A double element spans eight bytes: one more doubling turns
+              // the byte offset into a double-element stride, and a
+              // frame-local list (kind 6) negates first so the offset runs
+              // downward exactly as the i386 SIB scaling does; the
+              // sign-extended offset then joins the base like kind 1.
+              when kind == 5 { code = e_w(code, 185336204) code = e_w(code, 2332819786) }
+              when kind == 6 {
+                code = e_w(code, 1259078636)
+                code = e_w(code, 185336204)
+                code = e_w(code, 2470477196)
+                code = e_w(code, 2332819786)
+              }
               when kind < 3 { code = e_w(code, 3107979584) } otherwise { code = e_w(code, 2852783072) }
             }
             code = e_w(code, 4162785248)
@@ -8836,6 +8848,18 @@ make emit_checked_index(kind: num) -> num {
               code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
               when kind == 1 || kind == 3 { code = e_w(code, rv_r(0, 12, 10, 0, 10, 51)) }
               when kind == 2 || kind == 4 { code = e_w(code, rv_r(32, 12, 10, 0, 10, 51)) }
+              // The same eight-byte stride and descending frame rule as i386
+              // and arm64: one more doubling for kind 5, a negation first for
+              // the descending frame-local list, and the W ops sign-extend.
+              when kind == 5 {
+                code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+                code = e_w(code, rv_r(0, 12, 10, 0, 10, 51))
+              }
+              when kind == 6 {
+                code = e_w(code, rv_r(32, 12, 0, 0, 12, 51))
+                code = e_w(code, rv_r(0, 12, 12, 0, 12, 59))
+                code = e_w(code, rv_r(0, 12, 10, 0, 10, 51))
+              }
               when kind < 3 { code = e_w(code, rv_i(0, 10, 2, 10, 3)) }
             }
             code = rv_push_a0(code)
@@ -8995,8 +9019,8 @@ make emit_store_indexed() -> num {
 
 // Read one element of a double list. The checked index leaves the element's
 // address in the accumulator; its two words are copied into a fresh pair.
-// Double-element lists remain an i386-only aggregate feature; scalar doubles
-// use the target-specific FP paths elsewhere.
+// The copy is four instructions on every arch; scalar doubles use the
+// target-specific FP paths elsewhere.
 make emit_dbl_list_read(nm: str, idxtext: str) -> num {
   hold eslot = slot_of(names, nm)
   when eslot < 0 {
@@ -9013,46 +9037,88 @@ make emit_dbl_list_read(nm: str, idxtext: str) -> num {
   hold checked = emit_checked_index(kind)
   hold pair = len(data)
   data = put_zeros(data, 8)
-  // pop ecx ; mov edx,[ecx] ; mov [pair],edx ; mov edx,[ecx+4] ; mov [pair+4],edx
-  code = e1(code, 89)
-  code = e1(code, 139)
-  code = e1(code, 17)
-  code = e1(code, 137)
-  code = e1(code, 21)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, pair)
-  code = e1(code, 139)
-  code = e1(code, 81)
-  code = e1(code, 4)
-  code = e1(code, 137)
-  code = e1(code, 21)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, pair + 4)
+  when arch == 0 {
+    // pop ecx ; mov edx,[ecx] ; mov [pair],edx ; mov edx,[ecx+4] ; mov [pair+4],edx
+    code = e1(code, 89)
+    code = e1(code, 139)
+    code = e1(code, 17)
+    code = e1(code, 137)
+    code = e1(code, 21)
+    code = e32(code, 0)
+    fixsite = push(fixsite, len(code) - 4)
+    fixoff = push(fixoff, pair)
+    code = e1(code, 139)
+    code = e1(code, 81)
+    code = e1(code, 4)
+    code = e1(code, 137)
+    code = e1(code, 21)
+    code = e32(code, 0)
+    fixsite = push(fixsite, len(code) - 4)
+    fixoff = push(fixoff, pair + 4)
+  }
+  when arch == 1 {
+    // pop x0 (the element address) ; the pair's address into x9 ; both
+    // words through w1 into the fresh pair slot.
+    code = emit_pop_acc(code, arch)
+    code = a_abs(code, 9, dva_of(pair))
+    code = e_w(code, 3107979265)
+    code = e_w(code, 3103785249)
+    code = e_w(code, 3107980289)
+    code = e_w(code, 3103786273)
+  }
+  when arch == 2 {
+    // The same dance with a0 holding the element address and a5 the pair.
+    code = emit_pop_acc(code, arch)
+    code = rv_li32(code, 5, dva_of(pair))
+    code = e_w(code, rv_i(0, 10, 2, 11, 3))
+    code = e_w(code, rv_s(0, 11, 5, 2))
+    code = e_w(code, rv_i(4, 10, 2, 11, 3))
+    code = e_w(code, rv_s(4, 11, 5, 2))
+  }
   give pair
 }
 
 // Store the pair at `pair` into the element whose address the checked index
-// pushed. i386 only.
+// pushed. The copy mirrors emit_dbl_list_read on every arch.
 make emit_store_indexed_pair(pair: num) -> num {
-  // pop ecx ; mov edx,[pair] ; mov [ecx],edx ; mov edx,[pair+4] ; mov [ecx+4],edx
-  code = e1(code, 89)
-  code = e1(code, 139)
-  code = e1(code, 21)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, pair)
-  code = e1(code, 137)
-  code = e1(code, 17)
-  code = e1(code, 139)
-  code = e1(code, 21)
-  code = e32(code, 0)
-  fixsite = push(fixsite, len(code) - 4)
-  fixoff = push(fixoff, pair + 4)
-  code = e1(code, 137)
-  code = e1(code, 81)
-  code = e1(code, 4)
+  when arch == 0 {
+    // pop ecx ; mov edx,[pair] ; mov [ecx],edx ; mov edx,[pair+4] ; mov [ecx+4],edx
+    code = e1(code, 89)
+    code = e1(code, 139)
+    code = e1(code, 21)
+    code = e32(code, 0)
+    fixsite = push(fixsite, len(code) - 4)
+    fixoff = push(fixoff, pair)
+    code = e1(code, 137)
+    code = e1(code, 17)
+    code = e1(code, 139)
+    code = e1(code, 21)
+    code = e32(code, 0)
+    fixsite = push(fixsite, len(code) - 4)
+    fixoff = push(fixoff, pair + 4)
+    code = e1(code, 137)
+    code = e1(code, 81)
+    code = e1(code, 4)
+  }
+  when arch == 1 {
+    // pop x0 (the element address) ; the pair's address into x9 ; both
+    // words through w1 into the element.
+    code = emit_pop_acc(code, arch)
+    code = a_abs(code, 9, dva_of(pair))
+    code = e_w(code, 3107979553)
+    code = e_w(code, 3103784961)
+    code = e_w(code, 3107980577)
+    code = e_w(code, 3103785985)
+  }
+  when arch == 2 {
+    // The same dance with a0 holding the element address and a5 the pair.
+    code = emit_pop_acc(code, arch)
+    code = rv_li32(code, 5, dva_of(pair))
+    code = e_w(code, rv_i(0, 5, 2, 11, 3))
+    code = e_w(code, rv_s(0, 11, 10, 2))
+    code = e_w(code, rv_i(4, 5, 2, 11, 3))
+    code = e_w(code, rv_s(4, 11, 10, 2))
+  }
   give 0
 }
 
@@ -9208,12 +9274,16 @@ make emit_list_grow_routine(xs: list, ah: num, hoff: num, coff: num) -> list {
     xs = e_w(xs, rv_r(0, 7, 7, 0, 29, 51))
     xs = e_w(xs, rv_r(1, 12, 29, 0, 31, 51))
     // The frame goes up before anything is stored -- a store above sp would be
-    // below the allocator's own `sw a0,0(sp)`.
-    xs = e_w(xs, rv_i(0 - 16, 2, 0, 2, 19))
+    // below the allocator's own `sw a0,0(sp)`. It is a32-byte frame, kept
+    // 16-byte aligned, because the fifth slot spills the element size: the
+    // allocator clobbers a2, and the copy's byte count needs that size after
+    // the call just as arm64 keeps it in w17.
+    xs = e_w(xs, rv_i(0 - 32, 2, 0, 2, 19))
     xs = e_w(xs, rv_s(0, 7, 2, 2))
     xs = e_w(xs, rv_s(4, 29, 2, 2))
     xs = e_w(xs, rv_s(8, 6, 2, 2))
     xs = e_w(xs, rv_s(12, 28, 2, 2))
+    xs = e_w(xs, rv_s(16, 12, 2, 2))
     // a1 = the size the allocator must hand over (t6). `jal` writes ra and ra
     // is this routine's own return address, so it is parked in s0 (x8) -- the
     // one register neither the allocator nor the copy loop touches.
@@ -9227,9 +9297,10 @@ make emit_list_grow_routine(xs: list, ah: num, hoff: num, coff: num) -> list {
     // t5 walks the new block and t4 keeps its start.
     xs = e_w(xs, rv_i(0, 10, 0, 30, 19))
     xs = e_w(xs, rv_i(0, 10, 0, 29, 19))
-    // t6 = 4 bytes per element of the old block -- the copy's byte count.
+    // t6 = the old block's bytes -- old capacity times the element size the
+    // call site passed, spilled to the frame because the allocator owns a2.
     // t4 is free now that the block's start is in t5.
-    xs = e_w(xs, rv_i(4, 0, 0, 29, 19))
+    xs = e_w(xs, rv_i(16, 2, 2, 29, 3))
     xs = e_w(xs, rv_r(1, 29, 7, 0, 31, 51))
     // a2 = the old element area, which is what the copy reads from. Its
     // element size has already been used, so overwriting it is safe.
@@ -9251,7 +9322,7 @@ make emit_list_grow_routine(xs: list, ah: num, hoff: num, coff: num) -> list {
     // the copy reused t4. a0 holds the same address t5 started from.
     xs = e_w(xs, rv_i(12, 2, 2, 28, 3))
     xs = e_w(xs, rv_i(4, 2, 2, 7, 3))
-    xs = e_w(xs, rv_i(16, 2, 0, 2, 19))
+    xs = e_w(xs, rv_i(32, 2, 0, 2, 19))
     xs = e_w(xs, rv_s(4, 10, 28, 2))
     xs = e_w(xs, rv_s(0, 7, 28, 2))
     hold rv_done = len(xs)
@@ -9613,9 +9684,6 @@ make emit_list_append(call: str, assigned: str) -> num {
   // Growable element areas ascend, including frame-local ones.
   hold kind = 3
   when dbl_list_marked(name) == 1 {
-    when arch != 0 {
-      hold nodblpush = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
-    }
     kind = 5
     hold pchecked = emit_checked_index(kind)
     hold ppair = 0
@@ -11040,9 +11108,6 @@ make emit_list_grow_init(nm: str, slot: num) -> num {
   hold capacity = 16
   hold esize = 4
   when dbl_list_marked(nm) == 1 {
-    when arch != 0 {
-      hold nodblgrow = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
-    }
     esize = 8
   }
   // The descriptor: capacity, pointer, length, in that address order, so the
@@ -11119,9 +11184,6 @@ make emit_list_set(word: str, tail: str) -> num {
   hold kind = 3
   when fn_active >= 0 && dynamic_len < 0 { kind = 4 }
   when dbl_list_marked(word) == 1 {
-    when arch != 0 {
-      hold nodblset = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
-    }
     kind = 5
     when fn_active >= 0 && dynamic_len < 0 { kind = 6 }
     hold dchecked = emit_checked_index(kind)
@@ -11495,9 +11557,6 @@ make emit_statements() -> num {
         // converted, because the C lanes hold one kind of number. The kind is
         // decided by the whole-program scan, like every other double kind.
         when act == 0 && len(extext) > 0 && sx_index(extext, 0) == 91 && dbl_list_marked(nm) == 1 {
-          when arch != 0 {
-            hold nodbllist2 = fail(1, concat(concat("line ", numstr(lineno)), ": double-element lists are supported only on i386 in native32"))
-          }
           when sx_index(extext, len(extext) - 1) != 93 {
             hold bad_dlist_close = fail(1, concat(concat("line ", numstr(lineno)), ": a list literal must end with ']'"))
           }

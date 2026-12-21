@@ -35,7 +35,8 @@ make grow_local(n: num) -> num {
   show xs[1]
   give marker
 }
-// i386-only: a fixed double list and its aliases must retain eight-byte kind.
+// A fixed double list and its aliases must retain eight-byte kind on every
+// target.
 hold xs = [1.5, 2.25, 3.0]
 hold alias = xs
 hold alias2 = alias

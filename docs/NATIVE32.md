@@ -1196,12 +1196,28 @@ name on AArch64/RV64IM. Every reviewed AArch64/RV64IM golden was regenerated
 for the new data base and all pinned i386 sizes are unchanged. See [the gate
 log](gate-logs/2026-12-19-r02-fp-composites.md).
 
+**Double-element lists landed 2026-12-21.** A list whose elements are doubles
+gives every element an 8-byte (low, high) pair on all three targets: the
+literal, `push`, growth past the first block (including the move to the list
+heap), indexed store, aliases and recursive-frame locals all lower on i386
+(x87), AArch64 and RV64IM. `emit_checked_index` kinds 5/6 compute the element
+address with the eight-byte stride everywhere -- negated first for a descending
+frame-local list, mirroring the i386 SIB scaling -- and the read/store copies
+move both words through `w1`/`a1`. The RV64 growth routine now keeps the
+element size across the allocator call (a 16 -> 32-byte frame, 16-byte aligned)
+so a double list's move copies all of its bytes instead of four per element.
+`fp_list.sa`/`fp_list_grow.sa` join the runtime-FP oracle on every target, the
+eight `refuse_no_x87/` controls and `big_literal_runtime.sa` build and run
+everywhere with their C-lane oracles, and the AArch64/RV64IM double-list
+refusals are gone (`refuse/` stays 144; `refuse_no_x87/` goes from eight
+refusals to eight positive controls). See [the gate log](gate-logs/2026-12-21-r02-double-lists.md).
+
 **Still open.** Runtime-FP formatting and the pinned scalar evaluation/call
 slice are supported on all three targets, but this is not general double parity.
-AArch64/RV64IM still refuse double-element lists and
-their growth/alias cases and other
-uncovered combinations; the tested double-call shapes, the composite
-`fp_expr.sa`/`fp_cmp.sa` programs and double-valued indices are supported.
+Double-element lists, their growth/alias cases and double-valued indices are
+supported everywhere; other uncovered combinations remain. The tested
+double-call shapes and the composite `fp_expr.sa`/`fp_cmp.sa` programs are
+supported.
 `len(<double>)`, `string_eq(<double>, ...)` and double struct fields remain
 named refusals. The 2026-12-08 integer-width extension preserves the C lanes'
 double result on all three targets for no-call scalar arithmetic used by direct
@@ -1210,9 +1226,8 @@ only make results consumed by whole-call `show` or a top-level scalar store.
 `fp_int_width.sa` and `fp_int_width_store.sa` check that subset against the C
 oracle; `fp_int_width_scope.sa` pins integer-list elements, call-mixed
 arithmetic and ineligible make results to the existing 32-bit path. Other
-call-site forms and broader expression contexts remain open. The eight named
-`refuse_no_x87/` controls keep double-list/growth/
-alias forms as explicit AArch64/RV64IM refusals. A list larger than the
+call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
+double-list fixtures. A list larger than the
 131072-element list-heap bound, whole-list rebinding, nested/list struct fields,
 struct call results, list parameters/results, a native32 collector and broader
 end-to-end ISA parity remain open. Native file I/O reads files that fit the
