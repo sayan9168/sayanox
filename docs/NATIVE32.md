@@ -71,10 +71,10 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   cases. `fp_mod_zero.sa` and `exit_double_runtime.sa` also pin their runtime
   outcomes. Compiler-emitted ELF64 images execute under `sxisaexec` against
   C-lane oracles. This is not general double parity: AArch64/RV64IM still
-  refuse double-valued indices, double-element lists (including growth and
-  aliases), broad `fp_expr.sa`/`fp_cmp.sa` composites and other uncovered
-  combinations. Those targets support only the tested double-call shapes;
-  i386 retains the broader call/list/index surface. `len(<double>)`,
+  refuse double-element lists (including growth and aliases) and other
+  uncovered combinations. Those targets support the tested double-call
+  shapes, the composite `fp_expr.sa`/`fp_cmp.sa` programs and double-valued
+  indices; i386 retains the broader call/list surface. `len(<double>)`,
   `string_eq(<double>, ...)`, double struct fields and cross-kind uses remain
   named refusals.
 - `%` follows the C lanes' `sx_mod`: truncating division, the remainder takes
@@ -672,7 +672,7 @@ and fractional literals are floating-point: literal-only expressions fold on
 all targets, and the gated scalar runtime-FP contexts use the target paths
 above. Integer-list elements, call-mixed arithmetic and other ineligible call
 shapes retain their documented 32-bit behavior (see *Target and runtime
-limits*). Broader double-valued indices, lists and composite expressions remain
+limits*). Broader double lists and uncovered composite expressions remain
 bounded by the refusals above.
 
 ## Verification
@@ -818,11 +818,13 @@ compiler slice, not a claim of complete language or ABI coverage.
 - Numeric and string globals are stored in the writable data segment, addressed
   using the backend's fixed image layout. String pointers fit in the low 4 GiB
   because both ELF64 targets use the fixed `0x400000` base.
-- **Image layout (2026-11-01, second code page).** i386 maps two text pages at
+- **Image layout (2026-11-01, second code page; 2026-12-19, four pages on the
+  64-bit targets).** i386 maps two text pages at
   `0x08048000` with the writable data segment at `0x0804A000`; AArch64/RV64IM map
-  two text pages at `0x400000` with data at `0x402000`. Generated code may use up
-  to `8192 - 116` bytes on i386 and `8192 - 176` on the 64-bit targets (the
-  backend diagnoses overflow), because the previous one-page ceiling was
+  four text pages at `0x400000` with data at `0x404000`. Generated code may use up
+  to `8192 - 116` bytes on i386 and `16384 - 176` (or `16384 - 232` with the
+  soft-float helper) on the 64-bit targets (the backend diagnoses overflow),
+  because the previous one-page ceiling was
   completely consumed (the `streq` image ended exactly at `4096 - 116`). Static
   strings and globals enlarge the data segment. A run-time-FP AArch64/RV64IM
   image can additionally carry a separate RX helper `PT_LOAD` above the 1 MiB
@@ -1180,11 +1182,26 @@ oracle and have been run on i386 and under the AArch64/RV64IM emulator.
 This does not add floating-point lowering for `(a == b) + 1.5` or make every
 unparenthesised combination legal. See [the gate log](gate-logs/2026-12-06-r02-nested-string-equality.md).
 
+**Runtime-FP composites and double-valued indices landed 2026-12-19.** The
+64-bit targets now map four text pages (`0x400000..0x404000`, data at
+`0x404000`), so `fp_expr.sa` and `fp_cmp.sa` build on AArch64/RV64IM and their
+images run under `sxisaexec` against the same C-lane oracles as i386 (i386
+sizes unchanged: 10012 and 9346 bytes). A double-valued index (list read, list
+assignment and string byte) lowers on every target: x87 `fistp` on i386,
+`fcvtzs` on AArch64 and soft-float helper op 14 on RV64IM, truncated toward
+zero with a negative index normalised from the end. `fp_double_index.sa` moved
+out of `refuse_no_x87/` into the all-target runtime-FP set (nine controls ->
+eight); `fp_list.sa`/`fp_list_grow.sa` (double-element lists) stay refused by
+name on AArch64/RV64IM. Every reviewed AArch64/RV64IM golden was regenerated
+for the new data base and all pinned i386 sizes are unchanged. See [the gate
+log](gate-logs/2026-12-19-r02-fp-composites.md).
+
 **Still open.** Runtime-FP formatting and the pinned scalar evaluation/call
 slice are supported on all three targets, but this is not general double parity.
-AArch64/RV64IM still refuse double-valued indices, double-element lists and
-their growth/alias cases, broad `fp_expr.sa`/`fp_cmp.sa` composites and other
-uncovered combinations; only the tested double-call shapes are supported.
+AArch64/RV64IM still refuse double-element lists and
+their growth/alias cases and other
+uncovered combinations; the tested double-call shapes, the composite
+`fp_expr.sa`/`fp_cmp.sa` programs and double-valued indices are supported.
 `len(<double>)`, `string_eq(<double>, ...)` and double struct fields remain
 named refusals. The 2026-12-08 integer-width extension preserves the C lanes'
 double result on all three targets for no-call scalar arithmetic used by direct
@@ -1193,8 +1210,8 @@ only make results consumed by whole-call `show` or a top-level scalar store.
 `fp_int_width.sa` and `fp_int_width_store.sa` check that subset against the C
 oracle; `fp_int_width_scope.sa` pins integer-list elements, call-mixed
 arithmetic and ineligible make results to the existing 32-bit path. Other
-call-site forms and broader expression contexts remain open. The nine named
-`refuse_no_x87/` controls keep double-valued indices and double-list/growth/
+call-site forms and broader expression contexts remain open. The eight named
+`refuse_no_x87/` controls keep double-list/growth/
 alias forms as explicit AArch64/RV64IM refusals. A list larger than the
 131072-element list-heap bound, whole-list rebinding, nested/list struct fields,
 struct call results, list parameters/results, a native32 collector and broader

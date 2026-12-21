@@ -150,8 +150,9 @@
 // Bounds that are real: integer values remain 32-bit except for the gated
 // scalar-width widening; list storage and code size have explicit caps. Integer
 // or double `%` by zero exits 1 with no output on every target. Generated text
-// must fit in two pages minus the per-ISA header reserve (116 bytes on i386,
-// 176 on AArch64/RV64IM). The target gates pin these boundaries instead of
+// must fit in the text region minus the per-ISA header reserve: two pages on
+// i386 (116 bytes), four pages on AArch64/RV64IM (176 bytes, or 232 with the
+// soft-float helper). The target gates pin these boundaries instead of
 // treating emulator instruction coverage as compiler support.
 //
 // Usage:   ./tools/native32 program.sa out [i386|arm64|riscv64] (default i386)
@@ -894,14 +895,14 @@ make emit_ret(xs: list, arch: num) -> list {
 // The data-segment base of the current target, for baked absolute addresses.
 make dva_of(off: num) -> num {
   when arch == 0 { give 134520832 + off }
-  give 4202496 + off
+  give 4210688 + off
 }
 
 // The same, with the architecture passed in, for code that runs after the walk
 // has finished and cannot rely on the global `arch` of the moment.
 make dva_of_arch(off: num, ar: num) -> num {
   when ar == 0 { give 134520832 + off }
-  give 4202496 + off
+  give 4210688 + off
 }
 
 // AArch64: x9 = x{base} + disp (the base register holds the frame base; the
@@ -2742,7 +2743,7 @@ make emit_concat_copy(leftslot: num, rightslot: num, dest: num) -> num {
       code = e_w(code, rv_r(0, 31, 30, 0, 20, 51))
       code = e_w(code, rv_i(1, 20, 0, 20, 19))
       code = e_w(code, rv_i(1, 20, 0, 20, 19))
-      code = rv_li32(code, 21, 4202496 + heap_end_off)
+      code = rv_li32(code, 21, 4210688 + heap_end_off)
       code = e_w(code, rv_r(0, 20, 21, 3, 22, 51))
       hold r_good_site = len(code)
       code = e_w(code, rv_b_word(0, 0, 22, 0))
@@ -2840,7 +2841,7 @@ make materialize_literal_pair(text: str, pad: num) -> num {
     // its trailing newline in the pool exactly like `hold s = "literal"`.
     data = push(data, 10)
   }
-  hold litbase = 4202496
+  hold litbase = 4210688
   when arch == 0 {
     litbase = 134520832
   }
@@ -4406,7 +4407,7 @@ make emit_chr_value(xs: list, arch: num, spec: list, cell: num, dst: num) -> lis
   hold kind = spec[0]
   hold val = spec[1]
   hold srcslot = spec[2]
-  hold base = 4202496
+  hold base = 4210688
   when arch == 0 {
     base = 134520832
   }
@@ -5423,10 +5424,11 @@ make emit_pop_acc(xs: list, arch: num) -> list {
 //
 // This is a bounded subset, not general double parity. The positive fixtures
 // cover scalar arithmetic, comparisons/truth tests, stored/reassigned values,
-// selected call ABI shapes and the gated value positions. AArch64/RV64IM still
-// refuse double-valued indices and double-element lists, as well as broader
-// composite expression fixtures and other uncovered combinations. i386 retains
-// its wider double-list/index slice. `len(<double>)`,
+// selected call ABI shapes, the gated value positions, the composite
+// fp_expr/fp_cmp fixtures and double-valued indices. AArch64/RV64IM still
+// refuse double-element lists, as well as uncovered
+// composite expression fixtures and other combinations. i386 retains
+// its wider double-list slice. `len(<double>)`,
 // `string_eq(<double>, ...)`, double struct fields and cross-kind uses remain
 // refusals.
 //
@@ -8514,7 +8516,7 @@ make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) ->
   hold base = 4194304
   hold helper_blob = []
   hold helper_len = 0
-  hold helper_file_off = 8192 + len(data)
+  hold helper_file_off = 16384 + len(data)
   hold helper_vaddr_off = 0
   hold hdr = 176
   hold phnum = 2
@@ -8530,7 +8532,7 @@ make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) ->
     phnum = 3
     hold frem = helper_file_off % 4096
     when frem > 0 { helper_file_off = helper_file_off + (4096 - frem) }
-    helper_vaddr_off = 8192 + data_mem + 1052672
+    helper_vaddr_off = 16384 + data_mem + 1052672
     hold vrem = helper_vaddr_off % 4096
     when vrem > 0 { helper_vaddr_off = helper_vaddr_off + (4096 - vrem) }
     // The statically linked RV64IM helper has eight LUI instructions that
@@ -8588,13 +8590,13 @@ make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) ->
   img = put_u64(img, base)
   img = put_u64(img, base)
   img = put_u64(img, hdr + cn)
-  img = put_u64(img, 8192)
+  img = put_u64(img, 16384)
   img = put_u64(img, 4096)
   img = put_u32(img, 1)
   img = put_u32(img, 6)
-  img = put_u64(img, 8192)
-  img = put_u64(img, base + 8192)
-  img = put_u64(img, base + 8192)
+  img = put_u64(img, 16384)
+  img = put_u64(img, base + 16384)
+  img = put_u64(img, base + 16384)
   img = put_u64(img, dn)
   img = put_u64(img, data_mem)
   img = put_u64(img, 4096)
@@ -8613,7 +8615,7 @@ make elf64_em(code: list, data: list, entry_off: num, em: num, data_mem: num) ->
     img = push(img, code[i])
     i = i + 1
   }
-  img = put_zeros(img, 8192 - (hdr + cn))
+  img = put_zeros(img, 16384 - (hdr + cn))
   hold j = 0
   while j < dn {
     img = push(img, data[j])
@@ -9661,15 +9663,13 @@ make list_index_close(toks: str, open: num, tn: num) -> num {
   give 0 - 1
 }
 
-// The index of a list element or a string byte. i386 evaluates a double-valued
-// index on x87 and truncates toward zero into a 32-bit word, matching the C
-// lanes' `(long)` / `(int)` conversion. AArch64/RV64IM still refuse this index
-// context; their scalar runtime-FP support does not imply double-index support.
+// The index of a list element or a string byte. A double-valued index is
+// evaluated as a pair and truncated toward zero into a 32-bit word on every
+// target -- x87 `fistp` on i386, `fcvtzs` on AArch64, the soft-float helper's
+// op 14 on RV64IM -- matching the C lanes' `(long)` / `(int)` conversion; a
+// negative index is normalised from the end afterwards by the integer path.
 make emit_index_expression(text: str) -> num {
   when expr_fp_walk(text) != 0 {
-    when arch != 0 {
-      hold noidxfp = fail(1, concat(concat("line ", numstr(lineno)), ": double-valued indices are not supported on this target; native32 supports them only on i386"))
-    }
     hold islot = len(data)
     data = put_zeros(data, 4)
     hold ipair = emit_fp_expression(text, 0)
@@ -10017,7 +10017,7 @@ make emit_expression(extext: str) -> num {
         when eq_ok == 0 {
           hold bad_streq_shape = fail(1, concat(concat("line ", numstr(lineno)), ": string_eq expects exactly two string expressions (a string variable, a string literal, chr(...), concat(...) or a `-> str` call)"))
         }
-        hold eq_base = 4202496
+        hold eq_base = 4210688
         when arch == 0 {
           eq_base = 134520832
         }
@@ -10327,7 +10327,7 @@ make emit_expression(extext: str) -> num {
           hold len_dst = len(data)
           data = put_zeros(data, 8)
           code = emit_chr_value(code, arch, chr_spec(len_kind, len_val, len_src), len_cell, len_dst)
-          hold len_base = 4202496
+          hold len_base = 4210688
           when arch == 0 {
             len_base = 134520832
           }
@@ -10351,7 +10351,7 @@ make emit_expression(extext: str) -> num {
                 hold pair = len(data)
                 data = put_zeros(data, 8)
                 hold emitted = emit_concat_pair(concat_left(parts), concat_right(parts), pair)
-                hold base = 4202496
+                hold base = 4210688
                 when arch == 0 { base = 134520832 }
                 code = emit_load_abs(code, arch, base + pair + 4)
                 want = 0
@@ -10372,7 +10372,7 @@ make emit_expression(extext: str) -> num {
                 hold calltext = arg_token_text(toks, extext, k + 2, inner_close + 1)
                 when str_call_index(calltext) >= 0 {
                   hold cpair = emit_str_call(calltext)
-                  hold cbase = 4202496
+                  hold cbase = 4210688
                   when arch == 0 {
                     cbase = 134520832
                   }
@@ -10395,7 +10395,7 @@ make emit_expression(extext: str) -> num {
                 hold nstext = arg_token_text(toks, extext, k + 2, ns_close + 1)
                 when numstr_shape(nstext) == 1 {
                   hold nspair = materialize_numstr(nstext)
-                  hold nsbase = 4202496
+                  hold nsbase = 4210688
                   when arch == 0 {
                     nsbase = 134520832
                   }
@@ -12595,7 +12595,7 @@ make emit_statements() -> num {
       when lbytes2 > 65535 {
         hold bigvalue = fail(1, concat(concat("line ", numstr(lineno)), ": a string value of 64 KiB or more"))
       }
-      hold strbase = 4202496
+      hold strbase = 4210688
       when arch == 0 {
         strbase = 134520832
       }
@@ -19702,7 +19702,7 @@ make dbl_load_word(src: num) -> num {
 // publishes an 8-byte pair; comparisons publish 0/1. The target lowering is
 // x87 on i386, hardware FP on AArch64 and an integer-only software-FP helper on
 // RV64IM. This does not make every expression shape legal: broader composite
-// fixtures, FP terms in logical chains, double-valued indices and double lists
+// fixtures, FP terms in logical chains and double lists
 // remain outside the AArch64/RV64IM guarantee.
 //
 // Literal-only expressions still fold at compile time on every target. The
@@ -21812,7 +21812,7 @@ make run() -> num {
     }
     hold helper_data_mem = len(data)
     when heap_on == 1 { helper_data_mem = 126976 }
-    hold helper_offset = 8192 + helper_data_mem + 1052672
+    hold helper_offset = 16384 + helper_data_mem + 1052672
     hold helper_rem = helper_offset % 4096
     when helper_rem > 0 { helper_offset = helper_offset + (4096 - helper_rem) }
     dbl_st[7] = helper_offset
@@ -21849,11 +21849,16 @@ make run() -> num {
 
   hold cn = len(code)
   hold hdrsz = 116
+  hold code_room = 8192
   hold dva = 134512640 + 8192
   when arch != 0 {
     hdrsz = 176
     when dbl_st[3] == 1 { hdrsz = 232 }
-    dva = 4194304 + 8192
+    // The 64-bit targets map four text pages: composite runtime-FP programs
+    // (fp_expr, fp_cmp) pass the two-page ceiling, and the data segment starts
+    // at 0x404000 so the whole image still ends inside 0x400000..0x424000.
+    code_room = 16384
+    dva = 4194304 + code_room
   }
   hold data_mem = len(data)
   when heap_on == 1 {
@@ -21862,8 +21867,10 @@ make run() -> num {
     }
     data_mem = 126976
   }
-  when cn + hdrsz > 8192 {
-    hold toolarge = fail(1, concat(concat("the emitted code is ", numstr(cn)), " bytes; a v1 image keeps code in two pages"))
+  when cn + hdrsz > code_room {
+    hold pages = "two"
+    when arch != 0 { pages = "four" }
+    hold toolarge = fail(1, concat(concat("the emitted code is ", numstr(cn)), concat(" bytes; a v1 image keeps code in ", concat(pages, " pages"))))
   }
 
   // absolute data addresses, now that the code length is known

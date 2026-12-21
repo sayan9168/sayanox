@@ -210,8 +210,9 @@ pin runtime outcomes. ELF64 images execute under `sxisaexec`.
 A stored double has the same 8-byte `(low, high)` slot model on every target:
 `hold x = 1.5`, `hold b = a` and supported reassignment preserve both words and
 the slot kind (`1` = string pair, `2` = double). This scalar support is not the whole i386 FP surface: AArch64/RV64IM support
-only the tested double parameter/result call shapes and still refuse
-double-valued indices, double lists/growth/aliases and broad composite forms.
+the tested double parameter/result call shapes, the composite `fp_expr`/`fp_cmp`
+programs and double-valued indices (since 2026-12-19), and still refuse
+double lists/growth/aliases and other uncovered forms.
 
 The itemized R02 remainder remains **open** after PR #151/#152 and the
 2026-12-08 increments:
@@ -219,7 +220,7 @@ The itemized R02 remainder remains **open** after PR #151/#152 and the
 | Gap | Current boundary |
 | --- | --- |
 | Integer width | The 2026-12-08 scalar widening is cross-ISA: no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while`, scalar holds/reassignment, and eligible arithmetic-only `make` results preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). A make return is widened only when every call site consumes the whole call in `show` or stores/assigns it directly to a top-level scalar slot. `fp_int_width.sa` and `fp_int_width_store.sa` check the supported contexts against the C oracle. Integer-list elements, call-mixed arithmetic/results and other ineligible call shapes remain 32-bit (`fp_int_width_scope.sa`); broader expression contexts are not promoted. Literal-only expressions still fold in double precision on all targets. |
-| Non-i386 FP calls, lists and indices | AArch64/RV64IM support the pinned scalar runtime-FP slice and selected double parameter/result call shapes, including the tested `fp_call`, `fp_call_prop`, `fp_double_param_arith` and `fp_double_call_arith` forms. They still refuse double-valued indices, double-element lists/growth/aliases and broad `fp_expr`/`fp_cmp` composites; other call/expression combinations remain bounded. i386 retains the broader double-call/list/index surface. |
+| Non-i386 FP calls, lists and indices | AArch64/RV64IM support the pinned scalar runtime-FP slice and selected double parameter/result call shapes, including the tested `fp_call`, `fp_call_prop`, `fp_double_param_arith` and `fp_double_call_arith` forms, plus the composite `fp_expr`/`fp_cmp` programs and double-valued indices (truncated toward zero) since 2026-12-19. They still refuse double-element lists/growth/aliases; other call/expression combinations remain bounded. i386 retains the broader double-call/list surface. |
 | Aggregates and fixed heaps | List parameters/results, whole-list rebinding, nested/list/double struct fields and struct call results remain open. Growable lists have a separate 1 MiB `brk` heap (131072 32-bit elements in one list); strings and `read_file` share the bounded 60 KiB concat/read heap; neither heap reclaims outgrown/dead spans in native32. |
 | Runtime breadth and GC | The bounded file/process surface is landed, but appending, directory APIs, larger inputs, broader language/runtime parity and a native32 collector remain outside the accepted subset. See [REMAINING_WORK](REMAINING_WORK.md) and [NATIVE32](NATIVE32.md); R02 is not closed. |
 
