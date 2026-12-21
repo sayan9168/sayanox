@@ -26,17 +26,25 @@ make xc_runtime_fp_fixture(name: str) -> num {
   when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 { give 1 }
   give 0
 }
+make xc_data_off(bs: list) -> num {
+  // i386 images keep code in two pages; AArch64/RV64IM images map four, so the
+  // writable segment starts at the file offset the ELF class implies.
+  when len(bs) > 4 && bs[4] == 2 { give 16384 }
+  give 8192
+}
 make xc_data(a: str, b: str) -> num {
   hold aa = []
   hold bb = []
   hold na = read_bytes(a, aa)
   hold nb = read_bytes(b, bb)
-  when na <= 8192 || na != nb {
+  hold oa = xc_data_off(aa)
+  hold ob = xc_data_off(bb)
+  when na <= oa || nb <= ob || na - oa != nb - ob {
     give gl_fail(concat(concat(concat(concat("cross-ISA data segment sizes disagree: ", a), concat(" (", numstr(na))), concat(") vs ", b)), concat(" (", concat(numstr(nb), ")"))))
   }
-  hold i = 8192
-  while i < na {
-    when aa[i] != bb[i] { give gl_fail("cross-ISA data bytes disagree") }
+  hold i = 0
+  while i < na - oa {
+    when aa[oa + i] != bb[ob + i] { give gl_fail("cross-ISA data bytes disagree") }
     i = i + 1
   }
   give gl_assert_eq_num(gl_files_equal(a, b), 0, "encoders must emit distinct text")
@@ -126,7 +134,7 @@ make xc_header(file: str, arch: str) -> num {
   hold ph = xc_int(file, 56, 2, 2)
   hold ep = xc_int(file, 24, 8, entry)
   hold text = xc_int(file, 80, 8, 4194304)
-  hold data = xc_int(file, 136, 8, 4202496)
+  hold data = xc_int(file, 136, 8, 4210688)
   hold instruction = xc_hex(file, 176, first)
   hold bytes = []
   hold size = read_bytes(file, bytes)
@@ -177,7 +185,7 @@ make xc_text_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable:
   give 0
 }
 // A fixture for a context explicitly limited to i386 (for example a double
-// list or double-valued index): build and run the image, compare its output to
+// list): build and run the image, compare its output to
 // the gen2 C-lane oracle, and pin the named refusal on AArch64/RV64IM in the
 // refuse_no_x87 matrix. This does not describe scalar runtime-FP support,
 // which has separate all-target oracle checks. runnable is 0 only when the
@@ -199,7 +207,7 @@ make xc_runtime_fp_header(file: str, arch: str) -> num {
   hold first_addr = xc_int(file, 80, 8, 4194304)
   hold second_type = xc_int(file, 120, 4, 1)
   hold second_flags = xc_int(file, 124, 4, 6)
-  hold second_addr = xc_int(file, 136, 8, 4202496)
+  hold second_addr = xc_int(file, 136, 8, 4210688)
   hold bytes = []
   hold size = read_bytes(file, bytes)
   when size < 176 { give gl_fail("truncated runtime-FP ELF header") }
@@ -211,7 +219,7 @@ make xc_runtime_fp_header(file: str, arch: str) -> num {
     // The helper is placed beyond the image's one-MiB brk grant, so its
     // virtual address follows the size of the writable load and is page-aligned.
     hold data_mem = xb_integer(bytes, 160, 8)
-    hold helper_off = 8192 + data_mem + 1052672
+    hold helper_off = 16384 + data_mem + 1052672
     hold helper_rem = helper_off % 4096
     when helper_rem > 0 { helper_off = helper_off + (4096 - helper_rem) }
     hold helper_va = 4194304 + helper_off
@@ -723,11 +731,11 @@ make xc_containers(d: str, arch: str) -> num {
   // Alias/type/arity guards and frame-budget overflows stay refused.
   hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 144)
   when string_eq(arch, "i386") == 0 {
-    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 9)
+    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 8)
   } otherwise {
     // These nine legacy-directory fixtures are accepted on i386; only their
     // AArch64/RV64IM counterparts are refusals.
-    hold nx_names = "fp_double_index\nfp_double_list\nfp_fixed_frame_cap\nlist_fixed_alias_double\nfp_alias_kind_propagation\nfp_alias_long_chain\nfp_grow_local\nfp_grow_frame_cap\nfp_literal_grow\n"
+    hold nx_names = "fp_double_list\nfp_fixed_frame_cap\nlist_fixed_alias_double\nfp_alias_kind_propagation\nfp_alias_long_chain\nfp_grow_local\nfp_grow_frame_cap\nfp_literal_grow\n"
     hold ni = 0
     while ni < len(nx_names) {
       hold nbegin = ni
@@ -754,7 +762,7 @@ make xc_containers(d: str, arch: str) -> num {
   // no-x87 refusals. Each target ELF is deterministic, its C lane is built and
   // checked against the committed oracle, and the target output is checked too
   // (under sxisaexec for AArch64/RV64IM).
-  hold rfp_names = "chr_expr_div\nconcat_num_double\nfp_call\nfp_call_prop\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\nfp_double_param_arith\nfp_runtime_smoke\nnumstr_double\n"
+  hold rfp_names = "chr_expr_div\nconcat_num_double\nfp_call\nfp_call_prop\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\nfp_double_param_arith\nfp_runtime_smoke\nnumstr_double\nfp_double_index\n"
   hold rfi = 0
   while rfi < len(rfp_names) {
     hold rfb = rfi
@@ -827,8 +835,8 @@ make xc_containers(d: str, arch: str) -> num {
     hold iw_c_run = pg_capture(gl_sh_quote(kp_join(d, "fp_int_width-c")), kp_join(d, "fp_int_width-c.out"))
     hold iw_c_value = gl_assert_files_eq(kp_join(d, "fp_int_width-c.out"), "selfhost/native32_tests/fp_int_width.want", "C lane agrees with run-time integer-width oracle")
   } otherwise {
-    hold iw_size = 14676
-    when string_eq(arch, "riscv64") == 1 { iw_size = 17064 }
+    hold iw_size = 22868
+    when string_eq(arch, "riscv64") == 1 { iw_size = 25256 }
     hold iw_size_ok = gl_assert_eq_num(path_size(iw_image), iw_size, concat(concat("run-time integer width ", arch), " image size"))
     hold iw_run = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(iw_image)), kp_join(d, "fp_int_width.out"))
     hold iw_value = gl_assert_files_eq(kp_join(d, "fp_int_width.out"), "selfhost/native32_tests/fp_int_width.want", "run-time integer-width output matches the C oracle")
@@ -836,10 +844,12 @@ make xc_containers(d: str, arch: str) -> num {
   // Integer-list elements, call-mixed make results and arithmetic mixed with
   // calls remain pinned to their existing 32-bit path; the scalar/direct and
   // eligible make-return cases above now match the C lane on all three targets.
-  hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", 8252, d, arch, can_run)
-  hold iw_store_size = 14676
+  hold iw_scope_size = 8252
+  when string_eq(arch, "i386") == 0 { iw_scope_size = 16444 }
+  hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
+  hold iw_store_size = 22868
   when string_eq(arch, "i386") == 1 { iw_store_size = 8668 }
-  when string_eq(arch, "riscv64") == 1 { iw_store_size = 17064 }
+  when string_eq(arch, "riscv64") == 1 { iw_store_size = 25256 }
   hold iw_store = xc_native_width_store("fp_int_width_store", "fp-int-width-store", iw_store_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
@@ -1026,12 +1036,11 @@ make xc_containers(d: str, arch: str) -> num {
       }
     }
   }
-  // R02: these broader expressions and aggregate contexts are still limited to
-  // i386 even though scalar runtime-FP is supported on all targets. fp_expr.sa
-  // and fp_cmp.sa exercise composite arithmetic/comparisons and a double index;
-  // fp_list.sa and fp_list_grow.sa exercise double-element lists. Their C-lane
-  // oracles remain checked here, and AArch64/RV64IM must refuse the unsupported
-  // shapes by name.
+  // R02: fp_expr.sa and fp_cmp.sa are composite runtime-FP programs (arithmetic,
+  // comparisons and a double index). i386 keeps its pinned sizes below; on
+  // AArch64/RV64IM they need the four-text-page region, so they build and run
+  // through the runtime-FP oracle. fp_list.sa and fp_list_grow.sa exercise
+  // double-element lists and stay refused by name on AArch64/RV64IM.
   hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\n"
   hold fi = 0
   while fi < len(fx_names) {
@@ -1042,9 +1051,17 @@ make xc_containers(d: str, arch: str) -> num {
     hold fsource = kp_join("selfhost/native32_tests", concat(fname, ".sa"))
     hold fimage = kp_join(d, concat(fname, ".elf"))
     when string_eq(arch, "i386") == 0 {
-      hold ftry = run_command(concat(concat(xc_command(fsource, kp_join(d, "fp-refused.elf"), arch), " >"), concat(kp_join(d, "fp-refused.log"), " 2>&1")))
-      when ftry == 0 {
-        hold fshould_fail = gl_fail("this unsupported broad double expression/list context must be refused on AArch64/RV64IM")
+      hold flist = 0
+      when string_eq(fname, "fp_list") == 1 { flist = 1 }
+      when string_eq(fname, "fp_list_grow") == 1 { flist = 1 }
+      when flist == 1 {
+        hold ftry = run_command(concat(concat(xc_command(fsource, kp_join(d, "fp-refused.elf"), arch), " >"), concat(kp_join(d, "fp-refused.log"), " 2>&1")))
+        when ftry == 0 {
+          hold fshould_fail = gl_fail("this unsupported double-element list context must be refused on AArch64/RV64IM")
+        }
+      } otherwise {
+        hold fwant = kp_join("selfhost/native32_tests", concat(fname, ".want"))
+        hold foracle = xc_runtime_fp_oracle(fsource, fwant, concat("fp-", fname), d, arch, can_run, 0)
       }
     } otherwise {
       hold fbuild = pg_command(xc_command(fsource, fimage, arch), "double expression encode")
@@ -1257,8 +1274,8 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 {
     hold ig_size = gl_assert_eq_num(path_size(ig_image), 8656, "integer %g print i386 image size")
   } otherwise {
-    hold ig_expected = 17064
-    when string_eq(arch, "arm64") == 1 { ig_expected = 14676 }
+    hold ig_expected = 25256
+    when string_eq(arch, "arm64") == 1 { ig_expected = 22868 }
     hold ig_size = gl_assert_eq_num(path_size(ig_image), ig_expected, "integer %g print no-x87 image size")
   }
   hold ig_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ig_image))
@@ -1289,7 +1306,9 @@ make xc_containers(d: str, arch: str) -> num {
   bl_build = pg_command(xc_command(bl_source, kp_join(d, "big_literal-again.elf"), arch), "deterministic big literal encode")
   hold bl_same = gl_assert_files_eq(bl_image, kp_join(d, "big_literal-again.elf"), "repeatable big literal image")
   hold bl_header = xc_header(bl_image, arch)
-  hold bl_size = gl_assert_eq_num(path_size(bl_image), 8366, "big literal image size")
+  hold bl_pin = 8366
+  when string_eq(arch, "i386") == 0 { bl_pin = 16558 }
+  hold bl_size = gl_assert_eq_num(path_size(bl_image), bl_pin, "big literal image size")
   hold bl_cmd = concat("./tools/sxisaexec ", gl_sh_quote(bl_image))
   hold bl_can = 1
   when string_eq(arch, "i386") == 1 {
@@ -1333,7 +1352,9 @@ make xc_containers(d: str, arch: str) -> num {
   ns_build = pg_command(xc_command(ns_source, kp_join(d, "numstr-again.elf"), arch), "deterministic numstr encode")
   hold ns_same = gl_assert_files_eq(ns_image, kp_join(d, "numstr-again.elf"), "repeatable numstr image")
   hold ns_header = xc_header(ns_image, arch)
-  hold ns_size = gl_assert_eq_num(path_size(ns_image), 9289, "numstr image size")
+  hold ns_pin = 9289
+  when string_eq(arch, "i386") == 0 { ns_pin = 17481 }
+  hold ns_size = gl_assert_eq_num(path_size(ns_image), ns_pin, "numstr image size")
   hold ns_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ns_image))
   hold ns_can = 1
   when string_eq(arch, "i386") == 0 {
@@ -1407,8 +1428,8 @@ make xc_containers(d: str, arch: str) -> num {
   // `len` of a chain of two literals.
   hold sp6 = xc_text_oracle("str_plus_hold", "str-plus-hold", 8254, d, arch, can_run)
   hold sp7 = xc_text_oracle("str_plus_len", "str-plus-len", 8254, d, arch, can_run)
-  // Double-valued indexing and double-list operations remain i386-only
-  // contexts; they stay in the refusal matrix on AArch64/RV64IM. This does not
+  // Double-element list operations remain i386-only contexts; they stay in
+  // the refusal matrix on AArch64/RV64IM. This does not
   // restrict the scalar runtime-FP cases above, which have positive cross-target
   // oracles for formatting, chr conversion, conditions, arithmetic, storage,
   // reassignment and selected call shapes.
@@ -1421,7 +1442,6 @@ make xc_containers(d: str, arch: str) -> num {
     hold fp_local_grow = xc_i386_oracle(kp_join(nx_dir, "fp_grow_local.sa"), kp_join(nx_dir, "fp_grow_local.want"), "fp-grow-local", 1, d, arch, can_run)
     hold fp_grow_cap = xc_i386_oracle(kp_join(nx_dir, "fp_grow_frame_cap.sa"), kp_join(nx_dir, "fp_grow_frame_cap.want"), "fp-grow-frame-cap", 1, d, arch, can_run)
     hold fp_literal_grow = xc_i386_oracle(kp_join(nx_dir, "fp_literal_grow.sa"), kp_join(nx_dir, "fp_literal_grow.want"), "fp-literal-grow", 1, d, arch, can_run)
-    hold dx1 = xc_i386_oracle(kp_join(nx_dir, "fp_double_index.sa"), kp_join(nx_dir, "fp_double_index.want"), "fp-double-index", 1, d, arch, can_run)
   }
   give 0
 }
