@@ -804,6 +804,8 @@ hold sp_arg = []
 hold sp_names = ""
 // The call text of a string-returning call used as a whole statement value.
 hold strcall_text = ""
+// The evaluated pair a double struct field assignment stores (act 34).
+hold dbl_field_pair = 0
 hold fn_line = []
 hold fn_off = []
 hold fn_frame_words = []
@@ -1516,6 +1518,48 @@ make temp_pair_slot() -> num {
   hold a = len(data)
   data = put_zeros(data, 8)
   give a
+}
+
+// Rebind an existing name to a new slot. A struct field that first stored one
+// word upgrades to the 8-byte pair a double needs, and slot_of answers the
+// first entry, so the old word slot is replaced in place rather than shadowed
+// by an append.
+make name_set_slot(nm: str, s: num) -> num {
+  hold key = concat(concat("|", nm), "=")
+  hold kn = len(key)
+  hold out = ""
+  hold i = 0
+  hold found = 0
+  while i < len(names) {
+    hold consumed = 0
+    when found == 0 && i + kn <= len(names) {
+      hold same = 1
+      hold j = 0
+      while j < kn {
+        when sx_index(names, i + j) != sx_index(key, j) {
+          same = 0
+          j = kn
+        } otherwise {
+          j = j + 1
+        }
+      }
+      when same == 1 {
+        out = concat(out, key)
+        out = concat(out, numstr(s))
+        i = i + kn
+        while i < len(names) && sx_index(names, i) != 124 { i = i + 1 }
+        found = 1
+        consumed = 1
+      }
+    }
+    when consumed == 0 {
+      out = concat(out, chr(sx_index(names, i)))
+      i = i + 1
+    }
+  }
+  when found == 0 { hold e = fail(1, "name_set_slot: name not found") }
+  names = out
+  give 0
 }
 
 // Render one call argument from its token range, restoring string literals from
@@ -10947,11 +10991,13 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
   hold seen = []
   hold targets = []
   hold string_fields = []
+  hold double_fields = []
   hold i = 0
   while i < count {
     seen = push(seen, 0)
     targets = push(targets, 0)
     string_fields = push(string_fields, 0)
+    double_fields = push(double_fields, 0)
     i = i + 1
   }
   hold pos = 0
@@ -11002,17 +11048,24 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
       }
       string_fields[field_index] = 1
     } otherwise {
-      // A numeric field is one 32-bit word, so a field initialized from a
-      // double is refused by name: a decimal literal, an integer literal of
-      // 2^31 or more, a stored double, a double-returning call, a double list
-      // element, or any expression over them (`/` included). Emitting the
-      // 32-bit expression here stored a truncated word, which printed a
-      // number the C lanes never print.
       when expr_fp_walk(expr) != 0 {
-        hold dblfield = fail(1, concat(concat(concat("line ", numstr(lineno)), ": struct field '"), concat(struct_field_name(row, field_index), "' cannot hold a double: a field is one 32-bit word")))
+        // A double value: the field keeps an 8-byte (low, high) pair in its
+        // own slot, the way a string field keeps its pair, and the name
+        // records the double kind so every read takes the runtime-FP path.
+        target = temp_pair_slot()
+        hold depair = emit_fp_expression(expr, 0)
+        hold dbli = 0
+        while dbli < 8 {
+          hold dblw = push_pair_field(depair, dbli)
+          code = emit_pop_acc(code, arch)
+          code = emit_store_var(code, arch, target + dbli)
+          dbli = dbli + 4
+        }
+        double_fields[field_index] = 1
+      } otherwise {
+        hold expression_done = emit_expression(expr)
+        code = emit_store_var(code, arch, target)
       }
-      hold expression_done = emit_expression(expr)
-      code = emit_store_var(code, arch, target)
     }
     targets[field_index] = target
     supplied = supplied + 1
@@ -11028,6 +11081,9 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
     names = concat(names, concat(concat(concat("|", full_name), "="), concat(numstr(target), "|")))
     when string_fields[i] == 1 {
       strnames = concat(strnames, concat(concat(concat("|", full_name), "=1"), "|"))
+    }
+    when double_fields[i] == 1 {
+      strnames = concat(strnames, concat(concat(concat("|", full_name), "=2"), "|"))
     }
     i = i + 1
   }
@@ -11887,9 +11943,15 @@ make emit_statements() -> num {
                   code = e_w(code, 3556769793)
                 }
               }
-              // The field's value on the stack, then the decimal print.
-              code = emit_load_var(code, arch, slot_of(names, concat(concat(shown, "."), sv_fn)))
-              code = emit_call(code, arch, 0)
+              // The field's value, then the decimal print. A double field
+              // formats its pair through the %g routine; a numeric field
+              // keeps the integer print on the stack.
+              when slot_of(strnames, sv_lab) == 2 {
+                hold sv_dbl = emit_show_double_at(slot_of(names, sv_lab))
+              } otherwise {
+                code = emit_load_var(code, arch, slot_of(names, concat(concat(shown, "."), sv_fn)))
+                code = emit_call(code, arch, 0)
+              }
               sv_i = sv_i + 1
             }
             act = 19
@@ -12044,7 +12106,7 @@ make emit_statements() -> num {
           slot = slot_of(names, field_name)
           when slot < 0 { hold bad_field = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
           extext = trim(sub(rest, 1, len(rest)))
-          when slot_of(strnames, field_name) >= 0 {
+          when slot_of(strnames, field_name) == 1 {
             // `p.text = a + b` is the concat call it means.
             extext = str_plus_rewrite_value(extext)
             // A string field holds a (pointer, length) pair, so the value is
@@ -12063,15 +12125,35 @@ make emit_statements() -> num {
             extext = ""
             act = 33
           } otherwise {
-            // The same rule as the initializer: a numeric field is one 32-bit
-            // word, so a double on the right is refused by name rather than
-            // stored as a truncated word. A string chain is not a number, so
-            // only a chain inside a len/string_eq/concat argument is rewritten.
+            // A string chain is not a number, so only a chain inside a
+            // len/string_eq/concat argument is rewritten. A double on the
+            // right stores the field's 8-byte pair: a field still on its
+            // one-word storage upgrades to a pair slot and records the
+            // double kind, and a field already upgraded keeps its pair.
             extext = str_plus_rewrite_numeric(extext)
             when expr_fp_walk(extext) != 0 {
-              hold dblfieldassign = fail(1, concat(concat(concat("line ", numstr(lineno)), ": struct field '"), concat(field_name, "' cannot hold a double: a field is one 32-bit word")))
+              when slot_of(strnames, field_name) != 2 {
+                hold dbl_target = temp_pair_slot()
+                hold dbl_rebind = name_set_slot(field_name, dbl_target)
+                slot = dbl_target
+                strnames = concat(strnames, concat(concat(concat("|", field_name), "=2"), "|"))
+              }
+              dbl_field_pair = emit_fp_expression(extext, 0)
+              extext = ""
+              act = 36
+            } otherwise {
+              when slot_of(strnames, field_name) == 2 {
+                // The field already holds a double, so an integer on the
+                // right converts to (value, 0) exactly as the C lanes do,
+                // instead of leaving the previous high word behind.
+                hold idee = emit_expression(extext)
+                dbl_field_pair = emit_int_to_dbl_pair()
+                extext = ""
+                act = 36
+              } otherwise {
+                act = 1
+              }
             }
-            act = 1
           }
         }
         when act == 0 && starts(tail, "=") == 1 && starts(tail, "==") == 0 {
@@ -12582,6 +12664,18 @@ make emit_statements() -> num {
         code = emit_store_var(code, arch, slot + sfoff)
         sfoff = sfoff + 4
       }
+    }
+    when act == 36 {
+      // A double struct field: both words of the evaluated pair into the
+      // field's pair slot (upgraded on the first double assignment).
+      hold dbf = 0
+      while dbf < 8 {
+        hold dbw = push_pair_field(dbl_field_pair, dbf)
+        code = emit_pop_acc(code, arch)
+        code = emit_store_var(code, arch, slot + dbf)
+        dbf = dbf + 4
+      }
+      dbl_field_pair = 0
     }
     when act == 2 {
       code = emit_call(code, arch, 0)
@@ -19696,8 +19790,12 @@ make materialize_dbl_value(text: str) -> num {
     code = emit_store_global(code, arch)
     give pair
   }
-  when is_bare_name(t) == 1 && slot_of(strnames, t) == 2 {
+  // A registered double name: a variable or a struct field (`p.x`), whose
+  // name-table entry is the 8-byte pair slot. The dot in a field name makes
+  // the bare-name shape too narrow, so the registration itself is the test.
+  when slot_of(strnames, t) == 2 {
     hold s = slot_of(names, t)
+    when s < 0 { give -1 }
     // Inside a body a slot at or above the frame threshold is a frame
     // displacement, anything below it is an absolute data offset (push_pair_field
     // and dbl_load_word draw the same line). The copy helpers below all take an

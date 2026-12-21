@@ -75,8 +75,8 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   uncovered combinations. Those targets support the tested double-call
   shapes, the composite `fp_expr.sa`/`fp_cmp.sa` programs and double-valued
   indices; i386 retains the broader call/list surface. `len(<double>)`,
-  `string_eq(<double>, ...)`, double struct fields and cross-kind uses remain
-  named refusals.
+  `string_eq(<double>, ...)` and cross-kind uses remain named refusals;
+  double struct fields land 2026-12-22 (below).
 - `%` follows the C lanes' `sx_mod`: truncating division, the remainder takes
   the sign of the dividend, and a double `%` truncates both operands to 64-bit
   integers first. A divisor of zero, integer or double, exits 1 with no output
@@ -1212,14 +1212,29 @@ everywhere with their C-lane oracles, and the AArch64/RV64IM double-list
 refusals are gone (`refuse/` stays 144; `refuse_no_x87/` goes from eight
 refusals to eight positive controls). See [the gate log](gate-logs/2026-12-21-r02-double-lists.md).
 
+**Double struct fields landed 2026-12-22.** A struct field can hold a double in
+its initializer (`Point { 1.5, 2 }` or from a double variable), by assignment
+(`p.x = 1.5`, where a field still on its one word upgrades to the 8-byte pair
+and an integer after that converts to `(value, 0)` the way the C lanes do), in a
+field read (`show p.x`, `p.x + p.y` through the runtime-FP path) and in the
+whole-struct `show p`, which prints `p.x=1.5` beside the numeric fields. The
+field's pair lives in its own slot the way a string field's pair does and the
+name table records the double kind, so every read takes the runtime-FP path.
+The three `struct_double_field*` controls moved out of `refuse/` (144 -> 141)
+into the runtime-FP oracle with their gen2 C-lane `.want` files (`1.5`, `1.5`,
+`1.5|2`), i386 sizes 8476 / 8476 / 8484, and the seed, gen2 and native C lanes
+all agree. `len(<double>)`, `string_eq(<double>, ...)` and a string field
+assigned a double stay named refusals: the C lanes' `sx_len`/`sx_eq` are type
+errors on a double. See [the gate log](gate-logs/2026-12-22-r02-double-struct-fields.md).
+
 **Still open.** Runtime-FP formatting and the pinned scalar evaluation/call
 slice are supported on all three targets, but this is not general double parity.
-Double-element lists, their growth/alias cases and double-valued indices are
-supported everywhere; other uncovered combinations remain. The tested
-double-call shapes and the composite `fp_expr.sa`/`fp_cmp.sa` programs are
-supported.
-`len(<double>)`, `string_eq(<double>, ...)` and double struct fields remain
-named refusals. The 2026-12-08 integer-width extension preserves the C lanes'
+Double-element lists, their growth/alias cases, double-valued indices and scalar
+double struct fields are supported everywhere; other uncovered combinations
+remain. The tested double-call shapes and the composite `fp_expr.sa`/
+`fp_cmp.sa` programs are supported.
+`len(<double>)` and `string_eq(<double>, ...)` remain named refusals (the C
+lanes' `sx_len`/`sx_eq` are type errors on a double). The 2026-12-08 integer-width extension preserves the C lanes'
 double result on all three targets for no-call scalar arithmetic used by direct
 `show`/numeric conditions, scalar holds/reassignment, and eligible arithmetic-
 only make results consumed by whole-call `show` or a top-level scalar store.

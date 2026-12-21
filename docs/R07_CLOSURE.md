@@ -360,7 +360,7 @@ no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
 not acceptance coverage.
 
 The rechecked tracked source census at the final R07 closure snapshot is
-**1,089 `.sa` files / 8,353,086 bytes**. The Linguist attribute audit reports
+**1,089 `.sa` files / 8,356,678 bytes**. The Linguist attribute audit reports
 **563 generated paths**, including 153 compiler-bundle chunks; no tracked C/H
 or shell implementation is present.
 The only foreign-language support paths are the two test-only Python oracle

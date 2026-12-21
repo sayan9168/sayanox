@@ -1,0 +1,7 @@
+// R02: a struct field initialized from a variable that holds a double, so the
+// pair is built at run time. `show p.x` answers 1.5 beside the numeric p.y.
+struct Point { x, y }
+hold q = 1.5
+hold p = Point { q, 2 }
+show p.x
+show p.y

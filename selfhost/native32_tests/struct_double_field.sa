@@ -1,0 +1,6 @@
+// R02: a double in a struct field initializer. The field keeps an 8-byte
+// (low, high) pair in its own slot the way a string field keeps its pair, and
+// the name records the double kind so every read takes the runtime-FP path.
+struct Point { x, y }
+hold p = Point { 1.5, 2 }
+show p.x

@@ -1,0 +1,7 @@
+// R02: assigning a double to a numeric struct field. The field upgrades from
+// one word to the 8-byte pair on the first double assignment, and an integer
+// after that converts to (value, 0) the way the C lanes do.
+struct Point { x, y }
+hold p = Point { 1, 2 }
+p.x = 1.5
+show p.x
