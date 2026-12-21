@@ -727,7 +727,7 @@ make xc_containers(d: str, arch: str) -> num {
   // parenthesised number, an indexed string, a `-` between two strings and a
   // floating-point operand.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 144)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 141)
   when string_eq(arch, "i386") == 0 {
   }
   // The eight legacy double-list controls now build on every target: the
@@ -1045,8 +1045,9 @@ make xc_containers(d: str, arch: str) -> num {
   // AArch64/RV64IM they need the four-text-page region, so they build and run
   // through the runtime-FP oracle. fp_list.sa and fp_list_grow.sa exercise
   // double-element lists and join the same oracle on every target since
-  // 2026-12-21.
-  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\n"
+  // 2026-12-21. The three struct_double_* fixtures put a double in a struct
+  // field (initializer, assignment, whole-struct `show p`) and join it too.
+  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\nstruct_double_field\nstruct_double_field_assign\nstruct_double_field_var\n"
   hold fi = 0
   while fi < len(fx_names) {
     hold fbegin = fi
@@ -1074,6 +1075,9 @@ make xc_containers(d: str, arch: str) -> num {
       // the double-width copy than it was, but the same +8 on every image that
       // grows a list.
       when string_eq(fname, "fp_list_grow") == 1 { fexpected = 9072 }
+      when string_eq(fname, "struct_double_field") == 1 { fexpected = 8476 }
+      when string_eq(fname, "struct_double_field_assign") == 1 { fexpected = 8476 }
+      when string_eq(fname, "struct_double_field_var") == 1 { fexpected = 8484 }
       hold fsize = gl_assert_eq_num(path_size(fimage), fexpected, "double expression i386 image size")
       hold fx_legal = pg_emit(0, fsource, kp_join(d, "fx2.c"), 0)
       hold fx_built = gl_compile_c(kp_join(d, "fx2.c"), kp_join(d, "fx2"), "-Werror=implicit-function-declaration")
