@@ -1047,7 +1047,7 @@ make xc_containers(d: str, arch: str) -> num {
   // double-element lists and join the same oracle on every target since
   // 2026-12-21. The three struct_double_* fixtures put a double in a struct
   // field (initializer, assignment, whole-struct `show p`) and join it too.
-  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\nstruct_double_field\nstruct_double_field_assign\nstruct_double_field_var\n"
+  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\nstruct_double_field\nstruct_double_field_assign\nstruct_double_field_var\nlist_rebind_double\n"
   hold fi = 0
   while fi < len(fx_names) {
     hold fbegin = fi
@@ -1078,6 +1078,7 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(fname, "struct_double_field") == 1 { fexpected = 8476 }
       when string_eq(fname, "struct_double_field_assign") == 1 { fexpected = 8476 }
       when string_eq(fname, "struct_double_field_var") == 1 { fexpected = 8484 }
+      when string_eq(fname, "list_rebind_double") == 1 { fexpected = 8824 }
       hold fsize = gl_assert_eq_num(path_size(fimage), fexpected, "double expression i386 image size")
       hold fx_legal = pg_emit(0, fsource, kp_join(d, "fx2.c"), 0)
       hold fx_built = gl_compile_c(kp_join(d, "fx2.c"), kp_join(d, "fx2"), "-Werror=implicit-function-declaration")
@@ -1413,6 +1414,11 @@ make xc_containers(d: str, arch: str) -> num {
   hold literal_grow_long = xc_text_oracle("list_literal_grow_long", "list-literal-grow-long", 8328, d, arch, can_run)
   hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8342, d, arch, can_run)
   hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8333, d, arch, can_run)
+  // Whole-list rebinding: `b = a` shares a's descriptor and `b = [..]`
+  // re-points b at a fresh growable literal, in a body too; the gen2 C lane
+  // is the oracle for every form. The double-list form joins the runtime-FP
+  // oracle below, whose images carry target-specific helper data.
+  hold list_rebind = xc_text_oracle("list_rebind", "list-rebind", 8784, d, arch, can_run)
   hold sc = xc_aot_oracle("string_compare", "string-compare", 8425, d, arch, can_run)
   hold scn = xc_aot_oracle("string_compare_nested", "string-compare-nested", 8653, d, arch, can_run)
   hold scb = xc_aot_oracle("string_compare_nested_body", "string-compare-nested-body", 8284, d, arch, can_run)

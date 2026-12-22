@@ -1562,6 +1562,86 @@ make name_set_slot(nm: str, s: num) -> num {
   give 0
 }
 
+// Replace or append one `|key=value|` entry of the list table. A rebinding
+// assignment points an existing name at another list's descriptor, so the old
+// entry is replaced in place: slot_of answers the first match.
+make listnames_set(key: str, s: num) -> num {
+  hold k = concat("|", concat(key, "="))
+  hold kn = len(k)
+  hold out = ""
+  hold i = 0
+  hold found = 0
+  while i < len(listnames) {
+    hold consumed = 0
+    when found == 0 && i + kn <= len(listnames) {
+      hold same = 1
+      hold j = 0
+      while j < kn {
+        when sx_index(listnames, i + j) != sx_index(k, j) {
+          same = 0
+          j = kn
+        } otherwise {
+          j = j + 1
+        }
+      }
+      when same == 1 {
+        out = concat(out, k)
+        out = concat(out, numstr(s))
+        i = i + kn
+        while i < len(listnames) && sx_index(listnames, i) != 124 { i = i + 1 }
+        found = 1
+        consumed = 1
+      }
+    }
+    when consumed == 0 {
+      out = concat(out, chr(sx_index(listnames, i)))
+      i = i + 1
+    }
+  }
+  when found == 0 {
+    out = concat(out, k)
+    out = concat(out, numstr(s))
+    out = concat(out, "|")
+  }
+  listnames = out
+  give 0
+}
+
+// Remove one `|key=value|` entry: a growable list rebound to a fixed one has
+// no descriptor words any more, or a stale length slot would be read back.
+make listnames_del(key: str) -> num {
+  hold k = concat("|", concat(key, "="))
+  hold kn = len(k)
+  hold out = ""
+  hold i = 0
+  while i < len(listnames) {
+    hold matched = 0
+    when i + kn <= len(listnames) {
+      hold same = 1
+      hold j = 0
+      while j < kn {
+        when sx_index(listnames, i + j) != sx_index(k, j) {
+          same = 0
+          j = kn
+        } otherwise {
+          j = j + 1
+        }
+      }
+      when same == 1 {
+        i = i + kn
+        while i < len(listnames) && sx_index(listnames, i) != 124 { i = i + 1 }
+        matched = 1
+      }
+    }
+    when matched == 0 {
+      out = concat(out, chr(sx_index(listnames, i)))
+      i = i + 1
+    }
+  }
+  listnames = out
+  give 0
+}
+
 // Render one call argument from its token range, restoring string literals from
 // the enclosing expression text (the tokenizer keeps only a literal's byte
 // length). Unlike concat_token_text this keeps user calls, because a string
@@ -11144,7 +11224,15 @@ make list_literal_needs_growth(name: str) -> num {
       hold word = first_word(line)
       when len(word) > 0 && starts(line, "push(") == 0 {
         hold tail = trim(sub(line, len(word), len(line)))
-        when starts(tail, "=") == 1 && starts(tail, "==") == 0 { call = trim(sub(tail, 1, len(tail))) }
+        when starts(tail, "=") == 1 && starts(tail, "==") == 0 {
+          call = trim(sub(tail, 1, len(tail)))
+          // `b = a` aliases b to a the way `hold b = a` does, so a push
+          // through b grows the literal behind a too.
+          when is_bare_name(call) == 1 && slot_of(group, call) >= 0 && slot_of(group, word) < 0 {
+            group = concat(group, concat(concat("|", word), "=1|"))
+            changed = 1
+          }
+        }
       }
       when starts(call, "push(") == 1 {
         hold args = sub(call, 5, len(call))
@@ -12161,6 +12249,81 @@ make emit_statements() -> num {
           when starts(rhs, "push(") == 1 && slot_of(listnames, word) > 0 {
             hold append_done = emit_list_append(rhs, word)
             act = 19
+          }
+        }
+        // Whole-list rebinding: `b = a` points b at a's storage (the shared
+        // descriptor a later push updates, exactly what the C lanes' pointer
+        // copy does) and `b = [..]` points b at a fresh growable literal, the
+        // list `hold b = [..]` would have declared. A list given anything else
+        // stays a refusal below.
+        when act == 0 && starts(tail, "=") == 1 && starts(tail, "==") == 0 && slot_of(listnames, word) > 0 {
+          hold arhs = trim(sub(tail, 1, len(tail)))
+          when slot_of(listnames, arhs) > 0 {
+            hold rhs_cap = slot_of(listnames, arhs)
+            hold rhs_dlen = slot_of(listnames, concat("#", arhs))
+            hold rhs_slot = slot_of(names, arhs)
+            when rhs_slot < 0 {
+              hold rebind_missing = fail(1, concat(concat("line ", numstr(lineno)), ": cannot alias a list without storage"))
+            }
+            when dbl_list_marked(word) != dbl_list_marked(arhs) {
+              hold rebind_kind = fail(1, concat(concat("line ", numstr(lineno)), ": a list and its source must have the same element kind"))
+            }
+            hold rset1 = listnames_set(word, rhs_cap)
+            when rhs_dlen >= 0 {
+              hold rset2 = listnames_set(concat("#", word), rhs_dlen)
+              hold rset3 = listnames_set(concat("@", word), slot_of(listnames, concat("@", arhs)))
+              hold rset4 = listnames_set(concat("!", word), slot_of(listnames, concat("!", arhs)))
+            } otherwise {
+              hold rdel1 = listnames_del(concat("#", word))
+              hold rdel2 = listnames_del(concat("@", word))
+              hold rdel3 = listnames_del(concat("!", word))
+            }
+            hold rebind_name = name_set_slot(word, rhs_slot)
+            extext = ""
+            act = 19
+          }
+          when act == 0 && (is_empty_list_literal(arhs) == 1 || (len(arhs) > 1 && sx_index(arhs, 0) == 91 && sx_index(arhs, len(arhs) - 1) == 93)) {
+            hold rbody = sub(arhs, 1, len(arhs) - 1)
+            when is_empty_list_literal(arhs) == 0 && list_has_decimal(rbody) == 1 {
+              hold rdbllit = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported, because a list element is one 32-bit word"))
+            }
+            when dbl_list_marked(word) == 1 {
+              hold rdblkind = fail(1, concat(concat("line ", numstr(lineno)), ": rebinding a double list to a literal is not supported"))
+            }
+            when is_empty_list_literal(arhs) == 0 && list_initializer_mentions(rbody, word) == 1 {
+              hold rselfinit = fail(1, concat(concat("line ", numstr(lineno)), ": a list initializer cannot reference its own binding"))
+            }
+            hold rdel4 = listnames_del(word)
+            hold rdel5 = listnames_del(concat("#", word))
+            hold rdel6 = listnames_del(concat("@", word))
+            hold rdel7 = listnames_del(concat("!", word))
+            when fn_active >= 0 {
+              slot = fn_frame_mark + 0 - 4 * (fn_frame_words[fn_active] + 1)
+              fn_frame_words[fn_active] = fn_frame_words[fn_active] + 1
+              when fn_frame_words[fn_active] > 60 {
+                hold rbigframe = fail(1, concat(concat("line ", numstr(lineno)), ": a make body keeps at most 60 words of locals in a frame"))
+              }
+            } otherwise {
+              slot = len(data)
+              data = put_zeros(data, 4)
+            }
+            hold rinit = emit_list_grow_init(word, slot)
+            hold rname = name_set_slot(word, slot)
+            hold gp = 0
+            while gp < len(rbody) {
+              hold ge = list_element_end(rbody, gp)
+              hold part = trim(sub(rbody, gp, ge))
+              when len(part) == 0 {
+                hold rbadel = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list element"))
+              }
+              hold rap = emit_list_append(concat(concat(concat("push(", word), ", "), concat(part, ")")), "")
+              gp = ge + 1
+            }
+            extext = ""
+            act = 19
+          }
+          when act == 0 {
+            hold list_assign = fail(1, concat(concat("line ", numstr(lineno)), ": assignment to a fixed list is not supported"))
           }
         }
         when act == 0 && starts(tail, "=") == 1 && starts(tail, "==") == 0 {
@@ -19566,6 +19729,27 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
             dv = concat(dv, concat(concat("|", ex), "=2|"))
             hold lmark3 = dbl_scope_mark(sidx, ex, 2)
             changed = 1
+          }
+        }
+      }
+      // `b = a` is the same alias as `hold b = a`: the list kind follows the
+      // source, and a double target retypes its source for the fixed point.
+      when starts(line, "hold ") == 0 && starts(line, "give ") == 0 {
+        hold aw2 = first_word(line)
+        when len(aw2) > 0 && is_bare_name(aw2) == 1 {
+          hold aafter2 = trim(sub(line, len(aw2), len(line)))
+          when starts(aafter2, "=") == 1 && starts(aafter2, "==") == 0 {
+            hold aex2 = trim(sub(aafter2, 1, len(aafter2)))
+            when is_bare_name(aex2) == 1 && slot_of(dv, aex2) == 2 && slot_of(dv, aw2) < 0 {
+              dv = concat(dv, concat(concat("|", aw2), "=2|"))
+              hold amark3 = dbl_scope_mark(sidx, aw2, 2)
+              changed = 1
+            }
+            when is_bare_name(aex2) == 1 && slot_of(dv, aw2) == 2 && slot_of(dv, aex2) < 0 {
+              dv = concat(dv, concat(concat("|", aex2), "=2|"))
+              hold amark4 = dbl_scope_mark(sidx, aex2, 2)
+              changed = 1
+            }
           }
         }
       }
