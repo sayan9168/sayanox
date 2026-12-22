@@ -1,0 +1,12 @@
+// R02: whole-list rebinding for a double list. `db = da` carries the double
+// kind through the assignment the way `hold db = da` does, so db shares da's
+// eight-byte descriptor and a push through either name grows the same list.
+hold da = [1.5, 2.5]
+push(da, 3.5)
+hold db = [0]
+db = da
+show len(da)
+show db[2]
+push(db, 4.5)
+show len(db)
+show da[3]

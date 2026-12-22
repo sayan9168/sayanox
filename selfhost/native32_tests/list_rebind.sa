@@ -1,0 +1,51 @@
+// R02: whole-list rebinding matches the C lanes. `b = a` points b at a's
+// storage -- one shared list, so a later push through either name grows the
+// same descriptor -- and `b = [..]` points b at a fresh growable literal, the
+// list `hold b = [..]` would have declared. A read compiled before the
+// rebinding keeps the old storage, as the C lanes' runtime pointer copy does.
+hold a = [1, 2, 3]
+hold b = [0]
+show b[0]
+b = a
+push(b, 9)
+show len(a)
+show len(b)
+show b[3]
+a = [7, 8]
+show len(a)
+show a[1]
+show len(b)
+push(a, 5)
+show len(a)
+show a[2]
+show len(b)
+hold c = [4]
+c = [10, 20, 30]
+show len(c)
+show c[2]
+push(c, 40)
+show len(c)
+show c[3]
+hold d = [1, 2]
+d = c
+show d[1]
+show len(d)
+hold e = [1, 2]
+e = []
+show len(e)
+push(e, 5)
+show len(e)
+show e[0]
+make f() -> num {
+  hold g = [1, 2, 3]
+  hold h = [0]
+  h = g
+  push(h, 9)
+  show len(g)
+  show h[3]
+  h = [7, 8]
+  show len(h)
+  show h[1]
+  give 0
+}
+show f()
