@@ -810,6 +810,21 @@ compiler slice, not a claim of complete language or ABI coverage.
   broader expression contexts remain outside the widening. This is not
   whole-scope integer retyping; existing double slots retain their established
   target-specific behavior. See [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
+- **Run-time integer width, call-site forms (2026-12-22, all three targets).**
+  The guarded make-return rule now also accepts a top-level
+  arithmetic/comparison expression that consumes the call as an FP operand:
+  `show f() + 1`, `hold y = f() * 2`, a top-level `y = f() + 3`, and a
+  top-level `when` / `while` condition. When every other site of `f` is a
+  whole-call `show` or top-level store, `f` returns the double ABI and the site
+  lowers through the target's runtime-FP evaluator, so the C lanes' double
+  result survives past 32 bits (`fp_call_width.sa`, C-lane oracle, runtime-FP
+  family). A call nested in another call's arguments or a parenthesised group,
+  a logic chain, an in-body arithmetic call site, a second call of the same
+  make on one line, and `exit(...)` / `push(...)` contexts keep the integer
+  result kind, as does a call-mixed `give`. The `twice` block moved out of
+  `fp_expr.sa` into `fp_call_width.sa` when its sites widened and pushed that
+  composite past the i386 two-page code budget. See
+  [the gate log](gate-logs/2026-12-22-r02-int-width-call-sites.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

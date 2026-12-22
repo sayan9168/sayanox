@@ -221,12 +221,29 @@ The itemized R02 remainder remains **open** after PR #151/#152 and the
 
 | Gap | Current boundary |
 | --- | --- |
-| Integer width | The 2026-12-08 scalar widening is cross-ISA: no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while`, scalar holds/reassignment, and eligible arithmetic-only `make` results preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). A make return is widened only when every call site consumes the whole call in `show` or stores/assigns it directly to a top-level scalar slot. `fp_int_width.sa` and `fp_int_width_store.sa` check the supported contexts against the C oracle. Integer-list elements, call-mixed arithmetic/results and other ineligible call shapes remain 32-bit (`fp_int_width_scope.sa`); broader expression contexts are not promoted. Literal-only expressions still fold in double precision on all targets. |
+| Integer width | The 2026-12-08 scalar widening is cross-ISA: no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while`, scalar holds/reassignment, and eligible arithmetic-only `make` results preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). A make return is widened only when every call site consumes the whole call in `show` or stores/assigns it directly to a top-level scalar slot. `fp_int_width.sa` and `fp_int_width_store.sa` check the supported contexts against the C oracle. Since 2026-12-22 the guarded rule also accepts top-level call-site forms that consume the result as an FP operand (`show f() + 1`, `hold y = f() * 2`, a top-level assignment, a `when`/`while` condition; `fp_call_width.sa`). Integer-list elements, call-mixed `give`s, in-body arithmetic call sites, multi-call lines and logic-chain sites remain 32-bit (`fp_int_width_scope.sa`); broader expression contexts are not promoted. Literal-only expressions still fold in double precision on all targets. |
 | Non-i386 FP calls, lists and indices | AArch64/RV64IM support the pinned scalar runtime-FP slice and selected double parameter/result call shapes, including the tested `fp_call`, `fp_call_prop`, `fp_double_param_arith` and `fp_double_call_arith` forms, plus the composite `fp_expr`/`fp_cmp` programs and double-valued indices (truncated toward zero) since 2026-12-19, and double-element lists with growth, aliases and indexed stores since 2026-12-21; other call/expression combinations remain bounded. i386 retains the broader double-call surface. |
 | Aggregates and fixed heaps | List parameters/results, nested/list struct fields and struct call results remain open (scalar double struct fields and whole-list rebinding landed 2026-12-22). Growable lists have a separate 1 MiB `brk` heap (131072 32-bit elements in one list); strings and `read_file` share the bounded 60 KiB concat/read heap; neither heap reclaims outgrown/dead spans in native32. |
 | Runtime breadth and GC | The bounded file/process surface is landed, but appending, directory APIs, larger inputs, broader language/runtime parity and a native32 collector remain outside the accepted subset. See [REMAINING_WORK](REMAINING_WORK.md) and [NATIVE32](NATIVE32.md); R02 is not closed. |
 
 **2026-12-08 cross-ISA run-time integer-width slice.** No-call scalar arithmetic used directly by `show` or a numeric condition, scalar holds/reassignment, and eligible arithmetic-only `make` returns/stores now preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). The make-return ABI is widened only if every call site consumes the whole call in `show` or a top-level scalar store/assignment and no return path mixes arithmetic with a call. `fp_int_width.sa` and `fp_int_width_store.sa` check the positive cases against the C oracle; `fp_int_width_scope.sa` pins integer-list elements and call-mixed expressions/results to the existing 32-bit path. All three native target gates passed with deterministic images and output oracles; see [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Other call-site shapes, broader expressions, integer-list elements and call-mixed arithmetic remain outside the widening. R02 remains open.
+
+**2026-12-22 call-site integer-width slice.** The guarded make-return rule now
+also accepts a top-level arithmetic or comparison expression that consumes the
+call as an FP operand -- `show f() + 1`, `hold y = f() * 2`, a top-level
+`y = f() + 3`, and a top-level `when` / `while` condition -- so when every
+other site of `f` is a whole-call `show` or top-level store, `f` returns the
+double ABI and the site lowers through the target runtime-FP evaluator on i386
+(x87), AArch64 (hardware FP) and RV64IM (integer-only helper). `fp_call_width.sa`
+checks the forms against the C-lane oracle on all three targets and holds the
+`twice` block moved out of `fp_expr.sa`, whose composite image then fit the
+i386 two-page code budget again (its i386 pin is 9948). Calls nested in
+another call's arguments or a group, logic chains, in-body arithmetic call
+sites, a second call of the same make on one line, `exit(...)`/`push(...)`
+contexts and integer-list elements keep the integer result kind, and a
+call-mixed `give` is unchanged; `fp_int_width_scope.sa` still pins those.
+See [the gate log](gate-logs/2026-12-22-r02-int-width-call-sites.md). R02
+remains open.
 
 A second item, a double as a **list element**, closed on i386 on 2026-12-03
 (below), and a third, a decimal literal of any length, with it: a literal past
