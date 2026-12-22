@@ -19582,12 +19582,75 @@ make dbl_top_level_scalar_slot(name: str, depth: num) -> num {
   give 0
 }
 
+// Is `text` the shape the runtime-FP evaluator materializes around fi's
+// result: exactly the call the caller already counted, at bracket depth 0
+// (outside any group or argument list), joined to the value by a top-level
+// arithmetic or comparison operator? A logic chain is excluded because FP
+// terms inside `&&` / `||` stay refused, and a call hidden behind another
+// call's arguments or a parenthesised group stays on the integer path, where
+// the static operand pairs cannot be clobbered by a re-entrant body.
+make dbl_fp_arith_operand(text: str, fi: num) -> num {
+  when text_has_logic(text) == 1 { give 0 }
+  hold fname = nth_field(fn_nametbl, fi)
+  hold fnlen = len(fname)
+  when fnlen == 0 { give 0 }
+  hold n = len(text)
+  hold quoted = 0
+  hold depth = 0
+  hold hasop = 0
+  hold foundcall = 0
+  hold i = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when quoted == 1 {
+      when c == 92 && i + 1 < n {
+        i = i + 1
+      } otherwise {
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 {
+        quoted = 1
+      } otherwise {
+        when c == 40 {
+          depth = depth + 1
+        } otherwise {
+          when c == 41 {
+            depth = depth - 1
+          } otherwise {
+            when depth == 0 && (c == 43 || c == 42 || c == 47 || c == 37 || c == 45 || c == 60 || c == 62 || c == 61) {
+              hasop = 1
+            }
+            when depth == 0 && is_name_char(c) == 1 && (i == 0 || is_name_char(sx_index(text, i - 1)) == 0) {
+              hold j = i
+              while j < n && is_name_char(sx_index(text, j)) == 1 { j = j + 1 }
+              when j - i == fnlen && string_eq(sub(text, i, j), fname) == 1 {
+                hold k = j
+                while k < n && (sx_index(text, k) == 32 || sx_index(text, k) == 9) { k = k + 1 }
+                when k < n && sx_index(text, k) == 40 { foundcall = 1 }
+              }
+              i = j - 1
+            }
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  when hasop == 1 && foundcall == 1 { give 1 }
+  give 0
+}
+
 // Only promote a run-time arithmetic return when every use is either a
-// whole-call `show` or a whole-call stored in a top-level scalar declaration or
-// assignment. The destination's kind is promoted by the next fixed-point scan,
-// so the caller copies the pair into an 8-byte slot instead of reinterpreting
-// it as a word. Function-local stores, list elements, call-mixed expressions
-// and other call-site shapes keep the integer result kind until widened.
+// whole-call `show`, a whole-call stored in a top-level scalar declaration or
+// assignment, or a top-level arithmetic/comparison expression that consumes the
+// call as an FP operand (`f() + 1`, `hold y = f() * 2`, `when f() + 1 > 0`).
+// The destination's kind is promoted by the next fixed-point scan, so the
+// caller copies the pair into an 8-byte slot instead of reinterpreting it as a
+// word. Function-local stores, list elements, logic chains, calls hidden in
+// another call's arguments and other call-site shapes keep the integer result
+// kind until widened; the top-level restriction on the mixed forms is what
+// keeps a pending static operand pair away from a body a call could re-enter.
 make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
   when fi < 0 { give 0 }
   hold seen = 0
@@ -19613,6 +19676,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
         when starts(line, "show ") == 1 {
           hold show_value = trim(sub(line, 5, len(line)))
           when dbl_whole_call(show_value) == fi { accepted = 1 }
+          when accepted == 0 && scope == 0 && dbl_fp_arith_operand(show_value, fi) == 1 { accepted = 1 }
         }
         when starts(line, "hold ") == 1 && scope == 0 {
           hold rest = trim(sub(line, 5, len(line)))
@@ -19621,6 +19685,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
           when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
             hold assigned = trim(sub(after, 1, len(after)))
             when dbl_whole_call(assigned) == fi { accepted = 1 }
+            when accepted == 0 && dbl_fp_arith_operand(assigned, fi) == 1 { accepted = 1 }
           }
         }
         when scope == 0 && starts(line, "hold ") == 0 && starts(line, "show ") == 0 {
@@ -19629,7 +19694,21 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
           when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
             hold assigned = trim(sub(after, 1, len(after)))
             when dbl_whole_call(assigned) == fi { accepted = 1 }
+            when accepted == 0 && dbl_fp_arith_operand(assigned, fi) == 1 { accepted = 1 }
           }
+        }
+        // A top-level `when` / `while` condition that joins the call to a value
+        // with an operator is the same FP-operand consumption: the comparison
+        // lowers through the target evaluator and the branch reads its 0/1.
+        when accepted == 0 && scope == 0 && (starts(line, "when ") == 1 || starts(line, "while ") == 1) {
+          hold cpfx = 5
+          when starts(line, "while ") == 1 { cpfx = 6 }
+          hold ctext = trim(sub(line, cpfx, len(line)))
+          when len(ctext) > 0 && sx_index(ctext, len(ctext) - 1) == 123 {
+            ctext = trim(sub(ctext, 0, len(ctext) - 1))
+          }
+          ctext = trim(ctext)
+          when dbl_fp_arith_operand(ctext, fi) == 1 { accepted = 1 }
         }
         when accepted == 0 { give 0 }
       }

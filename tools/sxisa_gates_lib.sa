@@ -766,7 +766,7 @@ make xc_containers(d: str, arch: str) -> num {
   // no-x87 refusals. Each target ELF is deterministic, its C lane is built and
   // checked against the committed oracle, and the target output is checked too
   // (under sxisaexec for AArch64/RV64IM).
-  hold rfp_names = "chr_expr_div\nconcat_num_double\nfp_call\nfp_call_prop\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\nfp_double_param_arith\nfp_runtime_smoke\nnumstr_double\nfp_double_index\n"
+  hold rfp_names = "chr_expr_div\nconcat_num_double\nfp_call\nfp_call_prop\nfp_call_width\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\nfp_double_param_arith\nfp_runtime_smoke\nnumstr_double\nfp_double_index\n"
   hold rfi = 0
   while rfi < len(rfp_names) {
     hold rfb = rfi
@@ -1064,7 +1064,10 @@ make xc_containers(d: str, arch: str) -> num {
       fbuild = pg_command(xc_command(fsource, kp_join(d, "fp-again.elf"), arch), "deterministic double expression encode")
       hold fsame = gl_assert_files_eq(fimage, kp_join(d, "fp-again.elf"), "repeatable double expression image")
       hold fheader = xc_header(fimage, arch)
-      hold fexpected = 10012
+      // 10012 -> 9948: the `twice` block moved to fp_call_width.sa when its
+      // call sites widened to the double ABI and pushed this composite past
+      // the i386 two-page code budget.
+      hold fexpected = 9948
       when string_eq(fname, "fp_cmp") == 1 { fexpected = 9346 }
       // 9396 -> 8992: the empty-origin lists (the one built by push and its
       // alias) moved to fp_list_grow.sa, which also grows past the first
