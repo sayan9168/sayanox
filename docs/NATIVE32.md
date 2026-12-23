@@ -523,8 +523,9 @@ function-local fields occupy per-invocation frame words, so recursive calls do
 not share their locals. At most 32 types and 32 fields per type are accepted,
 and body fields count against the existing 60-word frame cap. Empty, duplicate,
 missing, extra, mixed positional/named and invalid fields are refused. Whole
-struct values and whole-struct assignment, strings/lists/nested structs as
-fields, generics, and typed fields are not implemented by this subset. Numeric
+struct values and whole-struct assignment, generics, and typed fields are not
+implemented by this subset; string fields landed 2026-11-19/12-03 and
+nested/list fields landed 2026-12-22 (below). Numeric
 field mutation agrees with seed-min and gen2, but native_aot and the full
 native compiler currently refuse that statement form. Initializers
 with reordered named fields or compound field expressions run in the seed and
@@ -657,9 +658,9 @@ and each i386 double element two, against the same 60-word budget. Top-level lit
 placed in the data image; computed elements and body-local elements emit runtime
 initialization. General dynamic lists remain unsupported by native32; whole-list
 rebinding lands 2026-12-22 (below).
-Structs have the bounded numeric and string-field support above; whole-struct
-assignment/call results, nested/list fields and the other itemized struct gaps
-remain unsupported. General file APIs and garbage collection remain outside
+Structs have the bounded numeric, string-field, double-field (2026-12-22) and
+nested/list-field (2026-12-22) support above; whole-struct assignment/call
+results and the other itemized struct gaps remain unsupported. General file APIs and garbage collection remain outside
 this compiler. Run-time FP has the cross-target scalar and selected call slice
 documented above; double lists/indices and broader expression fixtures remain
 i386-only. Recursion is supported but capped at 64 live frames, so an unbounded recurrence is a
@@ -1243,6 +1244,28 @@ all agree. `len(<double>)`, `string_eq(<double>, ...)` and a string field
 assigned a double stay named refusals: the C lanes' `sx_len`/`sx_eq` are type
 errors on a double. See [the gate log](gate-logs/2026-12-22-r02-double-struct-fields.md).
 
+**Nested and list struct fields landed 2026-12-22.** A struct field may hold
+a nested struct value (`struct B { inner }` with `B { A { 2 } }` or
+`inner: A { n: 3 }`, positional and named, top level and in a body) or a list
+literal (`P { 1, [4, 5, 6] }`, `xs: [9, 10]`). The nested initializer runs
+the same routine under the full `name.field` key, so chained reads
+(`b.inner.n`, in arithmetic and in a `give`) resolve like any other field,
+and a string field inside a nested value works too. A list field keeps its
+fixed element block in fresh storage under `name.field`, so `p.xs[i]` and
+`len(p.xs)` take the existing list paths. A decimal list element and an
+empty list literal stay refused, `push(p.xs, ...)` needs a bare list name
+exactly as the C lanes require, and `struct_nested` plus `struct_list_field`
+answer the frozen `.want` on all six execution paths with reviewed
+AArch64/RV64IM goldens and i386 pins 8555/8268. The refusal matrix is
+141 -> 149: `refuse/struct_nested_value.sa` became a legal program and was
+deleted (its form moved into `struct_nested.sa`), and nine refusals were
+added -- whole-struct `show` of a nested or list field (pinned on the C
+lanes too, same wording), nested/list field assignment, a chained field
+assignment, a whole nested value in an expression, a struct variable as a
+field value, an empty list field and `push` through a field. Whole struct
+values, whole-struct assignment and struct call results remain open. See
+[the gate log](gate-logs/2026-12-22-r02-struct-nested-list-fields.md).
+
 **Whole-list rebinding landed 2026-12-22.** An assignment to an existing list
 name now works the way the C lanes' pointer copy does: `b = a` points b at a's
 storage, so b and a are one shared list and a later push through either name
@@ -1277,7 +1300,7 @@ oracle; `fp_int_width_scope.sa` pins integer-list elements, call-mixed
 arithmetic and ineligible make results to the existing 32-bit path. Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
-131072-element list-heap bound, nested/list struct fields,
+131072-element list-heap bound,
 struct call results, list parameters/results, a native32 collector and broader
 end-to-end ISA parity remain open. Native file I/O reads files that fit the
 separate 60 KiB concat/read heap; appending, directory listing and larger files

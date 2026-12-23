@@ -4883,6 +4883,18 @@ make tokenize(ex: str) -> str {
           i = i + 1
         }
         nmtext = concat(concat(owner, "."), member)
+        // A chained read (`b.inner.n`) walks every further `.segment`, so the
+        // full path must be bound; a partial `b.inner` stays unknown and keeps
+        // the whole-struct-value refusal.
+        while i < n && sx_index(ex, i) == 46 {
+          i = i + 1
+          hold moreseg = ""
+          while i < n && is_name_char(sx_index(ex, i)) == 1 {
+            moreseg = concat(moreseg, chr(sx_index(ex, i)))
+            i = i + 1
+          }
+          nmtext = concat(concat(nmtext, "."), moreseg)
+        }
         when slot_of(listnames, concat("$", owner)) < 0 || len(member) == 0 || slot_of(names, nmtext) < 0 {
           bad = concat(concat("an unknown numeric struct field '", nmtext), "'")
         }
@@ -5121,6 +5133,9 @@ make list_element_end(s: str, start: num) -> num {
   hold i = start
   hold parens = 0
   hold brackets = 0
+  // Braces track a nested struct value (`A { 1, 2 }`) inside a struct
+  // initializer, so its inner commas never split the outer field list.
+  hold braces = 0
   hold quoted = 0
   while i < len(s) {
     hold c = sx_index(s, i)
@@ -5136,7 +5151,9 @@ make list_element_end(s: str, start: num) -> num {
       when c == 41 { parens = parens - 1 }
       when c == 91 { brackets = brackets + 1 }
       when c == 93 { brackets = brackets - 1 }
-      when c == 44 && parens == 0 && brackets == 0 { give i }
+      when c == 123 { braces = braces + 1 }
+      when c == 125 { braces = braces - 1 }
+      when c == 44 && parens == 0 && brackets == 0 && braces == 0 { give i }
     }
     i = i + 1
   }
@@ -10937,7 +10954,8 @@ make struct_field_name(row: str, index: num) -> str {
 }
 
 // Store an inferred kind in the packed field ordinal: 0 unknown, 1 numeric,
-// 2 string. Encoding it above the five ordinal bits needs no new global table.
+// 2 string, 3 nested struct, 4 list. Encoding it above the five ordinal bits
+// needs no new global table.
 make struct_field_set_kind(ti: num, field_index: num, kind: num) -> num {
   hold oldrow = struct_type_row(ti)
   hold count = struct_field_count(oldrow)
@@ -11107,6 +11125,101 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
     seen[field_index] = 1
     hold target = base + 4 * field_index
     when fn_active >= 0 { target = base - 4 * field_index }
+    // A field value may instead be a nested struct (`B { A { 2 } }`) or a
+    // list literal (`P { [4, 5] }`): each takes its own storage and kind.
+    // The nested initializer registers `name.field.sub` reads through this
+    // same routine; `name.field` itself stays unbound, so a whole nested
+    // value keeps the documented whole-struct-value refusal.
+    hold nested_ti = 0 - 1
+    hold brace = 0
+    while brace < len(expr) && sx_index(expr, brace) != 123 { brace = brace + 1 }
+    when brace < len(expr) {
+      hold outer_nm = trim(sub(expr, 0, brace))
+      when len(outer_nm) > 0 && is_bare_name(outer_nm) == 1 { nested_ti = struct_type_index(outer_nm) }
+    }
+    hold is_list_field = 0
+    when sx_index(expr, 0) == 91 { is_list_field = 1 }
+    when is_list_field == 1 {
+      // A list field: the element block is fresh storage (the struct's own
+      // word for the field stays unused, like a string field's), registered
+      // under the full `name.field` key so `len(p.xs)` and `p.xs[i]` take
+      // the existing list paths. `push` still requires a bare list name, so
+      // pushing through a field stays refused exactly as the C lanes refuse
+      // it, and a field is never growable, so the literal is fixed size.
+      when sx_index(expr, len(expr) - 1) != 93 {
+        hold bad_lf_close = fail(1, concat(concat("line ", numstr(lineno)), ": a list literal must end with ']'"))
+      }
+      hold lf_body = sub(expr, 1, len(expr) - 1)
+      when list_has_decimal(lf_body) == 1 {
+        hold bad_lf_dbl = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported, because a list element is one 32-bit word"))
+      }
+      hold lf_n = len(lf_body)
+      hold lf_count = 0
+      hold lf_i = 0
+      while lf_i < lf_n {
+        hold lf_j = list_element_end(lf_body, lf_i)
+        hold lf_piece = trim(sub(lf_body, lf_i, lf_j))
+        when len(lf_piece) == 0 {
+          hold bad_lf_el = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list element"))
+        }
+        lf_count = lf_count + 1
+        lf_i = lf_j + 1
+      }
+      when lf_count == 0 {
+        hold bad_lf_empty = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list literal is not supported in native32"))
+      }
+      hold lf_slot = 0
+      when fn_active >= 0 {
+        lf_slot = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
+        fn_frame_words[fn_active] = fn_frame_words[fn_active] + lf_count
+        when fn_frame_words[fn_active] > 60 {
+          hold bad_lf_frame = fail(1, "a make body keeps at most 60 words of locals in a frame")
+        }
+      } otherwise {
+        lf_slot = len(data)
+        data = put_zeros(data, 4 * lf_count)
+      }
+      hold lf_k = 0
+      lf_i = 0
+      while lf_i < lf_n {
+        hold lf_j2 = list_element_end(lf_body, lf_i)
+        hold lf_el = trim(sub(lf_body, lf_i, lf_j2))
+        hold lf_neg = 0
+        hold lf_mag = lf_el
+        when len(lf_el) > 1 && sx_index(lf_el, 0) == 45 {
+          lf_neg = 1
+          lf_mag = trim(sub(lf_el, 1, len(lf_el)))
+        }
+        hold lf_es = lf_slot + 4 * lf_k
+        when fn_active >= 0 { lf_es = lf_slot - 4 * lf_k }
+        when all_digits(lf_mag) == 1 {
+          hold lf_v = tok_num(concat("n", lf_mag))
+          when lf_neg == 1 { lf_v = 4294967296 - lf_v }
+          when fn_active >= 0 || bdepth > 0 {
+            code = emit_push_imm2(code, arch, lf_v)
+            code = emit_pop_acc(code, arch)
+            code = emit_store_var(code, arch, lf_es)
+          } otherwise {
+            data = set_u32(data, lf_es, lf_v)
+          }
+        } otherwise {
+          hold lf_done = emit_expression(lf_el)
+          code = emit_store_var(code, arch, lf_es)
+        }
+        lf_k = lf_k + 1
+        lf_i = lf_j2 + 1
+      }
+      hold lf_full = concat(concat(name, "."), struct_field_name(row, field_index))
+      listnames = concat(listnames, concat(concat(concat("|", lf_full), "="), concat(numstr(lf_count), "|")))
+      hold lf_kind = struct_field_set_kind(ti, field_index, 4)
+      target = lf_slot
+    } otherwise when nested_ti >= 0 {
+      hold nf_text = sub(expr, brace, len(expr))
+      hold nf_field = struct_field_name(row, field_index)
+      hold nf_rc = emit_struct_value(concat(concat(name, "."), nf_field), nested_ti, nf_text)
+      hold nf_kind = struct_field_set_kind(ti, field_index, 3)
+      target = 0 - 1
+    } otherwise {
     hold is_string = 0
     // Kind 1 is a string; kind 2 is a double, which is not a string field but
     // a numeric one the check below refuses.
@@ -11147,6 +11260,7 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
         code = emit_store_var(code, arch, target)
       }
     }
+    }
     targets[field_index] = target
     supplied = supplied + 1
     pos = end + 1
@@ -11158,7 +11272,9 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
     hold field = struct_field_name(row, i)
     hold target = targets[i]
     hold full_name = concat(concat(name, "."), field)
-    names = concat(names, concat(concat(concat("|", full_name), "="), concat(numstr(target), "|")))
+    when target >= 0 {
+      names = concat(names, concat(concat(concat("|", full_name), "="), concat(numstr(target), "|")))
+    }
     when string_fields[i] == 1 {
       strnames = concat(strnames, concat(concat(concat("|", full_name), "=1"), "|"))
     }
@@ -11988,6 +12104,12 @@ make emit_statements() -> num {
               hold sv_enc = slot_of(sv_row, sv_fn)
               hold sv_kind = (sv_enc - sv_enc % 32) / 32
               hold sv_lab = concat(concat(shown, "."), sv_fn)
+              when sv_kind == 3 {
+                hold sv_nst = fail(1, concat(concat("line ", numstr(lineno)), concat(concat(": cannot show struct '", shown), concat(concat("': field '", sv_fn), "' is a nested struct field"))))
+              }
+              when sv_kind == 4 {
+                hold sv_lst = fail(1, concat(concat("line ", numstr(lineno)), concat(concat(": cannot show struct '", shown), concat(concat("': field '", sv_fn), "' is a list field"))))
+              }
               when sv_kind == 0 {
                 hold sv_unk = fail(1, concat(concat(concat("line ", numstr(lineno)), ": cannot show struct '"), concat(concat(shown, "' because field '"), concat(sv_fn, "' has no established type"))))
               }
@@ -12191,6 +12313,20 @@ make emit_statements() -> num {
             hold bad_field_assign = fail(1, concat(concat("line ", numstr(lineno)), ": expected a numeric struct field assignment"))
           }
           hold field_name = concat(concat(word, "."), field)
+          // Nested and list fields are read-only in this subset: the C lanes
+          // that accept a struct-valued or list-valued field assignment are
+          // not the common denominator (native_aot refuses both), so native32
+          // refuses them by kind with their own diagnostics.
+          hold fa_enc = slot_of(struct_type_row(slot_of(listnames, concat("$", word))), field)
+          when fa_enc >= 0 {
+            hold fa_kind = (fa_enc - fa_enc % 32) / 32
+            when fa_kind == 3 {
+              hold bad_nested_assign = fail(1, concat(concat("line ", numstr(lineno)), ": a nested struct field cannot be assigned"))
+            }
+            when fa_kind == 4 {
+              hold bad_list_assign = fail(1, concat(concat("line ", numstr(lineno)), ": a list struct field cannot be reassigned"))
+            }
+          }
           slot = slot_of(names, field_name)
           when slot < 0 { hold bad_field = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
           extext = trim(sub(rest, 1, len(rest)))

@@ -1,0 +1,4 @@
+struct A { n }
+struct B { inner }
+hold b = B { A { 2 } }
+show b

@@ -1,0 +1,3 @@
+struct P { xs }
+hold p = P { [1, 2] }
+show p
