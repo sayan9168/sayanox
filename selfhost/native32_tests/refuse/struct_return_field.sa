@@ -1,0 +1,12 @@
+// Reading a field of a function result: no lane gives a function result
+// struct type (`-> num` is the only result class), so seed-min reports
+// that the field selector needs a struct, native_aot says the value is a
+// number, gen2 emits C that fails to compile, and native32 refuses the
+// unknown numeric struct field.
+struct A { n, m }
+make mk(v: num) -> num {
+  hold a = A { v, v + 1 }
+  give a
+}
+hold v = mk(5)
+show v.n

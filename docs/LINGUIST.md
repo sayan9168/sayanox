@@ -14,10 +14,10 @@ merged into `github-linguist/linguist`.
   Python socket relay; if those changes are merged before Linguist registers
   Sayanox, the repo language bar is expected to include Python. The maintained
   C / Makefile / Shell sources remain retired.
-- At this FFI PR head, the tracked source census contains **1,123 tracked `.sa` files**
-  totalling **8,408,072 bytes**, including tests and fixtures. These are
-  source-file bytes, not Linguist-classified byte totals. The prior R07 snapshot
-  contained 1,102 files / 8,381,292 bytes. The R07 Stage 2 PR-head checkpoint
+- At this FFI PR head, the tracked source census contains **1,127 tracked `.sa` files**
+  totalling **8,411,155 bytes**, including tests and fixtures. These are
+  source-file bytes, not Linguist-classified byte totals. The pre-FFI main
+  census was 1,106 files / 8,384,375 bytes. The R07 Stage 2 PR-head checkpoint
   was 1,051 files / 8,024,710 bytes. The R07 Stage 1 checkpoint was 1,036 files /
   7,368,955 bytes, and the pre-#151 R01 baseline on 2026-12-12 was 1,024 files /
   7,162,733 bytes. The audited snapshot contains no `.c`, `.h` or `.sh`

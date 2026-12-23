@@ -1,0 +1,11 @@
+// A whole struct value cannot be passed as a call argument on any lane:
+// seed-min reports a call argument type mismatch, native_aot says the
+// function takes numbers, gen2 emits C that fails to compile, and
+// native32 refuses the struct variable in the argument expression.
+struct A { n, m }
+make showit(v: num) -> num {
+  show v
+  give 0
+}
+hold b = A { 3, 4 }
+show showit(b)

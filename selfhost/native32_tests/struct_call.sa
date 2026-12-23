@@ -1,0 +1,30 @@
+// Struct calls: field reads and list-element reads as call arguments,
+// call results assigned into struct fields (call, expression and name
+// right-hand sides) and read back. Passing a whole struct to a function
+// and reading a field of a function result stay refused (see
+// refuse/struct_arg_whole.sa and refuse/struct_return_field.sa), and an
+// element write through a list field is refused by native_aot and
+// native32 while gen2 and seed-min accept it (refuse/struct_slot_assign.sa).
+struct A { n, m }
+struct B { tag, inner }
+struct P { a, xs }
+make add(x: num, y: num) -> num {
+  give x + y
+}
+hold b = A { 40, 5 }
+hold bb = B { 1, A { 7, 8 } }
+hold p = P { 2, [1, 2] }
+hold c = 9
+show add(b.n, 1)
+show add(p.a, 2)
+show add(b.m, p.a)
+show add(p.xs[1], 5)
+show add(bb.inner.n, 3)
+b.n = add(40, 2)
+show b.n
+b.m = 6 + 1
+show b.m
+b.m = c
+show b.m
+hold r = add(b.n, 1)
+show r

@@ -65,9 +65,9 @@ the retired 2026-11 files went unnoticed: they were never in its field of view.
   | `.log` | 310 |
   | `.b64` | 157 |
   | `selfhost/compiler_min_gz/*.b64` | 156 |
-  | `.elf` | 102 |
+  | `.elf` | 104 |
   | `/sx` | 1 |
-  | **Total** | **570** |
+  | **Total** | **572** |
 
   The other `.b64` file is `selfhost/modules/compiler_text.sa.gz.b64`, a package
   fixture, not a second bootstrap bundle.
