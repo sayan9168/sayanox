@@ -23,7 +23,7 @@ make xc_hex(file: str, offset: num, want: str) -> num {
   give 0
 }
 make xc_runtime_fp_fixture(name: str) -> num {
-  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 { give 1 }
+  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 { give 1 }
   give 0
 }
 make xc_data_off(bs: list) -> num {
@@ -495,7 +495,7 @@ make xc_containers(d: str, arch: str) -> num {
       show "[SKIP] kernel cannot execute i386; deterministic containers and all byte assertions still run"
     }
   }
-  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_nested\nstruct_list_field\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nconcat_call\nconcat_call_chr\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
+  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_nested\nstruct_list_field\nstruct_call\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nconcat_call\nconcat_call_chr\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
   hold pos = 0
   while pos < len(names) {
     hold start = pos
@@ -572,6 +572,7 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "struct_string") == 1 { expected = 8323 }
       when string_eq(name, "struct_nested") == 1 { expected = 8555 }
       when string_eq(name, "struct_list_field") == 1 { expected = 8268 }
+      when string_eq(name, "struct_call") == 1 { expected = 8284 }
       when string_eq(name, "struct_mutation") == 1 { expected = 8244 }
       when string_eq(name, "struct_mutation_scope") == 1 { expected = 8252 }
       when string_eq(name, "chr") == 1 { expected = 8358 }
@@ -595,7 +596,7 @@ make xc_containers(d: str, arch: str) -> num {
       } otherwise {
         oracle = xq_parity_unknown(source, cdir)
       }
-      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "concat_call") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
+      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "concat_call") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
         hold reviewed = gl_assert_files_eq(kp_join("selfhost/native32_tests", concat(name, ".want")), kp_join(cdir, "seed.out"), "list independent oracle")
       }
       hold nat_magic = xc_hex(kp_join(cdir, "native"), 0, "7f454c4602010100")
@@ -729,7 +730,7 @@ make xc_containers(d: str, arch: str) -> num {
   // parenthesised number, an indexed string, a `-` between two strings and a
   // floating-point operand.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 149)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 152)
   when string_eq(arch, "i386") == 0 {
   }
   // The eight legacy double-list controls now build on every target: the

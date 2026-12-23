@@ -1,0 +1,9 @@
+// An element write through a list struct field (`p.xs[0] = 9`): gen2 and
+// seed-min accept the write, while native_aot refuses it ("field
+// assignment requires a resolved numeric field") and native32 follows
+// native_aot's stricter rule. Documented divergence, not a shared
+// refusal; no C-lane pin row.
+struct P { a, xs }
+hold p = P { 2, [1, 2] }
+p.xs[0] = 9
+show p.xs[0]
