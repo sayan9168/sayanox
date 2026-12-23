@@ -223,7 +223,7 @@ The itemized R02 remainder remains **open** after PR #151/#152 and the
 | --- | --- |
 | Integer width | The 2026-12-08 scalar widening is cross-ISA: no-call run-time `+ - * / %` used directly by `show` or a numeric `when`/`while`, scalar holds/reassignment, and eligible arithmetic-only `make` results preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). A make return is widened only when every call site consumes the whole call in `show` or stores/assigns it directly to a top-level scalar slot. `fp_int_width.sa` and `fp_int_width_store.sa` check the supported contexts against the C oracle. Since 2026-12-22 the guarded rule also accepts top-level call-site forms that consume the result as an FP operand (`show f() + 1`, `hold y = f() * 2`, a top-level assignment, a `when`/`while` condition; `fp_call_width.sa`). Integer-list elements, call-mixed `give`s, in-body arithmetic call sites, multi-call lines and logic-chain sites remain 32-bit (`fp_int_width_scope.sa`); broader expression contexts are not promoted. Literal-only expressions still fold in double precision on all targets. |
 | Non-i386 FP calls, lists and indices | AArch64/RV64IM support the pinned scalar runtime-FP slice and selected double parameter/result call shapes, including the tested `fp_call`, `fp_call_prop`, `fp_double_param_arith` and `fp_double_call_arith` forms, plus the composite `fp_expr`/`fp_cmp` programs and double-valued indices (truncated toward zero) since 2026-12-19, and double-element lists with growth, aliases and indexed stores since 2026-12-21; other call/expression combinations remain bounded. i386 retains the broader double-call surface. |
-| Aggregates and fixed heaps | List parameters/results and struct call results remain open (scalar double struct fields, whole-list rebinding and nested/list struct fields landed 2026-12-22). Growable lists have a separate 1 MiB `brk` heap (131072 32-bit elements in one list); strings and `read_file` share the bounded 60 KiB concat/read heap; neither heap reclaims outgrown/dead spans in native32. |
+| Aggregates and fixed heaps | List parameters/results and struct-typed function returns remain open (scalar double struct fields, whole-list rebinding and nested/list struct fields landed 2026-12-22; struct call argument/result flows landed 2026-12-23). Growable lists have a separate 1 MiB `brk` heap (131072 32-bit elements in one list); strings and `read_file` share the bounded 60 KiB concat/read heap; neither heap reclaims outgrown/dead spans in native32. |
 | Runtime breadth and GC | The bounded file/process surface is landed, but appending, directory APIs, larger inputs, broader language/runtime parity and a native32 collector remain outside the accepted subset. See [REMAINING_WORK](REMAINING_WORK.md) and [NATIVE32](NATIVE32.md); R02 is not closed. |
 
 **2026-12-08 cross-ISA run-time integer-width slice.** No-call scalar arithmetic used directly by `show` or a numeric condition, scalar holds/reassignment, and eligible arithmetic-only `make` returns/stores now preserve the C lanes' double result on i386 (x87), AArch64 (hardware FP) and RV64IM (integer-only helper). The make-return ABI is widened only if every call site consumes the whole call in `show` or a top-level scalar store/assignment and no return path mixes arithmetic with a call. `fp_int_width.sa` and `fp_int_width_store.sa` check the positive cases against the C oracle; `fp_int_width_scope.sa` pins integer-list elements and call-mixed expressions/results to the existing 32-bit path. All three native target gates passed with deterministic images and output oracles; see [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md). Other call-site shapes, broader expressions, integer-list elements and call-mixed arithmetic remain outside the widening. R02 remains open.
@@ -256,9 +256,19 @@ were added (whole-struct `show` of a nested/list field -- pinned on the C
 lanes with the same wording -- field assignment, chained assignment, a whole
 nested value, a struct variable as a field value, an empty list field and
 `push` through a field). Whole struct values, whole-struct assignment and
-struct call results remain open. See
-[the gate log](gate-logs/2026-12-22-r02-struct-nested-list-fields.md). R02
-remains open.
+struct-typed function returns remain open. See
+[the gate log](gate-logs/2026-12-22-r02-struct-nested-list-fields.md).
+
+`struct_call` (i386 8284) proves field and list-element reads as call
+arguments and call results assigned into numeric fields (call, expression
+and name right-hand sides) on all six execution paths, with reviewed
+AArch64/RV64IM goldens. The refusal matrix is 149 -> 152: a whole struct
+as a call argument and a field read on a function result are refused by
+every compiler (no compiler gives a function result a struct type), and
+an element write through a list field is accepted by gen2 and seed-min
+but refused by native_aot and native32 (documented divergence). See
+[the gate log](gate-logs/2026-12-23-r02-struct-calls.md). R02 remains
+open.
 
 A second item, a double as a **list element**, closed on i386 on 2026-12-03
 (below), and a third, a decimal literal of any length, with it: a literal past

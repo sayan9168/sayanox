@@ -10648,6 +10648,12 @@ make emit_expression(extext: str) -> num {
         }
         when is_len_call == 0 && is_chr_len == 0 && is_concat_len == 0 && is_call_len == 0 && is_numstr_len == 0 && list_handled == 0 {
           hold vslot = slot_of(names, vname)
+          when vslot < 0 && slot_of(listnames, concat("$", vname)) >= 0 {
+            // A struct variable exists but is not a number: arithmetic and
+            // call arguments read it through its fields, so say that instead
+            // of reporting a name that does exist.
+            hold structarg = fail(1, concat(concat(concat("line ", numstr(lineno)), ": struct variable '"), concat(vname, "' cannot be used in an arithmetic expression; read a field instead")))
+          }
           when vslot < 0 {
             hold unknown = fail(1, concat(concat(concat("line ", numstr(lineno)), ": unknown name '"), concat(vname, "'")))
           }

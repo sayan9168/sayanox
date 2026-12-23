@@ -1263,8 +1263,31 @@ added -- whole-struct `show` of a nested or list field (pinned on the C
 lanes too, same wording), nested/list field assignment, a chained field
 assignment, a whole nested value in an expression, a struct variable as a
 field value, an empty list field and `push` through a field. Whole struct
-values, whole-struct assignment and struct call results remain open. See
-[the gate log](gate-logs/2026-12-22-r02-struct-nested-list-fields.md).
+values, whole-struct assignment and struct-typed function returns remain
+open. See [the gate log](gate-logs/2026-12-22-r02-struct-nested-list-fields.md).
+
+**Struct calls landed 2026-12-23.** Field reads and list-element reads work
+as call arguments (`add(b.n, 1)`, `add(p.a, 2)`, `add(b.m, p.a)`,
+`add(p.xs[1], 5)`, `add(bb.inner.n, 3)` -- nested fields too) and a call
+result assigns into a numeric field with a call, expression or name on the
+right (`b.n = add(40, 2)`, `b.m = 6 + 1`, `b.m = c`), on all four
+compilers and all three native32 targets. The fixture `struct_call` (i386
+8284, reviewed AArch64/RV64IM goldens) answers the frozen `.want` on all
+six execution paths; `native_aot` refuses a list-element argument in a
+`hold` right-hand side, so the fixture keeps element reads inside `show`.
+A struct variable in an arithmetic or argument expression now says
+`struct variable 'b' cannot be used in an arithmetic expression; read a
+field instead` instead of the wrong `unknown name 'b'`. The refusal
+matrix is 149 -> 152: a whole struct passed as a call argument (seed-min
+`call argument type mismatch`, native_aot `takes numbers`, gen2's C fails
+to compile), a field read on a function result (seed-min `field selector
+requires a struct`, native_aot `cannot access a field of a a number`,
+gen2's C fails to compile -- no compiler gives a function result a struct
+type, so `give A { ... }` stays unimplemented everywhere) and an element
+write through a list field (`p.xs[0] = 9`: gen2 and seed-min accept it,
+native_aot refuses it and native32 follows native_aot -- documented
+divergence, not a shared refusal). See
+[the gate log](gate-logs/2026-12-23-r02-struct-calls.md).
 
 **Whole-list rebinding landed 2026-12-22.** An assignment to an existing list
 name now works the way the C lanes' pointer copy does: `b = a` points b at a's
@@ -1301,7 +1324,7 @@ arithmetic and ineligible make results to the existing 32-bit path. Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
 131072-element list-heap bound,
-struct call results, list parameters/results, a native32 collector and broader
+struct-typed function returns, list parameters/results, a native32 collector and broader
 end-to-end ISA parity remain open. Native file I/O reads files that fit the
 separate 60 KiB concat/read heap; appending, directory listing and larger files
 remain outside the subset. The 1 MiB `brk` grant is the distinct list heap. Do
