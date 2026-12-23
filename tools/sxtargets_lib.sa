@@ -242,6 +242,10 @@ make cmd_target(name: str, built: list) -> num {
     }
     give 0
   }
+  when string_eq(name, "test-ffi") == 1 {
+    hold deps = target_mask_ready(35, built)
+    give target_run("./tools/sxgates test-ffi", name)
+  }
   when xl_known(name) == 1 {
     when string_eq(name, "test-generics") == 1 {
       hold a = cmd_target("test-seed-limits", built)

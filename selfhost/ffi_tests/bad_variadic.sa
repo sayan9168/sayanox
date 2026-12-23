@@ -1,0 +1,2 @@
+foreign make printf(format: str, ...) -> c_int
+show printf("%g", 1)

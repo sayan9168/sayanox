@@ -1,0 +1,3 @@
+foreign make empty() -> void
+hold value = empty()
+show value

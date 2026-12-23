@@ -1,0 +1,3 @@
+foreign make duplicate(left: num, left: str) -> num
+hold value = duplicate(1, "x")
+show value

@@ -12,6 +12,7 @@ limits are maintained in [`STATUS.md`](STATUS.md); reproduce them with
 | Numeric expressions | `+ - * / %`, precedence, parentheses, integer/fractional literals | yes | yes | yes |
 | `%` by zero | `show 7 % zero` | diagnostic | diagnostic | diagnostic |
 | Functions | `make f(x) { give x + 1 }`, recursion | yes | yes | yes (numeric functions; see limits) |
+| C-output FFI | `foreign make f(x: num) -> num` ([details](FFI.md)) | yes | yes | no |
 | Lists | `[10, 20]`, `xs[0]`, `len(xs)`, `push(xs, v)` | yes | yes | yes |
 | Structs | named fields, strings, nested values and field access | yes | yes | yes |
 | Strings | literals, `concat`, `len`, `chr`, `string_eq`, indexing | yes | yes | yes |
