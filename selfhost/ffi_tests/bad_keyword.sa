@@ -1,0 +1,3 @@
+foreign make switch() -> num
+hold value = switch()
+show value

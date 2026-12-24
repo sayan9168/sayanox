@@ -1,0 +1,2 @@
+foreign make len(text: str) -> c_int
+show len("abc")

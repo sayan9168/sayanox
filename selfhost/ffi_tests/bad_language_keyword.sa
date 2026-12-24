@@ -1,0 +1,3 @@
+foreign make when() -> num
+hold value = when()
+show value

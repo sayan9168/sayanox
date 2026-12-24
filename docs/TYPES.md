@@ -22,6 +22,15 @@ Type checking happens while lowering declarations, assignments, expressions, and
 - Calls validate known argument kinds when function information is available.
 - Lists and structs retain their kind tags instead of being treated as arbitrary values.
 
+## C ABI annotations
+
+`c_int` is not a fifth general Sayanox expression kind. It may appear in a
+`foreign make` signature to declare a C `int`; calls still accept and return the
+Sayanox numeric kind, with conversion performed by the generated C call. FFI
+`num` arguments/results map to C `double`, while `str` parameters/results map
+to C character pointers. The supported subset, ownership rules and backend
+restrictions are in [FFI.md](FFI.md).
+
 ## Example
 
 ```sa

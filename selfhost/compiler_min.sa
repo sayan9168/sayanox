@@ -185,6 +185,242 @@ make sxecontains(text: str, word: str) -> num {
   }
   give 0
 }
+// Normalize top-level `foreign make name(...) -> kind` declarations to the
+// existing function-signature pass, while retaining their names in a table.
+// Strings, comments and nested blocks are data, never FFI declarations.
+// The result is normalized source, chr(1), then `|name|` records.
+make sxffi_normalize(text: str) -> str {
+  hold size = len(text)
+  hold i = 0
+  hold out = ""
+  hold names = "|"
+  hold line_start = 1
+  hold quote = 0
+  hold escape = 0
+  hold comment = 0
+  hold braces = 0
+  while i < size {
+    hold c = sx_index(text, i)
+    when comment == 1 {
+      out = concat(out, chr(c))
+      when c == 10 {
+        comment = 0
+        line_start = 1
+      }
+      i = i + 1
+    } otherwise {
+      when quote == 1 {
+        out = concat(out, chr(c))
+        when escape == 1 {
+          escape = 0
+        } otherwise {
+          when c == 92 { escape = 1 }
+          when c == 34 { quote = 0 }
+        }
+        when c == 10 { line_start = 1 }
+        i = i + 1
+      } otherwise {
+        when line_start == 1 && (c == 32 || c == 9 || c == 13) {
+          out = concat(out, chr(c))
+          i = i + 1
+        } otherwise {
+          hold is_comment = 0
+          when c == 47 && i + 1 < size && sx_index(text, i + 1) == 47 {
+            is_comment = 1
+          }
+          when is_comment == 1 {
+            out = concat(out, "//")
+            comment = 1
+            line_start = 0
+            i = i + 2
+          } otherwise {
+            when c == 34 {
+              out = concat(out, chr(c))
+              quote = 1
+              line_start = 0
+              i = i + 1
+            } otherwise {
+              when c == 10 {
+                out = concat(out, chr(c))
+                line_start = 1
+                i = i + 1
+              } otherwise {
+                hold is_foreign = 0
+                when braces == 0 && line_start == 1 && c == 102 && i + 7 <= size {
+                  hold fw = ""
+                  hold fj = 0
+                  while fj < 7 {
+                    fw = concat(fw, chr(sx_index(text, i + fj)))
+                    fj = fj + 1
+                  }
+                  hold fnext = 0
+                  when i + 7 < size { fnext = sx_index(text, i + 7) }
+                  when string_eq(fw, "foreign") && (fnext == 32 || fnext == 9 || fnext == 13) {
+                    hold fj = i + 7
+                    hold sep = 0
+                    while fj < size && (sx_index(text, fj) == 32 || sx_index(text, fj) == 9 || sx_index(text, fj) == 13) {
+                      sep = 1
+                      fj = fj + 1
+                    }
+                    hold mw = ""
+                    hold mk = 0
+                    while mk < 4 && fj + mk < size {
+                      mw = concat(mw, chr(sx_index(text, fj + mk)))
+                      mk = mk + 1
+                    }
+                    hold after_make = 0
+                    when fj + 4 < size { after_make = sx_index(text, fj + 4) }
+                    when sep == 1 && string_eq(mw, "make") && (after_make == 32 || after_make == 9 || after_make == 13 || after_make == 40) {
+                      fj = fj + 4
+                      hold sep2 = 0
+                      while fj < size && (sx_index(text, fj) == 32 || sx_index(text, fj) == 9 || sx_index(text, fj) == 13) {
+                        sep2 = 1
+                        fj = fj + 1
+                      }
+                      hold fnname = ""
+                      when fj < size {
+                        hold fc = sx_index(text, fj)
+                        when (fc >= 65 && fc <= 90) || (fc >= 97 && fc <= 122) || fc == 95 {
+                          while fj < size {
+                            hold fc = sx_index(text, fj)
+                            when (fc >= 65 && fc <= 90) || (fc >= 97 && fc <= 122) || (fc >= 48 && fc <= 57) || fc == 95 {
+                              fnname = concat(fnname, chr(fc))
+                              fj = fj + 1
+                            } otherwise {
+                              fj = size
+                            }
+                          }
+                          // The identifier loop uses `size` as its stop marker;
+                          // recover the exact end from the consumed name length.
+                          fj = i + 7
+                          while fj < size && (sx_index(text, fj) == 32 || sx_index(text, fj) == 9 || sx_index(text, fj) == 13) { fj = fj + 1 }
+                          fj = fj + 4
+                          while fj < size && (sx_index(text, fj) == 32 || sx_index(text, fj) == 9 || sx_index(text, fj) == 13) { fj = fj + 1 }
+                          fj = fj + len(fnname)
+                          hold after_name = 0
+                          when fj < size { after_name = sx_index(text, fj) }
+                          when len(fnname) > 0 && (after_name == 40 || after_name == 32 || after_name == 9 || after_name == 13) {
+                            names = concat(names, concat(fnname, "|"))
+                            out = concat(out, concat("make ", fnname))
+                            i = fj
+                            line_start = 0
+                            is_foreign = 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                when is_foreign == 0 {
+                  out = concat(out, chr(c))
+                  when c == 123 { braces = braces + 1 }
+                  when c == 125 && braces > 0 { braces = braces - 1 }
+                  line_start = 0
+                  i = i + 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  hold rec = concat(out, chr(1))
+  give concat(rec, names)
+}
+// The signature scanner skips otherwise-unrecognized punctuation, so detect
+// a dot inside a foreign parameter list explicitly rather than accidentally
+// lowering C varargs as an ordinary fixed-arity declaration. Multiline parameter
+// lists are allowed; line comments inside one are skipped.
+make sxffi_variadic(text: str, at: num) -> num {
+  hold size = len(text)
+  hold i = at
+  hold depth = 0
+  hold opened = 0
+  hold comment = 0
+  while i < size && (opened == 0 || depth > 0) {
+    hold c = sx_index(text, i)
+    when comment == 1 {
+      when c == 10 {
+        comment = 0
+        when opened == 0 { i = size } otherwise { i = i + 1 }
+      } otherwise {
+        i = i + 1
+      }
+    } otherwise {
+      when opened == 0 && c == 10 {
+        i = size
+      } otherwise {
+        when c == 47 && i + 1 < size && sx_index(text, i + 1) == 47 {
+          comment = 1
+          i = i + 2
+        } otherwise {
+          when c == 40 {
+            opened = 1
+            depth = depth + 1
+          }
+          when c == 41 && opened == 1 { depth = depth - 1 }
+          when opened == 1 && depth > 0 && c == 46 {
+            give 1
+          }
+          i = i + 1
+        }
+      }
+    }
+  }
+  give 0
+}
+make sxffi_call_present(text: str, names: str) -> num {
+  hold size = len(text)
+  hold i = 0
+  hold quote = 0
+  hold comment = 0
+  while i < size {
+    hold c = sx_index(text, i)
+    when comment == 1 {
+      when c == 10 { comment = 0 }
+      i = i + 1
+    } otherwise {
+      when quote == 1 {
+        when c == 92 { i = i + 1 }
+        when c == 34 { quote = 0 }
+        i = i + 1
+      } otherwise {
+        when c == 34 {
+          quote = 1
+          i = i + 1
+        } otherwise {
+          when c == 47 && i + 1 < size && sx_index(text, i + 1) == 47 {
+            comment = 1
+            i = i + 2
+          } otherwise {
+            when (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 {
+              hold start = i
+              i = i + 1
+              hold idrun = 1
+              while i < size && idrun == 1 {
+                hold next = sx_index(text, i)
+                when (next >= 65 && next <= 90) || (next >= 97 && next <= 122) || (next >= 48 && next <= 57) || next == 95 {
+                  i = i + 1
+                } otherwise {
+                  idrun = 0
+                }
+              }
+              hold word = sxeslice(text, start, i)
+              hold after = sxflowspace(text, i)
+              when sxecontains(names, concat(concat("|", word), "|")) == 1 && after < size && sx_index(text, after) == 40 {
+                give 1
+              }
+            } otherwise {
+              i = i + 1
+            }
+          }
+        }
+      }
+    }
+  }
+  give 0
+}
 // ---- generic structs ------------------------------------------------------
 // `struct Box<T> { v }` is a TEMPLATE: parameter names and field names, no
 make gxisid(c: num) -> num {
@@ -3303,6 +3539,13 @@ while lgp < lgsn {
   }
 }
 hold lgout = concat(lgout, lgchunk)
+// Normalize C-output FFI declarations before signature collection. The
+// ordinary declaration parser still sees a `make`, while ffi_names preserves
+// which declarations are foreign so no local body is emitted for them.
+hold ffi_record = sxffi_normalize(lgout)
+hold lgout = sxesegment(ffi_record, 0)
+hold ffi_names = sxesegment(ffi_record, 1)
+
 // Generic struct templates are collected first, then every instantiation is
 // rewritten to its mangled concrete name before the walker runs (gxscan,
 hold gsdefs = gxscan(lgout)
@@ -3521,6 +3764,7 @@ hold ac2 = 0
 hold gwant = ""
 hold gmore = ""
 hold gproto = ""
+hold ffi_protos = ""
 hold gdefs = ""
 hold gc = 0
 hold gq = 0
@@ -4697,6 +4941,9 @@ hold fsstructreturn = ""
 hold fstype = ""
 hold fsret2 = 0
 hold fsc4 = 0
+hold fsforeign = 0
+hold fsretct = ""
+hold fspctype = ""
 hold fshave = 0
 hold fsrk = ""
 hold fsrkl = 0
@@ -4809,12 +5056,34 @@ while fsi < n {
             when fsp < n {
               hold fsc3 = sx_index(source, fsp)
             }
+            hold fsforeign = 0
+            when len(fsname) > 0 && sxecontains(ffi_names, concat(concat("|", fsname), "|")) == 1 {
+              fsforeign = 1
+            }
+            when fsforeign == 1 && sxffi_variadic(source, fsi) == 1 {
+              hold exerr = concat(exerr, "#error sayanox-min: variadic foreign function declarations are not supported\n")
+            }
+            when fsforeign == 1 && (sxseed_csv_has("len,index,concat,chr,numstr,push,string_eq,sx_index,arg,arg_count,read_file,write_file,read_line,read_n,write_out,flush_out,gc,gc_live,gc_runs,exit,http_get,read_dir,path_kind,path_size,path_real,run_command,getenv,spawn,child_send,child_recv,child_line,child_close,make_dir,make_link,remove_path,write_bytes,read_bytes,bytes_f64,bit_and,bit_or,bit_xor,bit_not,shl,shr", fsname) == 1 || string_eq(sxeslice(fsname, 0, 3), "sx_") == 1) {
+              perr = 1
+              permsg = concat("foreign function name conflicts with Sayanox builtin: ", fsname)
+            }
+            when fsforeign == 1 && sxseed_csv_has("auto,break,case,char,const,continue,default,do,double,else,enum,extern,float,for,goto,if,inline,int,long,register,restrict,return,short,signed,sizeof,static,struct,switch,typedef,union,unsigned,void,volatile,while,_Alignas,_Alignof,_Atomic,_Bool,_Complex,_Generic,_Imaginary,_Noreturn,_Static_assert,_Thread_local,asm,typeof,true,false,and,or,not,in,hold,show,make,give,when,elif,otherwise,foreign,use", fsname) == 1 {
+              perr = 1
+              permsg = concat("foreign function name is reserved in C or Sayanox: ", fsname)
+            }
+            when fsforeign == 1 && string_eq(fsname, "main") == 1 {
+              perr = 1
+              permsg = "foreign function name conflicts with generated C entry point: main"
+            }
             when seed_profile == 1 && (fsc3 == 40 || fsc3 == 60) && len(fsname) > 0 {
               seed_function_total = seed_function_total + 1
               when seed_function_total > 512 {
                 perr = 1
                 permsg = "function/specialization limit is 512"
               }
+            }
+            when fsforeign == 1 && fsc3 != 40 {
+              hold exerr = concat(exerr, "#error sayanox-min: foreign make declaration requires a parameter list\n")
             }
             when fsc3 == 40 && sx_eq(fsname, "") == 0 {
               hold fsp = fsp + 1
@@ -4891,6 +5160,7 @@ while fsi < n {
                             }
                           }
                           hold fsstructparam = ""
+                          hold fspctype = "double "
                           hold fstype = ""
                           hold fsrun = 1
                           while fsrun == 1 {
@@ -4910,8 +5180,11 @@ while fsi < n {
                             hold fsstructparam = fstype
                             hold fsstructactive = 1
                           }
-                          when len(fsstructparam) == 0 && string_eq(fstype, "str") == 0 && string_eq(fstype, "string") == 0 && string_eq(fstype, "list") == 0 && string_eq(fstype, "num") == 0 && string_eq(fstype, "number") == 0 && string_eq(fstype, "bool") == 0 && string_eq(fstype, "double") == 0 {
+                          when len(fsstructparam) == 0 && string_eq(fstype, "str") == 0 && string_eq(fstype, "string") == 0 && string_eq(fstype, "list") == 0 && string_eq(fstype, "num") == 0 && string_eq(fstype, "number") == 0 && string_eq(fstype, "bool") == 0 && string_eq(fstype, "double") == 0 && (string_eq(fstype, "c_int") == 0 || fsforeign == 0) {
                             hold exerr = concat(exerr, "#error sayanox-min: unknown function parameter type\n")
+                          }
+                          when fsforeign == 1 && (len(fsstructparam) > 0 || (string_eq(fstype, "num") == 0 && string_eq(fstype, "number") == 0 && string_eq(fstype, "double") == 0 && string_eq(fstype, "str") == 0 && string_eq(fstype, "string") == 0 && string_eq(fstype, "c_int") == 0)) {
+                            hold exerr = concat(exerr, "#error sayanox-min: unsupported foreign function ABI type (use num, c_int, or str)\n")
                           }
                           when sx_eq(fstype, "str") {
                             hold fspk2 = 115
@@ -4922,30 +5195,42 @@ while fsi < n {
                           when sx_eq(fstype, "list") {
                             hold fspk2 = 108
                           }
-                          when sx_eq(fstype, "num") || sx_eq(fstype, "number") || sx_eq(fstype, "bool") || sx_eq(fstype, "double") {
+                          when sx_eq(fstype, "num") || sx_eq(fstype, "number") || sx_eq(fstype, "bool") || sx_eq(fstype, "double") || sx_eq(fstype, "c_int") {
                             hold fspk2 = 110
+                          }
+                          when fsforeign == 1 {
+                            when sx_eq(fstype, "c_int") { fspctype = "int " }
+                            when sx_eq(fstype, "str") || sx_eq(fstype, "string") { fspctype = "const char * " }
                           }
                         }
                         when fspfirst == 0 {
                           hold fstx = concat(fstx, ", ")
                         }
-                        when fspk2 == 115 {
-                          hold fstx = concat(fstx, "char *")
+                        when fsforeign == 1 {
+                          hold fstx = concat(fstx, fspctype)
                         } otherwise {
-                          when fspk2 == 108 {
-                            hold fstx = concat(fstx, "sx_list *")
+                          when fspk2 == 115 {
+                            hold fstx = concat(fstx, "char *")
                           } otherwise {
-                            when len(fsstructparam) > 0 {
-                              hold fstx = concat(fstx, fsstructparam)
-                              hold fstx = concat(fstx, " ")
+                            when fspk2 == 108 {
+                              hold fstx = concat(fstx, "sx_list *")
                             } otherwise {
-                              hold fstx = concat(fstx, "double ")
+                              when len(fsstructparam) > 0 {
+                                hold fstx = concat(fstx, fsstructparam)
+                                hold fstx = concat(fstx, " ")
+                              } otherwise {
+                                hold fstx = concat(fstx, "double ")
+                              }
                             }
                           }
                         }
-                        when seed_profile == 1 && sxseed_csv_has(seed_params, fspn) == 1 {
+                        when (seed_profile == 1 || fsforeign == 1) && sxseed_csv_has(seed_params, fspn) == 1 {
                           perr = 1
-                          permsg = "duplicate function parameter"
+                          when fsforeign == 1 {
+                            permsg = "duplicate foreign function parameter"
+                          } otherwise {
+                            permsg = "duplicate function parameter"
+                          }
                         }
                         seed_params = concat(seed_params, concat(fspn, ","))
                         hold fstx = concat(fstx, fspn)
@@ -4980,6 +5265,7 @@ while fsi < n {
               }
               hold fsstructreturn = ""
               hold fsret2 = 110
+              hold fsretct = "double"
               hold fsc3 = 0
               hold fsc4 = 0
               when fsp < n {
@@ -5023,14 +5309,21 @@ while fsi < n {
                   hold fsstructreturn = fstype
                   hold fsstructactive = 1
                 }
-                when len(fsstructreturn) == 0 && string_eq(fstype, "str") == 0 && string_eq(fstype, "string") == 0 && string_eq(fstype, "list") == 0 && string_eq(fstype, "num") == 0 && string_eq(fstype, "number") == 0 && string_eq(fstype, "bool") == 0 && string_eq(fstype, "double") == 0 {
+                when len(fsstructreturn) == 0 && string_eq(fstype, "str") == 0 && string_eq(fstype, "string") == 0 && string_eq(fstype, "list") == 0 && string_eq(fstype, "num") == 0 && string_eq(fstype, "number") == 0 && string_eq(fstype, "bool") == 0 && string_eq(fstype, "double") == 0 && (string_eq(fstype, "c_int") == 0 || fsforeign == 0) {
                   hold exerr = concat(exerr, "#error sayanox-min: unknown function return type\n")
+                }
+                when fsforeign == 1 && (len(fsstructreturn) > 0 || (string_eq(fstype, "num") == 0 && string_eq(fstype, "number") == 0 && string_eq(fstype, "double") == 0 && string_eq(fstype, "str") == 0 && string_eq(fstype, "string") == 0 && string_eq(fstype, "c_int") == 0)) {
+                  hold exerr = concat(exerr, "#error sayanox-min: unsupported foreign function ABI type (use num, c_int, or str)\n")
                 }
                 when sx_eq(fstype, "str") || sx_eq(fstype, "string") {
                   hold fsret2 = 115
+                  when fsforeign == 1 { fsretct = "char *" }
                 }
                 when sx_eq(fstype, "list") {
                   hold fsret2 = 108
+                }
+                when sx_eq(fstype, "c_int") && fsforeign == 1 {
+                  hold fsretct = "int"
                 }
               }
               when fsxnt > 0 || fsxrt == 1 {
@@ -5044,6 +5337,9 @@ while fsi < n {
                   hold exerr = concat(exerr, nl)
                   show "min: a typed make needs a return type (-> num)"
                 }
+              }
+              when fsforeign == 1 && (fsxnt != fsxnp || fsxrt == 0) {
+                hold exerr = concat(exerr, "#error sayanox-min: foreign make needs a type on every parameter and a return type\n")
               }
               // record it once (a later redefinition keeps the first)
               hold fsrk = concat("|", fsname)
@@ -5080,6 +5376,10 @@ while fsi < n {
                 permsg = concat("duplicate function definition: ", fsname)
                 }
               }
+              when fsforeign == 1 && fshave == 1 {
+                perr = 1
+                permsg = concat("duplicate foreign function declaration: ", fsname)
+              }
               when fshave == 0 {
                 hold fsret = concat(fsret, fsname)
                 hold fsret = concat(fsret, "=")
@@ -5098,6 +5398,20 @@ while fsi < n {
                 hold fspk = concat(fspk, "=")
                 hold fspk = concat(fspk, fspks)
                 hold fspk = concat(fspk, "|")
+                when fsforeign == 1 {
+                  hold ffi_protos = concat(ffi_protos, "extern ")
+                  hold ffi_protos = concat(ffi_protos, fsretct)
+                  hold ffi_protos = concat(ffi_protos, " ")
+                  hold ffi_protos = concat(ffi_protos, fsname)
+                  hold ffi_protos = concat(ffi_protos, "(")
+                  when len(fstx) == 0 {
+                    hold ffi_protos = concat(ffi_protos, "void")
+                  } otherwise {
+                    hold ffi_protos = concat(ffi_protos, fstx)
+                  }
+                  hold ffi_protos = concat(ffi_protos, ");")
+                  hold ffi_protos = concat(ffi_protos, nl)
+                }
               }
               hold fsi = fsp
               hold fsstart = 0
@@ -6941,6 +7255,9 @@ while running == 1 {
         hold mkc = 0
         when mkg < n {
           hold mkc = sxsource_get(source_words, mkg)
+        }
+        when mkc == 40 && sxecontains(ffi_names, concat(concat("|", mknm), "|")) == 1 {
+          hold act = 17
         }
         when mkc == 60 {
           hold act = 15
@@ -12911,7 +13228,7 @@ hold ec = 0
         rk = 1
         pos = value_compare_end
       }
-      when perr == 0 && (rk == 0 || rk == 1) && sxseed_has_plus(rhs) {
+      when perr == 0 && (rk == 0 || rk == 1) && (sxseed_has_plus(rhs) || sxffi_call_present(rhs, ffi_names) == 1) {
         when inready == 0 {
           while sxecontains(source, inprivate) { inprivate = concat(inprivate, "x") }
           inready = 1
@@ -12924,13 +13241,15 @@ hold ec = 0
           rhs = sxecode(seed_string_value)
           fully_checked_value = 1
           fully_checked_kind = sxesegment(seed_string_value, 1)
+          rk = 0
+          when string_eq(fully_checked_kind, "s") { rk = 1 }
           when sxecontains(rhs, "sx_cat(") { rt = 1 }
           while seed_string_serial < len(instate) {
             body = concat(body, concat("  double ", concat(inprivate, concat(sxedigits(seed_string_serial), concat(";", nl)))))
             seed_string_serial = seed_string_serial + 1
           }
         } otherwise {
-          when seed_profile == 1 || string_eq(sxecode(seed_string_value), "numeric operator requires numeric operands") {
+          when seed_profile == 1 || sxffi_call_present(rhs, ffi_names) == 1 || string_eq(sxecode(seed_string_value), "numeric operator requires numeric operands") {
             perr = 1
             permsg = concat("string expression: ", sxecode(seed_string_value))
           }
@@ -16228,7 +16547,7 @@ hold ec = 0
         rk = 1
         pos = value_compare_end
       }
-      when perr == 0 && (rk == 0 || rk == 1) && sxseed_has_plus(rhs) {
+      when perr == 0 && (rk == 0 || rk == 1) && (sxseed_has_plus(rhs) || sxffi_call_present(rhs, ffi_names) == 1) {
         when inready == 0 {
           while sxecontains(source, inprivate) { inprivate = concat(inprivate, "x") }
           inready = 1
@@ -16241,13 +16560,15 @@ hold ec = 0
           rhs = sxecode(seed_show_value)
           fully_checked_value = 1
           fully_checked_kind = sxesegment(seed_show_value, 1)
+          rk = 0
+          when string_eq(fully_checked_kind, "s") { rk = 1 }
           when sxecontains(rhs, "sx_cat(") { rt = 1 }
           while seed_show_serial < len(instate) {
             body = concat(body, concat("  double ", concat(inprivate, concat(sxedigits(seed_show_serial), concat(";", nl)))))
             seed_show_serial = seed_show_serial + 1
           }
         } otherwise {
-          when seed_profile == 1 || string_eq(sxecode(seed_show_value), "numeric operator requires numeric operands") {
+          when seed_profile == 1 || sxffi_call_present(rhs, ffi_names) == 1 || string_eq(sxecode(seed_show_value), "numeric operator requires numeric operands") {
             perr = 1
             permsg = concat("show expression: ", sxecode(seed_show_value))
           }
@@ -18238,7 +18559,7 @@ hold ec = 0
         hold scinput = checked_condition_source
         hold scvalue = sxeparse(scinput, 0, scenv, 0, 0, scstate)
         when (sx_eq(sxesegment(scvalue, 1), "n") == 1 || (act == 6 && sx_eq(sxesegment(scvalue, 1), "s") == 1)) && sxflowspace(scinput, sxepos(scvalue)) == len(scinput) {
-          when sxecontains(sxecode(scvalue), "sx_cmp(") == 1 || (act == 6 && sxecontains(sxecode(scvalue), "sx_cat(") == 1) || (act == 8 && checked_value == 1) {
+          when sxecontains(sxecode(scvalue), "sx_cmp(") == 1 || (act == 6 && sxecontains(sxecode(scvalue), "sx_cat(") == 1) || (act == 8 && checked_value == 1) || sxffi_call_present(scinput, ffi_names) == 1 {
             hold crepl = sxecode(scvalue)
             fully_checked_value = 1
             fully_checked_kind = sxesegment(scvalue, 1)
@@ -19324,6 +19645,53 @@ hold ec = 0
       hold in_fn = 1
       hold depth = depth + 1
       hold blk = concat(blk, "m")
+    }
+
+    // A foreign declaration has a signature but no Sayanox body. Its
+    // prototype was emitted by the signature pre-pass; consume this line and
+    // refuse a body so no accidental local C definition hides the ABI call.
+    when act == 17 {
+      hold ffi_decl_end = pos
+      hold ffi_decl_quote = 0
+      hold ffi_decl_escape = 0
+      hold ffi_decl_comment = 0
+      hold ffi_decl_body = 0
+      hold ffi_decl_run = 1
+      while ffi_decl_end < n && ffi_decl_run == 1 {
+        hold ffi_decl_char = sxsource_get(source_words, ffi_decl_end)
+        when ffi_decl_char == 10 {
+          ffi_decl_run = 0
+        } otherwise {
+          when ffi_decl_comment == 1 {
+          } otherwise {
+            when ffi_decl_quote == 1 {
+              when ffi_decl_escape == 1 {
+                ffi_decl_escape = 0
+              } otherwise {
+                when ffi_decl_char == 92 { ffi_decl_escape = 1 }
+                when ffi_decl_char == 34 { ffi_decl_quote = 0 }
+              }
+            } otherwise {
+              when ffi_decl_char == 34 {
+                ffi_decl_quote = 1
+              } otherwise {
+                when ffi_decl_char == 47 && ffi_decl_end + 1 < n && sxsource_get(source_words, ffi_decl_end + 1) == 47 {
+                  ffi_decl_comment = 1
+                } otherwise {
+                  when ffi_decl_char == 123 { ffi_decl_body = 1 }
+                }
+              }
+            }
+          }
+          ffi_decl_end = ffi_decl_end + 1
+        }
+      }
+      when ffi_decl_body == 1 {
+        perr = 1
+        permsg = "foreign make declaration must not have a Sayanox body"
+      }
+      pos = ffi_decl_end
+      when pos < n && sxsource_get(source_words, pos) == 10 { pos = pos + 1 }
     }
 
     // ================= for NAME in A..B { =================
@@ -20972,6 +21340,7 @@ while tdi < tdn {
   hold out = concat(out, nl)
 }
 hold fixfrom = len(out)
+hold out = concat(out, ffi_protos)
 hold out = concat(out, gproto)
 hold out = concat(out, fns)
 // Keep the stack anchor in a caller frame, above EVERY generated-program

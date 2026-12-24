@@ -2,7 +2,10 @@
 
 This reference describes the maintained pure-min compiler dialect. Older
 Stage-2 and compiler-stage examples may contain additional experimental forms.
-See [`STATUS.md`](STATUS.md) for backend-specific coverage and limitations.
+The C-output FFI extension is documented separately in [`FFI.md`](FFI.md) and
+is supported by the `sxc_seed_min`, `gen1_min` and `gen2` C-output paths; the
+direct native AOT backend has a separate contract. See [`STATUS.md`](STATUS.md)
+for backend-specific coverage and limitations.
 
 ## Source files and comments
 
@@ -52,6 +55,14 @@ show square(8)
 
 Function declarations are top-level. In the tested shared subset, parameters
 and return values are numeric; recursion is supported.
+
+## C-output FFI extension
+
+The C-output paths also accept top-level declarations such as
+`foreign make cos(angle: num) -> num`. They have no Sayanox body and name the C
+symbol directly. The `num`, `c_int` and `str` ABI mappings, lifetime rules,
+linking example and backend limits are documented in [`FFI.md`](FFI.md). This
+extension is not part of the direct native AOT backend.
 
 ## Conditions and loops
 

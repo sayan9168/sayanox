@@ -1,0 +1,22 @@
+// `foreign make` is declaration syntax, not a local Sayanox function body.
+// foreign make comment_only(value: num) -> num
+foreign make rand() -> c_int
+foreign make cos(angle: double) -> number
+foreign make strcmp(left: string, right: string) -> c_int
+foreign make strerror(code: c_int) -> string
+foreign make ldexp(value: num, exponent: c_int) -> num
+
+make error_text(code: num) -> str {
+  give strerror(code)
+}
+show "foreign make in a string is ordinary text"
+show rand() >= 0
+show strcmp("same", "same") == 0
+show strcmp("same", "other") != 0
+show cos(0) > 0.999999
+show ldexp(0.5, 1) == 1
+hold message = error_text(2)
+show len(message) > 0
+when strcmp("same", "same") == 0 {
+  show "condition-ok"
+}

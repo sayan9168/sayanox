@@ -1,0 +1,3 @@
+foreign make cos(angle: num) -> num
+foreign make rand() -> c_int
+show cos()

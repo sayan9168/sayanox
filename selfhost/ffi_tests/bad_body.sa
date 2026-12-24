@@ -1,0 +1,4 @@
+foreign make one() -> num {
+  give 1
+}
+show one()

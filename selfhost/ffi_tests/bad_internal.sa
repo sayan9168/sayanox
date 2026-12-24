@@ -1,0 +1,2 @@
+foreign make sx_runtime() -> num
+show sx_runtime()

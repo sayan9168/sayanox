@@ -1,0 +1,3 @@
+foreign make missing -> num
+hold value = missing()
+show value
