@@ -7,6 +7,12 @@ make xl_reject(stage: num, source: str, base: str, needle: str) -> num {
     when len(needle) > 0 { hold words = pg_contains(concat(base, ".c"), needle) }
     give 0
   }
+  when stage == 3 {
+    hold output = concat(base, ".c")
+    hold reject = pg_emit(3, source, output, 1)
+    when len(needle) > 0 { hold words = pg_contains(output, needle) }
+    give 0
+  }
   give xr_reject(stage, source, base, needle)
 }
 make xl_reject_three(source: str, d: str, a: str, b: str, c: str) -> num {
@@ -176,6 +182,115 @@ make xl_full(d: str) -> num {
   hold controls = pg_contains("tools/sxclaims_lib.sa", "./tools/sxfull negative-controls")
   give pg_contains("tools/sxclaims_lib.sa", "./tools/sxfull builtin-matrix")
 }
+make xl_ffi(d: str) -> num {
+  hold source = "selfhost/ffi_tests/basic.sa"
+  hold want = read_file("selfhost/ffi_tests/basic.want")
+  hold base = kp_join(d, "ffi")
+  hold flags = "-Werror=implicit-function-declaration -Werror=incompatible-pointer-types -lm"
+  hold seed = xr_case(0, source, kp_join(d, "ffi_seed"), want, flags)
+  hold run = xr_case(1, source, base, want, flags)
+  hold gen1 = xr_case(3, source, kp_join(d, "ffi_gen1"), want, flags)
+  hold cfile = concat(base, ".c")
+  hold seedc = kp_join(d, "ffi_seed.c")
+  hold gen1c = kp_join(d, "ffi_gen1.c")
+  hold prototype = pg_contains(cfile, "extern double cos(double angle);")
+  prototype = pg_contains(cfile, "extern int rand(void);")
+  prototype = pg_contains(cfile, "extern int strcmp(const char * left, const char * right);")
+  prototype = pg_contains(cfile, "extern char * strerror(int code);")
+  prototype = pg_contains(cfile, "extern double ldexp(double value, int exponent);")
+  prototype = pg_contains(seedc, "extern double cos(double angle);")
+  prototype = pg_contains(seedc, "extern double ldexp(double value, int exponent);")
+  prototype = pg_contains(gen1c, "extern double cos(double angle);")
+  prototype = pg_contains(gen1c, "extern double ldexp(double value, int exponent);")
+  hold comment = pg_not_contains(cfile, "extern double comment_only(")
+  hold local = pg_not_contains(cfile, "static double cos(")
+  local = pg_not_contains(cfile, "static int rand(")
+  local = pg_not_contains(cfile, "static int strcmp(")
+  local = pg_not_contains(cfile, "static char * strerror(")
+  local = pg_not_contains(cfile, "static double ldexp(")
+
+  source = "selfhost/ffi_tests/bad_first_name.sa"
+  hold bad = xl_reject(0, source, kp_join(d, "bad_first_seed"), "call argument count mismatch")
+  bad = xl_reject(1, source, kp_join(d, "bad_first"), "call argument count mismatch")
+  bad = xl_reject(3, source, kp_join(d, "bad_first_gen1"), "call argument count mismatch")
+  source = "selfhost/ffi_tests/bad_arity.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_arity_seed"), "call argument count mismatch")
+  bad = xl_reject(1, source, kp_join(d, "bad_arity"), "call argument count mismatch")
+  bad = xl_reject(3, source, kp_join(d, "bad_arity_gen1"), "call argument count mismatch")
+  source = "selfhost/ffi_tests/bad_kind.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_kind_seed"), "call argument type mismatch")
+  bad = xl_reject(1, source, kp_join(d, "bad_kind"), "call argument type mismatch")
+  bad = xl_reject(3, source, kp_join(d, "bad_kind_gen1"), "call argument type mismatch")
+  source = "selfhost/ffi_tests/bad_c_int.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_c_int_seed"), "call argument type mismatch")
+  bad = xl_reject(1, source, kp_join(d, "bad_c_int"), "call argument type mismatch")
+  bad = xl_reject(3, source, kp_join(d, "bad_c_int_gen1"), "call argument type mismatch")
+  source = "selfhost/ffi_tests/bad_assignment.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_assignment_seed"), "call argument count mismatch")
+  bad = xl_reject(1, source, kp_join(d, "bad_assignment"), "call argument count mismatch")
+  bad = xl_reject(3, source, kp_join(d, "bad_assignment_gen1"), "call argument count mismatch")
+  source = "selfhost/ffi_tests/bad_condition.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_condition_seed"), "condition must be numeric")
+  bad = xl_reject(1, source, kp_join(d, "bad_condition"), "call argument type mismatch")
+  bad = xl_reject(3, source, kp_join(d, "bad_condition_gen1"), "call argument type mismatch")
+  source = "selfhost/ffi_tests/bad_abi.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_abi_seed"), "unsupported foreign function ABI type")
+  bad = xl_reject(1, source, kp_join(d, "bad_abi"), "unsupported foreign function ABI type")
+  bad = xl_reject(3, source, kp_join(d, "bad_abi_gen1"), "unsupported foreign function ABI type")
+  source = "selfhost/ffi_tests/bad_untyped.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_untyped_seed"), "type on every parameter")
+  bad = xl_reject(1, source, kp_join(d, "bad_untyped"), "type on every parameter")
+  bad = xl_reject(3, source, kp_join(d, "bad_untyped_gen1"), "type on every parameter")
+  source = "selfhost/ffi_tests/bad_body.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_body_seed"), "must not have a Sayanox body")
+  bad = xl_reject(1, source, kp_join(d, "bad_body"), "must not have a Sayanox body")
+  bad = xl_reject(3, source, kp_join(d, "bad_body_gen1"), "must not have a Sayanox body")
+  source = "selfhost/ffi_tests/bad_duplicate.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_duplicate_seed"), "duplicate foreign function declaration")
+  bad = xl_reject(1, source, kp_join(d, "bad_duplicate"), "duplicate foreign function declaration")
+  bad = xl_reject(3, source, kp_join(d, "bad_duplicate_gen1"), "duplicate foreign function declaration")
+  source = "selfhost/ffi_tests/bad_builtin.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_builtin_seed"), "conflicts with Sayanox builtin")
+  bad = xl_reject(1, source, kp_join(d, "bad_builtin"), "conflicts with Sayanox builtin")
+  bad = xl_reject(3, source, kp_join(d, "bad_builtin_gen1"), "conflicts with Sayanox builtin")
+  source = "selfhost/ffi_tests/bad_internal.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_internal_seed"), "conflicts with Sayanox builtin")
+  bad = xl_reject(1, source, kp_join(d, "bad_internal"), "conflicts with Sayanox builtin")
+  bad = xl_reject(3, source, kp_join(d, "bad_internal_gen1"), "conflicts with Sayanox builtin")
+  source = "selfhost/ffi_tests/bad_return.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_return_seed"), "return type")
+  bad = xl_reject(1, source, kp_join(d, "bad_return"), "return type")
+  bad = xl_reject(3, source, kp_join(d, "bad_return_gen1"), "return type")
+  source = "selfhost/ffi_tests/bad_void.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_void_seed"), "return type")
+  bad = xl_reject(1, source, kp_join(d, "bad_void"), "return type")
+  bad = xl_reject(3, source, kp_join(d, "bad_void_gen1"), "return type")
+  source = "selfhost/ffi_tests/bad_no_parameters.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_no_parameters_seed"), "requires a parameter list")
+  bad = xl_reject(1, source, kp_join(d, "bad_no_parameters"), "requires a parameter list")
+  bad = xl_reject(3, source, kp_join(d, "bad_no_parameters_gen1"), "requires a parameter list")
+  source = "selfhost/ffi_tests/bad_duplicate_parameter.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_duplicate_parameter_seed"), "duplicate foreign function parameter")
+  bad = xl_reject(1, source, kp_join(d, "bad_duplicate_parameter"), "duplicate foreign function parameter")
+  bad = xl_reject(3, source, kp_join(d, "bad_duplicate_parameter_gen1"), "duplicate foreign function parameter")
+  source = "selfhost/ffi_tests/bad_keyword.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_keyword_seed"), "reserved in C or Sayanox")
+  bad = xl_reject(1, source, kp_join(d, "bad_keyword"), "reserved in C or Sayanox")
+  bad = xl_reject(3, source, kp_join(d, "bad_keyword_gen1"), "reserved in C or Sayanox")
+  source = "selfhost/ffi_tests/bad_language_keyword.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_language_keyword_seed"), "reserved in C or Sayanox")
+  bad = xl_reject(1, source, kp_join(d, "bad_language_keyword"), "reserved in C or Sayanox")
+  bad = xl_reject(3, source, kp_join(d, "bad_language_keyword_gen1"), "reserved in C or Sayanox")
+  source = "selfhost/ffi_tests/bad_main.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_main_seed"), "conflicts with generated C entry point")
+  bad = xl_reject(1, source, kp_join(d, "bad_main"), "conflicts with generated C entry point")
+  bad = xl_reject(3, source, kp_join(d, "bad_main_gen1"), "conflicts with generated C entry point")
+  source = "selfhost/ffi_tests/bad_variadic.sa"
+  bad = xl_reject(0, source, kp_join(d, "bad_variadic_seed"), "variadic foreign function declarations are not supported")
+  bad = xl_reject(1, source, kp_join(d, "bad_variadic"), "variadic foreign function declarations are not supported")
+  give xl_reject(3, source, kp_join(d, "bad_variadic_gen1"), "variadic foreign function declarations are not supported")
+}
+
 make xl_dispatch(name: str) -> num {
   hold d = concat("selfhost/seed_tests/sxgates/", name)
   hold clean = gl_clean_dir(d)
@@ -186,6 +301,7 @@ make xl_dispatch(name: str) -> num {
   when string_eq(name, "test-stage2") == 1 { result = xl_stage2(d) }
   when string_eq(name, "test-for-str") == 1 { result = xl_forstr(d) }
   when string_eq(name, "test-full-language-expr") == 1 { result = xl_full(d) }
+  when string_eq(name, "test-ffi") == 1 { result = xl_ffi(d) }
   show concat("[OK] Sayanox language acceptance: ", name)
   give result
 }

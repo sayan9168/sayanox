@@ -15,8 +15,8 @@ merged into `github-linguist/linguist`.
   Sayanox, the repo language bar is expected to include Python. The maintained
   C / Makefile / Shell sources remain retired.
 - A **prospective tracked snapshot** of the active worktree, measured with a
-  throwaway Git index so pending R07 files are included, contains **1,110 tracked `.sa` files**
-  totalling **8,415,659 bytes** at the current R07 worktree snapshot, including
+  throwaway Git index so pending R07 files are included, contains **1,131 tracked `.sa` files**
+  totalling **8,442,439 bytes** at the current R07 worktree snapshot, including
   the Stage 3–6 additions and the final acceptance-driver follow-up. This is not the committed/hosted head
   or Linguist-classified byte data; rerun
   from the final index at submission time. The R07 Stage 2 PR-head checkpoint

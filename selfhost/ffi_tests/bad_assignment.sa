@@ -1,0 +1,3 @@
+foreign make strcmp(left: str, right: str) -> c_int
+hold result = strcmp("only one argument")
+show result

@@ -1,0 +1,3 @@
+foreign make same() -> num
+foreign make same() -> num
+show same()

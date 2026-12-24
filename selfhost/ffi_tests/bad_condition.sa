@@ -1,0 +1,4 @@
+foreign make strcmp(left: str, right: str) -> c_int
+when strcmp("one", 1) == 0 {
+  show 1
+}

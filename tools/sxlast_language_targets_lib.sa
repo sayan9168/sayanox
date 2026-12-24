@@ -5,9 +5,10 @@ make xl_name(index: num) -> str {
   when index == 3 { give "test-stage2" }
   when index == 4 { give "test-for-str" }
   when index == 5 { give "test-full-language-expr" }
+  when index == 6 { give "test-ffi" }
   give ""
 }
-make xl_count() -> num { give 6 }
+make xl_count() -> num { give 7 }
 make xl_known(name: str) -> num {
   hold i = 0
   while i < xl_count() {

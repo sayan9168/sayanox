@@ -1,0 +1,3 @@
+foreign make main() -> num
+hold value = main()
+show value
