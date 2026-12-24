@@ -761,6 +761,16 @@ hold fn_arity = []
 // result is a (pointer, length) pair, so it occupies two pushed words while a
 // num occupies one; every displacement below is computed from those widths.
 hold fn_retstr = []
+// The single absolute triple a `-> list` body publishes its result in
+// (base, length, kind), allocated lazily like fn_retpair. The caller copies
+// it out immediately, before any other call can run.
+hold fn_retlist = 0 - 1
+// The main program's listnames snapshot, published after emit_statements so a
+// body's give can name a program-level list in its diagnostic.
+hold toplevel_listnames = ""
+// `|name=1|` table of `-> list` functions whose body gives a double list:
+// calls to them are double-valued list expressions for the scan.
+hold dbl_list_ret_tbl = ""
 hold fn_ptypetbl = ""
 // The single absolute pair a `-> str` body publishes its result in. The caller
 // copies it out immediately after the call, before any other call can run, so
@@ -802,6 +812,9 @@ hold sp_path = 0 - 1
 hold sp_local = []
 hold sp_arg = []
 hold sp_names = ""
+// The pushed-word count of each copied parameter (2 for a str/double pair,
+// 3 for a list triple), parallel to sp_local and sp_arg.
+hold sp_words = []
 // The call text of a string-returning call used as a whole statement value.
 hold strcall_text = ""
 // The evaluated pair a double struct field assignment stores (act 34).
@@ -1392,6 +1405,11 @@ make parm_words(ptypes: str, idx: num) -> num {
   when ptype_at(ptypes, idx) == 1 || ptype_at(ptypes, idx) == 2 {
     give 2
   }
+  when ptype_at(ptypes, idx) == 3 {
+    // A list argument travels as (base, length, kind): three pushed words,
+    // copied into a compact local triple by the prologue like a string pair.
+    give 3
+  }
   give 1
 }
 
@@ -1439,6 +1457,11 @@ make body_parm_names(parms: str, arity: num, ptypes: str, fi: num) -> str {
         v = v * 10 + (sx_index(parms, k) - 48)
         k = k + 1
       }
+      // Rows separate entries with `||`, so a name that follows another entry
+      // carries the second pipe; the @/# list keys need the bare name.
+      when len(nm) > 0 && sx_index(nm, 0) == 124 {
+        nm = sub(nm, 1, len(nm))
+      }
       hold idx = v - fn_frame_mark
       hold disp = parm_disp(ptypes, arity, idx)
       hold slot = fn_frame_mark + disp
@@ -1451,11 +1474,31 @@ make body_parm_names(parms: str, arity: num, ptypes: str, fi: num) -> str {
         fn_frame_words[fi] = fn_frame_words[fi] + 2
         sp_local = push(sp_local, slot - fn_frame_mark)
         sp_arg = push(sp_arg, disp)
+        sp_words = push(sp_words, 2)
         hold sp_kind = "1"
         when ptype_at(ptypes, idx) == 2 {
           sp_kind = "2"
         }
         sp_names = concat(sp_names, concat(concat(concat("|", nm), "="), concat(sp_kind, "|")))
+      }
+      when ptype_at(ptypes, idx) == 3 {
+        // A compact local triple (base, length, kind), filled by
+        // emit_strparm_copies after the prologue exactly like a string pair.
+        // The list tables bind @nm to the base word and #nm to the length
+        // word, so every existing len/index path resolves the parameter; the
+        // kind word carries the element stride (4 or 8) because a callee is
+        // emitted once for every argument it can receive.
+        slot = fn_frame_mark + 0 - 4 * (fn_frame_words[fi] + 3)
+        fn_frame_words[fi] = fn_frame_words[fi] + 3
+        sp_local = push(sp_local, slot - fn_frame_mark)
+        sp_arg = push(sp_arg, disp)
+        sp_words = push(sp_words, 3)
+        sp_names = concat(sp_names, concat(concat(concat("|", nm), "="), "3|"))
+        // The bare entry gates the index/whole-list paths (its count is a
+        // placeholder -- a parameter's real length lives in #nm at run time).
+        listnames = concat(listnames, concat(concat(concat("|", nm), "=1|"), ""))
+        listnames = concat(listnames, concat(concat(concat("|@", nm), "="), concat(numstr(slot), "|")))
+        listnames = concat(listnames, concat(concat(concat("|#", nm), "="), concat(numstr(slot + 4), "|")))
       }
       out = concat(out, concat(concat(concat("|", nm), "="), numstr(slot)))
       out = concat(out, "|")
@@ -1476,10 +1519,16 @@ make emit_strparm_copies() -> num {
     step = 16
   }
   while i < len(sp_local) {
-    code = emit_load_frame_word(code, arch, sp_arg[i])
-    code = emit_store_frame_word(code, arch, sp_local[i])
-    code = emit_load_frame_word(code, arch, sp_arg[i] + step)
-    code = emit_store_frame_word(code, arch, sp_local[i] + 4)
+    hold wcount = 2
+    when i < len(sp_words) {
+      wcount = sp_words[i]
+    }
+    hold w = 0
+    while w < wcount {
+      code = emit_load_frame_word(code, arch, sp_arg[i] + w * step)
+      code = emit_store_frame_word(code, arch, sp_local[i] + 4 * w)
+      w = w + 1
+    }
     i = i + 1
   }
   give 0
@@ -1777,6 +1826,206 @@ make emit_str_call(text: str) -> num {
   give out
 }
 
+// The fi of a whole-expression call of a `-> list` function, or -1.
+make list_call_index(text: str) -> num {
+  hold toks = tokenize(text)
+  hold tn = tok_count(toks)
+  when tn < 3 { give 0 - 1 }
+  hold t0 = tok_at(toks, 0)
+  when sx_index(t0, 0) != 118 { give 0 - 1 }
+  hold nm = sub(t0, 1, len(t0))
+  when string_eq(tok_at(toks, 1), "(") != 1 { give 0 - 1 }
+  hold fi = slot_of(fn_names, nm)
+  when fi < 0 { give 0 - 1 }
+  hold close = paren_close(toks, 1, tn)
+  when close < 0 || close != tn - 1 { give 0 - 1 }
+  when fn_retstr[fi] != 3 { give 0 - 1 }
+  give fi
+}
+
+// Emit a `-> list` call and push (kind, length, base) from the shared
+// result triple - the same shape a list name or literal pushes, so the
+// prologue's triple copy is uniform for every list argument.
+make emit_list_call_value(text: str) -> num {
+  hold fi = list_call_index(text)
+  when fi < 0 { give 0 }
+  hold t = tokenize(text)
+  hold tn = tok_count(t)
+  hold close = paren_close(t, 1, tn)
+  when close < 0 { give 0 }
+  hold nm = sub(tok_at(t, 0), 1, len(tok_at(t, 0)))
+  hold em = emit_call_tokens(t, 1, close, fi, nm, text)
+  code = emit_load_abs_word(code, arch, dva_of(fn_retlist) + 8)
+  code = emit_push_acc(code, arch)
+  code = emit_load_abs_word(code, arch, dva_of(fn_retlist) + 4)
+  code = emit_push_acc(code, arch)
+  code = emit_load_abs_word(code, arch, dva_of(fn_retlist) + 0)
+  code = emit_push_acc(code, arch)
+  give 0
+}
+
+// Materialize a list argument and push it as (kind, length, base): kind and
+// length first so the base lands at the lower address, which is the order the
+// prologue's triple copy reads back. A list literal gets a fresh block (data
+// at top level, frame words in a body) with no name binding; a named list
+// pushes its descriptor words directly. A `-> list` call argument goes through
+// the shared result triple.
+make emit_list_arg_value(text: str) -> num {
+  hold t = trim(text)
+  when len(t) > 1 && sx_index(t, 0) == 91 {
+    when sx_index(t, len(t) - 1) != 93 {
+      hold bad_lit = fail(1, concat(concat("line ", numstr(lineno)), ": a list argument must end with ']'"))
+    }
+    give emit_list_arg_literal(sub(t, 1, len(t) - 1))
+  }
+  when is_bare_name(t) == 1 && slot_of(listnames, t) >= 0 {
+    hold kind = 4
+    when dbl_list_marked(t) == 1 {
+      kind = 8
+    }
+    code = emit_push_imm2(code, arch, kind)
+    hold dlen = slot_of(listnames, concat("#", t))
+    when dlen >= 0 {
+      code = emit_load_var(code, arch, dlen)
+    } otherwise {
+      code = emit_push_imm2(code, arch, slot_of(listnames, t))
+    }
+    hold based = emit_list_base_named(t)
+    give 0
+  }
+  when is_bare_name(t) == 1 && slot_of(listnames, concat("$", t)) >= 0 {
+    hold structarg = fail(1, concat(concat("line ", numstr(lineno)), ": a struct is not a list argument"))
+  }
+  // A call of a `-> list` function: publish and read the shared triple.
+  hold lc = list_call_index(t)
+  when lc >= 0 {
+    hold lcdone = emit_list_call_value(t)
+    give 0
+  }
+  hold badarg = fail(1, concat(concat("line ", numstr(lineno)), ": a list argument must be a list name, a list literal or a `-> list` call"))
+  give 0
+}
+
+// Split an inner list literal (no brackets), allocate its block and push the
+// (kind, length, base) triple. Elements follow the ordinary literal rules:
+// constants bake into the data image at top level, expressions store at run
+// time, and a decimal or floating-point element makes the whole block a
+// double list, exactly like the named hold path.
+make emit_list_arg_literal(inner: str) -> num {
+  hold n = 0
+  hold isdbl = 0
+  hold at = 0
+  hold inlen = len(inner)
+  when inlen == 0 {
+    hold empty_arg = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list literal is not supported in native32"))
+  }
+  while at < inlen {
+    hold e = list_element_end(inner, at)
+    hold el = trim(sub(inner, at, e))
+    when len(el) == 0 {
+      hold empty_el = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list element"))
+    }
+    when list_has_decimal(el) == 1 || expr_fp_walk(el) == 1 {
+      isdbl = 1
+    }
+    n = n + 1
+    at = e + 1
+  }
+  when n == 0 {
+    hold empty_arg2 = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list literal is not supported in native32"))
+  }
+
+  hold esize = 4
+  when isdbl == 1 {
+    esize = 8
+  }
+  hold lslot = 0
+  when fn_active >= 0 {
+    fn_frame_words[fn_active] = fn_frame_words[fn_active] + esize / 4
+    lslot = fn_frame_mark + 0 - 4 * fn_frame_words[fn_active]
+    fn_frame_words[fn_active] = fn_frame_words[fn_active] + (n - 1) * esize / 4
+    fn_listcap = push(fn_listcap, n)
+    fn_listcap_fn = push(fn_listcap_fn, fn_active)
+    when fn_frame_words[fn_active] > 60 {
+      hold big_arg_frame = fail(1, concat(concat("line ", numstr(lineno)), ": a make body keeps at most 60 words of locals in a frame"))
+    }
+  } otherwise {
+    hold dstart = len(data)
+    data = put_zeros(data, esize * n)
+    lslot = dstart
+  }
+
+  hold k = 0
+  at = 0
+  while at < inlen {
+    hold e2 = list_element_end(inner, at)
+    hold el2 = trim(sub(inner, at, e2))
+    hold esl = lslot + esize * k
+    when fn_active >= 0 {
+      esl = lslot - esize * k
+    }
+    when esize == 8 {
+      hold dmag = el2
+      when len(el2) > 1 && sx_index(el2, 0) == 45 {
+        dmag = trim(sub(el2, 1, len(el2)))
+      }
+      when is_decimal_literal(dmag) == 1 || all_digits(dmag) == 1 {
+        hold dw0 = fp_literal(el2, 4)
+        hold dw1 = fp_literal(el2, 5)
+        when fn_active >= 0 || bdepth > 0 {
+          code = emit_push_dword(code, arch, dw0)
+          code = emit_pop_acc(code, arch)
+          code = emit_store_var(code, arch, esl)
+          code = emit_push_dword(code, arch, dw1)
+          code = emit_pop_acc(code, arch)
+          code = emit_store_var(code, arch, esl + 4)
+        } otherwise {
+          data = set_u32(data, esl, dw0)
+          data = set_u32(data, esl + 4, dw1)
+        }
+      } otherwise {
+        hold depair = 0
+        when expr_fp_walk(el2) == 1 {
+          depair = emit_fp_expression(el2, 0)
+        } otherwise {
+          hold dee = emit_expression(el2)
+          depair = emit_int_to_dbl_pair()
+        }
+        hold decopy = abs_pair_to_frame(depair, esl)
+      }
+    } otherwise {
+      hold pmag = el2
+      hold plit = all_digits(el2)
+      when len(el2) > 1 && sx_index(el2, 0) == 45 {
+        pmag = trim(sub(el2, 1, len(el2)))
+        plit = all_digits(pmag)
+      }
+      when plit == 1 {
+        hold elv = tok_num(concat("n", pmag))
+        when sx_index(el2, 0) == 45 {
+          elv = 4294967296 - elv
+        }
+        when fn_active >= 0 || bdepth > 0 {
+          code = emit_push_imm2(code, arch, elv)
+          code = emit_pop_acc(code, arch)
+          code = emit_store_var(code, arch, esl)
+        } otherwise {
+          data = set_u32(data, esl, elv)
+        }
+      } otherwise {
+        hold eldone = emit_expression(el2)
+        code = emit_store_var(code, arch, esl)
+      }
+    }
+    k = k + 1
+    at = e2 + 1
+  }
+  code = emit_push_imm2(code, arch, esize)
+  code = emit_push_imm2(code, arch, n)
+  hold basedone = emit_list_base(lslot)
+  give 0
+}
+
 // Emit a call at a known token position: `openat` is the index of the '(' and
 // `close` the index of its matching ')'. Arguments are split at top-level
 // commas and compiled by type: a num argument by the expression emitter, a str
@@ -1788,13 +2037,18 @@ make emit_call_tokens(toks: str, openat: num, close: num, fi: num, nm: str, sour
   hold afrom = []
   hold aupto = []
   hold adepth = 0
+  hold abrack = 0
   hold at = openat + 1
   hold astart = openat + 1
   while at < close {
     hold t = tok_at(toks, at)
     when string_eq(t, "(") == 1 { adepth = adepth + 1 }
     when string_eq(t, ")") == 1 { adepth = adepth - 1 }
-    when adepth == 0 && string_eq(t, "o,") == 1 {
+    // A list literal's commas belong to the literal, not to the call: track
+    // bracket depth beside parenthesis depth.
+    when string_eq(t, "[") == 1 { abrack = abrack + 1 }
+    when string_eq(t, "]") == 1 { abrack = abrack - 1 }
+    when adepth == 0 && abrack == 0 && string_eq(t, "o,") == 1 {
       afrom = push(afrom, astart)
       aupto = push(aupto, at)
       astart = at + 1
@@ -1826,7 +2080,12 @@ make emit_call_tokens(toks: str, openat: num, close: num, fi: num, nm: str, sour
   hold pushed = 0
   while a < nargs {
     hold argtext = arg_token_text(toks, source, afrom[a], aupto[a])
-    when ptype_at(ptypes, a) == 2 {
+    when ptype_at(ptypes, a) == 3 {
+      // A list argument is pushed as (kind, length, base) -- three words the
+      // prologue copies into a compact local triple.
+      hold ladone = emit_list_arg_value(argtext)
+      pushed = pushed + 3
+    } otherwise when ptype_at(ptypes, a) == 2 {
       // A double parameter is pushed as an 8-byte pair, HIGH word first, so the
       // low word lands at the lower address the callee copies from. An integer
       // argument is converted with x87 `fild`, so a site that passes `1` and a
@@ -1957,6 +2216,9 @@ make try_user_call(extext: str) -> num {
   }
   when fn_retstr[fi] == 2 {
     hold dblasnum = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": '", nm)), "' returns a double, so it is not an integer expression (show it, hold it, or pass it to a double parameter)"))
+  }
+  when fn_retstr[fi] == 3 {
+    hold listasnum = fail(1, concat(concat(concat("line ", numstr(lineno)), concat(": '", nm)), "' returns a list, so it is not a numeric value (hold it, take len(...) or pass it to a list parameter)"))
   }
   hold done = emit_call_tokens(toks, 1, close, fi, nm, extext)
   give 1
@@ -2458,8 +2720,12 @@ make lift_functions() -> str {
       when string_eq(rest, "-> str {") == 1 {
         retstr = 1
       } otherwise {
-        when string_eq(rest, "-> num {") != 1 {
-          hold badret = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a make returns `-> num` or `-> str`"))
+        when string_eq(rest, "-> list {") == 1 {
+          retstr = 3
+        } otherwise {
+          when string_eq(rest, "-> num {") != 1 {
+            hold badret = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a make returns `-> num`, `-> str` or `-> list`"))
+          }
         }
       }
       hold parms = ""
@@ -2486,8 +2752,11 @@ make lift_functions() -> str {
           when string_eq(ptype, "str") == 1 {
             pisstr = 1
           }
+          when string_eq(ptype, "list") == 1 {
+            pisstr = 3
+          }
           when is_bare_name(pname) == 0 || (string_eq(ptype, "num") == 0 && pisstr == 0) {
-            hold badparam = fail(1, concat(concat("line ", numstr(lineno + 1)), ": native32 parameters are `name: num` or `name: str`"))
+            hold badparam = fail(1, concat(concat("line ", numstr(lineno + 1)), ": native32 parameters are `name: num`, `name: str` or `name: list`"))
           }
           ptypes = concat(ptypes, concat(concat(concat("|", pname), "="), numstr(pisstr)))
           ptypes = concat(ptypes, "|")
@@ -2516,6 +2785,10 @@ make lift_functions() -> str {
       when retstr == 1 && fn_retpair < 0 {
         fn_retpair = len(data)
         data = put_zeros(data, 8)
+      }
+      when retstr == 3 && fn_retlist < 0 {
+        fn_retlist = len(data)
+        data = put_zeros(data, 12)
       }
       fn_arity = push(fn_arity, arity)
       fn_line = push(fn_line, lineno + 1)
@@ -9295,6 +9568,50 @@ hold lg_cur_off = 0 - 1
 // The displacement words of those calls, patched once the allocator is placed.
 hold lg_call_sites = [0]
 
+// Reserve n frame words as an UPWARD block (lowest word first). Frame
+// lists store elements downward, but the shared grow block copies upward
+// into the heap, so a publish first mirrors the elements into a scratch
+// block laid out the way the heap reader expects.
+make frame_scratch(nwords: num) -> num {
+  when fn_active < 0 { give 0 - 1 }
+  fn_frame_words[fn_active] = fn_frame_words[fn_active] + nwords
+  when fn_frame_words[fn_active] > 60 {
+    hold bigscratch = fail(1, concat(concat("line ", numstr(lineno)), ": a make body keeps at most 60 words of locals in a frame"))
+  }
+  give fn_frame_mark + 0 - 4 * fn_frame_words[fn_active]
+}
+
+// Copy n elements of esize bytes from the frame-downward source base to
+// the frame-upward scratch base. n and esize are compile-time constants,
+// so the copy unrolls into ordinary loads and stores on every target.
+make emit_up_copy(src: num, dst: num, n: num, esize: num) -> num {
+  hold k = 0
+  while k < n {
+    hold w = 0
+    while w < esize / 4 {
+      code = emit_load_var(code, arch, src + 0 - esize * k + 4 * w)
+      code = emit_pop_acc(code, arch)
+      code = emit_store_var(code, arch, dst + esize * k + 4 * w)
+      w = w + 1
+    }
+    k = k + 1
+  }
+  give 0
+}
+
+// Reserve three consecutive frame words [capacity, base, length] for a
+// list publish. The capacity equals the length, so the shared grow block
+// always copies: the copy is what moves the base out of this frame and
+// into the heap the caller keeps.
+make listpub_desc() -> num {
+  when fn_active < 0 { give 0 - 1 }
+  fn_frame_words[fn_active] = fn_frame_words[fn_active] + 3
+  when fn_frame_words[fn_active] > 60 {
+    hold bigpub = fail(1, concat(concat("line ", numstr(lineno)), ": a make body keeps at most 60 words of locals in a frame"))
+  }
+  give fn_frame_mark + 0 - 4 * fn_frame_words[fn_active]
+}
+
 make emit_list_grow_call(cap_slot: num, esize: num) -> num {
   when heap_on == 0 {
     heap_on = 1
@@ -9807,6 +10124,16 @@ make emit_list_append(call: str, assigned: str) -> num {
   }
   hold length_slot = slot_of(listnames, concat("#", name))
   when length_slot < 0 { hold e = fail(1, "push requires a descriptor-backed list in native32") }
+  // A list parameter copies the caller's descriptor words into a local triple,
+  // so a push here would grow the callee's copy and leave the caller's length
+  // behind -- the C lanes share the caller's descriptor instead. Refuse the
+  // mutation rather than diverge silently.
+  when fn_active >= 0 {
+    hold prmtype = slot_of(nth_field(fn_ptypetbl, fn_active), name)
+    when prmtype == 3 {
+      hold badpp = fail(1, concat(concat("line ", numstr(lineno)), ": push through a list parameter is not supported in native32"))
+    }
+  }
   hold cap = slot_of(listnames, name)
   hold cap_slot = slot_of(listnames, concat("!", name))
   when cap_slot >= 0 {
@@ -10617,12 +10944,50 @@ make emit_expression(extext: str) -> num {
             }
           }
         }
+        // len(<list call>): the runtime element count from the published
+        // triple. Runs before the string shapes, which cannot see a call.
+        when list_handled == 0 && string_eq(vname, "len") == 1 && k + 1 < tn && string_eq(tok_at(toks, k + 1), "(") == 1 {
+          hold lcl3 = 0 - 1
+          when string_eq(tok_at(toks, k + 3), "(") == 1 {
+            lcl3 = paren_close(toks, k + 3, tn)
+          }
+          hold lca3 = ""
+          when lcl3 > k + 3 {
+            lca3 = arg_token_text(toks, extext, k + 2, lcl3 + 1)
+          }
+          when list_call_index(lca3) >= 0 {
+            hold lcnm3 = sub(tok_at(toks, k + 2), 1, len(tok_at(toks, k + 2)))
+            hold lcfi3 = slot_of(fn_names, lcnm3)
+            hold lcem3 = emit_call_tokens(toks, k + 3, lcl3, lcfi3, lcnm3, lca3)
+            code = emit_load_abs_word(code, arch, dva_of(fn_retlist) + 4)
+            code = emit_push_acc(code, arch)
+            want = 0
+            k = lcl3 + 1
+            list_handled = 1
+          }
+        }
         when is_len_call == 0 && is_chr_len == 0 && is_concat_len == 0 && is_call_len == 0 && is_numstr_len == 0 && string_eq(vname, "len") == 1 && k + 1 < tn {
           when string_eq(tok_at(toks, k + 1), "(") == 1 {
             hold bad_len_shape = fail(1, concat(concat("line ", numstr(lineno)), ": len() expects a string variable, string literal, chr(...), concat(...), numstr(...) or a `-> str` call"))
           }
         }
         when is_len_call == 1 && list_handled == 0 {
+          // len(<list call>): the runtime element count from the published
+          // triple, before the string/name paths see the call.
+          hold lcl = paren_close(toks, k + 1, tn)
+          hold lca = ""
+          when lcl > k + 2 {
+            hold lca = arg_token_text(toks, extext, k + 2, lcl + 1)
+          }
+          when list_call_index(lca) >= 0 {
+            hold lcfi = slot_of(fn_names, sub(tok_at(toks, k + 2), 1, len(tok_at(toks, k + 2))))
+            hold lcem = emit_call_tokens(toks, k + 1, lcl, lcfi, sub(tok_at(toks, k + 2), 1, len(tok_at(toks, k + 2))), lca)
+            code = emit_load_abs_word(code, arch, dva_of(fn_retlist) + 4)
+            code = emit_push_acc(code, arch)
+            want = 0
+            k = lcl
+            list_handled = 1
+          }
           hold argtok = tok_at(toks, k + 2)
           when sx_index(argtok, 0) == 108 {
             code = emit_push_imm2(code, arch, tok_num(argtok))
@@ -11605,6 +11970,14 @@ make emit_statements() -> num {
           strcall_text = extext
           extext = ""
         }
+        // `hold x = inner()` where inner returns a list: the target gets a
+        // three-word descriptor the call's published triple is copied into.
+        hold islistcall_hold = 0
+        when istext == 0 && iscallstr_hold == 0 && isdblcall_hold == 0 && list_call_index(extext) >= 0 {
+          islistcall_hold = 1
+          strcall_text = extext
+          extext = ""
+        }
         // `hold x = <floating-point expression>`: the target is an 8-byte double
         // slot and the target FP path publishes the value in a pair.
         hold isfp_hold = 0
@@ -11703,6 +12076,9 @@ make emit_statements() -> num {
             // Its stored slot value is the frame mark plus a negative byte
             // displacement; a string value keeps a (pointer, length) pair.
             hold fwords = 1
+            when islistcall_hold == 1 {
+              fwords = 3
+            }
             when istext == 1 || isconcat_hold == 1 || isalias_hold == 1 || ischr_hold == 1 || iscallstr_hold == 1 || isnumstr_hold == 1 || isdbl_hold == 1 || isdblcall_hold == 1 || isfp_hold == 1 || iswiden_hold == 1 {
               fwords = 2
               hold fkind = "1"
@@ -11726,6 +12102,10 @@ make emit_statements() -> num {
             }
           } otherwise {
             slot = len(data)
+            when islistcall_hold == 1 {
+              // The descriptor is three words: capacity, base, length.
+              data = put_zeros(data, 12)
+            } otherwise {
             hold skind = "1"
             when isalias_hold == 1 && slot_of(strnames, callleft) == 2 { skind = "2" }
             when isdbl_hold == 1 || isdblcall_hold == 1 || isfp_hold == 1 || iswiden_hold == 1 {
@@ -11740,6 +12120,7 @@ make emit_statements() -> num {
               } otherwise {
                 data = put_zeros(data, 4)
               }
+            }
             }
           }
           names = concat(names, concat(concat(concat("|", nm), "="), numstr(slot)))
@@ -11783,6 +12164,9 @@ make emit_statements() -> num {
         }
         when act == 0 && isdblcall_hold == 1 {
           act = 28
+        }
+        when act == 0 && islistcall_hold == 1 {
+          act = 38
         }
         when act == 0 && isfp_hold == 1 {
           act = 30
@@ -12090,6 +12474,10 @@ make emit_statements() -> num {
           when act == 0 && dbl_call_index(shown) >= 0 {
             strcall_text = shown
             act = 29
+          }
+          // show <listcall>: a whole list is not a value in native32.
+          when act == 0 && list_call_index(shown) >= 0 {
+            hold lcshow = fail(1, concat(concat("line ", numstr(lineno)), ": a whole list is not a value in native32 (index it, or take len(...))"))
           }
           // show <structname>: a whole struct value. Tested before the generic
           // expression path, which reports "unknown name" because only the
@@ -12678,6 +13066,24 @@ make emit_statements() -> num {
           // high) instead of (pointer, length).
           strcall_text = gv
           act = 27
+        } otherwise when fn_retstr[fn_active] == 3 {
+          // A `-> list` result. Only a list value is accepted; the shapes
+          // are validated here and act 37 publishes the triple.
+          hold islistval = 0
+          when list_call_index(gv) >= 0 { islistval = 1 }
+          when is_bare_name(gv) == 1 && slot_of(listnames, gv) >= 0 { islistval = 1 }
+          when sx_index(gv, 0) == 91 { islistval = 1 }
+          when islistval == 0 {
+            // A program-level list name is not in the body's own scope, so the
+            // shape check sees it first; give it the Phase-3 diagnostic that
+            // names the fix instead of the generic shape refusal.
+            when is_bare_name(gv) == 1 && slot_of(toplevel_listnames, gv) >= 0 {
+              hold topgive2 = fail(1, concat(concat("line ", numstr(lineno)), ": giving a program-level list is not supported in native32 (bind it to a local first)"))
+            }
+            hold notlist = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns a list, so give needs a list name, a list literal or a `-> list` call"))
+          }
+          strcall_text = gv
+          act = 37
         } otherwise {
           when str_call_index(gv) >= 0 {
             hold badnumret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> num`, so give needs a number"))
@@ -12918,6 +13324,159 @@ make emit_statements() -> num {
       hold dstore = abs_pair_to_frame(dbl_retpair(), slot)
     }
     // act 29: `show f(...)` where f returns a double.
+    when act == 37 {
+      hold gvl = strcall_text
+      when list_call_index(gvl) >= 0 {
+        hold gvt = tokenize(gvl)
+        hold gvc = paren_close(gvt, 1, tok_count(gvt))
+        hold gvn = sub(tok_at(gvt, 0), 1, len(tok_at(gvt, 0)))
+        hold gve = emit_call_tokens(gvt, 1, gvc, slot_of(fn_names, gvn), gvn, gvl)
+      }
+      when list_call_index(gvl) < 0 && sx_index(gvl, 0) != 91 {
+        when slot_of(nth_field(fn_ptypetbl, fn_active), gvl) == 3 {
+          // A parameter shares its frame triple; the base lives under @name.
+          hold gpp = slot_of(listnames, concat("@", gvl))
+          when gpp < 0 {
+            hold noparbase = fail(1, concat(concat("line ", numstr(lineno)), ": a list parameter is missing its base word"))
+          }
+          code = emit_load_var(code, arch, gpp)
+          code = io_st_acc(code, arch, dva_of(fn_retlist) + 0)
+          hold gpd = slot_of(listnames, concat("#", gvl))
+          when gpd < 0 {
+            hold noparlen = fail(1, concat(concat("line ", numstr(lineno)), ": a list parameter is missing its length word"))
+          }
+          code = emit_load_var(code, arch, gpd)
+          code = io_st_acc(code, arch, dva_of(fn_retlist) + 4)
+          code = emit_load_var(code, arch, gpp + 8)
+          code = io_st_acc(code, arch, dva_of(fn_retlist) + 8)
+        }
+        when slot_of(nth_field(fn_ptypetbl, fn_active), gvl) != 3 {
+          hold gpp2 = slot_of(names, gvl)
+          when gpp2 >= 0 && gpp2 < fn_frame_mark - 256 {
+            hold topgive = fail(1, concat(concat("line ", numstr(lineno)), ": giving a program-level list is not supported in native32 (bind it to a local first)"))
+          }
+          hold gpk = 4
+          when dbl_list_marked(gvl) == 1 { gpk = 8 }
+          hold gpn = slot_of(listnames, concat("#", gvl))
+          hold gpbase = slot_of(listnames, concat("@", gvl))
+          when gpbase >= 0 && gpn >= 0 {
+            // A growable local: its @ word holds the runtime base (frame or
+            // heap). Publish through the shared grow block with capacity equal
+            // to length, so the first request always copies the block up into
+            // the heap — a frame base must not escape the call frame.
+            hold gpd4 = listpub_desc()
+            code = emit_load_var(code, arch, gpbase)
+            code = emit_store_var(code, arch, gpd4 + 4)
+            code = emit_load_var(code, arch, gpn)
+            code = emit_store_var(code, arch, gpd4 + 0)
+            code = emit_store_var(code, arch, gpd4 + 8)
+            code = io_st_acc(code, arch, dva_of(fn_retlist) + 4)
+            code = emit_push_imm2(code, arch, gpk)
+            code = emit_pop_acc(code, arch)
+            code = io_st_acc(code, arch, dva_of(fn_retlist) + 8)
+            hold gpg4 = emit_list_grow_call(gpd4, gpk)
+            code = emit_load_var(code, arch, gpd4 + 4)
+            code = io_st_acc(code, arch, dva_of(fn_retlist) + 0)
+          }
+          when gpbase < 0 || gpn < 0 {
+            // A fixed frame list: mirror it upward, then let the shared
+            // grow block copy the mirror into the heap.
+            hold gn2 = slot_of(listnames, gvl)
+            when gn2 <= 0 {
+              hold nogcount = fail(1, concat(concat("line ", numstr(lineno)), ": this list has no element count"))
+            }
+            hold gsrc2 = slot_of(names, gvl)
+            hold gsc2 = frame_scratch(gn2 * gpk / 4)
+            hold guc2 = emit_up_copy(gsrc2, gsc2, gn2, gpk)
+            hold gpd2 = listpub_desc()
+            hold gsa2 = emit_slot_addr(gsc2)
+            code = emit_store_var(code, arch, gpd2 + 4)
+            code = emit_push_imm2(code, arch, gn2)
+            code = emit_pop_acc(code, arch)
+            code = emit_store_var(code, arch, gpd2 + 0)
+            code = emit_store_var(code, arch, gpd2 + 8)
+            code = io_st_acc(code, arch, dva_of(fn_retlist) + 4)
+            code = emit_push_imm2(code, arch, gpk)
+            code = emit_pop_acc(code, arch)
+            code = io_st_acc(code, arch, dva_of(fn_retlist) + 8)
+            hold gpg = emit_list_grow_call(gpd2, gpk)
+            code = emit_load_var(code, arch, gpd2 + 4)
+            code = io_st_acc(code, arch, dva_of(fn_retlist) + 0)
+          }
+        }
+      }
+      when sx_index(gvl, 0) == 91 {
+        hold lite = 4
+        hold litin = sub(gvl, 1, len(gvl) - 1)
+        hold litat = 0
+        hold litinlen = len(litin)
+        while litat < litinlen {
+          hold litee = list_element_end(litin, litat)
+          hold litel = trim(sub(litin, litat, litee))
+          when len(litel) > 0 {
+            when list_has_decimal(litel) == 1 || expr_fp_walk(litel) == 1 { lite = 8 }
+          }
+          litat = litee + 1
+        }
+        hold gn3 = 0
+        hold litat2 = 0
+        while litat2 < litinlen {
+          hold litee3 = list_element_end(litin, litat2)
+          hold litel3 = trim(sub(litin, litat2, litee3))
+          when len(litel3) > 0 { gn3 = gn3 + 1 }
+          litat2 = litee3 + 1
+        }
+        when gn3 == 0 {
+          hold emptygl = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list literal is not supported in native32"))
+        }
+        hold litdone = emit_list_arg_value(gvl)
+        // The materializer leaves (kind, length, base) on the value stack;
+        // the block is read back from the frame instead, so drop the triple.
+        code = emit_pop_acc(code, arch)
+        code = emit_pop_acc(code, arch)
+        code = emit_pop_acc(code, arch)
+        // The materializer's downward block starts below the frame words it
+        // just reserved; mirror it upward before the grow copies it out.
+        hold glslot = fn_frame_mark + 0 - 4 * (fn_frame_words[fn_active] + 0 - (gn3 - 1) * lite / 4)
+        hold gsc3 = frame_scratch(gn3 * lite / 4)
+        hold guc3 = emit_up_copy(glslot, gsc3, gn3, lite)
+        hold gpd3 = listpub_desc()
+        hold gsa3 = emit_slot_addr(gsc3)
+        code = emit_store_var(code, arch, gpd3 + 4)
+        code = emit_push_imm2(code, arch, gn3)
+        code = emit_pop_acc(code, arch)
+        code = emit_store_var(code, arch, gpd3 + 0)
+        code = emit_store_var(code, arch, gpd3 + 8)
+        code = io_st_acc(code, arch, dva_of(fn_retlist) + 4)
+        code = emit_push_imm2(code, arch, lite)
+        code = emit_pop_acc(code, arch)
+        code = io_st_acc(code, arch, dva_of(fn_retlist) + 8)
+        hold litg = emit_list_grow_call(gpd3, lite)
+        code = emit_load_var(code, arch, gpd3 + 4)
+        code = io_st_acc(code, arch, dva_of(fn_retlist) + 0)
+      }
+      code = emit_fn_ret(code, arch)
+      fn_gave = 1
+      fn_last_give = 1
+    }
+    // `hold r = inner()` where inner returns a list: the call publishes into
+    // the shared triple, which is copied into r's fresh frame descriptor.
+    when act == 38 {
+      hold hc = emit_list_call_value(strcall_text)
+      // emit_list_call_value pushed [cap, len, base] (base on top): the pops
+      // return base, len, cap into slot+4 (@), slot+8 (#), slot — the triple
+      // layout the a64/riscv64 lanes already run with.
+      code = emit_pop_acc(code, arch)
+      code = emit_store_var(code, arch, slot + 4)
+      code = emit_pop_acc(code, arch)
+      code = emit_store_var(code, arch, slot + 8)
+      code = emit_pop_acc(code, arch)
+      code = emit_store_var(code, arch, slot)
+      listnames = concat(listnames, concat(concat(concat("|", nm), "=1|"), ""))
+      listnames = concat(listnames, concat(concat(concat("|@", nm), "="), concat(numstr(slot + 4), "|")))
+      listnames = concat(listnames, concat(concat(concat("|#", nm), "="), concat(numstr(slot + 8), "|")))
+      listnames = concat(listnames, concat(concat(concat("|!", nm), "="), concat(numstr(slot), "|")))
+    }
     when act == 29 {
       hold dscall = emit_dbl_call(strcall_text)
       hold dsshow = emit_show_double_at(dbl_retpair())
@@ -19406,6 +19965,16 @@ make dbl_call_index(text: str) -> num {
   give fi
 }
 
+// Does the call name a `-> list` function registered as returning a double
+// list? The registry is filled by the fixed-point scan below.
+make dbl_ret_list_is_double(text: str) -> num {
+  hold fi = list_call_index(text)
+  when fi < 0 { give 0 }
+  hold nm = nth_field(fn_nametbl, fi)
+  when slot_of(dbl_list_ret_tbl, nm) >= 0 { give 1 }
+  give 0
+}
+
 // Is this expression double-valued in a scope whose double names are `dv`
 // ("|name=1|...")? A decimal literal, a name that holds a double, a call of a
 // double-returning function, or an expression carrying a decimal point or a
@@ -19422,6 +19991,7 @@ make dbl_expr_is_double(text: str, dv: str) -> num {
   when is_decimal_literal(mag) == 1 { isdbl = 1 }
   when is_bare_name(t) == 1 && slot_of(dv, t) == 1 { isdbl = 1 }
   when dbl_call_index(t) >= 0 { isdbl = 1 }
+  when list_call_index(t) >= 0 && dbl_ret_list_is_double(t) == 1 { isdbl = 1 }
   when fp_has_double(t) == 1 { isdbl = 1 }
   // An integer literal of 2^31 or more is a double value in every lane.
   when fp_has_bigint(t) == 1 { isdbl = 1 }
@@ -19465,6 +20035,32 @@ make dbl_ptype_set(fi: num, idx: num, kind: num) -> num {
     f = f + 1
   }
   fn_ptypetbl = out
+  give 0
+}
+
+// `hold x = f(...)` where f returns a list: when any argument is a
+// double list, x reads back as a double list too, exactly as a double
+// literal hold would. The mark lives in strnames so every later index,
+// len and show takes the double path.
+make dbl_scan_holdlist(line: str, dv: str, sidx: num) -> num {
+  hold n = len(line)
+  when n < 6 { give 0 }
+  when string_eq(trim(sub(line, 0, 5)), "hold") == 0 { give 0 }
+  hold eq = find_byte(line, 61)
+  when eq < 0 { give 0 }
+  hold tgt = trim(sub(line, 5, eq))
+  when is_bare_name(tgt) == 0 { give 0 }
+  hold rhs = trim(sub(line, eq + 1, n))
+  hold cfi = list_call_index(rhs)
+  when cfi < 0 { give 0 }
+  when dbl_expr_is_double(rhs, dv) == 1 {
+    hold lkey = concat("!", tgt)
+    when sidx > 0 { lkey = concat(concat(concat("!", numstr(sidx - 1)), ":"), tgt) }
+    when slot_of(fn_names, lkey) < 0 {
+      hold lmk = dbl_scope_mark(sidx, tgt, 2)
+      give 1
+    }
+  }
   give 0
 }
 
@@ -19560,6 +20156,38 @@ make dbl_scan_calls(line: str, dv: str) -> num {
                     when argi < fn_arity[fi] && ptype_at(nth_field(fn_ptypetbl, fi), argi) == 0 {
                       hold setdone = dbl_ptype_set(fi, argi, 2)
                       changed = 1
+                    }
+                  }
+                  // A list parameter that receives a double-element list gets
+                  // the body's double-list mark on that name, the same mark a
+                  // double literal list earns in its own scope: element reads
+                  // take the eight-byte stride and the give publishes the
+                  // double ABI. The mark lives under !fi:name, so the callee's
+                  // next scan round sees it through dbl_scope_dv.
+                  when len(argtext) > 0 && argi < fn_arity[fi] && ptype_at(nth_field(fn_ptypetbl, fi), argi) == 3 {
+                    hold isdlist = 0
+                    when is_bare_name(argtext) == 1 && slot_of(dv, argtext) == 2 {
+                      isdlist = 1
+                    }
+                    when len(argtext) > 1 && sx_index(argtext, 0) == 91 && sx_index(argtext, len(argtext) - 1) == 93 {
+                      hold dlb2 = sub(argtext, 1, len(argtext) - 1)
+                      hold dli2 = 0
+                      while dli2 < len(dlb2) && isdlist == 0 {
+                        hold dlj2 = list_element_end(dlb2, dli2)
+                        hold dlp2 = trim(sub(dlb2, dli2, dlj2))
+                        when len(dlp2) > 0 && dbl_expr_is_double(dlp2, dv) == 1 {
+                          isdlist = 1
+                        }
+                        dli2 = dlj2 + 1
+                      }
+                    }
+                    when isdlist == 1 {
+                      hold pnm2 = ptype_name(nth_field(fn_ptypetbl, fi), argi)
+                      hold pkey2 = concat(concat("!", numstr(fi)), concat(":", pnm2))
+                      when slot_of(fn_names, pkey2) < 0 {
+                        hold pmark2 = dbl_scope_mark(fi + 1, pnm2, 2)
+                        changed = 1
+                      }
                     }
                   }
                   argi = argi + 1
@@ -19898,7 +20526,7 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
           hold ex = trim(sub(after, 1, len(after)))
           // A list literal is not a double value: it is a list, and its own
           // rule below decides whether its ELEMENTS are doubles.
-          when sx_index(ex, 0) != 91 && dbl_expr_is_double(ex, dv) == 1 && slot_of(dv, nm) < 0 {
+          when sx_index(ex, 0) != 91 && list_call_index(ex) < 0 && dbl_expr_is_double(ex, dv) == 1 && slot_of(dv, nm) < 0 {
             dv = concat(dv, concat(concat("|", nm), "=1|"))
             hold hmark = dbl_scope_mark(sidx, nm, 1)
             changed = 1
@@ -20042,8 +20670,33 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
           fn_retstr[fi] = 2
           changed = 1
         }
+        // A `-> list` body that gives a double list makes every call to it a
+        // double list expression, so the caller's hold marks with kind 2.
+        when fn_retstr[fi] == 3 && gv_mixed == 0 {
+          hold isdlist = 0
+          when is_bare_name(gv) == 1 && slot_of(dv, gv) == 2 { isdlist = 1 }
+          when len(gv) > 1 && sx_index(gv, 0) == 91 && sx_index(gv, len(gv) - 1) == 93 {
+            hold dlb2 = sub(gv, 1, len(gv) - 1)
+            hold dli2 = 0
+            while dli2 < len(dlb2) && isdlist == 0 {
+              hold dlj2 = list_element_end(dlb2, dli2)
+              hold dlp2 = trim(sub(dlb2, dli2, dlj2))
+              when len(dlp2) > 0 && dbl_expr_is_double(dlp2, dv) == 1 { isdlist = 1 }
+              dli2 = dlj2 + 1
+            }
+          }
+          when list_call_index(gv) >= 0 && dbl_ret_list_is_double(gv) == 1 { isdlist = 1 }
+          when isdlist == 1 {
+            hold fnm2 = nth_field(fn_nametbl, fi)
+            when slot_of(dbl_list_ret_tbl, fnm2) < 0 {
+              dbl_list_ret_tbl = concat(dbl_list_ret_tbl, concat(concat("|", fnm2), "=1|"))
+              changed = 1
+            }
+          }
+        }
       }
       when dbl_scan_calls(line, dv) == 1 { changed = 1 }
+      when dbl_scan_holdlist(line, dv, sidx) == 1 { changed = 1 }
     }
   }
   give changed
@@ -22072,6 +22725,7 @@ make run() -> num {
   hold ioscan = io_scan()
   lineno = 0
   hold em_walk = emit_statements()
+  toplevel_listnames = listnames
   // docs/BUDGET.md §3/§6: the declared budget is checked against the cost the
   // emitter actually charged, which is fn_frame_words[] -- the checker agrees
   // with that count rather than recomputing one of its own. This runs after the

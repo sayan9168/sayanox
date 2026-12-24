@@ -514,6 +514,35 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   call, a `-> str` result assigned to a numeric variable, a num-returning call as
   a `concat` operand, and any parameter or result type other than `num`/`str`.
 
+**List-valued functions (`-> list`) — give, hold, len (2026-12-24):** a body
+may return a whole list. `give [4, 5]`, `give x` (a body local or a `list`
+parameter) and `give f(…)` (another `-> list` call) all publish the same
+`(base, length, cap)` triple in the shared return slot, and the caller binds it
+with `hold a = f(…)` (or `a = f(…)`), which registers the `@a` / `#a` / `!a`
+rows so the ordinary index and `len` paths read the result like any other list.
+A `when` branch may give early, a body may give the result of a call directly
+(`give lit()`), and a give of a frame-resident block is copied into the heap
+through the shared growth routine with capacity equal to length before the
+triple is published — the frame base must not escape the call. A `list`
+parameter shares its caller's triple, so `give r` in a `-> list` body
+republishes the same block. Double-element lists keep their 8-byte stride
+through every one of those paths, including a double literal local and a
+double list passed as an argument. Accepted positions for a `-> list` call:
+`hold a = f(…)`, `a = f(…)`, `len(f(…))`, `show f(…)[i]` after binding, a
+`list` argument of another call, and `give f(…)` in a `-> list` body. A whole
+list is never a value: `show f(…)`, `show a` for a list name and `give a` of a
+program-level list out of a body are refused with their own line-numbered
+diagnostics ("a whole list is not a value in native32 (index it, or take
+len(...))", "giving a program-level list is not supported in native32 (bind it
+to a local first)"). The new `list_give` fixture (literal, parameter-share,
+local, pushed local, tail, `when`-conditional, double local and double
+parameter gives, plus `len(<list call>)`; i386 8608 bytes) and `list_give_call`
+fixture (push-grown result, `len` of a bound result, double parameter, computed
+elements; i386 8540 bytes) answer their frozen `.want` on i386, AArch64,
+RV64IM, the gen2 C lane and native AOT, with byte-identical cross-ISA data
+images and repeatable encodes; the refusal matrix is 152 -> 154
+(`refuse/listcall_show.sa`, `refuse/list_give_program.sa`).
+
 **Bounded numeric structs** (2026-11-19, local increment): declarations such
 as `struct Point { x, y }` may be inline or multiline. A `hold` may initialize
 all fields positionally or by name, with integer expressions; `p.x` reads a

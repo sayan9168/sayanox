@@ -14,10 +14,12 @@ merged into `github-linguist/linguist`.
   Python socket relay; if those changes are merged before Linguist registers
   Sayanox, the repo language bar is expected to include Python. The maintained
   C / Makefile / Shell sources remain retired.
-- At this FFI PR head, the tracked source census contains **1,127 tracked `.sa` files**
-  totalling **8,411,155 bytes**, including tests and fixtures. These are
-  source-file bytes, not Linguist-classified byte totals. The pre-FFI main
-  census was 1,106 files / 8,384,375 bytes. The R07 Stage 2 PR-head checkpoint
+- A **prospective tracked snapshot** of the active worktree, measured with a
+  throwaway Git index so pending R07 files are included, contains **1,131 tracked `.sa` files**
+  totalling **8,442,439 bytes** at the current R07 worktree snapshot, including
+  the Stage 3–6 additions and the final acceptance-driver follow-up. This is not the committed/hosted head
+  or Linguist-classified byte data; rerun
+  from the final index at submission time. The R07 Stage 2 PR-head checkpoint
   was 1,051 files / 8,024,710 bytes. The R07 Stage 1 checkpoint was 1,036 files /
   7,368,955 bytes, and the pre-#151 R01 baseline on 2026-12-12 was 1,024 files /
   7,162,733 bytes. The audited snapshot contains no `.c`, `.h` or `.sh`
@@ -129,7 +131,7 @@ tracked file with `git check-attr`: all 173 `.sa` files (167 existing plus the
 
 The generated-artifact rules mark the remaining tracked chunk files and cover:
 
-- `*.b64` — the 156 chunks in `selfhost/compiler_min_gz/`, the offline copy of
+- `*.b64` — the 153 chunks in `selfhost/compiler_min_gz/`, the offline copy of
   `selfhost/compiler_min.sa` that the restore path falls back to
 - `*.part`, `*.cpart` — other split fragments
 

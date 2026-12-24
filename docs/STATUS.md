@@ -267,7 +267,21 @@ as a call argument and a field read on a function result are refused by
 every compiler (no compiler gives a function result a struct type), and
 an element write through a list field is accepted by gen2 and seed-min
 but refused by native_aot and native32 (documented divergence). See
-[the gate log](gate-logs/2026-12-23-r02-struct-calls.md). R02 remains
+[the gate log](gate-logs/2026-12-23-r02-struct-calls.md).
+
+`list_give` (i386 8608) and `list_give_call` (i386 8540) prove the `-> list`
+call surface -- every `give` shape (literal, pushed local, `list` parameter,
+nested call, early `when` give), binding with `hold a = f(...)`, `len(a)` and
+`len(f(...))`, a push-grown result and double-element lists through the same
+paths -- on i386, AArch64 and RV64IM with byte-identical data images, plus the
+gen2 C lane and native AOT. The refusal matrix is 152 -> 154: `show f(...)`
+for a `-> list` call (`refuse/listcall_show.sa`) and giving a program-level
+list out of a body (`refuse/list_give_program.sa`) are refused with their own
+diagnostics. Four i386-only defects were found and fixed while landing the
+slice (slot number used as a block pointer, a dropped length word in the
+bind, `len(f())` not pushing its result, and a frame base published without
+the heap copy). See
+[the gate log](gate-logs/2026-12-24-r02-list-call-give.md). R02 remains
 open.
 
 A second item, a double as a **list element**, closed on i386 on 2026-12-03

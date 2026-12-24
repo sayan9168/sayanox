@@ -730,7 +730,7 @@ make xc_containers(d: str, arch: str) -> num {
   // parenthesised number, an indexed string, a `-` between two strings and a
   // floating-point operand.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 152)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 154)
   when string_eq(arch, "i386") == 0 {
   }
   // The eight legacy double-list controls now build on every target: the
@@ -1050,7 +1050,7 @@ make xc_containers(d: str, arch: str) -> num {
   // double-element lists and join the same oracle on every target since
   // 2026-12-21. The three struct_double_* fixtures put a double in a struct
   // field (initializer, assignment, whole-struct `show p`) and join it too.
-  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\nstruct_double_field\nstruct_double_field_assign\nstruct_double_field_var\nlist_rebind_double\n"
+  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\nstruct_double_field\nstruct_double_field_assign\nstruct_double_field_var\nlist_rebind_double\nlist_give\nlist_give_call\n"
   hold fi = 0
   while fi < len(fx_names) {
     hold fbegin = fi
@@ -1085,6 +1085,12 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(fname, "struct_double_field_assign") == 1 { fexpected = 8476 }
       when string_eq(fname, "struct_double_field_var") == 1 { fexpected = 8484 }
       when string_eq(fname, "list_rebind_double") == 1 { fexpected = 8824 }
+      // List-valued give fixtures: their doubles push the 64-bit images past
+      // the two-load layout into the FP-helper segment, so they answer
+      // through the runtime-FP output oracle instead of the shared-data
+      // byte compare.
+      when string_eq(fname, "list_give") == 1 { fexpected = 8608 }
+      when string_eq(fname, "list_give_call") == 1 { fexpected = 8540 }
       hold fsize = gl_assert_eq_num(path_size(fimage), fexpected, "double expression i386 image size")
       hold fx_legal = pg_emit(0, fsource, kp_join(d, "fx2.c"), 0)
       hold fx_built = gl_compile_c(kp_join(d, "fx2.c"), kp_join(d, "fx2"), "-Werror=implicit-function-declaration")
@@ -1425,6 +1431,8 @@ make xc_containers(d: str, arch: str) -> num {
   // is the oracle for every form. The double-list form joins the runtime-FP
   // oracle below, whose images carry target-specific helper data.
   hold list_rebind = xc_text_oracle("list_rebind", "list-rebind", 8784, d, arch, can_run)
+  // Phase-3 `-> list` calls: the literal / param-share / local / double give
+  // publishes, `len(<list call>)`, a pushed local and a double param give.
   hold sc = xc_aot_oracle("string_compare", "string-compare", 8425, d, arch, can_run)
   hold scn = xc_aot_oracle("string_compare_nested", "string-compare-nested", 8653, d, arch, can_run)
   hold scb = xc_aot_oracle("string_compare_nested_body", "string-compare-nested-body", 8284, d, arch, can_run)
