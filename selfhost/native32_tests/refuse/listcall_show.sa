@@ -1,0 +1,6 @@
+// A whole `-> list` call result is not a printable value: index it or take
+// len(...) first. Phase-3 show refusal for a list call.
+make lit() -> list {
+  give [4, 5]
+}
+show lit()

@@ -1,0 +1,300 @@
+// stdlib/http_client.sa -- minimal HTTP/1.1 client over stdlib/net.sa
+// sockets (prefix http_).
+//
+// Scope and limitations (documented on purpose):
+//   * HTTP ONLY. `http://` URLs are accepted; `https://` and every other
+//     scheme are refused with "" -- this module performs no TLS, so a
+//     secure endpoint needs an external tool (the builtin http_get also
+//     stays available to programs that do not import this file).
+//   * Hosts must be literal IPv4 or names that dns_resolve answers for
+//     (localhost works; anything else depends on getent, see net.sa).
+//   * One request per connection, no redirects, no chunked decoding, no
+//     connection reuse. The FULL raw response (status line, headers and
+//     body, exactly as received) is returned; "" means failure somewhere
+//     (bad URL, refused connect/send, EOF before any byte).
+//   * Request cap 4096 bytes (the socket relay bound), response cap 65536
+//     bytes (longer responses are cut at the cap).
+//   * The runtime builtin `http_get(url)` (GET, body only) already owns
+//     that name on every backend and WINS over user definitions
+//     (reproduced: a `make http_get` here is compiled but never called),
+//     so the full-response GET in this module is spelled
+//     `http_get_response(url)`. Programs keep the builtin http_get for
+//     body-only fetches and gain http_post/http_request here.
+//
+// API:
+//   http_parse_url(url)                 -> "http\thost\tip\tport\tpath" or ""
+//   http_request(method, url, headers, body) -> raw response string or ""
+//   http_get_response(url)              -> http_request("GET", url, "", "")
+//   http_post(url, body)                -> POST with text/plain content type
+//   http_status(response)               -> numeric status (0 when absent)
+
+use "stdlib/net.sa"
+
+make http_max_url() -> num {
+  give 2048
+}
+
+make http_max_send() -> num {
+  give 4096
+}
+
+make http_max_recv() -> num {
+  give 65536
+}
+
+// Slice helper local to this file.
+make http_sub(s: str, a: num, b: num) -> str {
+  when a < 0 {
+    give ""
+  }
+  hold slen = len(s)
+  hold stop = b
+  when stop > slen {
+    stop = slen
+  }
+  when a >= stop {
+    give ""
+  }
+  give net_socket_slice(s, a, stop)
+}
+
+// Index of the first occurrence of needle at or after `from`, or -1.
+make http_find(s: str, needle: str, from: num) -> num {
+  hold nlen = len(needle)
+  hold slen = len(s)
+  hold i = from
+  hold go = 1
+  while go == 1 {
+    hold lim = i + nlen
+    when lim > slen {
+      go = 0
+    }
+    when go == 1 {
+      when string_eq(http_sub(s, i, lim), needle) == 1 {
+        give i
+      }
+      i = i + 1
+    }
+  }
+  give 0 - 1
+}
+
+// parse_url: http://host[:port][/path] -> tab-packed fields, or "".
+// https and other schemes are refused (no TLS in this module).
+make http_parse_url(url: str) -> str {
+  hold ulen = len(url)
+  when ulen == 0 {
+    give ""
+  }
+  hold max_url = http_max_url()
+  when ulen > max_url {
+    give ""
+  }
+  hold scheme = http_sub(url, 0, 7)
+  when string_eq(scheme, "http://") == 0 {
+    give ""
+  }
+  hold rest = http_sub(url, 7, len(url))
+  when len(rest) == 0 {
+    give ""
+  }
+  hold slash = http_find(rest, "/", 0)
+  hold authority = rest
+  hold path = "/"
+  when slash >= 0 {
+    authority = http_sub(rest, 0, slash)
+    path = http_sub(rest, slash, len(rest))
+    when len(path) == 0 {
+      path = "/"
+    }
+  }
+  when len(authority) == 0 {
+    give ""
+  }
+  hold host = authority
+  hold port = 80
+  hold colon = http_find(authority, ":", 0)
+  when colon >= 0 {
+    host = http_sub(authority, 0, colon)
+    hold port_text = http_sub(authority, colon + 1, len(authority))
+    when len(port_text) == 0 {
+      give ""
+    }
+    port = net_socket_uint(port_text)
+    when port < 1 {
+      give ""
+    }
+    when port > 65535 {
+      give ""
+    }
+  }
+  hold hlen = len(host)
+  when hlen == 0 {
+    give ""
+  }
+  when hlen > 253 {
+    give ""
+  }
+  // Resolve: literal IPv4 passes through, names go through dns_resolve.
+  hold ip = host
+  hold iparts = len(net_ipv4_parse(host))
+  when iparts != 4 {
+    ip = dns_resolve(host)
+    when len(ip) == 0 {
+      give ""
+    }
+  }
+  hold port_text = net_istr(port)
+  give concat("http", concat("\t", concat(host, concat("\t", concat(ip, concat("\t", concat(port_text, concat("\t", path))))))))
+}
+
+// Method token: 1..8 ASCII letters (GET, POST, PUT, HEAD, ...).
+make http_method_ok(m: str) -> num {
+  hold n = len(m)
+  when n < 1 or n > 8 {
+    give 0
+  }
+  hold i = 0
+  hold ok = 1
+  hold go = 1
+  while go == 1 {
+    when i >= n {
+      go = 0
+    }
+    when go == 1 {
+      hold code = sx_index(m, i)
+      when code < 65 {
+        ok = 0
+        go = 0
+      }
+      when go == 1 {
+        when code > 90 {
+          ok = 0
+          go = 0
+        }
+      }
+      i = i + 1
+    }
+  }
+  give ok
+}
+
+// Build the raw request bytes. `headers` is passed through as caller
+// formatted "Name: value\r\n" lines (a trailing CRLF is added when
+// missing). Returns "" on refusal.
+make http_build_request(method: str, host: str, path: str, headers: str, body: str) -> str {
+  when http_method_ok(method) == 0 {
+    give ""
+  }
+  when len(path) == 0 {
+    give ""
+  }
+  when string_eq(net_socket_slice(path, 0, 1), "/") == 0 {
+    give ""
+  }
+  hold hdrs = headers
+  when len(hdrs) > 0 {
+    hold tail = http_sub(hdrs, len(hdrs) - 2, len(hdrs))
+    when string_eq(tail, "\r\n") == 0 {
+      hdrs = concat(hdrs, "\r\n")
+    }
+  }
+  hold head = concat(method, concat(" ", concat(path, concat(" HTTP/1.1\r\n", concat("Host: ", concat(host, "\r\n"))))))
+  hold out = concat(head, hdrs)
+  when len(body) > 0 {
+    out = concat(out, concat("Content-Length: ", concat(net_istr(len(body)), "\r\n")))
+  }
+  out = concat(out, "\r\n")
+  out = concat(out, body)
+  when len(out) > http_max_send() {
+    give ""
+  }
+  give out
+}
+
+// Full request/response cycle. Returns the raw response or "".
+make http_request(method: str, url: str, headers: str, body: str) -> str {
+  hold parsed = http_parse_url(url)
+  when len(parsed) == 0 {
+    give ""
+  }
+  hold host = http_sub(parsed, 5, http_find(parsed, "\t", 5))
+  hold ip_at = http_find(parsed, "\t", 5) + 1
+  hold ip = http_sub(parsed, ip_at, http_find(parsed, "\t", ip_at))
+  hold port_at = http_find(parsed, "\t", ip_at) + 1
+  hold port = net_socket_uint(http_sub(parsed, port_at, http_find(parsed, "\t", port_at)))
+  hold path_at = http_find(parsed, "\t", port_at) + 1
+  hold path = http_sub(parsed, path_at, len(parsed))
+  when port < 1 {
+    give ""
+  }
+  hold request = http_build_request(method, host, path, headers, body)
+  hold rlen = len(request)
+  when rlen == 0 {
+    give ""
+  }
+  hold conn = socket_connect(ip, port)
+  when conn <= 0 {
+    give ""
+  }
+  hold sent = socket_send(conn, request, rlen)
+  when sent != rlen {
+    hold dropped = socket_close(conn)
+    give ""
+  }
+  hold acc = ""
+  hold cap = http_max_recv()
+  hold reading = 1
+  while reading == 1 {
+    hold chunk = socket_recv(conn, 4096)
+    when len(chunk) == 0 {
+      reading = 0
+    }
+    when reading == 1 {
+      acc = concat(acc, chunk)
+      hold acc_len = len(acc)
+      when acc_len >= cap {
+        reading = 0
+      }
+    }
+  }
+  hold closed = socket_close(conn)
+  give acc
+}
+
+// Full-response GET: status line, headers and body exactly as received
+// (the builtin http_get returns only the body; see header).
+make http_get_response(url: str) -> str {
+  give http_request("GET", url, "", "")
+}
+
+// http_post: POST a body with a text/plain content type by default; pass
+// a full headers string through http_request for anything else.
+make http_post(url: str, body: str) -> str {
+  give http_request("POST", url, "Content-Type: text/plain\r\n", body)
+}
+
+// Numeric status of a raw response ("HTTP/1.1 200 ..." -> 200), 0 when
+// the response has no parsable status line.
+make http_status(response: str) -> num {
+  hold rlen = len(response)
+  when rlen < 12 {
+    give 0
+  }
+  when string_eq(http_sub(response, 0, 5), "HTTP/") == 0 {
+    give 0
+  }
+  hold sp1 = http_find(response, " ", 0)
+  when sp1 < 0 {
+    give 0
+  }
+  hold start = sp1 + 1
+  hold stop = http_find(response, " ", start)
+  when stop < 0 {
+    stop = start + 3
+  }
+  when stop > rlen {
+    give 0
+  }
+  give net_socket_uint(http_sub(response, start, stop))
+}

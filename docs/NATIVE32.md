@@ -71,12 +71,12 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   cases. `fp_mod_zero.sa` and `exit_double_runtime.sa` also pin their runtime
   outcomes. Compiler-emitted ELF64 images execute under `sxisaexec` against
   C-lane oracles. This is not general double parity: AArch64/RV64IM still
-  refuse double-valued indices, double-element lists (including growth and
-  aliases), broad `fp_expr.sa`/`fp_cmp.sa` composites and other uncovered
-  combinations. Those targets support only the tested double-call shapes;
-  i386 retains the broader call/list/index surface. `len(<double>)`,
-  `string_eq(<double>, ...)`, double struct fields and cross-kind uses remain
-  named refusals.
+  refuse double-element lists (including growth and aliases) and other
+  uncovered combinations. Those targets support the tested double-call
+  shapes, the composite `fp_expr.sa`/`fp_cmp.sa` programs and double-valued
+  indices; i386 retains the broader call/list surface. `len(<double>)`,
+  `string_eq(<double>, ...)` and cross-kind uses remain named refusals;
+  double struct fields land 2026-12-22 (below).
 - `%` follows the C lanes' `sx_mod`: truncating division, the remainder takes
   the sign of the dividend, and a double `%` truncates both operands to 64-bit
   integers first. A divisor of zero, integer or double, exits 1 with no output
@@ -514,6 +514,35 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   call, a `-> str` result assigned to a numeric variable, a num-returning call as
   a `concat` operand, and any parameter or result type other than `num`/`str`.
 
+**List-valued functions (`-> list`) — give, hold, len (2026-12-24):** a body
+may return a whole list. `give [4, 5]`, `give x` (a body local or a `list`
+parameter) and `give f(…)` (another `-> list` call) all publish the same
+`(base, length, cap)` triple in the shared return slot, and the caller binds it
+with `hold a = f(…)` (or `a = f(…)`), which registers the `@a` / `#a` / `!a`
+rows so the ordinary index and `len` paths read the result like any other list.
+A `when` branch may give early, a body may give the result of a call directly
+(`give lit()`), and a give of a frame-resident block is copied into the heap
+through the shared growth routine with capacity equal to length before the
+triple is published — the frame base must not escape the call. A `list`
+parameter shares its caller's triple, so `give r` in a `-> list` body
+republishes the same block. Double-element lists keep their 8-byte stride
+through every one of those paths, including a double literal local and a
+double list passed as an argument. Accepted positions for a `-> list` call:
+`hold a = f(…)`, `a = f(…)`, `len(f(…))`, `show f(…)[i]` after binding, a
+`list` argument of another call, and `give f(…)` in a `-> list` body. A whole
+list is never a value: `show f(…)`, `show a` for a list name and `give a` of a
+program-level list out of a body are refused with their own line-numbered
+diagnostics ("a whole list is not a value in native32 (index it, or take
+len(...))", "giving a program-level list is not supported in native32 (bind it
+to a local first)"). The new `list_give` fixture (literal, parameter-share,
+local, pushed local, tail, `when`-conditional, double local and double
+parameter gives, plus `len(<list call>)`; i386 8608 bytes) and `list_give_call`
+fixture (push-grown result, `len` of a bound result, double parameter, computed
+elements; i386 8540 bytes) answer their frozen `.want` on i386, AArch64,
+RV64IM, the gen2 C lane and native AOT, with byte-identical cross-ISA data
+images and repeatable encodes; the refusal matrix is 152 -> 154
+(`refuse/listcall_show.sa`, `refuse/list_give_program.sa`).
+
 **Bounded numeric structs** (2026-11-19, local increment): declarations such
 as `struct Point { x, y }` may be inline or multiline. A `hold` may initialize
 all fields positionally or by name, with integer expressions; `p.x` reads a
@@ -523,8 +552,9 @@ function-local fields occupy per-invocation frame words, so recursive calls do
 not share their locals. At most 32 types and 32 fields per type are accepted,
 and body fields count against the existing 60-word frame cap. Empty, duplicate,
 missing, extra, mixed positional/named and invalid fields are refused. Whole
-struct values and whole-struct assignment, strings/lists/nested structs as
-fields, generics, and typed fields are not implemented by this subset. Numeric
+struct values and whole-struct assignment, generics, and typed fields are not
+implemented by this subset; string fields landed 2026-11-19/12-03 and
+nested/list fields landed 2026-12-22 (below). Numeric
 field mutation agrees with seed-min and gen2, but native_aot and the full
 native compiler currently refuse that statement form. Initializers
 with reordered named fields or compound field expressions run in the seed and
@@ -655,10 +685,11 @@ also works inside a `make` body: elements live below the frame base, grow
 downward and are stored at run time. Each integer element costs one frame word,
 and each i386 double element two, against the same 60-word budget. Top-level literal elements are
 placed in the data image; computed elements and body-local elements emit runtime
-initialization. General dynamic lists and whole-list rebinding remain unsupported by native32.
-Structs have the bounded numeric and string-field support above; whole-struct
-assignment/call results, nested/list fields and the other itemized struct gaps
-remain unsupported. General file APIs and garbage collection remain outside
+initialization. General dynamic lists remain unsupported by native32; whole-list
+rebinding lands 2026-12-22 (below).
+Structs have the bounded numeric, string-field, double-field (2026-12-22) and
+nested/list-field (2026-12-22) support above; whole-struct assignment/call
+results and the other itemized struct gaps remain unsupported. General file APIs and garbage collection remain outside
 this compiler. Run-time FP has the cross-target scalar and selected call slice
 documented above; double lists/indices and broader expression fixtures remain
 i386-only. Recursion is supported but capped at 64 live frames, so an unbounded recurrence is a
@@ -672,7 +703,7 @@ and fractional literals are floating-point: literal-only expressions fold on
 all targets, and the gated scalar runtime-FP contexts use the target paths
 above. Integer-list elements, call-mixed arithmetic and other ineligible call
 shapes retain their documented 32-bit behavior (see *Target and runtime
-limits*). Broader double-valued indices, lists and composite expressions remain
+limits*). Broader double lists and uncovered composite expressions remain
 bounded by the refusals above.
 
 ## Verification
@@ -809,6 +840,21 @@ compiler slice, not a claim of complete language or ABI coverage.
   broader expression contexts remain outside the widening. This is not
   whole-scope integer retyping; existing double slots retain their established
   target-specific behavior. See [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
+- **Run-time integer width, call-site forms (2026-12-22, all three targets).**
+  The guarded make-return rule now also accepts a top-level
+  arithmetic/comparison expression that consumes the call as an FP operand:
+  `show f() + 1`, `hold y = f() * 2`, a top-level `y = f() + 3`, and a
+  top-level `when` / `while` condition. When every other site of `f` is a
+  whole-call `show` or top-level store, `f` returns the double ABI and the site
+  lowers through the target's runtime-FP evaluator, so the C lanes' double
+  result survives past 32 bits (`fp_call_width.sa`, C-lane oracle, runtime-FP
+  family). A call nested in another call's arguments or a parenthesised group,
+  a logic chain, an in-body arithmetic call site, a second call of the same
+  make on one line, and `exit(...)` / `push(...)` contexts keep the integer
+  result kind, as does a call-mixed `give`. The `twice` block moved out of
+  `fp_expr.sa` into `fp_call_width.sa` when its sites widened and pushed that
+  composite past the i386 two-page code budget. See
+  [the gate log](gate-logs/2026-12-22-r02-int-width-call-sites.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -818,11 +864,13 @@ compiler slice, not a claim of complete language or ABI coverage.
 - Numeric and string globals are stored in the writable data segment, addressed
   using the backend's fixed image layout. String pointers fit in the low 4 GiB
   because both ELF64 targets use the fixed `0x400000` base.
-- **Image layout (2026-11-01, second code page).** i386 maps two text pages at
+- **Image layout (2026-11-01, second code page; 2026-12-19, four pages on the
+  64-bit targets).** i386 maps two text pages at
   `0x08048000` with the writable data segment at `0x0804A000`; AArch64/RV64IM map
-  two text pages at `0x400000` with data at `0x402000`. Generated code may use up
-  to `8192 - 116` bytes on i386 and `8192 - 176` on the 64-bit targets (the
-  backend diagnoses overflow), because the previous one-page ceiling was
+  four text pages at `0x400000` with data at `0x404000`. Generated code may use up
+  to `8192 - 116` bytes on i386 and `16384 - 176` (or `16384 - 232` with the
+  soft-float helper) on the 64-bit targets (the backend diagnoses overflow),
+  because the previous one-page ceiling was
   completely consumed (the `streq` image ended exactly at `4096 - 116`). Static
   strings and globals enlarge the data segment. A run-time-FP AArch64/RV64IM
   image can additionally carry a separate RX helper `PT_LOAD` above the 1 MiB
@@ -1180,24 +1228,132 @@ oracle and have been run on i386 and under the AArch64/RV64IM emulator.
 This does not add floating-point lowering for `(a == b) + 1.5` or make every
 unparenthesised combination legal. See [the gate log](gate-logs/2026-12-06-r02-nested-string-equality.md).
 
+**Runtime-FP composites and double-valued indices landed 2026-12-19.** The
+64-bit targets now map four text pages (`0x400000..0x404000`, data at
+`0x404000`), so `fp_expr.sa` and `fp_cmp.sa` build on AArch64/RV64IM and their
+images run under `sxisaexec` against the same C-lane oracles as i386 (i386
+sizes unchanged: 10012 and 9346 bytes). A double-valued index (list read, list
+assignment and string byte) lowers on every target: x87 `fistp` on i386,
+`fcvtzs` on AArch64 and soft-float helper op 14 on RV64IM, truncated toward
+zero with a negative index normalised from the end. `fp_double_index.sa` moved
+out of `refuse_no_x87/` into the all-target runtime-FP set (nine controls ->
+eight); `fp_list.sa`/`fp_list_grow.sa` (double-element lists) stay refused by
+name on AArch64/RV64IM. Every reviewed AArch64/RV64IM golden was regenerated
+for the new data base and all pinned i386 sizes are unchanged. See [the gate
+log](gate-logs/2026-12-19-r02-fp-composites.md).
+
+**Double-element lists landed 2026-12-21.** A list whose elements are doubles
+gives every element an 8-byte (low, high) pair on all three targets: the
+literal, `push`, growth past the first block (including the move to the list
+heap), indexed store, aliases and recursive-frame locals all lower on i386
+(x87), AArch64 and RV64IM. `emit_checked_index` kinds 5/6 compute the element
+address with the eight-byte stride everywhere -- negated first for a descending
+frame-local list, mirroring the i386 SIB scaling -- and the read/store copies
+move both words through `w1`/`a1`. The RV64 growth routine now keeps the
+element size across the allocator call (a 16 -> 32-byte frame, 16-byte aligned)
+so a double list's move copies all of its bytes instead of four per element.
+`fp_list.sa`/`fp_list_grow.sa` join the runtime-FP oracle on every target, the
+eight `refuse_no_x87/` controls and `big_literal_runtime.sa` build and run
+everywhere with their C-lane oracles, and the AArch64/RV64IM double-list
+refusals are gone (`refuse/` stays 144; `refuse_no_x87/` goes from eight
+refusals to eight positive controls). See [the gate log](gate-logs/2026-12-21-r02-double-lists.md).
+
+**Double struct fields landed 2026-12-22.** A struct field can hold a double in
+its initializer (`Point { 1.5, 2 }` or from a double variable), by assignment
+(`p.x = 1.5`, where a field still on its one word upgrades to the 8-byte pair
+and an integer after that converts to `(value, 0)` the way the C lanes do), in a
+field read (`show p.x`, `p.x + p.y` through the runtime-FP path) and in the
+whole-struct `show p`, which prints `p.x=1.5` beside the numeric fields. The
+field's pair lives in its own slot the way a string field's pair does and the
+name table records the double kind, so every read takes the runtime-FP path.
+The three `struct_double_field*` controls moved out of `refuse/` (144 -> 141)
+into the runtime-FP oracle with their gen2 C-lane `.want` files (`1.5`, `1.5`,
+`1.5|2`), i386 sizes 8476 / 8476 / 8484, and the seed, gen2 and native C lanes
+all agree. `len(<double>)`, `string_eq(<double>, ...)` and a string field
+assigned a double stay named refusals: the C lanes' `sx_len`/`sx_eq` are type
+errors on a double. See [the gate log](gate-logs/2026-12-22-r02-double-struct-fields.md).
+
+**Nested and list struct fields landed 2026-12-22.** A struct field may hold
+a nested struct value (`struct B { inner }` with `B { A { 2 } }` or
+`inner: A { n: 3 }`, positional and named, top level and in a body) or a list
+literal (`P { 1, [4, 5, 6] }`, `xs: [9, 10]`). The nested initializer runs
+the same routine under the full `name.field` key, so chained reads
+(`b.inner.n`, in arithmetic and in a `give`) resolve like any other field,
+and a string field inside a nested value works too. A list field keeps its
+fixed element block in fresh storage under `name.field`, so `p.xs[i]` and
+`len(p.xs)` take the existing list paths. A decimal list element and an
+empty list literal stay refused, `push(p.xs, ...)` needs a bare list name
+exactly as the C lanes require, and `struct_nested` plus `struct_list_field`
+answer the frozen `.want` on all six execution paths with reviewed
+AArch64/RV64IM goldens and i386 pins 8555/8268. The refusal matrix is
+141 -> 149: `refuse/struct_nested_value.sa` became a legal program and was
+deleted (its form moved into `struct_nested.sa`), and nine refusals were
+added -- whole-struct `show` of a nested or list field (pinned on the C
+lanes too, same wording), nested/list field assignment, a chained field
+assignment, a whole nested value in an expression, a struct variable as a
+field value, an empty list field and `push` through a field. Whole struct
+values, whole-struct assignment and struct-typed function returns remain
+open. See [the gate log](gate-logs/2026-12-22-r02-struct-nested-list-fields.md).
+
+**Struct calls landed 2026-12-23.** Field reads and list-element reads work
+as call arguments (`add(b.n, 1)`, `add(p.a, 2)`, `add(b.m, p.a)`,
+`add(p.xs[1], 5)`, `add(bb.inner.n, 3)` -- nested fields too) and a call
+result assigns into a numeric field with a call, expression or name on the
+right (`b.n = add(40, 2)`, `b.m = 6 + 1`, `b.m = c`), on all four
+compilers and all three native32 targets. The fixture `struct_call` (i386
+8284, reviewed AArch64/RV64IM goldens) answers the frozen `.want` on all
+six execution paths; `native_aot` refuses a list-element argument in a
+`hold` right-hand side, so the fixture keeps element reads inside `show`.
+A struct variable in an arithmetic or argument expression now says
+`struct variable 'b' cannot be used in an arithmetic expression; read a
+field instead` instead of the wrong `unknown name 'b'`. The refusal
+matrix is 149 -> 152: a whole struct passed as a call argument (seed-min
+`call argument type mismatch`, native_aot `takes numbers`, gen2's C fails
+to compile), a field read on a function result (seed-min `field selector
+requires a struct`, native_aot `cannot access a field of a a number`,
+gen2's C fails to compile -- no compiler gives a function result a struct
+type, so `give A { ... }` stays unimplemented everywhere) and an element
+write through a list field (`p.xs[0] = 9`: gen2 and seed-min accept it,
+native_aot refuses it and native32 follows native_aot -- documented
+divergence, not a shared refusal). See
+[the gate log](gate-logs/2026-12-23-r02-struct-calls.md).
+
+**Whole-list rebinding landed 2026-12-22.** An assignment to an existing list
+name now works the way the C lanes' pointer copy does: `b = a` points b at a's
+storage, so b and a are one shared list and a later push through either name
+grows the same descriptor (a fixed source shares its element slots and
+constant length), and `b = [..]` / `b = []` point b at a fresh growable
+literal -- the list `hold b = [..]` would have declared -- inside a `make`
+body as well as at top level. A read compiled before the rebinding keeps the
+old storage, because the walk re-points the name table in source order. A
+double list carries its kind through the assignment both ways, so `db = da`
+shares da's eight-byte descriptor. The two pre-scans follow the new edges: the
+growth pre-scan treats `b = a` as an alias, so a literal behind a grows when
+pushed through b, and the double-kind fixed point retypes both names. A list
+given a non-list value, a redeclaration and a `hold` that changes a scalar to
+a list stay refused. `list_rebind.sa` (top level, body, fixed and growable
+sources, empty literal; i386 8784 bytes, cross-ISA data compared) and
+`list_rebind_double.sa` (runtime-FP oracle; i386 8824 bytes) answer the gen2
+C lane on every target; the seed lane agrees too. See [the gate log](gate-logs/2026-12-22-r02-list-rebind.md).
+
 **Still open.** Runtime-FP formatting and the pinned scalar evaluation/call
 slice are supported on all three targets, but this is not general double parity.
-AArch64/RV64IM still refuse double-valued indices, double-element lists and
-their growth/alias cases, broad `fp_expr.sa`/`fp_cmp.sa` composites and other
-uncovered combinations; only the tested double-call shapes are supported.
-`len(<double>)`, `string_eq(<double>, ...)` and double struct fields remain
-named refusals. The 2026-12-08 integer-width extension preserves the C lanes'
+Double-element lists, their growth/alias cases, double-valued indices and scalar
+double struct fields are supported everywhere; other uncovered combinations
+remain. The tested double-call shapes and the composite `fp_expr.sa`/
+`fp_cmp.sa` programs are supported.
+`len(<double>)` and `string_eq(<double>, ...)` remain named refusals (the C
+lanes' `sx_len`/`sx_eq` are type errors on a double). The 2026-12-08 integer-width extension preserves the C lanes'
 double result on all three targets for no-call scalar arithmetic used by direct
 `show`/numeric conditions, scalar holds/reassignment, and eligible arithmetic-
 only make results consumed by whole-call `show` or a top-level scalar store.
 `fp_int_width.sa` and `fp_int_width_store.sa` check that subset against the C
 oracle; `fp_int_width_scope.sa` pins integer-list elements, call-mixed
 arithmetic and ineligible make results to the existing 32-bit path. Other
-call-site forms and broader expression contexts remain open. The nine named
-`refuse_no_x87/` controls keep double-valued indices and double-list/growth/
-alias forms as explicit AArch64/RV64IM refusals. A list larger than the
-131072-element list-heap bound, whole-list rebinding, nested/list struct fields,
-struct call results, list parameters/results, a native32 collector and broader
+call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
+double-list fixtures. A list larger than the
+131072-element list-heap bound,
+struct-typed function returns, list parameters/results, a native32 collector and broader
 end-to-end ISA parity remain open. Native file I/O reads files that fit the
 separate 60 KiB concat/read heap; appending, directory listing and larger files
 remain outside the subset. The 1 MiB `brk` grant is the distinct list heap. Do

@@ -1,0 +1,75 @@
+// Self-host test: stdlib/signal.sa pinned stub semantics on all backends.
+use "stdlib/signal.sa"
+
+make signal_istr(v: num) -> str {
+  when v == 1 {
+    give "1"
+  }
+  give "0"
+}
+
+hold fails = 0
+hold ok = 0
+
+// Well-formed requests: capability absent -> -1.
+ok = 0
+when signal_set(9, 1) == -1 {
+  ok = 1
+}
+show concat("set.valid=", signal_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when signal_ignore(15) == -1 {
+  ok = 1
+}
+show concat("ignore.valid=", signal_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Malformed requests -> -2 (distinct from "unsupported").
+ok = 0
+when signal_set(0, 1) == -2 {
+  ok = 1
+}
+show concat("set.zero=", signal_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when signal_set(65, 1) == -2 {
+  ok = 1
+}
+show concat("set.too-high=", signal_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when signal_set(9, -1) != -2 {
+  // handler is a placeholder id; shape only -- any numeric is accepted,
+  // so the refusal must come from sig, not handler. A non-integer sig is
+  // the invalid case instead.
+  ok = 1
+}
+show concat("set.handler-any=", signal_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when signal_ignore(9.5) == -2 {
+  ok = 1
+}
+show concat("ignore.fraction=", signal_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+when fails == 0 {
+  show "signal-done"
+}

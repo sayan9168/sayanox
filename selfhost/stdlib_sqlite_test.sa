@@ -1,0 +1,114 @@
+// Self-host test: stdlib/sqlite.sa. Branches on sqlite3 availability so
+// the suite is deterministic on machines with and without the CLI
+// (gen2/native -- seed-min refuses run_command).
+use "stdlib/sqlite.sa"
+
+make istr(v: num) -> str {
+  when v == 1 {
+    give "1"
+  }
+  give "0"
+}
+
+hold fails = 0
+hold ok = 0
+hold present = sqlite_probe()
+
+when present == 0 {
+  // Absent CLI: every entry point refuses cleanly.
+  ok = 0
+  when sqlite_open("/tmp/sx_sqlite_absent.db") == 0 {
+    ok = 1
+  }
+  show concat("absent.open=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  ok = 0
+  when sqlite_exec("/tmp/sx_sqlite_absent.db", "select 1;") == 0 {
+    ok = 1
+  }
+  show concat("absent.exec=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  ok = 0
+  when string_eq(sqlite_query("/tmp/sx_sqlite_absent.db", "select 1;"), "") == 1 {
+    ok = 1
+  }
+  show concat("absent.query=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  ok = 0
+  when sqlite_close("/tmp/sx_sqlite_absent.db") == 0 {
+    ok = 1
+  }
+  show concat("absent.close=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+  show "absent-branch=1"
+}
+
+when present == 1 {
+  hold db = "/tmp/sx_sqlite_test.db"
+  hold wiped = run_command(concat("rm -f ", db))
+
+  ok = 0
+  when sqlite_open(db) == 1 {
+    ok = 1
+  }
+  show concat("present.open=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  ok = 0
+  when sqlite_exec(db, "create table t(a integer); insert into t values (42);") == 1 {
+    ok = 1
+  }
+  show concat("present.exec=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  hold rows = sqlite_query(db, "select a from t;")
+  ok = 0
+  when string_eq(rows, "42") == 1 {
+    ok = 1
+  }
+  show concat("present.query=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  // A failing query gives "" (not partial output).
+  ok = 0
+  when string_eq(sqlite_query(db, "select * from nope;"), "") == 1 {
+    ok = 1
+  }
+  show concat("present.error-query=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  ok = 0
+  when sqlite_close(db) == 1 {
+    ok = 1
+  }
+  show concat("present.close=", istr(ok))
+  when ok != 1 {
+    fails = fails + 1
+  }
+
+  hold unwiped = run_command(concat("rm -f ", db))
+  show "present-branch=1"
+}
+
+when fails == 0 {
+  show "sqlite-done"
+}

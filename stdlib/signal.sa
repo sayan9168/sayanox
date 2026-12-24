@@ -1,0 +1,53 @@
+// stdlib/signal.sa -- process signal management surface (prefix signal_).
+//
+// This module is an honest STUB: the maintained Sayanox dialect has no
+// sigaction/signal syscall wrapper, no FFI and no inline-assembly escape, so a
+// real rt_sigaction(2) handler cannot be installed from pure Sayanox code on
+// any backend. Rather than pretend, both functions answer -1 ("unsupported")
+// on every backend, and ./sx target test-stdlib-signal pins that answer on
+// seed-min, gen2 and native_aot so the refusal can never silently change.
+//
+// Semantics of the pinned stub:
+//   * signal_set(sig, handler)    -> -1 (always; no handler is ever installed)
+//   * signal_ignore(sig)          -> -1 (always)
+// Arguments are validated for shape only: sig must be an integer in 1..64,
+// handler a numeric function-id placeholder (the parameter exists so call
+// sites keep their shape when a real implementation lands); anything else
+// answers -2 (invalid argument), which distinguishes "refused input" from
+// "input fine, capability absent".
+// When the language grows a real signal primitive, these two functions are
+// the single place to implement it; the gate oracle will be replaced in the
+// same change.
+
+make signal_sig_ok(sig: num) -> num {
+  when sig < 1 {
+    give 0
+  }
+  when sig > 64 {
+    give 0
+  }
+  // `sig % 1` truncates its operand (9.5 % 1 is 0), so fractions are
+  // caught by scaling first: (9.5 * 100) % 100 is 50, not 0.
+  hold scaled = sig * 100
+  when scaled % 100 != 0 {
+    give 0
+  }
+  give 1
+}
+
+// Install handler for sig. Unsupported: answers -1 for a well-formed request,
+// -2 for a malformed one.
+make signal_set(sig: num, handler: num) -> num {
+  when signal_sig_ok(sig) == 0 {
+    give -2
+  }
+  give -1
+}
+
+// Ignore sig. Unsupported with the same contract as signal_set.
+make signal_ignore(sig: num) -> num {
+  when signal_sig_ok(sig) == 0 {
+    give -2
+  }
+  give -1
+}

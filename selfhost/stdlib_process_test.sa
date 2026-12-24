@@ -1,0 +1,92 @@
+// Self-host test: stdlib/process.sa spawn/wait/kill through sh
+// (gen2/native -- seed-min refuses run_command).
+use "stdlib/process.sa"
+
+make istr(v: num) -> str {
+  when v == 1 {
+    give "1"
+  }
+  give "0"
+}
+
+hold fails = 0
+hold ok = 0
+
+// --- spawn + wait: a short job finishes on its own -----------------------
+hold pid1 = process_spawn("/bin/sleep", "0.3")
+ok = 0
+when pid1 > 0 {
+  when process_wait(pid1) == 0 {
+    ok = 1
+  }
+}
+show concat("wait.short=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// --- spawn + kill: a long job is killed and then reaped ------------------
+hold pid2 = process_spawn("/bin/sleep", "30")
+ok = 0
+when pid2 > 0 {
+  hold killed = process_kill(pid2, 9)
+  when killed == 1 {
+    when process_wait(pid2) == 0 {
+      ok = 1
+    }
+  }
+}
+show concat("kill.long=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// --- refusals ------------------------------------------------------------
+ok = 0
+when process_spawn("", "") == 0 - 1 {
+  ok = 1
+}
+show concat("spawn.empty=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when process_wait(0) == 0 - 1 {
+  ok = 1
+}
+show concat("wait.invalid=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when process_kill(0, 9) == 0 {
+  ok = 1
+}
+show concat("kill.invalid-pid=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when process_kill(1, 0) == 0 {
+  ok = 1
+}
+show concat("kill.invalid-sig=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when process_kill(999999999, 9) == 0 {
+  ok = 1
+}
+show concat("kill.missing=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+when fails == 0 {
+  show "process-done"
+}

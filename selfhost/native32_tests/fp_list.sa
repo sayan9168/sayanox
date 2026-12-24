@@ -1,12 +1,12 @@
-// R02: a list whose elements are doubles (i386).
+// R02: a list whose elements are doubles (all three targets).
 //
 // A list element is one 32-bit word in native32, so a list that holds doubles
 // gives every element an 8-byte (low, high) pair and doubles the index before
 // the checked index runs. A whole-program scan marks a list as a list of
 // doubles when a literal element, an index assignment or a push gives it one.
 //
-// The oracle is `fp_list.want`, produced by the C lane. AArch64 and RV64IM
-// have no x87 unit and refuse the program by name. The empty-origin forms --
+// The oracle is `fp_list.want`, produced by the C lane; every target builds
+// and runs the program. The empty-origin forms --
 // a list of doubles built by `push`, and an alias of one -- live in
 // fp_list_grow.sa, which also grows past the first block.
 hold xs = [1.5, 2.5, 3.5]

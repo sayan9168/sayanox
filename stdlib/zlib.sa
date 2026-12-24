@@ -1,0 +1,684 @@
+// stdlib/zlib.sa -- minimal RFC 1950 zlib decompression (prefix zlib_/zl_).
+//
+// This module is pure Sayanox over BYTE LISTS (a list of numbers 0..255), not
+// strings: zlib streams routinely contain NUL bytes and Sayanox strings are
+// NUL-free byte strings, so read_bytes()/write_bytes() lists are the I/O type.
+//
+// API:
+//   * zlib_inflate(data) -> list. Decompresses one zlib-wrapped DEFLATE
+//     stream (RFC 1950 header + RFC 1951 blocks + Adler-32 trailer) and
+//     returns the raw output bytes, or [] on ANY refusal: bad CMF/FLG header,
+//     a preset dictionary (FDICT), unknown block type, corrupt Huffman code,
+//     length/distance out of range, output above zlib_max_out() (65536)
+//     bytes, a missing trailer, or an Adler-32 mismatch. Unsupported: gzip/
+//     raw-deflate containers, multi-stream input, and compression (encoding).
+//   * zlib_adler32(data) -> num, zlib_crc32(data) -> num (RFC 1950 / IEEE
+//     CRC-32, both computed with pure integer arithmetic -- no bit_* builtins,
+//     so every lane including seed-min computes them identically).
+//   * zlib_max_out() -> 65536. The documented output cap, sized to keep the
+//     emitted programs inside the managed heap on every backend.
+// DEFLATE coverage: stored (type 0), fixed-Huffman (type 1) and
+// dynamic-Huffman (type 2) blocks, including length/distance matches.
+// ./sx target test-stdlib-image-png pins stored, fixed and dynamic fixtures
+// byte-for-byte on all three backends through stdlib/zlib.sa consumers.
+
+struct ZlPull {
+  ok
+  bp
+  v
+}
+
+struct ZlTree {
+  store
+  seg
+  code
+  cnt
+  mb
+}
+
+struct ZlState {
+  ok
+  bp
+  out
+}
+
+// Layout witnesses before functions construct these structs.
+hold zl_pull_w = ZlPull { ok: 0, bp: 0, v: 0 }
+hold zl_store0 = [0]
+hold zl_tree_w = ZlTree { store: zl_store0, seg: zl_store0, code: zl_store0, cnt: zl_store0, mb: 0 }
+hold zl_state_w = ZlState { ok: 0, bp: 0, out: zl_store0 }
+
+make zlib_max_out() -> num {
+  give 65536
+}
+
+// Floor division: Sayanox `/` is exact-reals, so byte/bit index math always
+// goes through this integer division (fractional indices are never legal).
+make zl_div(a: num, b: num) -> num {
+  hold r = a % b
+  give (a - r) / b
+}
+
+make zl_pow2(n: num) -> num {
+  hold p = 1
+  hold i = 0
+  while i < n {
+    p = p * 2
+    i = i + 1
+  }
+  give p
+}
+
+// Bit i (0 = least significant) of a 32-bit value.
+make zl_bit(a: num, i: num) -> num {
+  hold q = zl_div(a, zl_pow2(i))
+  give q % 2
+}
+
+// Pure 32-bit XOR (the bit_* builtins are refused by seed-min).
+make zl_xor(a: num, b: num) -> num {
+  hold x = a % 4294967296
+  hold y = b % 4294967296
+  hold out = 0
+  hold p = 1
+  hold i = 0
+  while i < 32 {
+    hold ab = x % 2
+    hold bb = y % 2
+    when ab != bb {
+      out = out + p
+    }
+    x = zl_div(x, 2)
+    y = zl_div(y, 2)
+    p = p * 2
+    i = i + 1
+  }
+  give out
+}
+
+make zlib_adler32(data: list) -> num {
+  hold a = 1
+  hold b = 0
+  hold i = 0
+  while i < len(data) {
+    // a + byte <= 65775 and b + a <= 131040, so one conditional
+    // subtraction each reproduces the mod-65521 step without a
+    // parenthesized expression over the list-typed data parameter.
+    hold s = a + data[i]
+    when s >= 65521 {
+      s = s - 65521
+    }
+    a = s
+    hold t = b + a
+    when t >= 65521 {
+      t = t - 65521
+    }
+    b = t
+    i = i + 1
+  }
+  // RFC 1950: combine s2 * 65536 + s1; only the accumulators are mod 65521.
+  give b * 65536 + a
+}
+
+make zlib_crc32(data: list) -> num {
+  hold crc = 4294967295
+  hold i = 0
+  while i < len(data) {
+    crc = zl_xor(crc, data[i])
+    hold k = 0
+    while k < 8 {
+      when crc % 2 == 1 {
+        crc = zl_xor(zl_div(crc, 2), 3988292384)
+      } otherwise {
+        crc = zl_div(crc, 2)
+      }
+      k = k + 1
+    }
+    i = i + 1
+  }
+  give zl_xor(crc, 4294967295)
+}
+
+// --- bit reader ----------------------------------------------------------
+
+make zl_pull_bits(data: list, bp: num, n: num) -> ZlPull {
+  when n == 0 {
+    hold e = ZlPull { ok: 1, bp: bp, v: 0 }
+    give e
+  }
+  when bp + n > len(data) * 8 {
+    hold e = ZlPull { ok: 0, bp: bp, v: 0 }
+    give e
+  }
+  hold v = 0
+  hold p = 1
+  hold i = 0
+  while i < n {
+    hold bi = zl_div(bp + i, 8)
+    hold byte = data[bi]
+    hold sh = (bp + i) % 8
+    hold bit = zl_div(byte, zl_pow2(sh)) % 2
+    when bit == 1 {
+      v = v + p
+    }
+    p = p * 2
+    i = i + 1
+  }
+  hold out = ZlPull { ok: 1, bp: bp + n, v: v }
+  give out
+}
+
+// --- Huffman trees -------------------------------------------------------
+
+// Canonical Huffman decode: read bits most-significant-code first until the
+// accumulated code falls inside a populated length bucket. Answers the
+// symbol index, or ok=0 for an invalid/incomplete code.
+make zl_decode_sym(data: list, bp: num, tree: ZlTree) -> ZlPull {
+  hold acc = 0
+  hold L = 1
+  hold nb = bp
+  while L <= tree.mb {
+    when nb >= len(data) * 8 {
+      hold e = ZlPull { ok: 0, bp: nb, v: 0 }
+      give e
+    }
+    hold byi = zl_div(nb, 8)
+    hold byte = data[byi]
+    hold sh = nb % 8
+    hold bit = zl_div(byte, zl_pow2(sh)) % 2
+    acc = acc * 2 + bit
+    nb = nb + 1
+    hold c = tree.cnt[L]
+    when c > 0 {
+      hold base = tree.code[L]
+      when acc >= base and acc - base < c {
+        hold store = tree.store
+        hold sg = tree.seg[L]
+        hold sym = store[sg + acc - base]
+        hold out = ZlPull { ok: 1, bp: nb, v: sym }
+        give out
+      }
+    }
+    L = L + 1
+  }
+  hold e = ZlPull { ok: 0, bp: nb, v: 0 }
+  give e
+}
+
+// Build a canonical tree from a per-symbol code-length array. The code set
+// must be complete (or empty / a single symbol, the one incomplete form a
+// distance tree may take); anything else answers ok=0 in tree.cnt[0].
+make zl_tree(lens: list) -> ZlTree {
+  hold none = []
+  hold cnt = []
+  hold i = 0
+  while i < 16 {
+    cnt = push(cnt, 0)
+    i = i + 1
+  }
+  hold i = 0
+  hold total = 0
+  while i < len(lens) {
+    hold L = lens[i]
+    when L > 15 {
+      hold bad = ZlTree { store: none, seg: none, code: none, cnt: none, mb: 0 }
+      give bad
+    }
+    when L > 0 {
+      cnt[L] = cnt[L] + 1
+      total = total + 1
+    }
+    i = i + 1
+  }
+  // Canonical first-code per length, left-weight subscription check.
+  hold code = []
+  hold j = 0
+  while j < 16 {
+    code = push(code, 0)
+    j = j + 1
+  }
+  hold left = 1
+  hold L = 1
+  while L < 16 {
+    left = left * 2 - cnt[L]
+    when left < 0 {
+      hold bad = ZlTree { store: none, seg: none, code: none, cnt: none, mb: 0 }
+      give bad
+    }
+    hold prev_code = code[L - 1]
+    hold prev_cnt = cnt[L - 1]
+    hold nxt = (prev_code + prev_cnt) * 2
+    code[L] = nxt
+    L = L + 1
+  }
+  when left != 0 and total > 1 {
+    hold bad = ZlTree { store: none, seg: none, code: none, cnt: none, mb: 0 }
+    give bad
+  }
+  // Store segment starts per length, then fill symbols in index order.
+  hold seg = []
+  hold j = 0
+  while j < 16 {
+    seg = push(seg, 0)
+    j = j + 1
+  }
+  hold at = 0
+  hold L = 1
+  while L < 16 {
+    seg[L] = at
+    at = at + cnt[L]
+    L = L + 1
+  }
+  hold store = []
+  hold j = 0
+  while j < at {
+    store = push(store, 0)
+    j = j + 1
+  }
+  hold cur = []
+  hold j = 0
+  while j < 16 {
+    cur = push(cur, 0)
+    j = j + 1
+  }
+  hold j = 0
+  while j < 16 {
+    cur[j] = seg[j]
+    j = j + 1
+  }
+  hold i = 0
+  while i < len(lens) {
+    hold L = lens[i]
+    when L > 0 {
+      hold cl = cur[L]
+      store[cl] = i
+      cur[L] = cur[L] + 1
+    }
+    i = i + 1
+  }
+  hold mb = 0
+  hold L = 1
+  while L < 16 {
+    when cnt[L] > 0 {
+      mb = L
+    }
+    L = L + 1
+  }
+  hold out = ZlTree { store: store, seg: seg, code: code, cnt: cnt, mb: mb }
+  give out
+}
+
+make zl_fixed_lit_lens() -> list {
+  hold lens = []
+  hold i = 0
+  while i < 288 {
+    hold L = 8
+    when i >= 144 and i < 256 {
+      L = 9
+    }
+    when i >= 256 and i < 280 {
+      L = 7
+    }
+    lens = push(lens, L)
+    i = i + 1
+  }
+  give lens
+}
+
+make zl_fixed_dist_lens() -> list {
+  hold lens = []
+  hold i = 0
+  while i < 32 {
+    lens = push(lens, 5)
+    i = i + 1
+  }
+  give lens
+}
+
+// --- tables --------------------------------------------------------------
+
+make zl_len_base() -> list {
+  give [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+}
+make zl_len_extra() -> list {
+  give [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+}
+make zl_dist_base() -> list {
+  give [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+}
+make zl_dist_extra() -> list {
+  give [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+}
+make zl_cl_order() -> list {
+  give [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+}
+
+// --- block decoding ------------------------------------------------------
+
+// Decode one DEFLATE block body (the caller pulled BFINAL/BTYPE). Returns the
+// advanced bit position, the extended output and ok=1 only after the EOB
+// symbol 256. ok=0 on any corrupt or out-of-range stream.
+make zl_block(data: list, bp0: num, out0: list, lit: ZlTree, dst: ZlTree) -> ZlState {
+  hold bp = bp0
+  hold out = out0
+  hold ok = 1
+  hold done = 0
+  while done == 0 and ok == 1 {
+    hold s = zl_decode_sym(data, bp, lit)
+    when s.ok == 0 {
+      ok = 0
+    } otherwise {
+      bp = s.bp
+      hold sym = s.v
+      when sym == 256 {
+        done = 1
+      }
+      when sym < 256 {
+        out = push(out, sym)
+      }
+      when sym > 256 {
+        when sym > 285 {
+          ok = 0
+        } otherwise {
+          hold li = sym - 257
+          hold bases = zl_len_base()
+          hold extras = zl_len_extra()
+          hold ex = zl_pull_bits(data, bp, extras[li])
+          when ex.ok == 0 {
+            ok = 0
+          } otherwise {
+            bp = ex.bp
+            hold dist = bases[li] + ex.v
+            hold d = zl_decode_sym(data, bp, dst)
+            when d.ok == 0 or d.v > 29 {
+              ok = 0
+            } otherwise {
+              bp = d.bp
+              hold dextras = zl_dist_extra()
+              hold dx = zl_pull_bits(data, bp, dextras[d.v])
+              when dx.ok == 0 {
+                ok = 0
+              } otherwise {
+                bp = dx.bp
+                hold dbases = zl_dist_base()
+                hold gap = dbases[d.v] + dx.v
+                when gap < 1 or gap > len(out) {
+                  ok = 0
+                } otherwise {
+                  hold start = len(out) - gap
+                  hold k = 0
+                  while k < dist {
+                    out = push(out, out[start + k])
+                    k = k + 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    when len(out) > zlib_max_out() {
+      ok = 0
+    }
+  }
+  hold result = ZlState { ok: ok, bp: bp, out: out }
+  give result
+}
+
+// --- entry ---------------------------------------------------------------
+
+make zlib_inflate(data: list) -> list {
+  hold empty = []
+  when len(data) < 8 {
+    give empty
+  }
+  hold cmf = data[0]
+  hold flg = data[1]
+  when cmf % 16 != 8 {
+    give empty
+  }
+  when (cmf * 256 + flg) % 31 != 0 {
+    give empty
+  }
+  when zl_div(flg, 32) % 2 == 1 {
+    // Preset dictionary refused.
+    give empty
+  }
+  hold bp = 16
+  // Fresh list, deliberately NOT aliasing `empty`: push appends in place, so
+  // `hold out = empty` would grow `empty` too and the refusal `give empty`
+  // below would hand back the partial output (reproduced during bring-up).
+  hold out = []
+  hold ok = 1
+  hold final = 0
+  while final == 0 and ok == 1 {
+    hold f = zl_pull_bits(data, bp, 1)
+    hold t = zl_pull_bits(data, bp + 1, 2)
+    when f.ok == 0 or t.ok == 0 {
+      ok = 0
+    } otherwise {
+      bp = bp + 3
+      final = f.v
+      when t.v == 0 {
+        // Stored: align to the next byte boundary, check LEN/NLEN, copy.
+        hold q = zl_div(bp, 8)
+        bp = (q + 1) * 8
+        hold ln = zl_pull_bits(data, bp, 16)
+        hold nn = zl_pull_bits(data, bp + 16, 16)
+        when ln.ok == 0 or nn.ok == 0 or zl_xor(ln.v, nn.v) != 65535 {
+          ok = 0
+        } otherwise {
+          bp = bp + 32
+          // The range guard is precomputed: seed-min evaluates a complex
+          // comparison inside a nested when differently from the identical
+          // expression bound to a hold (reproduced during the zlib bring-up),
+          // so the when tests the simple numeric flag instead.
+          hold g = bp + ln.v * 8 > len(data) * 8
+          when g == 1 {
+            ok = 0
+          } otherwise {
+            hold base_byte = zl_div(bp, 8)
+            hold k = 0
+            while k < ln.v {
+              hold bi = base_byte + k
+              out = push(out, data[bi])
+              k = k + 1
+            }
+            bp = bp + ln.v * 8
+          }
+        }
+      }
+      when t.v == 1 {
+        hold lit = zl_tree(zl_fixed_lit_lens())
+        hold dst = zl_tree(zl_fixed_dist_lens())
+        when lit.mb == 0 or dst.mb == 0 {
+          ok = 0
+        } otherwise {
+          hold st = zl_block(data, bp, out, lit, dst)
+          bp = st.bp
+          out = st.out
+          ok = st.ok
+        }
+      }
+      when t.v == 2 {
+        hold hl = zl_pull_bits(data, bp, 5)
+        hold hd = zl_pull_bits(data, bp + 5, 5)
+        hold hc = zl_pull_bits(data, bp + 10, 4)
+        when hl.ok == 0 or hd.ok == 0 or hc.ok == 0 {
+          ok = 0
+        } otherwise {
+          bp = bp + 14
+          hold nlit = 257 + hl.v
+          hold ndist = 1 + hd.v
+          hold ncl = 4 + hc.v
+          when nlit > 286 or ndist > 30 {
+            ok = 0
+          } otherwise {
+            // Code-length code lengths in the fixed permutation order.
+            hold clens = []
+            hold i = 0
+            while i < 19 {
+              clens = push(clens, 0)
+              i = i + 1
+            }
+            hold order = zl_cl_order()
+            hold i = 0
+            hold bad = 0
+            while i < ncl and bad == 0 {
+              hold p = zl_pull_bits(data, bp, 3)
+              when p.ok == 0 {
+                bad = 1
+              } otherwise {
+                bp = bp + 3
+                hold oi = order[i]
+                clens[oi] = p.v
+              }
+              i = i + 1
+            }
+            when bad == 1 {
+              ok = 0
+            } otherwise {
+              hold ctree = zl_tree(clens)
+              when ctree.mb == 0 {
+                ok = 0
+              } otherwise {
+                // Full length array: nlit lit lengths then ndist dist lengths.
+                hold lens = []
+                hold i = 0
+                while i < nlit + ndist {
+                  lens = push(lens, 0)
+                  i = i + 1
+                }
+                hold at = 0
+                hold bad = 0
+                while at < nlit + ndist and bad == 0 {
+                  hold s = zl_decode_sym(data, bp, ctree)
+                  when s.ok == 0 {
+                    bad = 1
+                  } otherwise {
+                    bp = s.bp
+                    hold code = s.v
+                    when code < 16 {
+                      lens[at] = code
+                      at = at + 1
+                    }
+                    when code == 16 {
+                      when at == 0 {
+                        bad = 1
+                      } otherwise {
+                        hold prev = lens[at - 1]
+                        hold r = zl_pull_bits(data, bp, 2)
+                        when r.ok == 0 {
+                          bad = 1
+                        } otherwise {
+                          bp = r.bp
+                          hold n = 3 + r.v
+                          hold k = 0
+                          while k < n and at < nlit + ndist {
+                            lens[at] = prev
+                            at = at + 1
+                            k = k + 1
+                          }
+                          when k != n {
+                            bad = 1
+                          }
+                        }
+                      }
+                    }
+                    when code == 17 {
+                      hold r = zl_pull_bits(data, bp, 3)
+                      when r.ok == 0 {
+                        bad = 1
+                      } otherwise {
+                        bp = r.bp
+                        hold n = 3 + r.v
+                        hold k = 0
+                        while k < n and at < nlit + ndist {
+                          lens[at] = 0
+                          at = at + 1
+                          k = k + 1
+                        }
+                        when k != n {
+                          bad = 1
+                        }
+                      }
+                    }
+                    when code == 18 {
+                      hold r = zl_pull_bits(data, bp, 7)
+                      when r.ok == 0 {
+                        bad = 1
+                      } otherwise {
+                        bp = r.bp
+                        hold n = 11 + r.v
+                        hold k = 0
+                        while k < n and at < nlit + ndist {
+                          lens[at] = 0
+                          at = at + 1
+                          k = k + 1
+                        }
+                        when k != n {
+                          bad = 1
+                        }
+                      }
+                    }
+                    when code > 18 {
+                      bad = 1
+                    }
+                  }
+                }
+                when bad == 1 {
+                  ok = 0
+                } otherwise {
+                  hold litlens = []
+                  hold i = 0
+                  while i < nlit {
+                    litlens = push(litlens, lens[i])
+                    i = i + 1
+                  }
+                  hold distlens = []
+                  hold i = 0
+                  while i < ndist {
+                    distlens = push(distlens, lens[nlit + i])
+                    i = i + 1
+                  }
+                  hold lit = zl_tree(litlens)
+                  hold dst = zl_tree(distlens)
+                  when lit.mb == 0 or dst.mb == 0 {
+                    ok = 0
+                  } otherwise {
+                    hold st = zl_block(data, bp, out, lit, dst)
+                    bp = st.bp
+                    out = st.out
+                    ok = st.ok
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      when t.v == 3 {
+        ok = 0
+      }
+    }
+    when len(out) > zlib_max_out() {
+      ok = 0
+    }
+  }
+  when ok == 0 {
+    give empty
+  }
+  // zlib trailer: Adler-32 of the raw output, big-endian. The DEFLATE stream
+  // may end mid-byte (fixed/dynamic blocks do), and the final byte carries
+  // the padding bits, so the trailer starts at the NEXT byte: round up.
+  hold at = zl_div(bp + 7, 8)
+  when at + 4 > len(data) {
+    give empty
+  }
+  hold want = data[at] * 16777216 + data[at + 1] * 65536 + data[at + 2] * 256 + data[at + 3]
+  when want != zlib_adler32(out) {
+    give empty
+  }
+  give out
+}

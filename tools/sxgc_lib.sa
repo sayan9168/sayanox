@@ -1,6 +1,6 @@
 // tools/sxgc_lib.sa -- shared Sayanox x86-64 mark & sweep collector
-// (6 routines, 1,209 bytes). Used by tools/sxgc.sa, tools/sxemit.sa,
-// and selfhost/native_aot.sa.
+// (6 routines). Used by tools/sxgc.sa, tools/sxemit.sa, and
+// selfhost/native_aot.sa.
 
 make gc_pushall(st: list) -> list {
   st = push_r(st, 3)
@@ -89,10 +89,21 @@ make emit_gc_all(st: list) -> list {
   st = reset_labels(st)
 
   // ---- r_mark (B_MARK = 27) ----
+  // Native heap contract (r_malloc's [header+24]): kind 0 is a byte-string
+  // leaf; kind 1 is [len, forward-or-0, capacity, doubles...] and has only
+  // the forwarding edge at payload+8; kind 2 is a struct descriptor whose
+  // bits 2..17 map up to 16 fields and bits 18..22 carry the field count.
+  // Struct field i is at payload+8*i; only declared str/list/struct fields
+  // are edges. Kind 3 and malformed/reserved descriptors fail closed.
   hold Lret = L_new(st)
-  hold Lbody = L_new(st)
-  hold Lcond = L_new(st)
-  hold Lnotlist = L_new(st)
+  hold Lleaf = L_new(st)
+  hold Llist = L_new(st)
+  hold Lstruct = L_new(st)
+  hold Lcount_ok = L_new(st)
+  hold Lfield_loop = L_new(st)
+  hold Lfield_next = L_new(st)
+  hold Lfield_done = L_new(st)
+  hold Lbad = L_new(st)
   st = set_builtin(st, 27)
   st = gc_pushall(st)
   st = callb(st, 26)
@@ -101,33 +112,81 @@ make emit_gc_all(st: list) -> list {
   st = mv_r64m(st, 11, 0, neg1, 0, 16)
   st = test_rr(st, 11, 11)
   st = J_cc(st, 5, Lret)
-  st = mov_imm64(st, 11, 1)
-  st = mv_m64(st, 0, neg1, 0, 16, 11)
+  st = mov_imm64(st, 10, 1)
+  st = mv_m64(st, 0, neg1, 0, 16, 10)
   st = mv_r64m(st, 11, 0, neg1, 0, 24)
+  st = mv_rr(st, 10, 11)
+  st = bin_imm8(st, 4, 10, 3)
+  st = bin_imm8(st, 7, 10, 0)
+  st = J_cc(st, 4, Lleaf)
+  st = bin_imm8(st, 7, 10, 1)
+  st = J_cc(st, 4, Llist)
+  st = bin_imm8(st, 7, 10, 2)
+  st = J_cc(st, 4, Lstruct)
+  st = J_mp(st, Lbad)
+
+  st = L_bind(st, Lleaf)
+  st = bin_imm8(st, 7, 11, 0)
+  st = J_cc(st, 5, Lbad)
+  st = J_mp(st, Lret)
+
+  st = L_bind(st, Llist)
   st = bin_imm8(st, 7, 11, 1)
-  st = J_cc(st, 5, Lnotlist)
-  st = mv_r64m(st, 7, 0, neg1, 0, 40)
+  st = J_cc(st, 5, Lbad)
+  st = mv_r64m(st, 7, 0, neg1, 0, 40) // payload+8 forwarding edge; zero means none
   st = test_rr(st, 7, 7)
   st = J_cc(st, 4, Lret)
   st = callb(st, 27)
   st = J_mp(st, Lret)
-  st = L_bind(st, Lnotlist)
-  st = bin_imm8(st, 7, 11, 2)
-  st = J_cc(st, 5, Lret)
-  st = mv_r64m(st, 9, 0, neg1, 0, 0)
-  st = shr_imm(st, 9, 3)
-  st = bin_imm8(st, 5, 9, 4)
-  st = lea_rm(st, 13, 0, neg1, 0, 32)
-  st = J_mp(st, Lcond)
-  st = L_bind(st, Lbody)
+
+  st = L_bind(st, Lstruct)
+  st = mv_rr(st, 10, 11)
+  st = shr_imm(st, 10, 23)           // all higher descriptor bits reserved
+  st = test_rr(st, 10, 10)
+  st = J_cc(st, 5, Lbad)
+  st = mv_rr(st, 14, 11)
+  st = shr_imm(st, 14, 18)           // field count
+  st = test_rr(st, 14, 14)
+  st = J_cc(st, 4, Lbad)            // empty structs have no GC payload
+  st = mov_imm64(st, 10, 17)
+  st = bin_rr(st, 57, 14, 10)
+  st = J_cc(st, 2, Lcount_ok)       // count must be in 1..16
+  st = J_mp(st, Lbad)
+  st = L_bind(st, Lcount_ok)
+  st = mv_rr(st, 9, 14)
+  st = shl_imm(st, 9, 3)
+  st = bin_imm8(st, 1, 9, 32)         // required extent = header + fields
+  st = mv_r64m(st, 10, 0, neg1, 0, 0)
+  st = bin_rr(st, 57, 10, 9)
+  st = J_cc(st, 2, Lbad)
+  st = shr_imm(st, 11, 2)
+  st = bin_imm32(st, 4, 11, 65535)    // pointer bitmap
+  st = mv_rr(st, 13, 0)
+  st = lea_rm(st, 13, 13, neg1, 0, 32)
+  st = L_bind(st, Lfield_loop)
+  st = test_rr(st, 14, 14)
+  st = J_cc(st, 4, Lfield_done)
+  st = mv_rr(st, 10, 11)
+  st = bin_imm8(st, 4, 10, 1)
+  st = test_rr(st, 10, 10)
+  st = J_cc(st, 4, Lfield_next)
   st = mv_r64m(st, 7, 13, neg1, 0, 0)
   st = callb(st, 27)
+  st = L_bind(st, Lfield_next)
+  st = shr_imm(st, 11, 1)
   st = bin_imm8(st, 0, 13, 8)
-  st = L_bind(st, Lcond)
-  st = test_rr(st, 9, 9)
-  st = J_cc(st, 4, Lret)
-  st = incdec_r(st, 0, 9)
-  st = J_mp(st, Lbody)
+  st = incdec_r(st, 0, 14)
+  st = J_mp(st, Lfield_loop)
+  st = L_bind(st, Lfield_done)
+  st = test_rr(st, 11, 11)           // reject bitmap bits beyond field count
+  st = J_cc(st, 5, Lbad)
+  st = J_mp(st, Lret)
+
+  st = L_bind(st, Lbad)
+  st = lea_rm(st, 0, 12, neg1, 0, 37000)
+  st = callb(st, 20)                 // r_die: unsupported native GC layout
+  st = J_mp(st, Lret)
+
   st = L_bind(st, Lret)
   st = gc_popall(st)
   st = ret_inst(st)
@@ -136,10 +195,17 @@ make emit_gc_all(st: list) -> list {
   // ---- r_gc (B_GC = 23) ----
   hold Lrdone = L_new(st)
   hold Lrloop = L_new(st)
-  hold Lrnext = L_new(st)
+  hold Lframe_done = L_new(st)
+  hold Lframe_loop = L_new(st)
+  hold Lframe_next = L_new(st)
+  hold Lframe_roots = L_new(st)
   hold Lsdone = L_new(st)
-  hold Lsloop = L_new(st)
-  hold Lsnext = L_new(st)
+  hold Lstack_frame = L_new(st)
+  hold Lstack_gap = L_new(st)
+  hold Lstack_skip = L_new(st)
+  hold Lstack_next = L_new(st)
+  hold Lstack_rest = L_new(st)
+  hold Lstack_rest_loop = L_new(st)
   hold Lchunk = L_new(st)
   hold Lcdone = L_new(st)
   hold Lblk = L_new(st)
@@ -167,7 +233,7 @@ make emit_gc_all(st: list) -> list {
   st = mv_m64(st, 12, neg1, 0, 96, 0)
   st = mv_m64(st, 12, neg1, 0, 64, 0)
 
-  // 1. precise roots
+  // 1. precise global roots
   st = lea_rm(st, 13, 12, neg1, 0, 144)
   st = L_bind(st, Lrloop)
   st = mv_r64m(st, 7, 13, neg1, 0, 0)
@@ -180,16 +246,67 @@ make emit_gc_all(st: list) -> list {
   st = J_mp(st, Lrloop)
   st = L_bind(st, Lrdone)
 
-  // 2. conservative stack roots
-  st = mv_r64m(st, 13, 12, neg1, 0, 104)
+  // 2. precise typed roots in active Sayanox frames. Each frame descriptor
+  // stores its pointer-slot count at +8 and positive rbp distances at +16.
+  st = mv_r64m(st, 13, 12, neg1, 0, 136)
+  st = L_bind(st, Lframe_loop)
+  st = test_rr(st, 13, 13)
+  st = J_cc(st, 4, Lframe_done)
+  st = mv_r64m(st, 15, 13, neg1, 0, 0 - 16)
+  st = mv_r64m(st, 14, 15, neg1, 0, 8)
+  st = lea_rm(st, 15, 15, neg1, 0, 16)
+  st = L_bind(st, Lframe_roots)
+  st = test_rr(st, 14, 14)
+  st = J_cc(st, 4, Lframe_next)
+  st = mv_r64m(st, 11, 15, neg1, 0, 0)
+  st = mv_rr(st, 7, 13)
+  st = bin_rr(st, 41, 7, 11)
+  st = mv_r64m(st, 7, 7, neg1, 0, 0)
+  st = callb(st, 27)
+  st = bin_imm8(st, 0, 15, 8)
+  st = incdec_r(st, 0, 14)
+  st = J_mp(st, Lframe_roots)
+  st = L_bind(st, Lframe_next)
+  st = mv_r64m(st, 13, 13, neg1, 0, 0 - 8)
+  st = J_mp(st, Lframe_loop)
+  st = L_bind(st, Lframe_done)
+
+  // 3. conservative roots in stack gaps only. Typed function frames are
+  // skipped as ranges; expression temporaries, outgoing arguments, runtime
+  // spills and the top-level stack remain conservative for safety.
+  st = mv_r64m(st, 8, 12, neg1, 0, 104)
   st = mv_rr(st, 14, 4)
-  st = L_bind(st, Lsloop)
-  st = bin_rr(st, 57, 14, 13)
+  st = mv_r64m(st, 13, 12, neg1, 0, 136)
+  st = L_bind(st, Lstack_frame)
+  st = test_rr(st, 13, 13)
+  st = J_cc(st, 4, Lstack_rest)
+  st = mv_r64m(st, 15, 13, neg1, 0, 0 - 16)
+  st = mv_r64m(st, 11, 15, neg1, 0, 0)
+  st = mv_rr(st, 10, 13)
+  st = bin_rr(st, 41, 10, 11)
+  st = L_bind(st, Lstack_gap)
+  st = bin_rr(st, 57, 14, 10)
+  st = J_cc(st, 3, Lstack_skip)
+  st = bin_rr(st, 57, 14, 8)
   st = J_cc(st, 3, Lsdone)
   st = mv_r64m(st, 7, 14, neg1, 0, 0)
   st = callb(st, 27)
   st = bin_imm8(st, 0, 14, 8)
-  st = J_mp(st, Lsloop)
+  st = J_mp(st, Lstack_gap)
+  st = L_bind(st, Lstack_skip)
+  st = bin_rr(st, 57, 14, 13)
+  st = J_cc(st, 3, Lstack_next)
+  st = mv_rr(st, 14, 13)
+  st = L_bind(st, Lstack_next)
+  st = mv_r64m(st, 13, 13, neg1, 0, 0 - 8)
+  st = J_mp(st, Lstack_frame)
+  st = L_bind(st, Lstack_rest)
+  st = bin_rr(st, 57, 14, 8)
+  st = J_cc(st, 3, Lsdone)
+  st = mv_r64m(st, 7, 14, neg1, 0, 0)
+  st = callb(st, 27)
+  st = bin_imm8(st, 0, 14, 8)
+  st = J_mp(st, Lstack_rest)
   st = L_bind(st, Lsdone)
 
   // 3a. sweep

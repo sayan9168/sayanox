@@ -23,20 +23,28 @@ make xc_hex(file: str, offset: num, want: str) -> num {
   give 0
 }
 make xc_runtime_fp_fixture(name: str) -> num {
-  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 { give 1 }
+  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 { give 1 }
   give 0
+}
+make xc_data_off(bs: list) -> num {
+  // i386 images keep code in two pages; AArch64/RV64IM images map four, so the
+  // writable segment starts at the file offset the ELF class implies.
+  when len(bs) > 4 && bs[4] == 2 { give 16384 }
+  give 8192
 }
 make xc_data(a: str, b: str) -> num {
   hold aa = []
   hold bb = []
   hold na = read_bytes(a, aa)
   hold nb = read_bytes(b, bb)
-  when na <= 8192 || na != nb {
+  hold oa = xc_data_off(aa)
+  hold ob = xc_data_off(bb)
+  when na <= oa || nb <= ob || na - oa != nb - ob {
     give gl_fail(concat(concat(concat(concat("cross-ISA data segment sizes disagree: ", a), concat(" (", numstr(na))), concat(") vs ", b)), concat(" (", concat(numstr(nb), ")"))))
   }
-  hold i = 8192
-  while i < na {
-    when aa[i] != bb[i] { give gl_fail("cross-ISA data bytes disagree") }
+  hold i = 0
+  while i < na - oa {
+    when aa[oa + i] != bb[ob + i] { give gl_fail("cross-ISA data bytes disagree") }
     i = i + 1
   }
   give gl_assert_eq_num(gl_files_equal(a, b), 0, "encoders must emit distinct text")
@@ -126,7 +134,7 @@ make xc_header(file: str, arch: str) -> num {
   hold ph = xc_int(file, 56, 2, 2)
   hold ep = xc_int(file, 24, 8, entry)
   hold text = xc_int(file, 80, 8, 4194304)
-  hold data = xc_int(file, 136, 8, 4202496)
+  hold data = xc_int(file, 136, 8, 4210688)
   hold instruction = xc_hex(file, 176, first)
   hold bytes = []
   hold size = read_bytes(file, bytes)
@@ -176,12 +184,10 @@ make xc_text_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable:
   }
   give 0
 }
-// A fixture for a context explicitly limited to i386 (for example a double
-// list or double-valued index): build and run the image, compare its output to
-// the gen2 C-lane oracle, and pin the named refusal on AArch64/RV64IM in the
-// refuse_no_x87 matrix. This does not describe scalar runtime-FP support,
-// which has separate all-target oracle checks. runnable is 0 only when the
-// kernel cannot execute i386.
+// A fixture for a context explicitly limited to i386: build and run the
+// image and compare its output to the gen2 C-lane oracle. This does not
+// describe scalar runtime-FP support, which has separate all-target oracle
+// checks. runnable is 0 only when the kernel cannot execute i386.
 // Runtime-FP fixtures have target-specific executable/helper segments, so their
 // data bytes and ELF program-header counts are not compared to an i386 image.
 // Validate the ELF64 load layout, then require both gen2's C lane and the
@@ -199,7 +205,7 @@ make xc_runtime_fp_header(file: str, arch: str) -> num {
   hold first_addr = xc_int(file, 80, 8, 4194304)
   hold second_type = xc_int(file, 120, 4, 1)
   hold second_flags = xc_int(file, 124, 4, 6)
-  hold second_addr = xc_int(file, 136, 8, 4202496)
+  hold second_addr = xc_int(file, 136, 8, 4210688)
   hold bytes = []
   hold size = read_bytes(file, bytes)
   when size < 176 { give gl_fail("truncated runtime-FP ELF header") }
@@ -211,7 +217,7 @@ make xc_runtime_fp_header(file: str, arch: str) -> num {
     // The helper is placed beyond the image's one-MiB brk grant, so its
     // virtual address follows the size of the writable load and is page-aligned.
     hold data_mem = xb_integer(bytes, 160, 8)
-    hold helper_off = 8192 + data_mem + 1052672
+    hold helper_off = 16384 + data_mem + 1052672
     hold helper_rem = helper_off % 4096
     when helper_rem > 0 { helper_off = helper_off + (4096 - helper_rem) }
     hold helper_va = 4194304 + helper_off
@@ -489,7 +495,7 @@ make xc_containers(d: str, arch: str) -> num {
       show "[SKIP] kernel cannot execute i386; deterministic containers and all byte assertions still run"
     }
   }
-  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nconcat_call\nconcat_call_chr\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
+  hold names = "expr\nflow\ntext\nstrcopy\nstreq\nstreq_expr\nstreq_body\nlist_num\nlist_body\nlist_neg\nlist_expr\nlist_call\nlist_index\nstruct_num\nstruct_string\nstruct_nested\nstruct_list_field\nstruct_call\nstruct_mutation\nstruct_mutation_scope\nchr\nchr_nested\nconcat_expr\nconcat_general\nconcat_call\nconcat_call_chr\nhttp_get\nchr_expr\nfn\nrecursion\nstrfn\nstrrec\nstrarity\n"
   hold pos = 0
   while pos < len(names) {
     hold start = pos
@@ -564,6 +570,9 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "list_index") == 1 { expected = 8564 }
       when string_eq(name, "struct_num") == 1 { expected = 8559 }
       when string_eq(name, "struct_string") == 1 { expected = 8323 }
+      when string_eq(name, "struct_nested") == 1 { expected = 8555 }
+      when string_eq(name, "struct_list_field") == 1 { expected = 8268 }
+      when string_eq(name, "struct_call") == 1 { expected = 8284 }
       when string_eq(name, "struct_mutation") == 1 { expected = 8244 }
       when string_eq(name, "struct_mutation_scope") == 1 { expected = 8252 }
       when string_eq(name, "chr") == 1 { expected = 8358 }
@@ -587,7 +596,7 @@ make xc_containers(d: str, arch: str) -> num {
       } otherwise {
         oracle = xq_parity_unknown(source, cdir)
       }
-      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "concat_call") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
+      when string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "concat_call") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_string") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "struct_mutation") == 1 || string_eq(name, "struct_mutation_scope") == 1 {
         hold reviewed = gl_assert_files_eq(kp_join("selfhost/native32_tests", concat(name, ".want")), kp_join(cdir, "seed.out"), "list independent oracle")
       }
       hold nat_magic = xc_hex(kp_join(cdir, "native"), 0, "7f454c4602010100")
@@ -721,20 +730,26 @@ make xc_containers(d: str, arch: str) -> num {
   // parenthesised number, an indexed string, a `-` between two strings and a
   // floating-point operand.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 144)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 154)
   when string_eq(arch, "i386") == 0 {
-    hold no_x87_refusals = xc_refusals("selfhost/native32_tests/refuse_no_x87", d, arch, 0, 9)
-  } otherwise {
-    // These nine legacy-directory fixtures are accepted on i386; only their
-    // AArch64/RV64IM counterparts are refusals.
-    hold nx_names = "fp_double_index\nfp_double_list\nfp_fixed_frame_cap\nlist_fixed_alias_double\nfp_alias_kind_propagation\nfp_alias_long_chain\nfp_grow_local\nfp_grow_frame_cap\nfp_literal_grow\n"
-    hold ni = 0
-    while ni < len(nx_names) {
-      hold nbegin = ni
-      while ni < len(nx_names) && sx_index(nx_names, ni) != 10 { ni = ni + 1 }
-      hold nname = gl_slice(nx_names, nbegin, ni)
-      ni = ni + 1
-      hold nbuild = pg_command(xc_command(kp_join("selfhost/native32_tests/refuse_no_x87", concat(nname, ".sa")), kp_join(d, concat(nname, ".ok.elf")), arch), "accepted on i386")
+  }
+  // The eight legacy double-list controls now build on every target: the
+  // push/growth/set/literal paths all lower on AArch64/RV64IM, so each one
+  // compiles here and (away from i386) runs under sxisaexec against its
+  // oracle. i386 also checks them through the C lane below.
+  hold nx_names = "fp_double_list\nfp_fixed_frame_cap\nlist_fixed_alias_double\nfp_alias_kind_propagation\nfp_alias_long_chain\nfp_grow_local\nfp_grow_frame_cap\nfp_literal_grow\n"
+  hold ni = 0
+  while ni < len(nx_names) {
+    hold nbegin = ni
+    while ni < len(nx_names) && sx_index(nx_names, ni) != 10 { ni = ni + 1 }
+    hold nname = gl_slice(nx_names, nbegin, ni)
+    ni = ni + 1
+    hold nsource = kp_join("selfhost/native32_tests/refuse_no_x87", concat(nname, ".sa"))
+    hold nimage = kp_join(d, concat(nname, ".ok.elf"))
+    hold nbuild = pg_command(xc_command(nsource, nimage, arch), concat(nname, " double-list encode"))
+    when string_eq(arch, "i386") == 0 {
+      hold nrun = pg_capture(concat("./tools/sxisaexec --arch ", concat(arch, concat(" ", gl_sh_quote(nimage)))), kp_join(d, concat(nname, ".ok.out")))
+      hold nvalue = gl_assert_files_eq(kp_join(d, concat(nname, ".ok.out")), kp_join("selfhost/native32_tests/refuse_no_x87", concat(nname, ".want")), concat(nname, " double-list output oracle"))
     }
   }
   hold struct_refusals = xc_refusals("selfhost/native32_tests/struct_mutation_refuse", d, arch, 0, 6)
@@ -754,7 +769,7 @@ make xc_containers(d: str, arch: str) -> num {
   // no-x87 refusals. Each target ELF is deterministic, its C lane is built and
   // checked against the committed oracle, and the target output is checked too
   // (under sxisaexec for AArch64/RV64IM).
-  hold rfp_names = "chr_expr_div\nconcat_num_double\nfp_call\nfp_call_prop\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\nfp_double_param_arith\nfp_runtime_smoke\nnumstr_double\n"
+  hold rfp_names = "chr_expr_div\nconcat_num_double\nfp_call\nfp_call_prop\nfp_call_width\nfp_double_arith\nfp_double_assign_int\nfp_double_call_arith\nfp_double_chr\nfp_double_cond\nfp_double_condvar\nfp_double_intvar\nfp_double_param_arith\nfp_runtime_smoke\nnumstr_double\nfp_double_index\n"
   hold rfi = 0
   while rfi < len(rfp_names) {
     hold rfb = rfi
@@ -827,8 +842,8 @@ make xc_containers(d: str, arch: str) -> num {
     hold iw_c_run = pg_capture(gl_sh_quote(kp_join(d, "fp_int_width-c")), kp_join(d, "fp_int_width-c.out"))
     hold iw_c_value = gl_assert_files_eq(kp_join(d, "fp_int_width-c.out"), "selfhost/native32_tests/fp_int_width.want", "C lane agrees with run-time integer-width oracle")
   } otherwise {
-    hold iw_size = 14676
-    when string_eq(arch, "riscv64") == 1 { iw_size = 17064 }
+    hold iw_size = 22868
+    when string_eq(arch, "riscv64") == 1 { iw_size = 25256 }
     hold iw_size_ok = gl_assert_eq_num(path_size(iw_image), iw_size, concat(concat("run-time integer width ", arch), " image size"))
     hold iw_run = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(iw_image)), kp_join(d, "fp_int_width.out"))
     hold iw_value = gl_assert_files_eq(kp_join(d, "fp_int_width.out"), "selfhost/native32_tests/fp_int_width.want", "run-time integer-width output matches the C oracle")
@@ -836,10 +851,12 @@ make xc_containers(d: str, arch: str) -> num {
   // Integer-list elements, call-mixed make results and arithmetic mixed with
   // calls remain pinned to their existing 32-bit path; the scalar/direct and
   // eligible make-return cases above now match the C lane on all three targets.
-  hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", 8252, d, arch, can_run)
-  hold iw_store_size = 14676
+  hold iw_scope_size = 8252
+  when string_eq(arch, "i386") == 0 { iw_scope_size = 16444 }
+  hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
+  hold iw_store_size = 22868
   when string_eq(arch, "i386") == 1 { iw_store_size = 8668 }
-  when string_eq(arch, "riscv64") == 1 { iw_store_size = 17064 }
+  when string_eq(arch, "riscv64") == 1 { iw_store_size = 25256 }
   hold iw_store = xc_native_width_store("fp_int_width_store", "fp-int-width-store", iw_store_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
@@ -1026,13 +1043,14 @@ make xc_containers(d: str, arch: str) -> num {
       }
     }
   }
-  // R02: these broader expressions and aggregate contexts are still limited to
-  // i386 even though scalar runtime-FP is supported on all targets. fp_expr.sa
-  // and fp_cmp.sa exercise composite arithmetic/comparisons and a double index;
-  // fp_list.sa and fp_list_grow.sa exercise double-element lists. Their C-lane
-  // oracles remain checked here, and AArch64/RV64IM must refuse the unsupported
-  // shapes by name.
-  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\n"
+  // R02: fp_expr.sa and fp_cmp.sa are composite runtime-FP programs (arithmetic,
+  // comparisons and a double index). i386 keeps its pinned sizes below; on
+  // AArch64/RV64IM they need the four-text-page region, so they build and run
+  // through the runtime-FP oracle. fp_list.sa and fp_list_grow.sa exercise
+  // double-element lists and join the same oracle on every target since
+  // 2026-12-21. The three struct_double_* fixtures put a double in a struct
+  // field (initializer, assignment, whole-struct `show p`) and join it too.
+  hold fx_names = "fp_expr\nfp_cmp\nfp_list\nfp_list_grow\nstruct_double_field\nstruct_double_field_assign\nstruct_double_field_var\nlist_rebind_double\nlist_give\nlist_give_call\n"
   hold fi = 0
   while fi < len(fx_names) {
     hold fbegin = fi
@@ -1042,16 +1060,17 @@ make xc_containers(d: str, arch: str) -> num {
     hold fsource = kp_join("selfhost/native32_tests", concat(fname, ".sa"))
     hold fimage = kp_join(d, concat(fname, ".elf"))
     when string_eq(arch, "i386") == 0 {
-      hold ftry = run_command(concat(concat(xc_command(fsource, kp_join(d, "fp-refused.elf"), arch), " >"), concat(kp_join(d, "fp-refused.log"), " 2>&1")))
-      when ftry == 0 {
-        hold fshould_fail = gl_fail("this unsupported broad double expression/list context must be refused on AArch64/RV64IM")
-      }
+      hold fwant = kp_join("selfhost/native32_tests", concat(fname, ".want"))
+      hold foracle = xc_runtime_fp_oracle(fsource, fwant, concat("fp-", fname), d, arch, can_run, 0)
     } otherwise {
       hold fbuild = pg_command(xc_command(fsource, fimage, arch), "double expression encode")
       fbuild = pg_command(xc_command(fsource, kp_join(d, "fp-again.elf"), arch), "deterministic double expression encode")
       hold fsame = gl_assert_files_eq(fimage, kp_join(d, "fp-again.elf"), "repeatable double expression image")
       hold fheader = xc_header(fimage, arch)
-      hold fexpected = 10012
+      // 10012 -> 9948: the `twice` block moved to fp_call_width.sa when its
+      // call sites widened to the double ABI and pushed this composite past
+      // the i386 two-page code budget.
+      hold fexpected = 9948
       when string_eq(fname, "fp_cmp") == 1 { fexpected = 9346 }
       // 9396 -> 8992: the empty-origin lists (the one built by push and its
       // alias) moved to fp_list_grow.sa, which also grows past the first
@@ -1062,6 +1081,16 @@ make xc_containers(d: str, arch: str) -> num {
       // the double-width copy than it was, but the same +8 on every image that
       // grows a list.
       when string_eq(fname, "fp_list_grow") == 1 { fexpected = 9072 }
+      when string_eq(fname, "struct_double_field") == 1 { fexpected = 8476 }
+      when string_eq(fname, "struct_double_field_assign") == 1 { fexpected = 8476 }
+      when string_eq(fname, "struct_double_field_var") == 1 { fexpected = 8484 }
+      when string_eq(fname, "list_rebind_double") == 1 { fexpected = 8824 }
+      // List-valued give fixtures: their doubles push the 64-bit images past
+      // the two-load layout into the FP-helper segment, so they answer
+      // through the runtime-FP output oracle instead of the shared-data
+      // byte compare.
+      when string_eq(fname, "list_give") == 1 { fexpected = 8608 }
+      when string_eq(fname, "list_give_call") == 1 { fexpected = 8540 }
       hold fsize = gl_assert_eq_num(path_size(fimage), fexpected, "double expression i386 image size")
       hold fx_legal = pg_emit(0, fsource, kp_join(d, "fx2.c"), 0)
       hold fx_built = gl_compile_c(kp_join(d, "fx2.c"), kp_join(d, "fx2"), "-Werror=implicit-function-declaration")
@@ -1257,8 +1286,8 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 {
     hold ig_size = gl_assert_eq_num(path_size(ig_image), 8656, "integer %g print i386 image size")
   } otherwise {
-    hold ig_expected = 17064
-    when string_eq(arch, "arm64") == 1 { ig_expected = 14676 }
+    hold ig_expected = 25256
+    when string_eq(arch, "arm64") == 1 { ig_expected = 22868 }
     hold ig_size = gl_assert_eq_num(path_size(ig_image), ig_expected, "integer %g print no-x87 image size")
   }
   hold ig_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ig_image))
@@ -1280,16 +1309,17 @@ make xc_containers(d: str, arch: str) -> num {
   // a double, so such a literal is a double value here too. big_literal.sa is
   // all constants -- folded `show`s and constant conditions -- so every target
   // answers it and the oracle is the C lane. big_literal_runtime.sa also
-  // contains a double-element list, an aggregate context that remains i386-only;
-  // its AArch64/RV64IM refusal is not evidence against the gated scalar
-  // runtime-FP support covered by the positive table and separate oracles.
+  // contains a double-element list, which has lowered on every target since
+  // 2026-12-21, so it runs through the runtime-FP oracle everywhere.
   hold bl_source = "selfhost/native32_tests/big_literal.sa"
   hold bl_image = kp_join(d, "big_literal.elf")
   hold bl_build = pg_command(xc_command(bl_source, bl_image, arch), "big literal encode")
   bl_build = pg_command(xc_command(bl_source, kp_join(d, "big_literal-again.elf"), arch), "deterministic big literal encode")
   hold bl_same = gl_assert_files_eq(bl_image, kp_join(d, "big_literal-again.elf"), "repeatable big literal image")
   hold bl_header = xc_header(bl_image, arch)
-  hold bl_size = gl_assert_eq_num(path_size(bl_image), 8366, "big literal image size")
+  hold bl_pin = 8366
+  when string_eq(arch, "i386") == 0 { bl_pin = 16558 }
+  hold bl_size = gl_assert_eq_num(path_size(bl_image), bl_pin, "big literal image size")
   hold bl_cmd = concat("./tools/sxisaexec ", gl_sh_quote(bl_image))
   hold bl_can = 1
   when string_eq(arch, "i386") == 1 {
@@ -1320,7 +1350,7 @@ make xc_containers(d: str, arch: str) -> num {
       hold br_value = gl_assert_files_eq(kp_join(d, "big_literal_runtime.out"), "selfhost/native32_tests/big_literal_runtime.want", "run-time big literal output oracle")
     }
   } otherwise {
-    hold br_refused = xb_fail_command(xc_command(br_source, kp_join(d, "big-literal-runtime-refused.elf"), arch), kp_join(d, "big-literal-runtime-refused.log"), "double-element lists are supported only on i386 in native32")
+    hold br_oracle = xc_runtime_fp_oracle(br_source, "selfhost/native32_tests/big_literal_runtime.want", "fp-big-literal-runtime", d, arch, can_run, 0)
   }
   // R02: numstr(<number>) answers the `%g` spelling of a number as a string
   // value. numstr.sa covers integers; numstr_dbl.sa separately exercises the
@@ -1333,7 +1363,9 @@ make xc_containers(d: str, arch: str) -> num {
   ns_build = pg_command(xc_command(ns_source, kp_join(d, "numstr-again.elf"), arch), "deterministic numstr encode")
   hold ns_same = gl_assert_files_eq(ns_image, kp_join(d, "numstr-again.elf"), "repeatable numstr image")
   hold ns_header = xc_header(ns_image, arch)
-  hold ns_size = gl_assert_eq_num(path_size(ns_image), 9289, "numstr image size")
+  hold ns_pin = 9289
+  when string_eq(arch, "i386") == 0 { ns_pin = 17481 }
+  hold ns_size = gl_assert_eq_num(path_size(ns_image), ns_pin, "numstr image size")
   hold ns_cmd = concat("./tools/sxisaexec ", gl_sh_quote(ns_image))
   hold ns_can = 1
   when string_eq(arch, "i386") == 0 {
@@ -1394,6 +1426,13 @@ make xc_containers(d: str, arch: str) -> num {
   hold literal_grow_long = xc_text_oracle("list_literal_grow_long", "list-literal-grow-long", 8328, d, arch, can_run)
   hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8342, d, arch, can_run)
   hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8333, d, arch, can_run)
+  // Whole-list rebinding: `b = a` shares a's descriptor and `b = [..]`
+  // re-points b at a fresh growable literal, in a body too; the gen2 C lane
+  // is the oracle for every form. The double-list form joins the runtime-FP
+  // oracle below, whose images carry target-specific helper data.
+  hold list_rebind = xc_text_oracle("list_rebind", "list-rebind", 8784, d, arch, can_run)
+  // Phase-3 `-> list` calls: the literal / param-share / local / double give
+  // publishes, `len(<list call>)`, a pushed local and a double param give.
   hold sc = xc_aot_oracle("string_compare", "string-compare", 8425, d, arch, can_run)
   hold scn = xc_aot_oracle("string_compare_nested", "string-compare-nested", 8653, d, arch, can_run)
   hold scb = xc_aot_oracle("string_compare_nested_body", "string-compare-nested-body", 8284, d, arch, can_run)
@@ -1407,13 +1446,14 @@ make xc_containers(d: str, arch: str) -> num {
   // `len` of a chain of two literals.
   hold sp6 = xc_text_oracle("str_plus_hold", "str-plus-hold", 8254, d, arch, can_run)
   hold sp7 = xc_text_oracle("str_plus_len", "str-plus-len", 8254, d, arch, can_run)
-  // Double-valued indexing and double-list operations remain i386-only
-  // contexts; they stay in the refusal matrix on AArch64/RV64IM. This does not
-  // restrict the scalar runtime-FP cases above, which have positive cross-target
-  // oracles for formatting, chr conversion, conditions, arithmetic, storage,
-  // reassignment and selected call shapes.
+  // The double-list controls run on every target now; this block keeps the
+  // i386 C-lane cross-check for their oracles. The scalar runtime-FP cases
+  // above have their own positive cross-target oracles for formatting, chr
+  // conversion, conditions, arithmetic, storage, reassignment and selected
+  // call shapes.
   when string_eq(arch, "i386") == 1 {
     hold nx_dir = "selfhost/native32_tests/refuse_no_x87"
+    hold fp_double_list_or = xc_i386_oracle(kp_join(nx_dir, "fp_double_list.sa"), kp_join(nx_dir, "fp_double_list.want"), "fp-double-list", 1, d, arch, can_run)
     hold fixed_double_alias = xc_i386_oracle(kp_join(nx_dir, "list_fixed_alias_double.sa"), kp_join(nx_dir, "list_fixed_alias_double.want"), "fixed-double-alias", 1, d, arch, can_run)
     hold fixed_double_cap = xc_i386_oracle(kp_join(nx_dir, "fp_fixed_frame_cap.sa"), kp_join(nx_dir, "fp_fixed_frame_cap.want"), "fixed-double-frame-cap", 1, d, arch, can_run)
     hold alias_kind = xc_i386_oracle(kp_join(nx_dir, "fp_alias_kind_propagation.sa"), kp_join(nx_dir, "fp_alias_kind_propagation.want"), "fp-alias-kind", 1, d, arch, can_run)
@@ -1421,7 +1461,6 @@ make xc_containers(d: str, arch: str) -> num {
     hold fp_local_grow = xc_i386_oracle(kp_join(nx_dir, "fp_grow_local.sa"), kp_join(nx_dir, "fp_grow_local.want"), "fp-grow-local", 1, d, arch, can_run)
     hold fp_grow_cap = xc_i386_oracle(kp_join(nx_dir, "fp_grow_frame_cap.sa"), kp_join(nx_dir, "fp_grow_frame_cap.want"), "fp-grow-frame-cap", 1, d, arch, can_run)
     hold fp_literal_grow = xc_i386_oracle(kp_join(nx_dir, "fp_literal_grow.sa"), kp_join(nx_dir, "fp_literal_grow.want"), "fp-literal-grow", 1, d, arch, can_run)
-    hold dx1 = xc_i386_oracle(kp_join(nx_dir, "fp_double_index.sa"), kp_join(nx_dir, "fp_double_index.want"), "fp-double-index", 1, d, arch, can_run)
   }
   give 0
 }

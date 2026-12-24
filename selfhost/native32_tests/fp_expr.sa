@@ -51,15 +51,12 @@ show m
 show m + 1
 m = 7
 show m
-// calls: an integer result and a double result
-make twice(k: num) -> num {
-  give k + k
-}
+// calls: an integer result and a double result. The `twice` block moved to
+// fp_call_width.sa when its sites widened to the double ABI and pushed this
+// composite past the i386 two-page code budget.
 make half(k: num) -> num {
   give k / 2
 }
-show twice(3) / 4
-show twice(n) + f
 show half(7) + 1
 show half(half(3))
 show half(f) * 2

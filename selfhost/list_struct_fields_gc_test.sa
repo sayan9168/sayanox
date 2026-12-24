@@ -1,12 +1,27 @@
-// Native-only GC root probe: p is a live struct and p.xs must survive every
-// collection, even though the loop continually replaces an unrelated string.
-struct Packet {
-  xs
+// Native-only GC map probe: a struct's declared pointer fields retain a heap
+// string, an inline numeric list and a nested struct. Its numeric field is a
+// leaf. The list header is kept through the struct field and its growth-forward
+// edge while the loop continually replaces an unrelated string.
+struct Leaf {
+  label
 }
-hold p = Packet { xs: [4, 5] }
-// Force a list growth through an alias. p.xs still holds the old header, so
-// the struct tracer and the list growth-forward tracer must both keep the
-// current list alive through the allocations below.
+struct Packet {
+  label,
+  n,
+  xs,
+  child
+}
+// Collect before Packet's first pointer field is stored; chr(0) is an empty
+// prefix.
+hold gc_before_packet = gc_runs()
+hold p = Packet {
+  label: concat(chr(gc() * 0), "packet-root"),
+  n: 7,
+  xs: [4, 5],
+  child: Leaf { label: concat("nested", "-root") }
+}
+// Force growth through an alias. p.xs still holds the old header, so both the
+// Packet field map and list growth-forward map must keep the current list alive.
 hold alias = p.xs
 push(alias, 6)
 push(alias, 7)
@@ -14,11 +29,14 @@ push(alias, 8)
 for i in 0..6000 {
   hold toss = concat("t", chr(i))
 }
-when gc_runs() > 0 {
+when gc_runs() > gc_before_packet {
   show "gc-ok"
 } otherwise {
   show "gc-missing"
 }
+show p.n
+show p.label
+show p.child.label
 show len(p.xs)
 for v in p.xs {
   show v

@@ -1,0 +1,256 @@
+// Self-host test: stdlib/http_client.sa against a spawned one-shot
+// loopback server (gen2/native; seed-min refuses the import chain).
+// argv[1] = path to the compiled stdlib_http_loopback_server binary.
+use "stdlib/http_client.sa"
+
+hold fails = 0
+hold ok = 0
+
+// --- http_parse_url ------------------------------------------------------
+hold p = http_parse_url("http://127.0.0.1:8080/a/b?q=1")
+hold host = ""
+hold port = 0
+hold path = ""
+when len(p) > 0 {
+  host = http_sub(p, 5, http_find(p, "\t", 5))
+  hold ip_at = http_find(p, "\t", 5) + 1
+  hold port_at = http_find(p, "\t", ip_at) + 1
+  port = net_socket_uint(http_sub(p, port_at, http_find(p, "\t", port_at)))
+  hold path_at = http_find(p, "\t", port_at) + 1
+  path = http_sub(p, path_at, len(p))
+}
+ok = 0
+when string_eq(host, "127.0.0.1") == 1 {
+  when port == 8080 {
+    when string_eq(path, "/a/b?q=1") == 1 {
+      ok = 1
+    }
+  }
+}
+show concat("url.parse=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Default port and path.
+hold p2 = http_parse_url("http://127.0.0.1")
+ok = 0
+when len(p2) > 0 {
+  hold port_at2 = http_find(p2, "\t", http_find(p2, "\t", 5) + 1) + 1
+  hold def_port = net_socket_uint(http_sub(p2, port_at2, http_find(p2, "\t", port_at2)))
+  hold path_at2 = http_find(p2, "\t", port_at2) + 1
+  when def_port == 80 {
+    when string_eq(http_sub(p2, path_at2, len(p2)), "/") == 1 {
+      ok = 1
+    }
+  }
+}
+show concat("url.defaults=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// https is refused (no TLS in this module); so are bad ports, bad
+// schemes and unresolvable names.
+ok = 0
+when string_eq(http_parse_url("https://127.0.0.1/x"), "") == 1 {
+  ok = 1
+}
+show concat("url.https-refused=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when string_eq(http_parse_url("ftp://127.0.0.1/x"), "") == 1 {
+  ok = 1
+}
+show concat("url.scheme-refused=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when string_eq(http_parse_url("http://127.0.0.1:99999/x"), "") == 1 {
+  ok = 1
+}
+show concat("url.port-refused=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when string_eq(http_parse_url("http://no-such-host.invalid/"), "") == 1 {
+  ok = 1
+}
+show concat("url.dns-refused=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// localhost resolves through dns_resolve.
+hold p3 = http_parse_url("http://localhost/x")
+ok = 0
+when len(p3) > 0 {
+  hold ip3 = http_sub(p3, http_find(p3, "\t", 5) + 1, http_find(p3, "\t", http_find(p3, "\t", 5) + 1))
+  when string_eq(ip3, "127.0.0.1") == 1 {
+    ok = 1
+  }
+}
+show concat("url.localhost=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// --- request building ----------------------------------------------------
+hold req_ok = http_build_request("GET", "h", "/p", "", "")
+hold req_bad = http_build_request("get", "h", "/p", "", "")
+ok = 0
+when len(req_ok) > 0 {
+  when len(req_bad) == 0 {
+    ok = 1
+  }
+}
+show concat("req.method=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when len(http_build_request("GET", "h", "no-slash", "", "")) == 0 {
+  ok = 1
+}
+show concat("req.path-refused=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// --- loopback GET / POST -------------------------------------------------
+// The loopback section spawns the helper (which binds through the Python
+// socket relay) and calls the runtime builtin http_get, which is backed by
+// popen("curl") in the emitted C runtime. Both tools are trapped by the
+// armed CI guard shims (./sx ci-guard), so honour the repo-wide
+// SAYANOX_SKIP_R07_SOCKETS switch exactly like the parity gates; the pure
+// URL/request/refusal rows above and below still run everywhere.
+hold skip_loopback = 0
+when string_eq(getenv("SAYANOX_SKIP_R07_SOCKETS"), "1") == 1 {
+  skip_loopback = 1
+}
+when skip_loopback == 1 {
+  show "loopback.skip=1"
+} otherwise {
+hold helper = arg(1)
+hold h = spawn(helper)
+show concat("helper.spawn=", net_istr(h > 0))
+when h <= 0 {
+  fails = fails + 1
+}
+
+hold port_line = ""
+when h > 0 {
+  port_line = child_line(h)
+}
+hold port_num = 0
+when string_eq(http_sub(port_line, 0, 5), "PORT ") == 1 {
+  port_num = net_socket_uint(http_sub(port_line, 5, len(port_line)))
+}
+show concat("helper.port=", net_istr(port_num > 0))
+when port_num <= 0 {
+  fails = fails + 1
+}
+
+hold get_url = concat("http://127.0.0.1:", concat(net_istr(port_num), "/loop"))
+hold resp = http_get_response(get_url)
+hold st = http_status(resp)
+ok = 0
+when st == 200 {
+  ok = 1
+}
+show concat("get.status=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Full raw response: status line + headers + body are all present.
+ok = 0
+when len(resp) > 0 {
+  when http_find(resp, "Content-Length: 5", 0) >= 0 {
+    when http_find(resp, "hello", 0) >= 0 {
+      ok = 1
+    }
+  }
+}
+show concat("get.raw=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+hold helper_closed = child_close(h)
+
+// Second helper for POST.
+hold h2 = spawn(helper)
+hold port_line2 = ""
+when h2 > 0 {
+  port_line2 = child_line(h2)
+}
+hold port_num2 = 0
+when string_eq(http_sub(port_line2, 0, 5), "PORT ") == 1 {
+  port_num2 = net_socket_uint(http_sub(port_line2, 5, len(port_line2)))
+}
+hold post_url = concat("http://127.0.0.1:", concat(net_istr(port_num2), "/post"))
+hold resp2 = http_post(post_url, "abc")
+ok = 0
+when http_status(resp2) == 200 {
+  ok = 1
+}
+show concat("post.status=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+hold helper2_closed = child_close(h2)
+
+// Third helper: the runtime builtin http_get must still answer with the
+// BODY only (it owns the http_get name; see stdlib/http_client.sa header).
+hold h3 = spawn(helper)
+hold port_line3 = ""
+when h3 > 0 {
+  port_line3 = child_line(h3)
+}
+hold port_num3 = 0
+when string_eq(http_sub(port_line3, 0, 5), "PORT ") == 1 {
+  port_num3 = net_socket_uint(http_sub(port_line3, 5, len(port_line3)))
+}
+hold builtin_body = http_get(concat("http://127.0.0.1:", concat(net_istr(port_num3), "/b")))
+ok = 0
+when string_eq(builtin_body, "hello") == 1 {
+  ok = 1
+}
+show concat("builtin.get.body=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+hold helper3_closed = child_close(h3)
+}
+
+// --- refusals ------------------------------------------------------------
+ok = 0
+when string_eq(http_get_response("https://127.0.0.1/"), "") == 1 {
+  ok = 1
+}
+show concat("get.https-refused=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when http_status("junk") == 0 {
+  ok = 1
+}
+show concat("status.junk=", net_istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+when fails == 0 {
+  show "http-done"
+}

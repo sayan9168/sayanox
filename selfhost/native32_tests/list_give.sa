@@ -1,0 +1,56 @@
+make lit() -> list {
+  give [4, 5]
+}
+make par(r: list) -> list {
+  give r
+}
+make loc() -> list {
+  hold x = [1, 2]
+  give x
+}
+make loc2() -> list {
+  hold b = [1, 2]
+  push(b, 7)
+  give b
+}
+make tail() -> list {
+  give lit()
+}
+make cond(n: num) -> list {
+  when n == 1 {
+    give [1]
+  }
+  give [2, 3]
+}
+make dblg() -> list {
+  hold x = [1.5, 2.5]
+  give x
+}
+hold a = lit()
+show a[0]
+show a[1]
+show len(a)
+hold b = par([7, 8])
+show b[0]
+show b[1]
+hold c = loc()
+show c[0]
+show c[1]
+show len(lit())
+show len(cond(1))
+hold d = tail()
+show d[0]
+show d[1]
+hold f = cond(1)
+show f[0]
+show len(f)
+hold g = loc2()
+show g[0]
+show g[1]
+show g[2]
+hold h = dblg()
+show h[0]
+show h[1]
+hold k = par(lit())
+show k[0]
+show k[1]

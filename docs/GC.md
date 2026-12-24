@@ -221,10 +221,16 @@ collector was in place (see the table in [`STATUS.md`](STATUS.md)).
 ### The native collector
 
 `selfhost/native_aot.sa` and its Sayanox runtime/GC libraries — the x86-64
-direct backend — have a real mark & sweep
-collector, not a bump-only arena. It shares the design of §1 (tracing, so
-cycles are not a problem) but is precise about roots instead of fully
-conservative, because the emitter knows exactly where a heap pointer can live.
+direct backend — have a real mark & sweep collector, not a bump-only arena.
+Tracing makes cycles safe. Global roots, generated function-frame roots and
+heap-field layouts are precise, but temporary stack values and unmodelled
+runtime spills remain conservative, so this is not fully precise GC. A shadow
+frame chain carries a descriptor for every active generated `make`; its map
+lists pointer-typed parameters and locals. The collector skips those fixed
+frame ranges during its conservative pass, while scanning transient stack gaps
+and the top-level stack to retain values live across an explicit `gc()` inside
+an expression. The native collector currently accepts only exact payload-start
+pointers; interior pointers are not supported as roots.
 
 **Blocks.** Every value the runtime allocates gets a 32-byte header in front of
 a 16-byte-aligned payload:
@@ -233,9 +239,34 @@ a 16-byte-aligned payload:
   +0   size | FREE   bit 0 marks a free block; bits 1-3 are always 0
   +8   magic         SX_BLK_MAGIC, so a stray integer never looks like a block
   +16  mark / next   mark bit during a collection, free-list link otherwise
-  +24  kind          num / str / list / struct
+  +24  kind/layout descriptor (defined below)
   +32  payload
 ```
+
+The `kind` word is the second argument to the native `r_malloc(size, kind)`;
+it is not the source-language type number. Its checked native contract is:
+
+* `0` — byte string. The payload is a NUL-terminated byte sequence and is a
+  leaf, even when aligned bytes happen to resemble an address.
+* `1` — numeric list. Payload words are `length` at +0, `forward-or-0` at +8,
+  `capacity` at +16 and binary64 elements from +24. Only +8 is a heap edge;
+  `0` is the no-forward sentinel, otherwise +8 points to the next list payload.
+  Numeric elements are leaves.
+* `2 + 4*mask + 262144*count` — struct with 1–16 declared 8-byte fields.
+  Bits 2–17 of the descriptor are the field-pointer bitmap and bits 18–22 are
+  the field count. Payload field `i` is at `+8*i`; compiler-resolved `str`,
+  `list` and `struct` fields set bit `i`, while `num` fields leave it clear.
+  Pointer slots are zeroed before field expressions run, so a collection while
+  a literal is only partly initialized sees safe, declared edges.
+* Kind 3, any unsupported kind, reserved descriptor bits, a count/extent
+  mismatch, or bitmap bits beyond `count` terminates with
+  `sx: unsupported native GC layout`. Empty structs are refused by the
+  compiler because the allocator exposes no payload bytes for a zero-sized
+  object.
+
+The descriptor is emitted from the native compiler's actual field kinds and
+`struct` declaration order. It is not inferred from the separate C-output
+compiler's structures.
 
 **Chunks.** Blocks live in `mmap`ped chunks (64 KiB, or page-rounded `need +
 64 KiB + 4 KiB + header` for a big request). Chunks are linked through their
@@ -248,21 +279,34 @@ when at least 48 bytes are left over; otherwise it hands the block out whole
 (keeping its real size, so the walk stays in step). If nothing fits it bumps
 the cursor of the current chunk, and if that is exhausted it maps a new chunk.
 
-**Roots.** Two sources, both scanned by `r_gc`:
+**Roots.** `r_gc` combines three sources:
 
-* *precise* — a root table at `OFF_ROOTS`, filled in after codegen when the
-  kind of every global is final, listing the data-segment offset of every
+* *precise globals* — a root table at `OFF_ROOTS`, filled in after codegen when
+  the kind of every global is final, listing the data-segment offset of every
   string, list and struct slot plus the literal scratch word;
-* *conservative* — every word in `[rsp, OFF_STKTOP)`. `gc()` is an ordinary
-  call that may sit in the middle of an expression, where a half-built value
-  lives only on the machine stack. A word that merely *looks* like a pointer
-  can delay a reclamation and can never cause a false one, because a candidate
-  is only accepted at an exact payload start behind a matching magic word.
+* *precise function frames* — `OFF_FRAME_TOP` links active generated `make`
+  frames. Each frame stores its previous link at `rbp-8`, its static descriptor
+  at `rbp-16`, and pointer-typed parameters/locals at compiler-assigned slots.
+  The descriptor records the fixed frame size and positive `rbp` distances for
+  every mapped slot. There is no liveness pruning: every pointer-typed slot in
+  an active frame remains a root until that frame returns. `r_gc` marks these
+  slots and excludes the complete fixed frame ranges from the conservative scan;
+* *conservative transient stack* — words in the gaps between mapped frames and
+  the whole top-level stack when no generated frame is active. Expression
+  temporaries, outgoing arguments, runtime spills and saved registers can be
+  live there, including across `gc()` in an expression. A word that merely
+  *looks* like a pointer can delay reclamation but cannot cause false
+  reclamation: candidates must be exact payload starts behind a matching magic
+  word.
 
-Marking recurses into `BK_STRUCT` blocks word by word. Strings are leaves;
-lists contain doubles plus the runtime growth-forward pointer, which is traced
-explicitly. A list-valued struct field is therefore safe: its word marks the
-list header, and list marking retains its backing/growth chain.
+`r_mark` sets the block's mark bit before following any edge, so repeated
+aliases, list-forward chains and any future cyclic object graph terminate.
+Kind 0 strings and numeric words are leaves. Kind 1 follows only the declared
+list-forward field at payload+8, retaining the newest list through any old
+alias. Kind 2 follows only the set bits in its compiler-emitted field map; it
+does not scan numeric fields, string bytes or allocator padding as addresses.
+A list-valued struct field marks the list header, whose forward edge then keeps
+the latest grown list reachable.
 
 **Sweep.** Three passes over every chunk: free unmarked blocks (reclaiming
 their bytes) and coalesce adjacent free runs; hand the runs back to the free
@@ -270,9 +314,10 @@ list; then `munmap` any chunk that is now entirely free and is not the chunk
 the bump cursor lives in — without that, a program whose live set keeps
 growing would keep every chunk it ever mapped.
 
-**Trigger.** `r_gccheck` is emitted at every statement boundary, where the only
-heap pointers are globals and the machine stack, and collects once the bytes
-allocated since the last collection pass `max(2 * live, 64 KiB)`.
+**Trigger.** `r_gccheck` is emitted at every statement boundary and collects
+once the bytes allocated since the last collection pass `max(2 * live, 64 KiB)`.
+At those points the root set is the precise global table, precise mapped
+parameters/locals for active functions, and conservative transient stack gaps.
 
 **Language surface.** `gc()`, `gc_live()` and `gc_runs()` are real on native:
 `gc()` collects now and returns the bytes it reclaimed, `gc_live()` reports the
@@ -294,10 +339,22 @@ bytes the last sweep saw alive (plus whatever has been allocated since), and
   positive live count;
 * strings, list elements and struct fields still read back correctly after
   30000 allocating iterations, so nothing reachable is reclaimed;
-* `test-list-struct-fields` first grows `p.xs` through an alias, then retains
-  the original field pointer through 6000 allocating iterations, requires
-  `gc_runs() > 0`, and iterates the current list; this pins both the
-  `BK_STRUCT` list-pointer root and the list growth-forward tracing path.
+* `test-list-struct-fields` forces a collection while evaluating the first
+  pointer-field initializer and requires `gc_runs()` to increase from its
+  pre-literal baseline. It then grows `p.xs` through an alias and retains the
+  original field pointer through 6000 allocating iterations, iterates the
+  current list, and checks the string, numeric and nested-struct fields. The
+  metadata probe also decodes the emitted descriptors and asserts the exact
+  bitmaps for `str`, `(num, str)` and `(str, num, list, struct)` layouts. These
+  checks pin early pointer-slot initialization, the struct field map and the
+  list growth-forward path. The same target runs `native_stack_map_gc_test.sa`
+  through recursive collection and frame-chain return, decodes the emitted
+  frame sizes/root offsets, then clears those map root counts in a copied ELF
+  and requires its output to change. Native refusal probes mutate the compiled
+  descriptor and require nonzero exit, the exact fail-closed diagnostic, and
+  empty stdout for an unknown kind, a bitmap bit beyond the field count,
+  zero/oversized counts, reserved bits, and an allocation extent too small for
+  the declared fields; zero-field structs are refused before code generation.
 * a program that genuinely *retains* more than 4 MiB (a string doubled 20
   times, 8 MiB live) still dies with the documented `out of memory` message and
   a non-zero exit status, keeping the output it wrote first.

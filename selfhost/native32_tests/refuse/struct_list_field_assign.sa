@@ -1,0 +1,4 @@
+struct P { xs }
+hold p = P { [1, 2] }
+p.xs = [3, 4]
+show p.xs[0]

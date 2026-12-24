@@ -48,6 +48,8 @@ jobs:
           SAYANOX_SKIP_R07_SOCKETS: "1"
         run: ./sx target doctor test-driver
       - name: Remaining stdlib, bootstrap resource budget and workflow shape
+        env:
+          SAYANOX_SKIP_R07_SOCKETS: "1"
         run: ./sx target test-remaining-stdlib
       - name: Remaining implemented acceptance executables
         run: ./sx target test-sxpkg-pubkey test-sxpkg-transfer-hardening test-sxc-native test-sxisaexec test-sxmod-deep test-release-identity test-sxai

@@ -1176,16 +1176,16 @@ make xa_native32_boundary_controls() -> num {
   hold compiler = read_file("tools/native32.sa")
   hold gates = read_file("tools/sxisa_gates_lib.sa")
   hold p1 = kp_has(guide, "**Selected run-time doubles on all three targets (PR #151; current gate")
-  hold p2 = kp_has(guide, "`refuse_no_x87/` controls keep double-valued indices and double-list/growth/")
+  hold p2 = kp_has(guide, "The eight `refuse_no_x87/` controls build and run")
   hold p3 = kp_has(guide, "The 1 MiB `brk` grant is the distinct list heap.")
   hold p4 = kp_has(status, "| Non-i386 FP calls, lists and indices |")
   hold p5 = kp_has(compiler, "// i386 uses x87, AArch64 hardware FP, and RV64IM an integer-only software-FP")
-  hold p6 = kp_has(gates, "xc_refusals(\"selfhost/native32_tests/refuse\", d, arch, 0, 144)")
-  hold p7 = kp_has(gates, "xc_refusals(\"selfhost/native32_tests/refuse_no_x87\", d, arch, 0, 9)")
+  hold p6 = kp_has(gates, "xc_refusals(\"selfhost/native32_tests/refuse\", d, arch, 0, 154)")
+  hold p7 = kp_has(gates, "hold nx_names = \"fp_double_list\\nfp_fixed_frame_cap")
   hold p8 = kp_has(gates, "fp_runtime_smoke\\nnumstr_double\\n")
   when pg_find(compiler, "floating-point values are a run-time feature of i386 only") >= 0 { give gl_fail("stale native32 compiler-header FP boundary") }
   when pg_find(guide, "reads a file of any length below the 1 MiB") >= 0 { give gl_fail("read_file heap conflated with the 1 MiB list heap") }
-  show "  native32 boundary: cross-target scalar FP, 144/9 refusals and separate read/list heaps pinned"
+  show "  native32 boundary: cross-target scalar FP, 154 refusals + 8 all-target double-list controls + 3 double-struct-field controls, separate read/list heaps pinned"
   give 0
 }
 

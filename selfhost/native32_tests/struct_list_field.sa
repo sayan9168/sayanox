@@ -1,0 +1,22 @@
+// List struct fields: an initializer value that is a list literal
+// (`P { 1, [4, 5, 6] }`, positional and named, top level and in a body),
+// indexed reads (`p.xs[i]`) and `len(p.xs)`. `push` through a field, a
+// reassignment and an empty list stay refused (see refuse/).
+struct P { tag, xs }
+struct Q { xs }
+make body(v: num) -> num {
+  hold p = P { v, [v, v + 1] }
+  show p.xs[1]
+  show len(p.xs)
+  give p.xs[0] + p.xs[1]
+}
+hold p = P { 1, [4, 5, 6] }
+show p.tag
+show p.xs[0]
+show p.xs[2]
+show len(p.xs)
+show body(6)
+hold q = Q { xs: [9, 10] }
+show q.xs[0]
+show q.xs[1]
+show len(q.xs)

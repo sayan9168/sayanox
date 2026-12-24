@@ -1,0 +1,27 @@
+make dblp(r: list) -> list {
+  give r
+}
+make expr(n: num) -> list {
+  give [n, n, 7]
+}
+make cnt(r: list) -> num {
+  give len(r)
+}
+make pushres() -> list {
+  hold a = [4, 5]
+  push(a, 9)
+  give a
+}
+hold p = pushres()
+show p[0]
+show p[1]
+show p[2]
+show cnt(p)
+show len(p)
+hold i = dblp([1.5, 2.5])
+show i[0]
+show i[1]
+hold e = expr(3)
+show e[0]
+show e[1]
+show e[2]

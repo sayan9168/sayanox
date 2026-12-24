@@ -1,8 +1,9 @@
 // R02: a double as an index. The C lanes keep every number as a double, so
 // `xs[1.5]` reads element 1: the index is truncated toward zero and a negative
 // index is normalised from the end, exactly as an integer index is. The same
-// rule holds for an index assignment and for a string byte. The truncation
-// needs the x87 unit, so i386 answers this and AArch64/RV64IM refuse it.
+// rule holds for an index assignment and for a string byte. Every target
+// lowers the truncation: x87 `fistp` on i386, `fcvtzs` on AArch64 and the
+// soft-float helper's op 14 on RV64IM, so this runs on all three.
 hold xs = [10, 20, 30]
 show xs[1.5]
 show xs[2.0]

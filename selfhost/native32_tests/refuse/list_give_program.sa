@@ -1,0 +1,8 @@
+// Giving a program-level list out of a body would publish a frame-dead base;
+// bind the value to a local first. Phase-3 give refusal.
+hold a = [4, 5]
+make f() -> list {
+  give a
+}
+hold b = f()
+show b[0]

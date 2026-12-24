@@ -1,0 +1,5 @@
+struct A { n }
+struct B { inner }
+hold a = A { 7 }
+hold b = B { a }
+show b.inner.n

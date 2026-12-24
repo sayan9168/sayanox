@@ -1,0 +1,25 @@
+// Nested struct fields: an initializer value that is itself a struct
+// (`B { A { 2 } }`, positional and named, top level and in a body), chained
+// reads (`b.inner.n`), arithmetic over chained reads, and a string field
+// inside a nested value. Whole-struct values, `show b` and field assignment
+// stay refused (see refuse/struct_show_nested_field.sa and friends).
+struct A { n, m }
+struct B { tag, inner }
+struct S { t }
+struct W { s }
+make bump(v: num) -> num {
+  hold b = B { v, A { v, v + 1 } }
+  show b.inner.n
+  give b.inner.m + b.inner.n
+}
+hold a = A { 2, 3 }
+hold b = B { 9, A { 4, 5 } }
+show b.tag
+show b.inner.n
+show b.inner.m
+show b.inner.n * 2
+show bump(6)
+hold w = W { S { "hi" } }
+show w.s.t
+hold bn = B { tag: 1, inner: A { n: 7, m: 8 } }
+show bn.inner.m

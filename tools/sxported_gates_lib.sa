@@ -522,6 +522,180 @@ make pg_test_seed_list_sequence() -> num {
   give 0
 }
 
+make pg_native_gc_reject_descriptor(root: str, original: str, tag_at: num, name: str, descriptor: num) -> num {
+  hold image = []
+  hold size = read_bytes(original, image)
+  when size <= 4096 + tag_at + 7 { give gl_fail("native GC probe ELF has no complete descriptor") }
+  hold value = descriptor
+  hold i = 0
+  while i < 8 {
+    hold byte_value = value % 256
+    image[4096 + tag_at + i] = byte_value
+    value = (value - byte_value) / 256
+    i = i + 1
+  }
+  hold probe = concat(root, concat("/", concat(name, ".elf")))
+  hold wrote = gl_assert_eq_num(write_bytes(probe, image), 1, concat("write malformed GC probe: ", name))
+  hold chmod = pg_command(concat("chmod 0755 ", gl_sh_quote(probe)), concat("make malformed GC probe executable: ", name))
+  hold out_path = concat(root, concat("/", concat(name, ".out")))
+  hold err_path = concat(root, concat("/", concat(name, ".err")))
+  hold command = concat(gl_sh_quote(probe), concat(" >", concat(gl_sh_quote(out_path), concat(" 2>", gl_sh_quote(err_path)))))
+  hold status = run_command(command)
+  when status == 0 { give gl_fail(concat("native GC accepted malformed layout: ", name)) }
+  hold diagnostic = gl_assert_eq_str(read_file(err_path), "sx: unsupported native GC layout\n", concat("native GC refusal diagnostic: ", name))
+  hold quiet = gl_assert_eq_num(path_size(out_path), 0, concat("native GC refusal stdout: ", name))
+  give 0
+}
+
+make pg_test_native_gc_layout_refusals() -> num {
+  hold root = "selfhost/seed_tests/native_gc_layout"
+  hold dir = gl_ensure_dir(root)
+  hold source = "selfhost/seed_tests/native_gc_layout.sa"
+  hold src = gl_must_write(source, "struct P { label }\nstruct Leaf { n, label }\nstruct Packet { label, n, xs, child }\nhold probe = P { label: concat(\"a\", \"b\") }\nhold leaf = Leaf { n: 3, label: concat(\"nested\", \"-leaf\") }\nhold packet = Packet { label: concat(\"packet\", \"-root\"), n: 7, xs: [4, 5], child: leaf }\nhold collected = gc()\nshow packet.label\nshow packet.n\nshow packet.child.label\nshow len(packet.xs)\nshow \"continued\"\n")
+  hold original = concat(root, "/original.elf")
+  hold compile_log = concat(root, "/compile.log")
+  hold cmd = concat("SX_LINK_DUMP=", gl_sh_quote(root))
+  cmd = concat(cmd, concat(" ./selfhost/native_aot ", gl_sh_quote(source)))
+  cmd = concat(cmd, concat(" ", gl_sh_quote(original)))
+  when gl_run_merged(cmd, compile_log) != 0 { give gl_fail("native GC layout probe did not compile") }
+
+  hold original_output = gl_assert_out(gl_sh_quote(original), "packet-root\n7\nnested-leaf\n2\ncontinued", concat(root, "/original.out"))
+  hold code = []
+  hold code_size = read_bytes(concat(root, "/code.bin"), code)
+  hold tag_at = 0 - 1
+  hold tag_hits = 0
+  hold leaf_hits = 0
+  hold packet_hits = 0
+  hold expected_p = 262150
+  hold expected_leaf = 524298
+  hold expected_packet = 1048630
+  hold i = 0
+  // P is a one-field string (mask 0b0001); Leaf is (num, str), so only
+  // bit 1 is set; Packet is (str, num, list, struct), mask 0b1101. Decode
+  // each emitted mov rsi, imm64 and require the exact compiler-derived maps.
+  while i + 10 <= code_size {
+    when code[i] == 72 && code[i + 1] == 190 {
+      hold descriptor = 0
+      hold factor = 1
+      hold byte_i = 0
+      while byte_i < 8 {
+        descriptor = descriptor + code[i + 2 + byte_i] * factor
+        factor = factor * 256
+        byte_i = byte_i + 1
+      }
+      when descriptor == expected_p {
+        tag_at = i + 2
+        tag_hits = tag_hits + 1
+      }
+      when descriptor == expected_leaf { leaf_hits = leaf_hits + 1 }
+      when descriptor == expected_packet { packet_hits = packet_hits + 1 }
+    }
+    i = i + 1
+  }
+  when tag_hits != 1 { give gl_fail("native GC one-field descriptor encoding was not unique") }
+  when leaf_hits != 1 { give gl_fail("native GC mixed num/str field bitmap is not exact") }
+  when packet_hits != 1 { give gl_fail("native GC mixed str/num/list/struct field bitmap is not exact") }
+  hold original_check = []
+  when read_bytes(original, original_check) <= 4096 + tag_at + 7 { give gl_fail("native GC test ELF has no complete descriptor") }
+
+  // Mutate only P's compiler-emitted 8-byte descriptor. Each malformed map
+  // must fail before any stdout, with the exact native-layout diagnostic.
+  hold unknown_kind = pg_native_gc_reject_descriptor(root, original, tag_at, "unknown-kind", 262151)
+  hold bad_map = pg_native_gc_reject_descriptor(root, original, tag_at, "bad-map", 262158)
+  hold zero_count = pg_native_gc_reject_descriptor(root, original, tag_at, "zero-count", 6)
+  hold oversized_count = pg_native_gc_reject_descriptor(root, original, tag_at, "count-17", 4456454)
+  hold reserved = pg_native_gc_reject_descriptor(root, original, tag_at, "reserved-bit", 8650758)
+  hold short_extent = pg_native_gc_reject_descriptor(root, original, tag_at, "short-extent", 4194306)
+  give 0
+}
+
+make pg_native_map_u64le(bytes: list, off: num) -> num {
+  hold value = 0
+  hold factor = 1
+  hold i = 0
+  while i < 8 {
+    value = value + bytes[off + i] * factor
+    factor = factor * 256
+    i = i + 1
+  }
+  give value
+}
+
+make pg_test_native_stack_maps(root: str) -> num {
+  hold dir = gl_ensure_dir(root)
+  hold source = "selfhost/native_stack_map_gc_test.sa"
+  hold original = concat(root, "/stack_maps.elf")
+  hold compile_env = concat("SX_LINK_DUMP=", gl_sh_quote(root))
+  hold command = concat(compile_env, " ./selfhost/native_aot ")
+  command = concat(command, concat(gl_sh_quote(source), concat(" ", gl_sh_quote(original))))
+  hold compile = gl_run_merged(command, concat(root, "/compile.log"))
+  when compile != 0 { give gl_fail("native stack-map fixture did not compile") }
+  hold expected = "4\nframe-chain-returned"
+  hold original_out = gl_assert_out(gl_sh_quote(concat("./", original)), expected, concat(root, "/original.out"))
+
+  hold data = []
+  hold data_size = read_bytes(concat(root, "/data.bin"), data)
+  when data_size <= 37016 { give gl_fail("native stack-map fixture has no map data") }
+  // Frame descriptors follow the reserved GC diagnostic at data offset 37000;
+  // this x86-64 linker places the data image at ELF file offset 0x4000.
+  hold image = []
+  hold image_size = read_bytes(original, image)
+  when image_size < 16384 + data_size { give gl_fail("native stack-map ELF has no complete data segment") }
+  hold scan = 37000
+  hold map_hits = 0
+  hold recursive_hits = 0
+  hold dropped_hits = 0
+  while scan + 16 <= data_size {
+    hold frame_bytes = pg_native_map_u64le(data, scan)
+    hold root_count = pg_native_map_u64le(data, scan + 8)
+    hold valid = 1
+    when frame_bytes < 32 || frame_bytes > 65536 || frame_bytes % 16 != 0 { valid = 0 }
+    when root_count == 0 || root_count > 64 { valid = 0 }
+    when valid == 1 && scan + 16 + root_count * 8 > data_size { valid = 0 }
+    hold slot_i = 0
+    while valid == 1 && slot_i < root_count {
+      hold distance = pg_native_map_u64le(data, scan + 16 + slot_i * 8)
+      when distance < 24 || distance > frame_bytes || distance % 8 != 0 { valid = 0 }
+      slot_i = slot_i + 1
+    }
+    when valid == 1 {
+      // The recursive fixture maps text/scratch at rbp-32/-40; the returning
+      // frame maps its dead local at rbp-24. Zero only root counts in the copy.
+      when frame_bytes == 64 && root_count == 2 && pg_native_map_u64le(data, scan + 16) == 32 && pg_native_map_u64le(data, scan + 24) == 40 {
+        recursive_hits = recursive_hits + 1
+      }
+      when frame_bytes == 48 && root_count == 1 && pg_native_map_u64le(data, scan + 16) == 24 {
+        dropped_hits = dropped_hits + 1
+      }
+      hold byte_i = 0
+      while byte_i < 8 {
+        image[16384 + scan + 8 + byte_i] = 0
+        byte_i = byte_i + 1
+      }
+      map_hits = map_hits + 1
+    }
+    scan = scan + 8
+  }
+  when map_hits != 2 || recursive_hits != 1 || dropped_hits != 1 {
+    give gl_fail("native stack-map descriptors did not match typed frame slots")
+  }
+
+  hold disabled = concat(root, "/stack_maps_disabled.elf")
+  hold wrote = gl_assert_eq_num(write_bytes(disabled, image), 1, "write map-disabled stack-map control")
+  hold mode = pg_command(concat("chmod 0755 ", gl_sh_quote(disabled)), "make map-disabled stack-map control executable")
+  hold disabled_out = concat(root, "/disabled.out")
+  hold disabled_err = concat(root, "/disabled.err")
+  hold run_cmd = concat("LC_ALL=C ", gl_sh_quote(concat("./", disabled)))
+  run_cmd = concat(run_cmd, concat(" > ", gl_sh_quote(disabled_out)))
+  run_cmd = concat(run_cmd, concat(" 2> ", gl_sh_quote(disabled_err)))
+  hold status = run_command(run_cmd)
+  when status != 0 { give gl_fail("map-disabled native GC control terminated unexpectedly") }
+  when string_eq(gl_strip_trailing_nl(read_file(disabled_out)), expected) == 1 {
+    give gl_fail("native GC preserved roots without the emitted frame maps")
+  }
+  give 0
+}
+
 make pg_test_list_struct_fields() -> num {
   hold p0 = gl_ensure_dir("selfhost/seed_tests")
   hold p1 = pg_emit_stream(0, "selfhost/list_struct_fields_test.sa", "selfhost/seed_tests/list_struct_seed.c", 0, "selfhost/seed_tests/list_struct_seed.c.emit.log", "selfhost/seed_tests/list_struct_seed.c.err")
@@ -533,12 +707,17 @@ make pg_test_list_struct_fields() -> num {
   hold p7 = pg_emit_stream(2, "selfhost/list_struct_fields_test.sa", "selfhost/seed_tests/list_struct_native", 0, "selfhost/seed_tests/list_struct_native.emit.log", "selfhost/seed_tests/list_struct_native.err")
   hold p8 = gl_assert_out("./selfhost/seed_tests/list_struct_native", "5\n2\n3\n5\n7\n11\n28\n5", "selfhost/seed_tests/sxported.stdout")
   hold p9 = pg_emit_stream(2, "selfhost/list_struct_fields_gc_test.sa", "selfhost/seed_tests/list_struct_gc", 0, "selfhost/seed_tests/list_struct_gc.emit.log", "selfhost/seed_tests/list_struct_gc.err")
-  hold p10 = gl_assert_out("./selfhost/seed_tests/list_struct_gc", "gc-ok\n5\n4\n5\n6\n7\n8", "selfhost/seed_tests/sxported.stdout")
+  hold p10 = gl_assert_out("./selfhost/seed_tests/list_struct_gc", "gc-ok\n7\npacket-root\nnested-root\n5\n4\n5\n6\n7\n8", "selfhost/seed_tests/sxported.stdout")
+  hold frame_map = pg_test_native_stack_maps("selfhost/seed_tests/native_stack_map_gc_maps")
   hold p11 = gl_must_write("selfhost/seed_tests/list_struct_conflict.sa", "struct P { xs }\nhold p = P { xs: [1] }\nhold q = P { xs: 2 }\n")
   hold p12 = pg_expect_failure("./selfhost/seed/sxc_seed_min selfhost/seed_tests/list_struct_conflict.sa >selfhost/seed_tests/list_struct_conflict_seed.c 2>selfhost/seed_tests/list_struct_conflict_seed.err", "test-list-struct-fields refusal")
   hold p13 = pg_contains("selfhost/seed_tests/list_struct_conflict_seed.err", "earlier literal")
   hold p14 = pg_expect_failure("./selfhost/native_aot selfhost/seed_tests/list_struct_conflict.sa selfhost/seed_tests/list_struct_conflict_native >selfhost/seed_tests/list_struct_conflict_native.out 2>selfhost/seed_tests/list_struct_conflict_native.err", "test-list-struct-fields refusal")
   hold p15 = pg_contains("selfhost/seed_tests/list_struct_conflict_native.err", "two different types")
+  hold empty_layout = gl_must_write("selfhost/seed_tests/native_gc_empty_layout.sa", "struct Empty {}\nhold e = Empty {}\n")
+  hold p16 = pg_expect_failure("./selfhost/native_aot selfhost/seed_tests/native_gc_empty_layout.sa selfhost/seed_tests/native_gc_empty_layout > /dev/null 2>selfhost/seed_tests/native_gc_empty_layout.err", "native GC refuses zero-field struct layout")
+  hold p17 = pg_contains("selfhost/seed_tests/native_gc_empty_layout.err", "native GC struct 'Empty' needs 1..16 fields")
+  hold p18 = pg_test_native_gc_layout_refusals()
   give 0
 }
 

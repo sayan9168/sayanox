@@ -1,0 +1,150 @@
+===== /tmp/g_test-stdlib-channel.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-channel
+[OK] sxbuild target: test-stdlib-channel
+
+===== /tmp/g_test-stdlib-http-client.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-http-client
+[OK] sxbuild target: test-stdlib-http-client
+
+===== /tmp/g_test-stdlib-image-png.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-image-png
+[OK] sxbuild target: test-stdlib-image-png
+
+===== /tmp/g_test-stdlib-net.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-net
+[OK] sxbuild target: test-stdlib-net
+
+===== /tmp/g_test-stdlib-process.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+sh: 1: kill: No such process
+
+/bin/sh: 1: kill: No such process
+
+[OK] Sayanox gate: test-stdlib-process
+[OK] sxbuild target: test-stdlib-process
+
+===== /tmp/g_test-stdlib-signal.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-signal
+[OK] sxbuild target: test-stdlib-signal
+
+===== /tmp/g_test-stdlib-sqlite.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-sqlite
+[OK] sxbuild target: test-stdlib-sqlite
+
+===== /tmp/g_test-stdlib-thread.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-thread
+[OK] sxbuild target: test-stdlib-thread
+
+===== /tmp/g_test-stdlib-toml.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-toml
+[OK] sxbuild target: test-stdlib-toml
+
+===== /tmp/g_test-stdlib-xml.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-xml
+[OK] sxbuild target: test-stdlib-xml
+
+===== /tmp/g_test-stdlib-yaml.log =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-yaml
+[OK] sxbuild target: test-stdlib-yaml
+
+
+===== ./sx target test-remaining-stdlib (the aggregate .github/workflows/ci.yml runs; all 19 xq gates incl. the 12 new) =====
+[OK] verify-seed: Sayanox frontend/runtime and explicit native anchor
+[OK] checked-in compiler and module sources verified
+bootstrap/sxc_native.bin: OK
+[OK] native Sayanox bootstrap: pinned anchor == source-built fixed point; no C compiler/seed used
+[OK] seed compiler built entirely from Sayanox; no C seed/compiler used
+[OK] checked-in compiler and module sources verified
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-interpolation
+[OK] Sayanox gate: test-stdlib
+[OK] Sayanox gate: test-stdlib-growth
+[OK] Sayanox gate: test-stdlib-list-search
+[OK] Sayanox gate: test-stdlib-crypto
+[OK] Sayanox gate: test-stdlib-json-deep
+[OK] Sayanox gate: test-stdlib-json-write
+[OK] native tool: sxirexec
+[OK] native tool: emit_to_ir
+[OK] Sayanox gate: test-stdlib-modules
+[OK] Sayanox gate: test-gen2-gaps
+[OK] Sayanox gate: test-native-emit-split
+[OK] Sayanox gate: test-seed-bootstrap-budget
+[OK] Sayanox gate: test-ci-shape
+[OK] Sayanox gate: test-stdlib-math-adv
+[OK] Sayanox gate: test-stdlib-signal
+[OK] Sayanox gate: test-stdlib-xml
+[OK] Sayanox gate: test-stdlib-yaml
+[OK] Sayanox gate: test-stdlib-toml
+[OK] Sayanox gate: test-stdlib-net
+[OK] Sayanox gate: test-stdlib-thread
+[OK] Sayanox gate: test-stdlib-channel
+sh: 1: kill: No such process
+
+/bin/sh: 1: kill: No such process
+
+[OK] Sayanox gate: test-stdlib-process
+[OK] Sayanox gate: test-stdlib-sqlite
+[OK] Sayanox gate: test-stdlib-image-png
+[OK] Sayanox gate: test-stdlib-http-client
+[OK] sxbuild target: test-remaining-stdlib
+
+
+===== guarded simulation: ./sx ci-guard armed (RUNNER_TEMP/GITHUB_PATH fakes), PATH shimmed, SAYANOX_SKIP_R07_SOCKETS=1, then ./sx target test-remaining-stdlib and ./sx ci-guard-check =====
+[OK] native tool: native_aot
+[OK] native tool: sxgates
+[OK] Sayanox gate: test-stdlib-interpolation
+[OK] Sayanox gate: test-stdlib
+[OK] Sayanox gate: test-stdlib-growth
+[OK] Sayanox gate: test-stdlib-list-search
+[OK] Sayanox gate: test-stdlib-crypto
+[OK] Sayanox gate: test-stdlib-json-deep
+[OK] Sayanox gate: test-stdlib-json-write
+[OK] native tool: sxirexec
+[OK] native tool: emit_to_ir
+[OK] Sayanox gate: test-stdlib-modules
+[OK] Sayanox gate: test-gen2-gaps
+[OK] Sayanox gate: test-native-emit-split
+[OK] Sayanox gate: test-seed-bootstrap-budget
+[OK] Sayanox gate: test-ci-shape
+[OK] Sayanox gate: test-stdlib-math-adv
+[OK] Sayanox gate: test-stdlib-signal
+[OK] Sayanox gate: test-stdlib-xml
+[OK] Sayanox gate: test-stdlib-yaml
+[OK] Sayanox gate: test-stdlib-toml
+[OK] Sayanox gate: test-stdlib-net
+[OK] Sayanox gate: test-stdlib-thread
+[OK] Sayanox gate: test-stdlib-channel
+sh: 1: kill: No such process
+
+/bin/sh: 1: kill: No such process
+
+[OK] Sayanox gate: test-stdlib-process
+[OK] Sayanox gate: test-stdlib-sqlite
+[OK] Sayanox gate: test-stdlib-image-png
+[OK] Sayanox gate: test-stdlib-http-client
+[OK] sxbuild target: test-remaining-stdlib
+
+--- ci-guard-check ---
+[OK] no forbidden bootstrap runtime/network/build-tool invocation

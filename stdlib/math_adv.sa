@@ -1,0 +1,285 @@
+// stdlib/math_adv.sa -- advanced math utilities: complex numbers, small dense
+// matrices and basic statistics (pure Sayanox, no external dependencies).
+//
+// Shapes (deliberate, documented):
+//   * A complex value is a `Cx` struct with numeric `re`/`im` fields; build one
+//     with complex_new(re, im). Arithmetic never mutates its inputs.
+//   * A matrix is an `Mtx` struct: `rows`, `cols` and one flat row-major
+//     numeric `data` list of exactly rows*cols cells (the language has no
+//     list-of-lists). matrix_new validates the shape; an invalid matrix has
+//     rows 0 and data [] and matrix_valid reports 0. Size bound: 64x64
+//     (4096 cells); larger shapes are refused as invalid.
+//   * Statistics take a flat numeric list. The standard deviation is the
+//     POPULATION form sqrt(sum((x - mean)^2) / n); mean/median/stddev of an
+//     empty list answer 0, and the median of an even count averages the two
+//     middle values after sorting.
+// Limits: complex division by a zero divisor answers complex_new(0, 0) (a
+// documented refusal marker, not NaN); sqrt is Newton's method with a fixed
+// iteration cap, and negative inputs answer 0. Results are doubles printed in
+// the language's %g form (6 significant digits), so fixtures use inputs whose
+// results are exactly representable. No floating-point accumulation order is
+// promised beyond deterministic single-threaded evaluation.
+
+struct Cx {
+  re
+  im
+}
+
+struct Mtx {
+  rows
+  cols
+  data
+}
+
+// Layout witnesses: the published compiler requires a concrete field layout
+// before functions read or construct these structs.
+hold ma_cx_witness = Cx { re: 0, im: 0 }
+hold ma_mtx_data0 = [0]
+hold ma_mtx_witness = Mtx { rows: 1, cols: 1, data: ma_mtx_data0 }
+
+// seed-min refuses a struct literal directly inside `give`; build first.
+make ma_invalid_mtx() -> Mtx {
+  hold empty = []
+  hold out = Mtx { rows: 0, cols: 0, data: empty }
+  give out
+}
+
+// --- complex -------------------------------------------------------------
+
+make complex_new(re: num, im: num) -> Cx {
+  hold out = Cx { re: re, im: im }
+  give out
+}
+
+make complex_add(a: Cx, b: Cx) -> Cx {
+  hold re = a.re + b.re
+  hold im = a.im + b.im
+  hold out = Cx { re: re, im: im }
+  give out
+}
+
+make complex_sub(a: Cx, b: Cx) -> Cx {
+  hold re = a.re - b.re
+  hold im = a.im - b.im
+  hold out = Cx { re: re, im: im }
+  give out
+}
+
+// (a + bi)(c + di) = (ac - bd) + (ad + bc)i.
+make complex_mul(a: Cx, b: Cx) -> Cx {
+  hold re = a.re * b.re - a.im * b.im
+  hold im = a.re * b.im + a.im * b.re
+  hold out = Cx { re: re, im: im }
+  give out
+}
+
+make complex_conj(a: Cx) -> Cx {
+  hold re = a.re
+  hold im = 0 - a.im
+  hold out = Cx { re: re, im: im }
+  give out
+}
+
+// Newton sqrt over the squared magnitude; exact for Pythagorean triples in
+// the %g form the fixtures print.
+make ma_sqrt(v: num) -> num {
+  when v <= 0 {
+    give 0
+  }
+  hold x = v
+  when x < 1 {
+    x = 1
+  }
+  hold i = 0
+  while i < 128 {
+    hold t = v / x
+    x = (x + t) / 2
+    i = i + 1
+  }
+  give x
+}
+
+make complex_abs(a: Cx) -> num {
+  give ma_sqrt(a.re * a.re + a.im * a.im)
+}
+
+make ma_invalid_cx() -> Cx {
+  hold out = Cx { re: 0, im: 0 }
+  give out
+}
+
+// Multiplying by the conjugate over |b|^2; a zero divisor answers (0, 0).
+// The min dialect refuses parenthesized expressions over struct/list names and
+// refuses struct fields inside a struct literal, so each step is a plain
+// numeric local: split before every division.
+make complex_div(a: Cx, b: Cx) -> Cx {
+  hold d = b.re * b.re + b.im * b.im
+  when d == 0 {
+    give ma_invalid_cx()
+  }
+  hold n1 = a.re * b.re
+  hold n2 = a.im * b.im
+  hold n = n1 + n2
+  hold re = n / d
+  hold m1 = a.im * b.re
+  hold m2 = a.re * b.im
+  hold m = m1 - m2
+  hold im = m / d
+  hold out = Cx { re: re, im: im }
+  give out
+}
+
+// --- matrices ------------------------------------------------------------
+
+make matrix_new(rows: num, cols: num, data: list) -> Mtx {
+  when rows < 1 or cols < 1 or rows > 64 or cols > 64 {
+    give ma_invalid_mtx()
+  }
+  when len(data) != rows * cols {
+    give ma_invalid_mtx()
+  }
+  hold flat = []
+  hold i = 0
+  while i < len(data) {
+    flat = push(flat, data[i])
+    i = i + 1
+  }
+  hold out = Mtx { rows: rows, cols: cols, data: flat }
+  give out
+}
+
+make matrix_valid(m: Mtx) -> num {
+  when m.rows >= 1 and m.cols >= 1 and len(m.data) == m.rows * m.cols {
+    give 1
+  }
+  give 0
+}
+
+make matrix_get(m: Mtx, r: num, c: num) -> num {
+  when matrix_valid(m) == 0 or r < 0 or c < 0 or r >= m.rows or c >= m.cols {
+    give 0
+  }
+  hold data = m.data
+  give data[r * m.cols + c]
+}
+
+// Columns become rows: the result is cols x rows over the same row-major walk.
+make matrix_transpose(m: Mtx) -> Mtx {
+  when matrix_valid(m) == 0 {
+    give ma_invalid_mtx()
+  }
+  hold out = []
+  hold c = 0
+  while c < m.cols {
+    hold r = 0
+    while r < m.rows {
+      out = push(out, matrix_get(m, r, c))
+      r = r + 1
+    }
+    c = c + 1
+  }
+  hold nr = m.cols
+  hold nc = m.rows
+  hold result = Mtx { rows: nr, cols: nc, data: out }
+  give result
+}
+
+// (a: p x q) * (b: q x r) -> (p x r); a shape mismatch answers the invalid
+// matrix instead of guessing a layout.
+make matrix_multiply(a: Mtx, b: Mtx) -> Mtx {
+  when matrix_valid(a) == 0 or matrix_valid(b) == 0 or a.cols != b.rows {
+    give ma_invalid_mtx()
+  }
+  hold out = []
+  hold r = 0
+  while r < a.rows {
+    hold c = 0
+    while c < b.cols {
+      hold s = 0
+      hold k = 0
+      while k < a.cols {
+        s = s + matrix_get(a, r, k) * matrix_get(b, k, c)
+        k = k + 1
+      }
+      out = push(out, s)
+      c = c + 1
+    }
+    r = r + 1
+  }
+  hold nr = a.rows
+  hold nc = b.cols
+  hold result = Mtx { rows: nr, cols: nc, data: out }
+  give result
+}
+
+// --- statistics ----------------------------------------------------------
+
+make stat_mean(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    s = s + xs[i]
+    i = i + 1
+  }
+  give s / len(xs)
+}
+
+// Insertion sort of a copy; the input list is never reordered in place.
+make ma_sort(xs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    hold placed = []
+    hold done = 0
+    hold j = 0
+    while j < len(out) {
+      when done == 0 and v < out[j] {
+        placed = push(placed, v)
+        done = 1
+      }
+      placed = push(placed, out[j])
+      j = j + 1
+    }
+    when done == 0 {
+      placed = push(placed, v)
+    }
+    out = placed
+    i = i + 1
+  }
+  give out
+}
+
+make stat_median(xs: list) -> num {
+  hold ys = ma_sort(xs)
+  hold n = len(ys)
+  when n == 0 {
+    give 0
+  }
+  when n % 2 == 1 {
+    give ys[(n - 1) / 2]
+  }
+  hold lo = ys[n / 2 - 1]
+  hold hi = ys[n / 2]
+  hold s = lo + hi
+  give s / 2
+}
+
+// Population standard deviation; empty or single-element input answers 0.
+make stat_stddev(xs: list) -> num {
+  when len(xs) == 0 {
+    give 0
+  }
+  hold m = stat_mean(xs)
+  hold s = 0
+  hold i = 0
+  while i < len(xs) {
+    hold d = xs[i] - m
+    s = s + d * d
+    i = i + 1
+  }
+  give ma_sqrt(s / len(xs))
+}

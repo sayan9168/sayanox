@@ -1,0 +1,85 @@
+// Self-host test: stdlib/thread.sa (spawn/join over child processes;
+// gen2/native -- seed-min refuses spawn/child_close).
+use "stdlib/thread.sa"
+
+
+make istr(v: num) -> str {
+  when v == 1 {
+    give "1"
+  }
+  give "0"
+}
+
+hold fails = 0
+hold ok = 0
+
+// /bin/true exits 0 immediately.
+hold t1 = thread_spawn("/bin/true")
+ok = 0
+when t1 > 0 {
+  when thread_join(t1) == 0 {
+    ok = 1
+  }
+}
+show concat("join.true=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// /bin/false exits 1.
+hold t2 = thread_spawn("/bin/false")
+ok = 0
+when t2 > 0 {
+  when thread_join(t2) == 1 {
+    ok = 1
+  }
+}
+show concat("join.false=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// A joined handle can be reused for a new spawn (join reaps).
+hold t3 = thread_spawn("/bin/true")
+ok = 0
+when t3 > 0 {
+  when thread_join(t3) == 0 {
+    ok = 1
+  }
+}
+show concat("reuse=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+// Refusals.
+ok = 0
+when thread_spawn("") == 0 {
+  ok = 1
+}
+show concat("spawn.empty=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when thread_join(0) == 0 - 1 {
+  ok = 1
+}
+show concat("join.invalid=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+ok = 0
+when thread_join(99) == 0 - 1 {
+  ok = 1
+}
+show concat("join.range=", istr(ok))
+when ok != 1 {
+  fails = fails + 1
+}
+
+when fails == 0 {
+  show "thread-done"
+}

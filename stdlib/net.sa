@@ -797,3 +797,133 @@ make net_socket_close(handle: num) -> num {
   }
   give 0
 }
+
+
+// --- classic socket_* names ----------------------------------------------
+// Thin wrappers over the net_* relay API. The relay child (spawn/getenv)
+// is refused by seed-min, so these run on gen2/native only -- the same
+// capability boundary as the rest of this module.
+
+// socket_connect(host, port) -> handle, or 0. Literal IPv4 only (no DNS);
+// use dns_resolve first for names.
+make socket_connect(host: str, port: num) -> num {
+  give net_tcp_connect(host, port)
+}
+
+// socket_send(handle, data, size) -> bytes sent (first `size` bytes of
+// data, clamped to its length), or -1. Cap is the relay's 4096.
+make socket_send(handle: num, data: str, size: num) -> num {
+  when size <= 0 {
+    give 0 - 1
+  }
+  hold n = size
+  when n > len(data) {
+    n = len(data)
+  }
+  when n > 4096 {
+    n = 4096
+  }
+  hold payload = net_socket_slice(data, 0, n)
+  give net_socket_send(handle, payload)
+}
+
+// socket_recv(handle, size) -> payload bytes, or "" on EOF/error. size is
+// 1..4096; the full framed result (status/length header included) stays
+// available through net_socket_recv.
+make socket_recv(handle: num, size: num) -> str {
+  hold frame = net_socket_recv(handle, size)
+  when net_socket_frame_status(frame) != 1 {
+    give ""
+  }
+  give net_socket_frame_data(frame)
+}
+
+// socket_close(handle) -> 1 when the relay child exited cleanly.
+make socket_close(handle: num) -> num {
+  give net_socket_close(handle)
+}
+
+// --- dns_resolve ---------------------------------------------------------
+
+// First whitespace-delimited token of text that parses as IPv4, or "".
+make dns_first_ip(text: str) -> str {
+  hold n = len(text)
+  hold i = 0
+  hold go = 1
+  while go == 1 {
+    when i >= n {
+      go = 0
+    }
+    when go == 1 {
+      hold tok = ""
+      hold reading = 1
+      while reading == 1 {
+        when i >= n {
+          reading = 0
+        }
+        when reading == 1 {
+          hold c = net_socket_slice(text, i, i + 1)
+          hold is_space = 0
+          when string_eq(c, " ") == 1 {
+            is_space = 1
+          }
+          when string_eq(c, "\t") == 1 {
+            is_space = 1
+          }
+          when string_eq(c, "\n") == 1 {
+            is_space = 1
+          }
+          when is_space == 1 {
+            reading = 0
+          }
+          when is_space == 0 {
+            tok = concat(tok, c)
+            i = i + 1
+          }
+        }
+      }
+      when len(tok) > 0 {
+        when len(net_ipv4_parse(tok)) == 4 {
+          give tok
+        }
+      }
+      when i < n {
+        i = i + 1
+      }
+    }
+  }
+  give ""
+}
+
+// dns_resolve(host) -> first IPv4 answer, or "".
+//   * literal IPv4 and `localhost` resolve locally, no helper needed;
+//   * other names run `getent ahosts <host>` with stdout redirected to a
+//     fixed temp file (single-flight: concurrent lookups share it), then
+//     the first IPv4 token of the answer is returned.
+// Requires `getent`, run_command and read_file (gen2/native; seed-min
+// refuses run_command). Hosts failing net_hostname_valid -- anything with
+// shell metacharacters -- are refused before the command is built. No
+// getent, no answer or an unavailable shell all give "".
+make dns_resolve(host: str) -> str {
+  when len(host) == 0 {
+    give ""
+  }
+  when len(net_ipv4_parse(host)) == 4 {
+    give host
+  }
+  when string_eq(host, "localhost") == 1 {
+    give "127.0.0.1"
+  }
+  when net_hostname_valid(host) == 0 {
+    give ""
+  }
+  hold tmp = "/tmp/sx_dns_resolve.txt"
+  hold cmd = concat("getent ahosts ", concat(host, concat(" > ", concat(tmp, " 2>/dev/null"))))
+  hold status = run_command(cmd)
+  hold out = ""
+  when status == 0 {
+    out = read_file(tmp)
+  }
+  hold cleaned = run_command(concat("rm -f ", tmp))
+  give dns_first_ip(out)
+}

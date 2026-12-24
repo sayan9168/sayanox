@@ -1,0 +1,40 @@
+// R02: integer-width call-site forms on native32 (all three targets).
+//
+// A make whose `give` is run-time arithmetic may return the C lanes' double
+// when every call site consumes the result as an FP operand: `f() + 1` in a
+// `show`, a held `f() * 2`, an assignment through an existing double slot, a
+// top-level `when` condition, or a whole-call `show` in a body. The consumer
+// scan widened `twice` for those sites, so its block moved here from the
+// composite fp_expr fixture, which then fit the i386 two-page code budget
+// again.
+//
+// The oracle is `fp_call_width.want`, produced by the C lane; runtime-FP
+// programs carry target-specific helper data, so this joins the runtime-FP
+// oracle family instead of the cross-ISA data comparison.
+hold n = 7
+hold f = 1.5
+make twice(k: num) -> num {
+  give k + k
+}
+show twice(3) / 4
+show twice(n) + f
+// the integer-width call-site forms: square's result crosses32 bits
+make square(v: num) -> num {
+  give v * v
+}
+hold a = 46341
+show square(a) + 1
+hold y = square(a) * 2
+show y
+y = square(a) + 3
+show y
+show 1 + square(a)
+when square(a) + 1 > 0 {
+  show 7
+}
+make report(v: num) -> num {
+  show square(v)
+  give v
+}
+show report(46341)
+show square(3) + 1

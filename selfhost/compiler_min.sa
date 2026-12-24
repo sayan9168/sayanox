@@ -1421,6 +1421,144 @@ make sxstructfields(sdefs: str, typename: str) -> str {
   give ""
 }
 
+// The C-output collectors use a shadow-root frame with one slot per managed
+// pointer value. Slots are generated from checked variable kinds; struct
+// values contribute only their string/list leaves, in declaration order.
+// The delimiter-marked table is compiler metadata, not emitted user text.
+make sxroot_index(table: str, name: str) -> num {
+  hold value = sxelookup(table, name, "=")
+  when len(value) == 0 { give -1
+  }
+  hold i = 0
+  hold result = 0
+  while i < len(value) && sx_index(value, i) >= 48 && sx_index(value, i) <= 57 {
+    result = result * 10 + sx_index(value, i) - 48
+    i = i + 1
+  }
+  when i == 0 { give -1
+  }
+  give result
+}
+make sxroot_struct_fields(sdefs: str, ftypes: str, typename: str, base: str, depth: num) -> str {
+  when depth >= 32 { give chr(2)
+  }
+  hold fields = sxstructfields(sdefs, typename)
+  when len(fields) == 0 { give chr(2)
+  }
+  hold out = ""
+  hold start = 0
+  hold i = 0
+  while i <= len(fields) {
+    when i == len(fields) || sx_index(fields, i) == 44 {
+      hold field = sxeslice(fields, start, i)
+      hold key = concat(typename, concat(".", field))
+      hold kind = sxelookup(ftypes, key, "=")
+      hold path = concat(base, concat(".", field))
+      when string_eq(kind, "1") {
+        out = concat(out, concat("|", concat(path, "=1|")))
+      } otherwise {
+        when string_eq(kind, "3") {
+          out = concat(out, concat("|", concat(path, "=2|")))
+        } otherwise {
+          when len(kind) > 2 && sx_index(kind, 0) == 50 && sx_index(kind, 1) == 58 {
+            hold nested = sxroot_struct_fields(sdefs, ftypes, sxeslice(kind, 2, len(kind)), path, depth + 1)
+            out = concat(out, nested)
+          } otherwise {
+            when string_eq(kind, "0") == 0 { out = concat(out, chr(2)) }
+          }
+        }
+      }
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+make sxroot_add_fields(table: str, kinds: str, count: num, fields: str) -> str {
+  hold outtable = table
+  hold outkinds = kinds
+  hold outcount = count
+  hold i = 0
+  hold n = len(fields)
+  while i < n {
+    when sx_index(fields, i) == 124 {
+      hold begin = i + 1
+      hold equal = begin
+      while equal < n && sx_index(fields, equal) != 61 { equal = equal + 1 }
+      hold end = equal + 1
+      while end < n && sx_index(fields, end) != 124 { end = end + 1 }
+      when equal < n && end < n {
+        hold name = sxeslice(fields, begin, equal)
+        hold kind = sx_index(fields, equal + 1)
+        outtable = concat(outtable, concat("|", concat(name, concat("=", concat(sxedigits(outcount), "|")))))
+        outkinds = concat(outkinds, chr(kind))
+        outcount = outcount + 1
+        i = end
+      }
+    }
+    i = i + 1
+  }
+  hold result = concat(outtable, chr(1))
+  result = concat(result, outkinds)
+  result = concat(result, chr(1))
+  result = concat(result, sxedigits(outcount))
+  give result
+}
+make sxroot_sync_prefix(table: str, arrayname: str, prefix: str) -> str {
+  hold out = ""
+  hold want = concat(prefix, ".")
+  hold i = 0
+  hold n = len(table)
+  while i < n {
+    when sx_index(table, i) == 124 {
+      hold begin = i + 1
+      hold equal = begin
+      while equal < n && sx_index(table, equal) != 61 { equal = equal + 1 }
+      hold end = equal + 1
+      while end < n && sx_index(table, end) != 124 { end = end + 1 }
+      when equal < n && end < n {
+        hold name = sxeslice(table, begin, equal)
+        when len(name) > len(want) && string_eq(sxeslice(name, 0, len(want)), want) {
+          hold slot = sxeslice(table, equal + 1, end)
+          out = concat(out, concat("  ", concat(arrayname, concat("[", concat(slot, concat("] = (void*)", concat(name, ");\n")))))))
+        }
+        i = end
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+make sxroot_prologue(mapname: str, arrayname: str, framename: str, kinds: str, count: num, initializers: str) -> str {
+  hold size = count
+  when size < 1 { size = 1 }
+  hold out = concat("  static const unsigned char ", concat(mapname, concat("[", concat(sxedigits(size), "] = {"))))
+  when count == 0 {
+    out = concat(out, "0")
+  } otherwise {
+    hold i = 0
+    while i < count {
+      when i > 0 { out = concat(out, ",") }
+      out = concat(out, chr(sx_index(kinds, i)))
+      i = i + 1
+    }
+  }
+  out = concat(out, "};\n  void *")
+  out = concat(out, concat(arrayname, concat("[", concat(sxedigits(size), "] = {0};\n  sx_gc_root_frame "))))
+  out = concat(out, concat(framename, ";\n"))
+  out = concat(out, initializers)
+  hold root_call = concat("  sx_gc_root_frame_enter(&", framename)
+  root_call = concat(root_call, ",")
+  root_call = concat(root_call, arrayname)
+  root_call = concat(root_call, ",")
+  root_call = concat(root_call, mapname)
+  root_call = concat(root_call, ",")
+  root_call = concat(root_call, sxedigits(count))
+  root_call = concat(root_call, ");\n")
+  out = concat(out, root_call)
+  give out
+}
+
 make sxfstructnames(text: str) -> str {
   hold cached_size_text = len(text)
   hold names = "|"
