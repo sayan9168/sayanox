@@ -83,10 +83,15 @@ allocates 12 (`islistcall_hold` gives `fwords = 3`).
 ## Gates
 
 Run serially on this branch after the final build; every lane returned `[OK]`.
+The branch then merged `origin/main` (PR #170: FFI tests, `compiler_min`
+superset, 156-chunk bundle) and all four gates were re-run serially on the
+merged tree, green again; the census repinned to 1,131 tracked `.sa` files /
+8,442,439 bytes and the bundle was re-verified with `pack-compiler`
+(156 parts, byte-identical round trip).
 
 | gate | result |
 | --- | --- |
-| `./sx target test-doc-claims` | `[OK]` — census 1,110 tracked `.sa` files / 8,415,659 bytes, boundary "154 refusals + 8 all-target double-list controls + 3 double-struct-field controls" |
-| `./sx target test-native32` | `[OK]` (after moving both fixtures to the runtime-FP family; the first run passed with the `xc_text_oracle` registration, the rerun with the final one) |
-| `./sx target test-native-arm64` | `[OK]` (first run failed the shared-data compare on the FP-helper third load; fixed by the runtime-FP registration, rerun green) |
-| `./sx target test-native-riscv64` | `[OK]` |
+| `./sx target test-doc-claims` | `[OK]` — census 1,110 tracked `.sa` files / 8,415,659 bytes pre-merge, 1,131 / 8,442,439 post-merge; boundary "154 refusals + 8 all-target double-list controls + 3 double-struct-field controls" |
+| `./sx target test-native32` | `[OK]` (after moving both fixtures to the runtime-FP family; the first run passed with the `xc_text_oracle` registration, the rerun with the final one; green again post-merge) |
+| `./sx target test-native-arm64` | `[OK]` (first run failed the shared-data compare on the FP-helper third load; fixed by the runtime-FP registration, rerun green; green again post-merge) |
+| `./sx target test-native-riscv64` | `[OK]` (green pre- and post-merge) |
