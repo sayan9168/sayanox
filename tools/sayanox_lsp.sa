@@ -2422,7 +2422,7 @@ make completion_items(doc: str, docuri: str, ln: num, ch: num, u0: str, t0: str,
   while r + 1 < rows {
     hold uu = line_text(uses, r)
     hold up = line_text(uses, r + 1)
-    hold usrc = open_or_disk(uu, up, u0, t0, u1, t1, u2, t2, u3, t3)
+    hold usrc = open_or_disk(uu, up, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
     when len(usrc) > 0 {
       arr = completion_scan(usrc, prefix, "import", arr)
     }
@@ -2446,7 +2446,7 @@ make completion_items(doc: str, docuri: str, ln: num, ch: num, u0: str, t0: str,
     when len(mhit) > 0 {
       hold mu = line_text(mhit, 2)
       hold mp = line_text(mhit, 3)
-      hold msrc = open_or_disk(mu, mp, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold msrc = open_or_disk(mu, mp, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       when len(msrc) > 0 {
         arr = completion_scan(msrc, prefix, concat("module ", recv), arr)
       }
@@ -3537,7 +3537,7 @@ make parse_int_str(s: str) -> num {
   give v
 }
 
-make open_or_disk(u: str, p: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make open_or_disk(u: str, p: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   when len(u) > 0 {
     when string_eq(u, u0) == 1 {
       give t0
@@ -3550,6 +3550,12 @@ make open_or_disk(u: str, p: str, u0: str, t0: str, u1: str, t1: str, u2: str, t
     }
     when string_eq(u, u3) == 1 {
       give t3
+    }
+    when string_eq(u, u4) == 1 {
+      give t4
+    }
+    when string_eq(u, u5) == 1 {
+      give t5
     }
   }
   when len(p) > 0 {
@@ -3675,7 +3681,7 @@ make doc_module_lookup(doc: str, docuri: str, alias: str) -> str {
   give ""
 }
 
-make module_uri_on_line(lt: str, docuri: str, u0: str, u1: str, u2: str, u3: str) -> str {
+make module_uri_on_line(lt: str, docuri: str, u0: str, u1: str, u2: str, u3: str, u4: str, u5: str) -> str {
   hold rel = parse_module_import_part(lt, 2)
   when len(rel) <= 0 {
     give ""
@@ -3686,7 +3692,7 @@ make module_uri_on_line(lt: str, docuri: str, u0: str, u1: str, u2: str, u3: str
   }
   hold target_u = line_text(pair, 0)
   hold target_p = line_text(pair, 1)
-  when string_eq(target_u, u0) == 1 || string_eq(target_u, u1) == 1 || string_eq(target_u, u2) == 1 || string_eq(target_u, u3) == 1 {
+  when string_eq(target_u, u0) == 1 || string_eq(target_u, u1) == 1 || string_eq(target_u, u2) == 1 || string_eq(target_u, u3) == 1 || string_eq(target_u, u4) == 1 || string_eq(target_u, u5) == 1 {
     give target_u
   }
   when path_kind(target_p) == 1 {
@@ -3800,7 +3806,7 @@ make doc_use_manifest(doc: str, docuri: str) -> str {
   give out
 }
 
-make use_uri_on_line(lt: str, docuri: str, u0: str, u1: str, u2: str, u3: str) -> str {
+make use_uri_on_line(lt: str, docuri: str, u0: str, u1: str, u2: str, u3: str, u4: str, u5: str) -> str {
   hold t = trim_str(lt)
   when starts(t, 0, "use ") == 0 && starts(t, 0, "use\"") == 0 {
     give ""
@@ -3820,7 +3826,7 @@ make use_uri_on_line(lt: str, docuri: str, u0: str, u1: str, u2: str, u3: str) -
   }
   hold target_u = line_text(pair, 0)
   hold target_p = line_text(pair, 1)
-  when string_eq(target_u, u0) == 1 || string_eq(target_u, u1) == 1 || string_eq(target_u, u2) == 1 || string_eq(target_u, u3) == 1 {
+  when string_eq(target_u, u0) == 1 || string_eq(target_u, u1) == 1 || string_eq(target_u, u2) == 1 || string_eq(target_u, u3) == 1 || string_eq(target_u, u4) == 1 || string_eq(target_u, u5) == 1 {
     give target_u
   }
   when path_kind(target_p) == 1 {
@@ -3831,7 +3837,7 @@ make use_uri_on_line(lt: str, docuri: str, u0: str, u1: str, u2: str, u3: str) -
 
 // Search order: doc -> explicit use targets -> open buffers -> workspace index.
 // Returns: uri\nline_num\ntrimmed_decl_line (or empty string if not found).
-make ws_find_top_decl(w: str, doc: str, docuri: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make ws_find_top_decl(w: str, doc: str, docuri: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   when len(w) <= 0 {
     give ""
   }
@@ -3846,7 +3852,7 @@ make ws_find_top_decl(w: str, doc: str, docuri: str, manifest: str, u0: str, t0:
   while r + 1 < urows {
     hold uu = line_text(uses, r)
     hold up = line_text(uses, r + 1)
-    hold usrc = open_or_disk(uu, up, u0, t0, u1, t1, u2, t2, u3, t3)
+    hold usrc = open_or_disk(uu, up, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
     when len(usrc) > 0 {
       hold udl = top_decl_line(usrc, w)
       when udl >= 0 {
@@ -3880,12 +3886,24 @@ make ws_find_top_decl(w: str, doc: str, docuri: str, manifest: str, u0: str, t0:
       give concat(u3, concat("\n", concat(numstr(dl3), concat("\n", strip_line_comment(line_text(t3, dl3))))))
     }
   }
+  when len(u4) > 0 && string_eq(u4, docuri) == 0 {
+    hold dl4 = top_decl_line(t4, w)
+    when dl4 >= 0 {
+      give concat(u4, concat("\n", concat(numstr(dl4), concat("\n", strip_line_comment(line_text(t4, dl4))))))
+    }
+  }
+  when len(u5) > 0 && string_eq(u5, docuri) == 0 {
+    hold dl5 = top_decl_line(t5, w)
+    when dl5 >= 0 {
+      give concat(u5, concat("\n", concat(numstr(dl5), concat("\n", strip_line_comment(line_text(t5, dl5))))))
+    }
+  }
   hold mrows = count_lines(manifest)
   hold mr = 0
   while mr + 1 < mrows {
     hold mu = line_text(manifest, mr)
     hold mp = line_text(manifest, mr + 1)
-    when string_eq(mu, u0) == 0 && string_eq(mu, u1) == 0 && string_eq(mu, u2) == 0 && string_eq(mu, u3) == 0 && string_eq(mu, docuri) == 0 {
+    when string_eq(mu, u0) == 0 && string_eq(mu, u1) == 0 && string_eq(mu, u2) == 0 && string_eq(mu, u3) == 0 && string_eq(mu, u4) == 0 && string_eq(mu, u5) == 0 && string_eq(mu, docuri) == 0 {
       hold msrc = read_file(mp)
       hold mdl = top_decl_line(msrc, w)
       when mdl >= 0 {
@@ -3919,7 +3937,7 @@ make first_type_arg(tname: str) -> str {
   give ""
 }
 
-make source_for_uri(target_u: str, doc: str, docuri: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make source_for_uri(target_u: str, doc: str, docuri: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   when string_eq(target_u, docuri) == 1 {
     give doc
   }
@@ -3934,6 +3952,12 @@ make source_for_uri(target_u: str, doc: str, docuri: str, manifest: str, u0: str
   }
   when string_eq(target_u, u3) == 1 {
     give t3
+  }
+  when string_eq(target_u, u4) == 1 {
+    give t4
+  }
+  when string_eq(target_u, u5) == 1 {
+    give t5
   }
   hold uses = doc_use_manifest(doc, docuri)
   hold urows = count_lines(uses)
@@ -3993,7 +4017,7 @@ make parse_struct_summary(src: str, sline: num) -> str {
 }
 
 // Returns: field_uri\nfield_line\nfield_type (with single generic param substituted)
-make ws_find_struct_field(stype: str, fname: str, doc: str, docuri: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make ws_find_struct_field(stype: str, fname: str, doc: str, docuri: str, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   hold bname = base_type_name(stype)
   when len(bname) <= 0 || len(fname) <= 0 {
     give ""
@@ -4007,7 +4031,7 @@ make ws_find_struct_field(stype: str, fname: str, doc: str, docuri: str, manifes
     when len(mhit) > 0 {
       hold mu = line_text(mhit, 2)
       hold mp = line_text(mhit, 3)
-      hold msrc0 = open_or_disk(mu, mp, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold msrc0 = open_or_disk(mu, mp, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       hold msdl = top_decl_line(msrc0, mstruct)
       when msdl >= 0 {
         hit = concat(mu, concat("\n", concat(numstr(msdl), concat("\n", strip_line_comment(line_text(msrc0, msdl))))))
@@ -4016,7 +4040,7 @@ make ws_find_struct_field(stype: str, fname: str, doc: str, docuri: str, manifes
     bname = mstruct
   }
   when len(hit) <= 0 {
-    hit = ws_find_top_decl(bname, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+    hit = ws_find_top_decl(bname, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
   }
   when len(hit) <= 0 {
     give ""
@@ -4029,7 +4053,7 @@ make ws_find_struct_field(stype: str, fname: str, doc: str, docuri: str, manifes
   }
   hold tparam = first_type_arg(shdr)
   hold targ = first_type_arg(stype)
-  hold ssrc = source_for_uri(su, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+  hold ssrc = source_for_uri(su, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
   // Support inline `struct Vec2 { x, y }` single-line declarations
   hold bo_inline = find(shdr, "{")
   hold bc_inline = find(shdr, "}")
@@ -4247,7 +4271,7 @@ make hold_ann_of(line: str, vname: str) -> str {
 
 // Forward-free mutual recursion via depth-bounded lsp_infer_type(mode, ...):
 // mode 0 = infer expression `target`, mode 1 = infer variable `target` at line `at_ln`.
-make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, depth: num, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str) -> str {
+make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, depth: num, manifest: str, u0: str, t0: str, u1: str, t1: str, u2: str, t2: str, u3: str, t3: str, u4: str, t4: str, u5: str, t5: str) -> str {
   when depth > 5 {
     give ""
   }
@@ -4274,13 +4298,13 @@ make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, d
           give ann
         }
         hold rhs = hold_rhs_of(dl)
-        give lsp_infer_type(0, rhs, doc, docuri, l, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+        give lsp_infer_type(0, rhs, doc, docuri, l, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       }
       when sig_param(sig_l, vname) == 1 {
         give extract_param_type(sig_l, vname)
       }
     }
-    hold thit = ws_find_top_decl(vname, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+    hold thit = ws_find_top_decl(vname, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
     when len(thit) > 0 {
       hold tu = line_text(thit, 0)
       hold tl = parse_int_str(line_text(thit, 1))
@@ -4290,8 +4314,8 @@ make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, d
         when len(tann) > 0 {
           give tann
         }
-        hold tsrc = source_for_uri(tu, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
-        give lsp_infer_type(0, hold_rhs_of(td), tsrc, tu, tl, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+        hold tsrc = source_for_uri(tu, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
+        give lsp_infer_type(0, hold_rhs_of(td), tsrc, tu, tl, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       }
     }
     give ""
@@ -4349,7 +4373,7 @@ make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, d
       when len(cmhit) > 0 && is_ident_word(cmfn) == 1 {
         hold cmu = line_text(cmhit, 2)
         hold cmp = line_text(cmhit, 3)
-        hold cmsrc = open_or_disk(cmu, cmp, u0, t0, u1, t1, u2, t2, u3, t3)
+        hold cmsrc = open_or_disk(cmu, cmp, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
         hold cmdl = top_decl_line(cmsrc, cmfn)
         when cmdl >= 0 {
           hold cmfd = strip_line_comment(line_text(cmsrc, cmdl))
@@ -4368,7 +4392,7 @@ make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, d
       when len(bt) > 0 {
         give bt
       }
-      hold fhit = ws_find_top_decl(cal, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold fhit = ws_find_top_decl(cal, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       when len(fhit) > 0 {
         hold fd = line_text(fhit, 2)
         when starts(fd, 0, "make ") == 1 {
@@ -4392,15 +4416,15 @@ make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, d
       when len(dmhit) > 0 {
         hold dmu = line_text(dmhit, 2)
         hold dmp = line_text(dmhit, 3)
-        hold dmsrc = open_or_disk(dmu, dmp, u0, t0, u1, t1, u2, t2, u3, t3)
+        hold dmsrc = open_or_disk(dmu, dmp, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
         hold dmdl = top_decl_line(dmsrc, fld)
         when dmdl >= 0 {
-          give lsp_infer_type(1, fld, dmsrc, dmu, dmdl, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+          give lsp_infer_type(1, fld, dmsrc, dmu, dmdl, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
         }
       }
-      hold rty = lsp_infer_type(1, rcv, doc, docuri, at_ln, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold rty = lsp_infer_type(1, rcv, doc, docuri, at_ln, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       when len(rty) > 0 {
-        hold fmeta = ws_find_struct_field(rty, fld, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+        hold fmeta = ws_find_struct_field(rty, fld, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
         when len(fmeta) > 0 {
           give line_text(fmeta, 2)
         }
@@ -4409,12 +4433,12 @@ make lsp_infer_type(mode: num, target: str, doc: str, docuri: str, at_ln: num, d
   }
   // Bare variable reference
   when is_ident_word(e) == 1 {
-    give lsp_infer_type(1, e, doc, docuri, at_ln, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+    give lsp_infer_type(1, e, doc, docuri, at_ln, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
   }
   // Binary arithmetic / comparison operators outside strings
   when find(e, " + ") >= 0 {
     hold p_plus = find(e, " + ")
-    hold lty = lsp_infer_type(0, sub_str(e, 0, p_plus), doc, docuri, at_ln, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+    hold lty = lsp_infer_type(0, sub_str(e, 0, p_plus), doc, docuri, at_ln, depth + 1, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
     when string_eq(lty, "str") == 1 {
       give "str"
     }
@@ -4621,7 +4645,7 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
       hold h_mname = line_text(mhit_h, 0)
       hold h_mu = line_text(mhit_h, 2)
       hold h_mp = line_text(mhit_h, 3)
-      hold h_msrc = open_or_disk(h_mu, h_mp, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold h_msrc = open_or_disk(h_mu, h_mp, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       hold h_mdl = top_decl_line(h_msrc, w)
       when h_mdl >= 0 {
         hold h_md = strip_line_comment(line_text(h_msrc, h_mdl))
@@ -4633,7 +4657,7 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
           give wrap_hover_json(concat("`", concat(h_sum, concat("` — in module `", concat(h_mname, concat("` (`", concat(basename_uri(h_mu), "`)")))))))
         }
         when starts(h_md, 0, "hold ") == 1 {
-          hold h_vty = lsp_infer_type(1, w, h_msrc, h_mu, h_mdl, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+          hold h_vty = lsp_infer_type(1, w, h_msrc, h_mu, h_mdl, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
           when len(h_vty) <= 0 {
             h_vty = "any"
           }
@@ -4641,9 +4665,9 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
         }
       }
     }
-    hold rtype = lsp_infer_type(1, recv, doc, docuri, ln, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+    hold rtype = lsp_infer_type(1, recv, doc, docuri, ln, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
     when len(rtype) > 0 {
-      hold fhit = ws_find_struct_field(rtype, w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold fhit = ws_find_struct_field(rtype, w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       when len(fhit) > 0 {
         hold fu = line_text(fhit, 0)
         hold fty = line_text(fhit, 2)
@@ -4674,7 +4698,7 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
     hold sig_l = strip_line_comment(line_text(doc, fnl))
     hold sdecl = scoped_local_decl_line(doc, fnl, fnend, ln, w)
     when sdecl > fnl {
-      hold vty = lsp_infer_type(1, w, doc, docuri, ln, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold vty = lsp_infer_type(1, w, doc, docuri, ln, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       when len(vty) > 0 {
         give wrap_hover_json(concat("`", concat(w, concat(": ", concat(vty, "` — local variable in this function.")))))
       }
@@ -4689,7 +4713,7 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
     }
   }
   // 4. Top-level make / struct / hold across doc + use imports + open buffers + workspace index
-  hold thit = ws_find_top_decl(w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+  hold thit = ws_find_top_decl(w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
   when len(thit) > 0 {
     hold tu = line_text(thit, 0)
     hold tl = parse_int_str(line_text(thit, 1))
@@ -4702,7 +4726,7 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
       give wrap_hover_json(mmd)
     }
     when starts(td, 0, "struct ") == 1 {
-      hold ssrc = source_for_uri(tu, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold ssrc = source_for_uri(tu, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       hold sum = parse_struct_summary(ssrc, tl)
       hold smd = concat("`", concat(sum, "`"))
       when string_eq(tu, docuri) == 0 {
@@ -4711,8 +4735,8 @@ make hover_typed(w: str, doc: str, docuri: str, ln: num, ch: num, ws_root: str, 
       give wrap_hover_json(smd)
     }
     when starts(td, 0, "hold ") == 1 {
-      hold tsrc2 = source_for_uri(tu, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
-      hold gty = lsp_infer_type(1, w, tsrc2, tu, tl, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold tsrc2 = source_for_uri(tu, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
+      hold gty = lsp_infer_type(1, w, tsrc2, tu, tl, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       // Preserve legacy rootless single-file numeric blurb expected by tools/sayanox-lsp-unicode.sh
       when len(ws_root) <= 0 && string_eq(tu, docuri) == 1 && string_eq(gty, "num") == 1 && find(hold_rhs_of(td), "(") < 0 && find(hold_rhs_of(td), ".") < 0 {
         give hover_for(w, doc)
@@ -4737,11 +4761,11 @@ make definition_typed(w: str, doc: str, docuri: str, ln: num, ch: num, manifest:
   }
   hold lt = line_text(doc, ln)
   // 1. Clicking on a use "mod.sa" or module ... from "mod.sa" line jumps to line 0 of that module
-  hold uuri = use_uri_on_line(lt, docuri, u0, u1, u2, u3)
+  hold uuri = use_uri_on_line(lt, docuri, u0, u1, u2, u3, u4, u5)
   when len(uuri) > 0 {
     give loc_line(uuri, 0)
   }
-  hold muri = module_uri_on_line(lt, docuri, u0, u1, u2, u3)
+  hold muri = module_uri_on_line(lt, docuri, u0, u1, u2, u3, u4, u5)
   when len(muri) > 0 {
     give loc_line(muri, 0)
   }
@@ -4756,15 +4780,15 @@ make definition_typed(w: str, doc: str, docuri: str, ln: num, ch: num, manifest:
     when len(mhit_d) > 0 {
       hold d_mu = line_text(mhit_d, 2)
       hold d_mp = line_text(mhit_d, 3)
-      hold d_msrc = open_or_disk(d_mu, d_mp, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold d_msrc = open_or_disk(d_mu, d_mp, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       hold d_mdl = top_decl_line(d_msrc, w)
       when d_mdl >= 0 {
         give loc_line(d_mu, d_mdl)
       }
     }
-    hold rtype = lsp_infer_type(1, recv, doc, docuri, ln, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+    hold rtype = lsp_infer_type(1, recv, doc, docuri, ln, 0, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
     when len(rtype) > 0 {
-      hold fhit = ws_find_struct_field(rtype, w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold fhit = ws_find_struct_field(rtype, w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       when len(fhit) > 0 {
         give loc_line(line_text(fhit, 0), parse_int_str(line_text(fhit, 1)))
       }
@@ -4795,7 +4819,7 @@ make definition_typed(w: str, doc: str, docuri: str, ln: num, ch: num, manifest:
     give loc_line(docuri, tdecl)
   }
   // 5. Cross-file declaration in use imports, open buffers, or workspace folder index
-  hold whit = ws_find_top_decl(w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+  hold whit = ws_find_top_decl(w, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
   when len(whit) > 0 {
     give loc_line(line_text(whit, 0), parse_int_str(line_text(whit, 1)))
   }
@@ -4939,7 +4963,7 @@ make sig_help_ws(w: str, doc: str, docuri: str, line: num, ch: num, manifest: st
     when len(mhit) > 0 {
       hold mu = line_text(mhit, 2)
       hold mp = line_text(mhit, 3)
-      hold msrc = open_or_disk(mu, mp, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold msrc = open_or_disk(mu, mp, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       hold mdl = top_decl_line(msrc, callee)
       when mdl >= 0 {
         fd = strip_line_comment(line_text(msrc, mdl))
@@ -4950,7 +4974,7 @@ make sig_help_ws(w: str, doc: str, docuri: str, line: num, ch: num, manifest: st
     when dl_self >= 0 {
       fd = strip_line_comment(line_text(doc, dl_self))
     } otherwise {
-      hold fhit = ws_find_top_decl(callee, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3)
+      hold fhit = ws_find_top_decl(callee, doc, docuri, manifest, u0, t0, u1, t1, u2, t2, u3, t3, u4, t4, u5, t5)
       when len(fhit) > 0 {
         fd = line_text(fhit, 2)
       }
@@ -5509,6 +5533,10 @@ while running == 1 {
           res = res + part
           part = refs_for(w, txt3, uri3, incl, len(res), 0, 0 - 1)
           res = res + part
+          part = refs_for(w, txt4, uri4, incl, len(res), 0, 0 - 1)
+          res = res + part
+          part = refs_for(w, txt5, uri5, incl, len(res), 0, 0 - 1)
+          res = res + part
           part = workspace_scan(workspace_index, w, "", 1, incl, len(res), uri0, uri1, uri2, uri3, uri4, uri5)
           res = res + part
         }
@@ -5524,6 +5552,10 @@ while running == 1 {
         part = sym_scan(txt2, uri2, q, len(res))
         res = res + part
         part = sym_scan(txt3, uri3, q, len(res))
+        res = res + part
+        part = sym_scan(txt4, uri4, q, len(res))
+        res = res + part
+        part = sym_scan(txt5, uri5, q, len(res))
         res = res + part
         part = workspace_scan(workspace_index, "", q, 0, 1, len(res), uri0, uri1, uri2, uri3, uri4, uri5)
         res = res + part

@@ -680,6 +680,63 @@ make run_probe_part4(bin: str, work: str) -> num {
   give 0
 }
 
+// Session 9: uniform six-buffer coverage. Six documents are open, so the
+// declarations in the fifth (slot 4, cap5.sa) and sixth (slot 5, cap6.sa)
+// buffers are reachable only through the slot-4/slot-5 arms of the helpers
+// and the main-loop cascades: neither file exists on disk, so a four-slot
+// scan answers from the workspace index (empty here) instead. The origin
+// document (slot 0) mentions f5/f6/Vec6 without declaring them, so every
+// answer below has to cross to the fifth or sixth buffer.
+make run_probe_part5(bin: str, work: str) -> num {
+  hold abs_work = path_real(work)
+  when len(abs_work) == 0 {
+    abs_work = work
+  }
+  hold uriM = concat("file://", concat(abs_work, "/slotmain.sa"))
+  hold uri5 = concat("file://", concat(abs_work, "/cap5.sa"))
+  hold uri6 = concat("file://", concat(abs_work, "/cap6.sa"))
+  hold init = lsp_frame("~\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":~\"capabilities\":~~||")
+  hold shut = lsp_frame("~\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"shutdown\",\"params\":~~|")
+  hold exitmsg = lsp_frame("~\"jsonrpc\":\"2.0\",\"method\":\"exit\"|")
+  hold jnl = concat(chr(92), "n")
+  hold jq_esc = concat(chr(92), chr(34))
+  hold main_txt = concat("show f5(1)", jnl)
+  main_txt = concat(main_txt, concat("show f6(2)", jnl))
+  main_txt = concat(main_txt, concat("use ", concat(jq_esc, concat("cap5.sa", concat(jq_esc, jnl)))))
+  main_txt = concat(main_txt, concat("use ", concat(jq_esc, concat("cap6.sa", concat(jq_esc, jnl)))))
+  main_txt = concat(main_txt, concat("hold p6 = Vec6 ~ x: 1, y: 2 |", jnl))
+  main_txt = concat(main_txt, concat("show p6.x", jnl))
+  main_txt = concat(main_txt, concat("f", jnl))
+  hold openM = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":~\"uri\":", concat(jq(uriM), concat(",\"text\":", concat(jq(main_txt), "||")))))
+  hold txt6 = "struct Vec6 ~\\n  x: num,\\n  y: num\\n|\\nmake f6(v: num) -> num ~\\n  give v + 6\\n|\\nshow f6(1)\\n"
+  hold open6 = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":~\"uri\":", concat(jq(uri6), concat(",\"text\":", concat(jq(txt6), "||")))))
+  hold hov5 = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":61,\"method\":\"textDocument/hover\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":0,\"character\":5|||")))
+  hold def5 = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":62,\"method\":\"textDocument/definition\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":0,\"character\":5|||")))
+  hold def6 = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":63,\"method\":\"textDocument/definition\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":1,\"character\":5|||")))
+  hold sig5 = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":64,\"method\":\"textDocument/signatureHelp\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":0,\"character\":8|||")))
+  hold ref5 = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":65,\"method\":\"textDocument/references\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":0,\"character\":5|,\"context\":~\"includeDeclaration\":true|||")))
+  hold ref6 = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":66,\"method\":\"textDocument/references\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":1,\"character\":5|,\"context\":~\"includeDeclaration\":true|||")))
+  hold hovF = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":67,\"method\":\"textDocument/hover\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":5,\"character\":8|||")))
+  hold ws5 = lsp_frame("~\"jsonrpc\":\"2.0\",\"id\":68,\"method\":\"workspace/symbol\",\"params\":~\"query\":\"f5\"||")
+  hold ws6 = lsp_frame("~\"jsonrpc\":\"2.0\",\"id\":69,\"method\":\"workspace/symbol\",\"params\":~\"query\":\"f6\"||")
+  hold comp = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"textDocument/completion\",\"params\":~\"textDocument\":~\"uri\":", concat(jq(uriM), "|,\"position\":~\"line\":6,\"character\":1|||")))
+  hold s9 = concat(init, concat(openM, concat(cap_open(abs_work, 2), concat(cap_open(abs_work, 3), concat(cap_open(abs_work, 4), concat(cap_open(abs_work, 5), concat(open6, concat(hov5, concat(def5, concat(def6, concat(sig5, concat(ref5, concat(ref6, concat(hovF, concat(ws5, concat(ws6, concat(comp, concat(shut, exitmsg))))))))))))))))))
+  hold out9 = run_lsp_raw(bin, s9)
+  hold ok = check_has("slot-5 hover resolves across open buffers", out9, "defined in `cap5.sa`")
+  ok = check_has("slot-5 definition jumps to cap5.sa", out9, concat(",\"id\":62,\"result\":~\"uri\":", concat(jq(uri5), ",\"range\":~\"start\":~\"line\":0,")))
+  ok = check_has("slot-6 definition jumps to cap6.sa", out9, concat(",\"id\":63,\"result\":~\"uri\":", concat(jq(uri6), ",\"range\":~\"start\":~\"line\":4,")))
+  ok = check_has("slot-5 signature help resolves across open buffers", out9, "\"label\":\"make f5(v: num)")
+  ok = check_has("slot-5 references span the open documents", out9, concat(jq(uri5), ",\"range\":~\"start\":~\"line\":3,\"character\":5|"))
+  ok = check_has("slot-6 references span the open documents", out9, concat(jq(uri6), ",\"range\":~\"start\":~\"line\":7,\"character\":5|"))
+  ok = check_has("slot-6 struct field hover resolves across open buffers", out9, "Vec6.x: num")
+  ok = check_has("slot-6 struct field hover names cap6.sa", out9, "(defined in `cap6.sa`)")
+  ok = check_has("slot-5 workspace symbol finds f5", out9, "\"name\":\"f5\",\"kind\":3")
+  ok = check_has("slot-6 workspace symbol finds f6", out9, "\"name\":\"f6\",\"kind\":3")
+  ok = check_has("slot-5 completion offers f5 through use", out9, "\"label\":\"f5\",\"kind\":3,\"detail\":\"import\"")
+  ok = check_has("slot-6 completion offers f6 through use", out9, "\"label\":\"f6\",\"kind\":3,\"detail\":\"import\"")
+  give 0
+}
+
 // ---- Entry ----------------------------------------------------------------
 
 when arg_count() < 3 {
@@ -698,6 +755,7 @@ when string_eq(mode, "probe") == 1 {
   hold r1b = run_probe_part2(lsp_bin, wd)
   hold r1c = run_probe_part3(lsp_bin, wd)
   hold r1d = run_probe_part4(lsp_bin, wd)
+  hold r1e = run_probe_part5(lsp_bin, wd)
   hold e1 = exit(0)
 }
 when string_eq(mode, "budget") == 1 {

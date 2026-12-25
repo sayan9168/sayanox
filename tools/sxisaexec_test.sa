@@ -2567,6 +2567,57 @@ make tb_rv_mul_elf() -> list {
   code = tb_word(code, tb_rv_r(1, 2, 1, 5, 5, 51))
   code = tb_mov64_chunks(code, 4, 13, 0, 0, 0, 0, 0)
   code = tb_rv_compare(code, 5)
+  // DIV x5, x1, x2 = -1 (negative / positive): the signed row DIVU cannot
+  // stand in for, because an unsigned decode of the same words answers 13.
+  code = tb_word(code, tb_rv_r(1, 2, 1, 4, 5, 51))
+  code = tb_mov64_chunks(code, 4, 2047, 2047, 2047, 2047, 2047, 511)
+  code = tb_rv_compare(code, 5)
+  // REM x5, x1, x2 = 0xf001bcde89ab5678: magnitude of the DIVU remainder with
+  // the dividend's sign applied, so a signless remainder fails this row while
+  // passing REMU below only if both sign rules are wrong in opposite ways.
+  code = tb_word(code, tb_rv_r(1, 2, 1, 6, 5, 51))
+  code = tb_mov64_chunks(code, 4, 1656, 1386, 550, 1647, 27, 480)
+  code = tb_rv_compare(code, 5)
+  // REMU x5, x1, x2 = 0x0111deffbcdd9ac0
+  code = tb_word(code, tb_rv_r(1, 2, 1, 7, 5, 51))
+  code = tb_mov64_chunks(code, 4, 704, 947, 1779, 1919, 285, 2)
+  code = tb_rv_compare(code, 5)
+  // MULHSU needs the mirror pair: with x1 negative and x2 positive it agrees
+  // with MULH, so reload x1 = 0x1111222233334444, x2 = 0xdef09abc56781234 and
+  // pin MULHSU x5, x1, x2 = 0x0edce5fa8557dbe3. A decoder that took x2's sign
+  // (i.e. executed MULH) answers 0xfdcbc3d85224979f here instead.
+  code = tb_rv_rows(code, 1092, 1640, 204, 273, 274, 34, 564, 1794, 345, 1374, 1801, 445)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 2, 5, 51))
+  code = tb_mov64_chunks(code, 4, 995, 763, 533, 765, 1486, 29)
+  code = tb_rv_compare(code, 5)
+  // INT64_MIN / -1 is the architectured overflow case: DIV answers the
+  // dividend and REM answers zero, where a magnitude divide would overflow.
+  code = tb_rv_rows(code, 0, 0, 0, 0, 0, 256, 2047, 2047, 2047, 2047, 2047, 511)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 4, 5, 51))
+  code = tb_mov64_chunks(code, 4, 0, 0, 0, 0, 0, 256)
+  code = tb_rv_compare(code, 5)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 6, 5, 51))
+  code = tb_mov64_chunks(code, 4, 0, 0, 0, 0, 0, 0)
+  code = tb_rv_compare(code, 5)
+  // OP-32 forms (opcode 59) on low halves 0x80000008 and 7, chosen so the
+  // signed and unsigned answers differ in every row: DIVW/REMW are negative
+  // where DIVUW/REMUW are positive, and MULW sign-extends its low word.
+  code = tb_rv_rows(code, 8, 0, 1536, 0, 0, 0, 7, 0, 1024, 1, 0, 0)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 0, 5, 59))
+  code = tb_mov64_chunks(code, 4, 56, 0, 1536, 2047, 2047, 511)
+  code = tb_rv_compare(code, 5)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 4, 5, 59))
+  code = tb_mov64_chunks(code, 4, 879, 1755, 1974, 2047, 2047, 511)
+  code = tb_rv_compare(code, 5)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 6, 5, 59))
+  code = tb_mov64_chunks(code, 4, 2047, 2047, 2047, 2047, 2047, 511)
+  code = tb_rv_compare(code, 5)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 5, 5, 59))
+  code = tb_mov64_chunks(code, 4, 1171, 292, 73, 0, 0, 0)
+  code = tb_rv_compare(code, 5)
+  code = tb_word(code, tb_rv_r(1, 2, 1, 7, 5, 59))
+  code = tb_mov64_chunks(code, 4, 3, 0, 0, 0, 0, 0)
+  code = tb_rv_compare(code, 5)
   // exit(x20): the mismatch counter is in a0 and a7 carries the syscall number.
   // Without this the image always exited 0 and no row could fail -- the RV half
   // of this probe was unfalsifiable until it was added.
@@ -3485,6 +3536,111 @@ make t_arm_isa_fp_elf() -> list {
   code = t_word(code, 509687810) // fsub d2, d0, d1
   code = t_word(code, 2657484876) // fmov x12, d2
   code = t_word(code, 3538943755) // movz x11, #0x7ff8, lsl #48 (canonical qNaN)
+  code = t_word(code, 3943367071) // cmp x12, x11
+  code = t_word(code, 446629877) // cset w21, ne
+  code = t_word(code, 185926292) // add w20, w20, w21
+  // Per-case scalar arithmetic rows (R20 item 3): each row loads both
+  // IEEE-754 bit patterns, executes one operation, and compares the raw
+  // result bits against an independently computed pattern, so one wrong
+  // operation adds exactly one mismatch instead of hiding in a whole-image
+  // fixture. Expected patterns are the exact binary64 encodings above.
+  // per-case FADD.D d2, d1, d0: 1.5 + 2.25 = 3.75
+  code = t_word(code, 3531603978)
+  code = t_word(code, 4070572042)
+  code = t_word(code, 4072669194)
+  code = t_word(code, 4075290378)
+  code = t_word(code, 2657550657) // fmov d1, x10
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075290699)
+  code = t_word(code, 2657550688) // fmov d0, x11
+  code = t_word(code, 509618210) // FADD.D d2, d1, d0
+  code = t_word(code, 2657484876) // fmov x12, d2
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075291083)
+  code = t_word(code, 3943367071) // cmp x12, x11
+  code = t_word(code, 446629877) // cset w21, ne
+  code = t_word(code, 185926292) // add w20, w20, w21
+  // per-case FSUB.D d2, d1, d0: 5.5 - 2.25 = 3.25
+  code = t_word(code, 3531603978)
+  code = t_word(code, 4070572042)
+  code = t_word(code, 4072669194)
+  code = t_word(code, 4075291338)
+  code = t_word(code, 2657550657) // fmov d1, x10
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075290699)
+  code = t_word(code, 2657550688) // fmov d0, x11
+  code = t_word(code, 509622306) // FSUB.D d2, d1, d0
+  code = t_word(code, 2657484876) // fmov x12, d2
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075290955)
+  code = t_word(code, 3943367071) // cmp x12, x11
+  code = t_word(code, 446629877) // cset w21, ne
+  code = t_word(code, 185926292) // add w20, w20, w21
+  // per-case FMUL.D d2, d1, d0: -1.5 * 4.0 = -6.0
+  code = t_word(code, 3531603978)
+  code = t_word(code, 4070572042)
+  code = t_word(code, 4072669194)
+  code = t_word(code, 4076338954)
+  code = t_word(code, 2657550657) // fmov d1, x10
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075291147)
+  code = t_word(code, 2657550688) // fmov d0, x11
+  code = t_word(code, 509610018) // FMUL.D d2, d1, d0
+  code = t_word(code, 2657484876) // fmov x12, d2
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4076339979)
+  code = t_word(code, 3943367071) // cmp x12, x11
+  code = t_word(code, 446629877) // cset w21, ne
+  code = t_word(code, 185926292) // add w20, w20, w21
+  // per-case FDIV.D d2, d1, d0: 7.0 / 2.0 = 3.5
+  code = t_word(code, 3531603978)
+  code = t_word(code, 4070572042)
+  code = t_word(code, 4072669194)
+  code = t_word(code, 4075291530)
+  code = t_word(code, 2657550657) // fmov d1, x10
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075290635)
+  code = t_word(code, 2657550688) // fmov d0, x11
+  code = t_word(code, 509614114) // FDIV.D d2, d1, d0
+  code = t_word(code, 2657484876) // fmov x12, d2
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075291019)
+  code = t_word(code, 3943367071) // cmp x12, x11
+  code = t_word(code, 446629877) // cset w21, ne
+  code = t_word(code, 185926292) // add w20, w20, w21
+  // per-case FDIV.D d2, d1, d0: 1.0 / 0.0 = +inf
+  code = t_word(code, 3531603978)
+  code = t_word(code, 4070572042)
+  code = t_word(code, 4072669194)
+  code = t_word(code, 4075290122)
+  code = t_word(code, 2657550657) // fmov d1, x10
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4074766347)
+  code = t_word(code, 2657550688) // fmov d0, x11
+  code = t_word(code, 509614114) // FDIV.D d2, d1, d0
+  code = t_word(code, 2657484876) // fmov x12, d2
+  code = t_word(code, 3531603979)
+  code = t_word(code, 4070572043)
+  code = t_word(code, 4072669195)
+  code = t_word(code, 4075814411)
   code = t_word(code, 3943367071) // cmp x12, x11
   code = t_word(code, 446629877) // cset w21, ne
   code = t_word(code, 185926292) // add w20, w20, w21

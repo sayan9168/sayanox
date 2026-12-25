@@ -106,11 +106,17 @@ nvim.api.nvim_create_autocmd("FileType", {
 * The server keeps up to **six documents** open; a seventh open evicts the
   oldest slot. It applies up to eight `range` edits per `didChange`
   notification, in order, and still accepts full replacements. Cross-buffer
-  coverage is not yet uniform: `references` and `workspace/symbol` dispatch
-  currently scan slots 0–3 directly, and some shared lookup helpers still take
-  four overlays. R05 tracks framed slot-5/slot-6 regression coverage rather
-  than claiming uniform six-buffer semantics. Positions are UTF-16 at the
-  protocol boundary.
+  coverage is uniform across all six slots since 2026-12-25: the `references`
+  and `workspace/symbol` dispatch cascades scan slots 0–5, and every shared
+  lookup helper (`open_or_disk`, `ws_find_top_decl`, `source_for_uri`,
+  `ws_find_struct_field`, `lsp_infer_type`, `use_uri_on_line`,
+  `module_uri_on_line`) takes all six overlays. The framed probe's ninth
+  session (`run_probe_part5` in `tools/sxlsp_probe.sa`, 12 facts) opens six
+  documents that exist only as open buffers and answers hover, definition,
+  signature help, references, struct-field hover, workspace symbols and
+  use-import completion from the fifth and sixth slots; see
+  [the gate log](gate-logs/2026-12-25-r05-uniform-six-buffer.md). Positions
+  are UTF-16 at the protocol boundary.
 
 ## Incremental text sync (2026-10-31)
 
@@ -336,8 +342,6 @@ named `test-lsp-module-matrix`.
 Still open under R05:
 
 - A request-by-request module support matrix and real editor-plugin checks.
-- Uniform five/six-open-buffer coverage for every request and shared lookup
-  helper, with framed negative/eviction controls.
 - Workspace-wide diagnostic push, compiler-grade incremental re-parsing and
   project-scale indexing/invalidation beyond the six open slots, 128-file
   manifest and 2 MiB index bounds.

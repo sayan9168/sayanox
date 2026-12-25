@@ -898,10 +898,11 @@ compiler slice, not a claim of complete language or ABI coverage.
   32-bit path is executed properly now (`a64_div`/`a64_sdiv`, pinned case by case by
   25 generated rows and 15 negative controls; see
   [the divide gate log](gate-logs/2026-11-23-aarch64-64bit-divide.md)). The
-  remaining R20 evidence gaps are direct per-case rows for RV64
-  `MULHSU`/`DIV`/`REM`/`REMU` (their shared 64-bit routines landed on
+  the R20 evidence gaps for direct per-case RV64
+  `MULHSU`/`DIV`/`REM`/`REMU` rows (their shared 64-bit routines landed on
   2026-11-24 alongside `MUL`/`MULH`/`MULHU`/`DIVU`) and per-case scalar-FP
-  arithmetic probes. AArch64 `SMULH`/`UMULH` also decode through the fixed
+  arithmetic probes closed on 2026-12-25; see
+  [the gate log](gate-logs/2026-12-25-r20-rv64-fp-direct-rows.md). AArch64 `SMULH`/`UMULH` also decode through the fixed
   high-multiply path since 2026-11-24; they no longer fall through to
   `MADD`/`SMADDL`. Note that an integer
   divide is still not reachable from `native32` output: `/` is a double

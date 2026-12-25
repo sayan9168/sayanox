@@ -123,6 +123,12 @@ sentence.
   six-slot storage is not uniform six-slot request coverage—`references`,
   `workspace/symbol` and some shared lookup helpers still inspect four open
   overlays. R05 remains open; R01 does not claim an LSP implementation fix.
+  (Superseded 2026-12-25: uniform six-buffer coverage landed — every helper
+  and both dispatch cascades now take/scan all six overlays, pinned by twelve
+  framed slot-5/slot-6 facts in `test-lsp`; see
+  [the gate log](gate-logs/2026-12-25-r05-uniform-six-buffer.md). R05 stays
+  open for workspace-wide diagnostic push, compiler-grade incremental
+  re-parse and project-scale IDE behavior.)
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
   `.sa` mapping. Local preparation is not upstream eligibility. The R07 Stage 2
@@ -752,9 +758,14 @@ half, `signd` inverted so `DIVU`/`REMU` read as signed) were found by making the
 probe falsifiable and never shipped. See
 [the gate log](gate-logs/2026-11-24-aarch64-multiply-high.md).
 
-Still open on R20: `MULHSU`/`DIV`/`REM`/`REMU` share exercised code paths but no
-row names them directly, the 32-bit `MULW`/`DIVW`/`REMUW` words are unchanged,
-and item 3 (per-case FP arithmetic probes) is untouched.
+Closed on R20 by the 2026-12-25 increment: the RV64 probe now names
+`MULHSU`/`DIV`/`REM`/`REMU` directly (signed/unsigned-discriminating operand
+pairs, plus the architectured `INT64_MIN / -1` case) and pins the 32-bit
+`MULW`/`DIVW`/`REMW`/`DIVUW`/`REMUW` words on OP-32, and the AArch64 FP image
+gains per-case `FADD`/`FSUB`/`FMUL`/`FDIV` rows that compare raw result bits
+one operation at a time. Mutating one expected pattern in either image makes
+`./tools/sxisaexec` exit 1 with exactly one counted mismatch. See
+[the gate log](gate-logs/2026-12-25-r20-rv64-fp-direct-rows.md).
 
 **2026-11-24 main CI repair: native32 global budget and full-contract pins**
 
