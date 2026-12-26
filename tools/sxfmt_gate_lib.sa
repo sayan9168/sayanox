@@ -18,7 +18,10 @@
 //   * `--check` reports 0/1/2 and an unknown flag is a usage error;
 //   * semantic preservation: a fixture is formatted, both versions are compiled
 //     with gen2, the emitted C is byte identical and the programs print the same
-//     stdout.
+//     stdout;
+//   * Unicode: multibyte text in comments/strings/holes passes through byte
+//     for byte under depth-only indentation (no columns are computed), is
+//     idempotent, and keeps gen2 C + stdout parity.
 use "tools/sxfmt_syntax_lib.sa"
 
 make fx_dollar() -> str {
@@ -224,6 +227,108 @@ make fx_parity(d: str) -> num {
   give gl_assert_files_eq(concat(d, "/raw.stdout"), concat(d, "/fmt.stdout"), "formatted program prints the same stdout")
 }
 
+// Unicode byte preservation (2026-12-25). The formatter computes no columns:
+// indentation is bracket depth only, so multibyte text in comments and
+// strings must pass through byte for byte. This pins that with a hand-built
+// oracle (depth-only indent), idempotence, token preservation, and gen2
+// compile parity -- the bytes are built with chr() so the expectation does
+// not depend on this file's own encoding surviving an edit.
+make fx_u_ka() -> str {
+  give concat(chr(224), concat(chr(166), chr(149)))
+}
+
+make fx_u_cjk() -> str {
+  give concat(chr(228), concat(chr(184), chr(173)))
+}
+
+make fx_u_smile() -> str {
+  give concat(chr(240), concat(chr(159), concat(chr(152), chr(128))))
+}
+
+make fx_u_ea() -> str {
+  give concat(chr(195), chr(169))
+}
+
+make fx_unicode_source() -> str {
+  hold ka = fx_u_ka()
+  hold cjk = fx_u_cjk()
+  hold smile = fx_u_smile()
+  hold ea = fx_u_ea()
+  hold src = concat("// ", ka)
+  src = concat(src, " { } \"quotes\" ")
+  src = concat(src, concat(cjk, concat(" ", smile)))
+  src = concat(src, "\nhold name=\"caf")
+  src = concat(src, ea)
+  src = concat(src, "\"\n// second ")
+  src = concat(src, cjk)
+  src = concat(src, "\nwhen 1>0{\n")
+  src = concat(src, concat("        show \"", ka))
+  src = concat(src, concat(" ", concat(fx_dollar(), concat("{name} ", cjk))))
+  src = concat(src, concat(" ", concat(smile, "\"\n")))
+  src = concat(src, concat("        show \"", ea))
+  src = concat(src, "\"\n}\n")
+  give src
+}
+
+make fx_unicode_want() -> str {
+  hold ka = fx_u_ka()
+  hold cjk = fx_u_cjk()
+  hold smile = fx_u_smile()
+  hold ea = fx_u_ea()
+  hold want = concat("// ", ka)
+  want = concat(want, " { } \"quotes\" ")
+  want = concat(want, concat(cjk, concat(" ", smile)))
+  want = concat(want, "\nhold name=\"caf")
+  want = concat(want, ea)
+  want = concat(want, "\"\n// second ")
+  want = concat(want, cjk)
+  want = concat(want, "\nwhen 1>0 {\n")
+  want = concat(want, concat("  show \"", ka))
+  want = concat(want, concat(" ", concat(fx_dollar(), concat("{name} ", cjk))))
+  want = concat(want, concat(" ", concat(smile, "\"\n")))
+  want = concat(want, concat("  show \"", ea))
+  want = concat(want, "\"\n}\n")
+  give want
+}
+
+make fx_unicode_stdout() -> str {
+  hold out = concat(fx_u_ka(), " caf")
+  out = concat(out, fx_u_ea())
+  out = concat(out, concat(" ", fx_u_cjk()))
+  out = concat(out, concat(" ", fx_u_smile()))
+  out = concat(out, "\n")
+  out = concat(out, fx_u_ea())
+  out = concat(out, "\n")
+  give out
+}
+
+make fx_unicode(d: str) -> num {
+  hold source = fx_unicode_source()
+  hold want = fx_unicode_want()
+  hold got = fx_format(source)
+  hold a = gl_assert_eq_str(got, want, "unicode oracle: depth-only indent, bytes preserved")
+  hold b = gl_assert_eq_str(fx_squeeze(got), fx_squeeze(source), "unicode formatter preserves every token")
+  hold c = gl_assert_eq_num(fx_trailing_ws_lines(got), 0, "unicode output has no trailing whitespace")
+  hold again = fx_format(got)
+  hold e = gl_assert_eq_str(again, got, "unicode formatting is idempotent")
+  hold raw = concat(d, "/unicode_raw.sa")
+  hold wrote = gl_must_write(raw, source)
+  hold fmt = concat(d, "/unicode_fmt.sa")
+  hold cmd = concat("./tools/sxfmt --syntax ", concat(gl_sh_quote(raw), concat(" ", gl_sh_quote(fmt))))
+  hold f = gl_assert_eq_num(run_command(cmd), 0, "sxfmt --syntax on the unicode fixture")
+  hold f2 = gl_assert_eq_str(read_file(fmt), want, "sxfmt --syntax writes the unicode canonical text")
+  hold raw_c = concat(d, "/unicode_raw.c")
+  hold raw_bin = concat(d, "/unicode_raw")
+  hold g = gl_build_gen2(raw, raw_c, raw_bin, "")
+  hold fmt_c = concat(d, "/unicode_fmt.c")
+  hold fmt_bin = concat(d, "/unicode_fmt")
+  hold h = gl_build_gen2(fmt, fmt_c, fmt_bin, "")
+  hold i = gl_assert_files_eq(raw_c, fmt_c, "formatted unicode source emits the same C")
+  hold j = gl_assert_out(gl_sh_quote(raw_bin), fx_unicode_stdout(), concat(d, "/unicode_raw.stdout"))
+  hold k = gl_assert_out(gl_sh_quote(fmt_bin), fx_unicode_stdout(), concat(d, "/unicode_fmt.stdout"))
+  give gl_assert_files_eq(concat(d, "/unicode_raw.stdout"), concat(d, "/unicode_fmt.stdout"), "formatted unicode program prints the same stdout")
+}
+
 // R10 linear-time render gate (2026-11-08).
 //
 // `sf_slice` used to append one byte per `concat`. Because `concat` copies both
@@ -383,6 +488,7 @@ make fx_dispatch(name: str) -> num {
   status = fx_refusals(d)
   status = fx_cli(d)
   status = fx_parity(d)
+  status = fx_unicode(d)
   status = fx_linear(d, 6250)
   status = fx_scale(d)
   show concat("[OK] Sayanox gate: ", name)
