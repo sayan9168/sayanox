@@ -1181,6 +1181,33 @@ make pubkey_hex_ok(pub_hex: str) -> num {
   give 1
 }
 
+// revoked_keys_path: the revocation list sitting next to the trust store
+// (.sayanox/revoked_keys when trusted_keys is .sayanox/trusted_keys; a bare
+// trusted_keys filename revokes into ./revoked_keys). A key listed there is
+// refused even when it is also pinned as trusted, which is what makes key
+// rotation safe: pin the new key, revoke the old one.
+make revoked_keys_path(trusted_path: str) -> str {
+  hold n = len(trusted_path)
+  hold slash = 0 - 1
+  hold i = 0
+  while i < n {
+    when sx_index(trusted_path, i) == 47 {
+      slash = i
+    }
+    i = i + 1
+  }
+  when slash < 0 {
+    give "revoked_keys"
+  }
+  hold out = ""
+  hold j = 0
+  while j <= slash {
+    out = concat(out, chr(sx_index(trusted_path, j)))
+    j = j + 1
+  }
+  give concat(out, "revoked_keys")
+}
+
 // trusted_has_pubkey: 1 iff pub_hex is pinned in .sayanox/trusted_keys
 // (lines of the form <keyid>=<64hex> or bare <64hex>; # starts comments).
 make trusted_has_pubkey(trusted_path: str, pub_hex: str) -> num {
@@ -1221,7 +1248,7 @@ make trusted_has_pubkey(trusted_path: str, pub_hex: str) -> num {
 
 // check_pubsig: public-key verification of a single package in reg using ONLY
 // pinned public keys in trusted_path (no secret key is touched).
-// Returns: verified | unsigned | untrusted | BAD <reason>
+// Returns: verified | unsigned | untrusted | revoked | BAD <reason>
 make check_pubsig(pkg_nm: str, reg: str, trusted_path: str) -> str {
   hold meta = read_file(concat(concat(reg, "/"), concat(pkg_nm, "/pkg.meta")))
   when len(meta) == 0 {
@@ -1237,6 +1264,9 @@ make check_pubsig(pkg_nm: str, reg: str, trusted_path: str) -> str {
   hold pub = pkgfield(meta, "pubkey")
   when len(pub) != 64 {
     give "BAD missing or malformed pubkey in pkg.meta"
+  }
+  when trusted_has_pubkey(revoked_keys_path(trusted_path), pub) == 1 {
+    give "revoked"
   }
   when trusted_has_pubkey(trusted_path, pub) == 0 {
     give "untrusted"
@@ -1324,6 +1354,9 @@ make verify_index_dir(reg: str, trusted_path: str) -> str {
   hold pubsig = pkgfield(sig_txt, "pubsig")
   when len(pub) != 64 || len(pubsig) != 128 {
     give "malformed INDEX.sig"
+  }
+  when trusted_has_pubkey(revoked_keys_path(trusted_path), pub) == 1 {
+    give "revoked INDEX.sig public key"
   }
   when trusted_has_pubkey(trusted_path, pub) == 0 {
     give "untrusted INDEX.sig public key"
@@ -1456,6 +1489,7 @@ when len(trusted_keys_path) == 0 {
 hold require_pubkey = string_eq(getenv("SAYANOX_REQUIRE_PUBKEY"), "1")
 hold is_keygen = string_eq(command, "keygen")
 hold is_trust_add = string_eq(command, "trust-add")
+hold is_trust_revoke = string_eq(command, "trust-revoke")
 hold is_trust_list = string_eq(command, "trust-list")
 hold is_pubsign = string_eq(command, "pubsign")
 hold is_verify_pub = string_eq(command, "verify-pub")
@@ -3300,6 +3334,42 @@ when is_trust_add == 1 {
   show concat("sxpkg: trusted ", concat(tkid, concat("=", pub_cand)))
 }
 
+// trust-revoke <pubkey_hex|pubfile>: record a key in .sayanox/revoked_keys;
+// a revoked key is refused even when it is also pinned as trusted.
+when is_trust_revoke == 1 {
+  hold handled = 1
+  hold raw_in = trim_ws(arg(2 + online_shift))
+  when len(raw_in) == 0 {
+    show "usage: sxpkg trust-revoke <pubkey-hex-or-file>"
+    hold trcode0 = exit(1)
+  }
+  hold pub_cand = raw_in
+  when len(pub_cand) != 64 && path_kind(raw_in) == 1 {
+    hold pub_cand = trim_ws(read_file(raw_in))
+  }
+  when pubkey_hex_ok(pub_cand) == 0 {
+    show "sxpkg: refusing malformed or off-curve public key"
+    hold trcode1 = exit(1)
+  }
+  hold trmk = ensure_dir(rooted(root, ".sayanox"))
+  hold trrev_path = revoked_keys_path(trusted_keys_path)
+  hold tkid = pk_keyid(pub_cand)
+  when trusted_has_pubkey(trrev_path, pub_cand) == 1 {
+    show concat("sxpkg: already revoked ", concat(tkid, concat("=", pub_cand)))
+  } otherwise {
+    hold prev_rk = read_file(trrev_path)
+    when len(prev_rk) > 0 && sx_index(prev_rk, len(prev_rk) - 1) != 10 {
+      hold prev_rk = concat(prev_rk, "\n")
+    }
+    hold new_rk = concat(prev_rk, concat(tkid, concat("=", concat(pub_cand, "\n"))))
+    when write_file(trrev_path, new_rk) == 0 {
+      show "sxpkg: FAILED writing revoked_keys"
+      hold trcode2 = exit(1)
+    }
+    show concat("sxpkg: revoked ", concat(tkid, concat("=", pub_cand)))
+  }
+}
+
 // trust-list: list pinned Curve25519 public keys in .sayanox/trusted_keys
 when is_trust_list == 1 {
   hold handled = 1
@@ -3325,6 +3395,28 @@ when is_trust_list == 1 {
         hold tlline = concat(tlline, chr(tlc))
       }
       hold tli = tli + 1
+    }
+  }
+  hold trltxt = read_file(revoked_keys_path(trusted_keys_path))
+  when len(trltxt) > 0 {
+    hold trln = len(trltxt)
+    hold trli = 0
+    hold trlline = ""
+    while trli <= trln {
+      hold trlc = 10
+      when trli < trln {
+        hold trlc = sx_index(trltxt, trli)
+      }
+      when trlc == 10 {
+        hold trlt = trim_ws(trlline)
+        when len(trlt) > 0 && sx_index(trlt, 0) != 35 {
+          show concat("sxpkg: revoked ", trlt)
+        }
+        hold trlline = ""
+      } otherwise {
+        hold trlline = concat(trlline, chr(trlc))
+      }
+      hold trli = trli + 1
     }
   }
 }
