@@ -1,0 +1,13 @@
+# A scripted debugging session for core dumps on fact.sa.
+#
+# `core` writes a bounded text dump of the stopped VM state to
+# <workdir>/core.txt (header, flags, return stack, all registers, and a
+# length/sum/first-256-bytes summary per memory region). The first dump
+# is at the entry stop; the file is then overwritten at the recursive
+# call breakpoint, and the gate compares both the transcript and the
+# final core.txt byte for byte.
+core
+break src 0x00016a
+continue
+core
+quit

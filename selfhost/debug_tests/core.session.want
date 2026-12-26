@@ -1,0 +1,7 @@
+sxdbg: at src 0x00006d (ip 0/163, depth 0)
+sxdbg: core dumped (1538 bytes)
+sxdbg: break at ip 53 (src 0x00016a)
+2
+sxdbg: at src 0x00016a (ip 53/163, depth 3)
+sxdbg: core dumped (1594 bytes)
+sxdbg: quit after 164 instructions and 2 stops

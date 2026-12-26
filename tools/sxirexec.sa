@@ -1498,6 +1498,83 @@ make dbg_prof_show(counts: list, max_line: num) -> num {
   give 0
 }
 
+make dbg_hex_byte(b: num) -> str {
+  hold digits = "0123456789abcdef"
+  hold hi = bit_and(shr(b, 4), 15)
+  hold lo = bit_and(b, 15)
+  give concat(chr(sx_index(digits, hi)), chr(sx_index(digits, lo)))
+}
+
+// Sum of the first n bytes of a VM region (n is the region list length).
+make dbg_mem_sum(base: num, n: num, data: list, stack: list, heap: list) -> num {
+  hold sum = 0
+  hold i = 0
+  while i < n {
+    sum = sum + vm_read_byte(base + i, data, stack, heap)
+    i = i + 1
+  }
+  give sum
+}
+
+// Hex of the first min(n, 256) bytes of a VM region, two digits per byte.
+make dbg_mem_hex(base: num, n: num, data: list, stack: list, heap: list) -> str {
+  hold hex = ""
+  hold lim = n
+  when lim > 256 {
+    lim = 256
+  }
+  hold i = 0
+  while i < lim {
+    hex = concat(hex, dbg_hex_byte(vm_read_byte(base + i, data, stack, heap)))
+    i = i + 1
+  }
+  give hex
+}
+
+// Writes a bounded text core dump of the stopped VM state: header (ip,
+// source offset, depth, retired/stop counters, flags), the return stack
+// (innermost first), all twenty registers as 64-bit hex, and per region
+// (data/stack/heap) the length, byte sum and first 256 bytes in hex.
+// Gives the byte count written, or -1 when the file cannot be written.
+make dbg_core_dump(path: str, ip: num, src_off: num, retired: num, stops: num, cf: num, zf: num, sf: num, pf: num, ret_ips: list, regs_hi: list, regs_lo: list, data: list, stack: list, heap: list) -> num {
+  hold nl = chr(10)
+  hold txt = "sxcore 1\n"
+  txt = concat(txt, concat("ip ", concat(istr_ir(ip), concat(" src 0x", dbg_hex6(src_off)))))
+  txt = concat(txt, concat(" depth ", istr_ir(len(ret_ips))))
+  txt = concat(txt, concat(" retired ", concat(istr_ir(retired), concat(" stops ", concat(istr_ir(stops), nl)))))
+  txt = concat(txt, "flags cf=")
+  txt = concat(txt, concat(istr_ir(cf), " zf="))
+  txt = concat(txt, concat(istr_ir(zf), " sf="))
+  txt = concat(txt, concat(istr_ir(sf), " pf="))
+  txt = concat(txt, concat(istr_ir(pf), nl))
+  txt = concat(txt, "ret")
+  hold ri = len(ret_ips) - 1
+  while ri >= 0 {
+    txt = concat(txt, concat(" ", istr_ir(ret_ips[ri])))
+    ri = ri - 1
+  }
+  txt = concat(txt, nl)
+  hold r = 0
+  while r < 20 {
+    txt = concat(txt, concat("reg ", dbg_reg_name(r)))
+    txt = concat(txt, concat(" ", dbg_hex64(regs_hi[r], regs_lo[r])))
+    txt = concat(txt, nl)
+    r = r + 1
+  }
+  txt = concat(txt, concat("mem data len=", concat(istr_ir(len(data)), concat(" sum=", concat(istr_ir(dbg_mem_sum(268435456, len(data), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("mem stack len=", concat(istr_ir(len(stack)), concat(" sum=", concat(istr_ir(dbg_mem_sum(536870912, len(stack), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("mem heap len=", concat(istr_ir(len(heap)), concat(" sum=", concat(istr_ir(dbg_mem_sum(805306368, len(heap), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("hex data ", concat(dbg_mem_hex(268435456, len(data), data, stack, heap), nl)))
+  txt = concat(txt, concat("hex stack ", concat(dbg_mem_hex(536870912, len(stack), data, stack, heap), nl)))
+  txt = concat(txt, concat("hex heap ", concat(dbg_mem_hex(805306368, len(heap), data, stack, heap), nl)))
+  hold result = 0 - 1
+  hold wrc = write_file(path, txt)
+  when wrc == 1 {
+    result = len(txt)
+  }
+  give result
+}
+
 // Parse optional `if <reg> <op> <num>` suffix from a `break ...` argument tail.
 // Returns head before `if`; fills `cspec = [reg, op, val, raw, ok]`.
 make dbg_parse_break_if(raw: str, cspec: list) -> str {
@@ -1861,6 +1938,7 @@ make dbg_help() -> num {
   show "sxdbg: step [k] | next | continue | regs | reg <name> | mem <addr> [n]"
   show "sxdbg: watch <reg> | watch mem <addr> | unwatch <reg|mem addr> | watches"
   show "sxdbg: prof | profile -- retired-instruction counts by source line (top 10)"
+  show "sxdbg: core -- write a bounded VM state dump to <workdir>/core.txt"
   show "sxdbg: where | bt | help | quit"
   give 0
 }
@@ -2628,6 +2706,20 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
                 show "sxdbg: no source line table available"
               } otherwise {
                 hold dq_pr = dbg_prof_show(dq_prof_counts, dq_prof_max)
+              }
+            }
+            when string_eq(dq_dw1, "core") == 1 {
+              dq_dbg_st[7] = 1
+              when len(lmap_dir) == 0 {
+                show "sxdbg: no work directory for core dump"
+              } otherwise {
+                hold dq_core_path = concat(lmap_dir, "/core.txt")
+                hold dq_cn = dbg_core_dump(dq_core_path, ip, dq_nsrc, dq_dbg_st[6], dq_dbg_st[3], cf, zf, sf, pf, ret_ips, regs_hi, regs_lo, data, stack, heap)
+                when dq_cn < 0 {
+                  show "sxdbg: cannot write core dump"
+                } otherwise {
+                  show concat("sxdbg: core dumped (", concat(istr_ir(dq_cn), " bytes)"))
+                }
               }
             }
             when string_eq(dq_dw1, "help") == 1 || string_eq(dq_dw1, "h") == 1 {
