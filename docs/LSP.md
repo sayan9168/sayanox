@@ -35,7 +35,7 @@ tools/sayanox_lsp < session.txt        # or wire it into an editor
 | `textDocument/signatureHelp` | the declaration and active parameter of the innermost call, including multiline and qualified `alias.fn(...)` calls covered by `test-lsp-ide`; `null` when no declaration is found |
 | `textDocument/prepareRename` | range and placeholder for an identifier when the client negotiates `prepareProvider`; refuses keywords, builtins, numbers, strings and comments |
 | `textDocument/codeAction` | one action, "Format this Sayanox document", carrying the whole-buffer formatting edit; `[]` when the document is already formatted |
-| `workspace/didChangeWatchedFiles` | yes (2026-10-22) — registered with `client/registerCapability` for `**/*.sa` when the client offers dynamic registration; each change re-reads the file and publishes its diagnostics, a delete clears them, and files the client has open are left to `didChange` |
+| `workspace/didChangeWatchedFiles` | yes (2026-10-22) — registered with `client/registerCapability` for `**/*.sa` when the client offers dynamic registration; each change re-reads the file and publishes its diagnostics, a delete clears them, and every open dependent is then republished as well (2026-12-25) — an open buffer whose `use`/`module` targets name a changed file, because diagnostics read those targets from disk; a dependent whose module was fixed or removed gets fresh diagnostics without being edited |
 | `shutdown` / `exit` | yes (EOF also ends the session) |
 
 ## Error responses (robustness)
@@ -142,8 +142,9 @@ applied, and the server does not try to re-order or merge overlapping edits
 beyond the sequential rule the protocol specifies.
 
 Limits that remain: the open-buffer cap is now six (raised from four in 2026-12-02), and this is text
-splicing - not compiler-grade incremental re-parsing - and not a
-workspace-wide diagnostic push. `test-lsp` drives real framed sessions that
+splicing - not compiler-grade incremental re-parsing. A watched-files change
+does republish open dependents (workspace-wide diagnostic push, landed
+2026-12-25; see the table above). `test-lsp` drives real framed sessions that
 replace an identifier, delete a line, append at an out-of-range position and
 send three change objects in one notification, then check `documentSymbol`,
 `formatting` and `diagnostic` responses, including that the replaced names are
@@ -207,7 +208,9 @@ indexing service runs.
   can then be searched, but unsaved evicted text is not retained.
 * Edits, new files and deletion on disk are observed on the next query, and
   since 2026-10-22 a client that supports `workspace/didChangeWatchedFiles`
-  also gets diagnostics for a changed file without querying. There is still no
+  also gets diagnostics for a changed file without querying, and open
+  documents that `use` the changed file are republished with it (only those
+  dependents, not every open buffer). There is still no
   background worker and no cancellation. Queries are synchronous and a large
   folder can be slow.
 * Folder changes after initialization, multiple workspace roots, `rootPath`,
