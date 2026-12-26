@@ -1086,11 +1086,12 @@ then the VM instruction index and call depth, because the listing's `I<n>` label
 and the VM's index are different numbering schemes and pretending otherwise
 would be the first lie in a debugging session.
 
-It is honest about its limits too: no source line table (the emitter records byte
-offsets, not lines), no variable names or types (the portable IR carries no debug
-information, so stack slots are what the machine offers), and no conditional
-breakpoints, watchpoints, reverse execution or machine-binary debugging. Each of
-those is written down in [DEBUGGER.md](DEBUGGER.md) rather than approximated.
+It is honest about its limits too: no variable names or types (the portable IR
+carries no debug information, so stack slots are what the machine offers), and
+no reverse execution or machine-binary debugging. Source-line tables,
+conditional breakpoints and register/memory watchpoints have since landed;
+each remaining limit is written down in [DEBUGGER.md](DEBUGGER.md) rather than
+approximated.
 
 Evidence: `./sx target test-ir-exec` pins two sessions byte for byte
 (`selfhost/debug_tests/fact.session` and the stdin `stdin.session`), compares the

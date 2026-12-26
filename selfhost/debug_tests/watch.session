@@ -1,0 +1,22 @@
+# A scripted debugging session for watchpoints on fact.sa.
+#
+# `watch DI` snapshots the register; the run stops before the first
+# instruction after DI changes, and `reg DI` then shows the new value.
+# `watch mem 0x2000ffe8` does the same for the first stack slot the calls
+# push into (SP starts at 0x2000fff0, so the first push writes 0x2000ffe8).
+# Duplicate and bogus watches are rejected, `watches` lists the table, and
+# `unwatch` drops one entry; a second unwatch of the same name reports it.
+watch DI
+watch DI
+watch mem 0x2000ffe8
+watch bogus
+watches
+continue
+reg DI
+continue
+reg DI
+unwatch DI
+watches
+unwatch DI
+continue
+quit

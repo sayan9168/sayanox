@@ -1,0 +1,20 @@
+sxdbg: at src 0x00006d (ip 0/163, depth 0)
+sxdbg: watching DI
+sxdbg: watchpoint already set or table full
+sxdbg: watching mem 0x2000ffe8
+sxdbg: usage: watch <reg> | watch mem <addr>
+sxdbg: watchpoints: DI, mem 0x2000ffe8
+sxdbg: watchpoint mem 0x2000ffe8 changed 0x00000000 -> 0x00000005
+sxdbg: at src 0x0002cc (ip 134/163, depth 1)
+sxdbg: DI = 0x00000000 (0)
+sxdbg: watchpoint DI changed 0x00000000 -> 0x4008000000000000
+sxdbg: at src 0x00030f (ip 147/163, depth 1)
+sxdbg: DI = 0x4008000000000000 (0)
+sxdbg: stopped watching DI
+sxdbg: watchpoints: mem 0x2000ffe8
+sxdbg: watchpoint not found
+2
+3
+2
+9
+sxdbg: end of program after 421 instructions and 3 stops

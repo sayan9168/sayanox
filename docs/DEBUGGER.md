@@ -119,6 +119,9 @@ A stop line carries three coordinates:
 | `bt` | the return addresses on the call stack, innermost first |
 | `regs` / `reg <name>` | all twenty registers and the flags / one register |
 | `mem <addr> [len]` | hex dump `len` bytes (default 16, at most 256) of the VM's memory |
+| `watch <reg>` / `watch mem <addr>` | stop before the first instruction after the register / the 8 bytes at the address change |
+| `unwatch <reg>` / `unwatch mem <addr>` | drop that watchpoint |
+| `watches` | list the watchpoints |
 | `help` | the command list |
 | `quit` | stop the session, leaving the program where it is |
 
@@ -163,9 +166,15 @@ order.
 * **No variable names or types.** The portable IR has no debug information:
   what a stack slot means is known to the front end that emitted it, not to the
   VM. `mem`, `reg SP` and the frame base are what the machine offers.
-* **No watchpoints, reverse execution or core dumps.**
-  Each of those is a feature with its own evidence, not a flag to be added
-  quietly.
+* **Watchpoints (`watch <reg>`, `watch mem <addr>`).** Setting a watchpoint
+  snapshots the register (hi/lo pair) or the 8 VM bytes at the address. The
+  interpreter loop compares every snapshot before each instruction while
+  debugging, so a change stops the session *before* the next instruction runs,
+  with the new value already readable via `reg`/`mem`; the snapshot is then
+  refreshed, so `continue` cannot retrigger the same change. Up to 16
+  watchpoints (register or memory) can be live at once.
+* **No reverse execution or core dumps.** Each of those is a feature with its
+  own evidence, not a flag to be added quietly.
 * **No machine-binary debugging.** The subject is the portable listing, which is
   the point: the run that is debugged is the same run the parity gate compares
   with three other backends.
@@ -179,6 +188,9 @@ order.
 * pipes `selfhost/debug_tests/stdin.session` into the debugger with `-` and
   compares that transcript with `stdin.session.want`, so the stdin path is
   pinned too, including the `quit` ending;
+* runs `selfhost/debug_tests/watch.session` (register and memory watchpoints,
+  duplicate/unknown rejection, `watches` listing, `unwatch`) and compares that
+  transcript with `watch.session.want`;
 * runs the same program undebugged and compares the result with a native build,
   which is what makes the program output inside a transcript checkable against
   something the debugger did not produce;
