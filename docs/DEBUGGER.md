@@ -123,6 +123,8 @@ A stop line carries three coordinates:
 | `unwatch <reg>` / `unwatch mem <addr>` | drop that watchpoint |
 | `watches` | list the watchpoints |
 | `prof` (`profile`) | retired-instruction counts by source line (top 10; needs the line table) |
+| `proff` | retired-instruction counts by function (from the IR `make` markers) |
+| `core` | write a bounded text dump of the stopped VM state to `<workdir>/core.txt` |
 | `help` | the command list |
 | `quit` | stop the session, leaving the program where it is |
 
@@ -178,9 +180,22 @@ instruction counts, and program output in order.
   visited instruction is bucketed by the source line its offset maps to, and
   `prof` prints the total plus the top 10 lines (ties keep the smaller line).
   These are exact retired counts, so a pinned session is reproducible byte
-  for byte; there is no per-function or memory profiler.
-* **No reverse execution or core dumps.** Each of those is a feature with its
-  own evidence, not a flag to be added quietly.
+  for byte; there is no memory profiler.
+* **Per-function profiler (`proff`).** The IR loader records a function
+  table from the `; --- make NAME[i] at ... ---` markers `emit_to_ir`
+  writes (name + the instruction index where the marker appeared); slot 0
+  is the entry code before the first marker. Every visited instruction is
+  bucketed by the last function whose start is <= its ip, and `proff`
+  prints the total plus every nonzero function (ties keep IR order).
+* **Core dumps (`core`).** Writes `<workdir>/core.txt`: a header (ip, source
+  offset, depth, retired/stop counters, flags), the return stack
+  (innermost first), all twenty registers as 64-bit hex, and per region
+  (data/stack/heap) the length, byte sum and first 256 bytes in hex. The
+  dump is bounded by design — sums cover every byte, hex previews are
+  capped — and deterministic, so a pinned session can compare it byte
+  for byte. It is a text snapshot for inspection, not a resumable image.
+* **No reverse execution.** That is a feature with its own evidence, not a
+  flag to be added quietly.
 * **No machine-binary debugging.** The subject is the portable listing, which is
   the point: the run that is debugged is the same run the parity gate compares
   with three other backends.
@@ -200,6 +215,12 @@ instruction counts, and program output in order.
 * runs `selfhost/debug_tests/prof.session` (per-line retired counts at the
   entry stop and at a late line breakpoint) and compares that transcript
   with `prof.session.want`;
+* runs `selfhost/debug_tests/core.session` and compares both the transcript
+  with `core.session.want` and the dumped `core.txt` with
+  `core.dump.want`;
+* runs `selfhost/debug_tests/proff.session` (per-function retired counts at
+  the entry stop and at a late line breakpoint) and compares that transcript
+  with `proff.session.want`;
 * runs the same program undebugged and compares the result with a native build,
   which is what makes the program output inside a transcript checkable against
   something the debugger did not produce;

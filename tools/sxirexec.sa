@@ -1498,6 +1498,158 @@ make dbg_prof_show(counts: list, max_line: num) -> num {
   give 0
 }
 
+// Nth (0-based) name in a newline-joined blob; slot 0 is "(entry)".
+make dbg_fn_name_at(blob: str, idx: num) -> str {
+  hold n = len(blob)
+  hold seen = 0
+  hold start = 0
+  hold i = 0
+  while i <= n {
+    hold done = 0
+    when i == n {
+      done = 1
+    }
+    when i < n && sx_index(blob, i) == 10 {
+      done = 1
+    }
+    when done == 1 {
+      when seen == idx {
+        give slice_ir(blob, start, i)
+      }
+      seen = seen + 1
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// Prints the per-function retired-instruction profile: total first, then
+// every function with a nonzero count (ties keep IR order). `blob` holds
+// the newline-joined names parallel to `counts` (slot 0 = entry code).
+make dbg_proff_show(blob: str, counts: list) -> num {
+  hold total = 0
+  hold nz = 0
+  hold i = 0
+  hold nn = len(counts)
+  while i < nn {
+    when counts[i] > 0 {
+      total = total + counts[i]
+      nz = nz + 1
+    }
+    i = i + 1
+  }
+  when total == 0 {
+    show "sxdbg: no instructions retired yet"
+    give 0
+  }
+  show concat("sxdbg: profile by function (", concat(istr_ir(total), " retired)"))
+  hold work = []
+  hold j = 0
+  while j < nn {
+    work = push(work, counts[j])
+    j = j + 1
+  }
+  hold shown = 0
+  while shown < nz {
+    hold best = 0 - 1
+    hold best_c = 0
+    hold k = 0
+    while k < nn {
+      when work[k] > best_c {
+        best_c = work[k]
+        best = k
+      }
+      k = k + 1
+    }
+    when best < 0 {
+      shown = nz
+    } otherwise {
+      show concat("sxdbg: ", concat(dbg_fn_name_at(blob, best), concat(": ", istr_ir(best_c))))
+      work[best] = 0
+      shown = shown + 1
+    }
+  }
+  give 0
+}
+
+make dbg_hex_byte(b: num) -> str {
+  hold digits = "0123456789abcdef"
+  hold hi = bit_and(shr(b, 4), 15)
+  hold lo = bit_and(b, 15)
+  give concat(chr(sx_index(digits, hi)), chr(sx_index(digits, lo)))
+}
+
+// Sum of the first n bytes of a VM region (n is the region list length).
+make dbg_mem_sum(base: num, n: num, data: list, stack: list, heap: list) -> num {
+  hold sum = 0
+  hold i = 0
+  while i < n {
+    sum = sum + vm_read_byte(base + i, data, stack, heap)
+    i = i + 1
+  }
+  give sum
+}
+
+// Hex of the first min(n, 256) bytes of a VM region, two digits per byte.
+make dbg_mem_hex(base: num, n: num, data: list, stack: list, heap: list) -> str {
+  hold hex = ""
+  hold lim = n
+  when lim > 256 {
+    lim = 256
+  }
+  hold i = 0
+  while i < lim {
+    hex = concat(hex, dbg_hex_byte(vm_read_byte(base + i, data, stack, heap)))
+    i = i + 1
+  }
+  give hex
+}
+
+// Writes a bounded text core dump of the stopped VM state: header (ip,
+// source offset, depth, retired/stop counters, flags), the return stack
+// (innermost first), all twenty registers as 64-bit hex, and per region
+// (data/stack/heap) the length, byte sum and first 256 bytes in hex.
+// Gives the byte count written, or -1 when the file cannot be written.
+make dbg_core_dump(path: str, ip: num, src_off: num, retired: num, stops: num, cf: num, zf: num, sf: num, pf: num, ret_ips: list, regs_hi: list, regs_lo: list, data: list, stack: list, heap: list) -> num {
+  hold nl = chr(10)
+  hold txt = "sxcore 1\n"
+  txt = concat(txt, concat("ip ", concat(istr_ir(ip), concat(" src 0x", dbg_hex6(src_off)))))
+  txt = concat(txt, concat(" depth ", istr_ir(len(ret_ips))))
+  txt = concat(txt, concat(" retired ", concat(istr_ir(retired), concat(" stops ", concat(istr_ir(stops), nl)))))
+  txt = concat(txt, "flags cf=")
+  txt = concat(txt, concat(istr_ir(cf), " zf="))
+  txt = concat(txt, concat(istr_ir(zf), " sf="))
+  txt = concat(txt, concat(istr_ir(sf), " pf="))
+  txt = concat(txt, concat(istr_ir(pf), nl))
+  txt = concat(txt, "ret")
+  hold ri = len(ret_ips) - 1
+  while ri >= 0 {
+    txt = concat(txt, concat(" ", istr_ir(ret_ips[ri])))
+    ri = ri - 1
+  }
+  txt = concat(txt, nl)
+  hold r = 0
+  while r < 20 {
+    txt = concat(txt, concat("reg ", dbg_reg_name(r)))
+    txt = concat(txt, concat(" ", dbg_hex64(regs_hi[r], regs_lo[r])))
+    txt = concat(txt, nl)
+    r = r + 1
+  }
+  txt = concat(txt, concat("mem data len=", concat(istr_ir(len(data)), concat(" sum=", concat(istr_ir(dbg_mem_sum(268435456, len(data), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("mem stack len=", concat(istr_ir(len(stack)), concat(" sum=", concat(istr_ir(dbg_mem_sum(536870912, len(stack), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("mem heap len=", concat(istr_ir(len(heap)), concat(" sum=", concat(istr_ir(dbg_mem_sum(805306368, len(heap), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("hex data ", concat(dbg_mem_hex(268435456, len(data), data, stack, heap), nl)))
+  txt = concat(txt, concat("hex stack ", concat(dbg_mem_hex(536870912, len(stack), data, stack, heap), nl)))
+  txt = concat(txt, concat("hex heap ", concat(dbg_mem_hex(805306368, len(heap), data, stack, heap), nl)))
+  hold result = 0 - 1
+  hold wrc = write_file(path, txt)
+  when wrc == 1 {
+    result = len(txt)
+  }
+  give result
+}
+
 // Parse optional `if <reg> <op> <num>` suffix from a `break ...` argument tail.
 // Returns head before `if`; fills `cspec = [reg, op, val, raw, ok]`.
 make dbg_parse_break_if(raw: str, cspec: list) -> str {
@@ -1861,6 +2013,8 @@ make dbg_help() -> num {
   show "sxdbg: step [k] | next | continue | regs | reg <name> | mem <addr> [n]"
   show "sxdbg: watch <reg> | watch mem <addr> | unwatch <reg|mem addr> | watches"
   show "sxdbg: prof | profile -- retired-instruction counts by source line (top 10)"
+  show "sxdbg: proff -- retired-instruction counts by function"
+  show "sxdbg: core -- write a bounded VM state dump to <workdir>/core.txt"
   show "sxdbg: where | bt | help | quit"
   give 0
 }
@@ -1869,6 +2023,8 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
   hold ins = []
   hold map_offs = []
   hold map_ips = []
+  hold fn_blob = "(entry)"
+  hold fn_starts = []
   hold fix_at = []
   hold fix_to = []
   hold slot_ips = []
@@ -1912,6 +2068,13 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
           when (mode == 1 || mode == 2) && starts_with_ir(line, "; source-offset ") == 1 {
             hold hex6 = slice_ir(line, 16, 22)
             cur_src_off = parse_hex32_ir(hex6)
+          }
+          when (mode == 1 || mode == 2) && starts_with_ir(line, "; --- make ") == 1 {
+            hold fn_br = find_ch_ir(line, 91, 11)
+            when fn_br > 11 {
+              fn_blob = concat(fn_blob, concat(chr(10), slice_ir(line, 11, fn_br)))
+              fn_starts = push(fn_starts, len(ins) / 7)
+            }
           }
           when mode == 1 && starts_with_ir(line, "; slot sub rsp imm32 at ") == 1 {
             hold shex = slice_ir(line, 24, 30)
@@ -2309,6 +2472,15 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     dq_prof_counts = push(dq_prof_counts, 0)
     dq_pj = dq_pj + 1
   }
+  // Per-function profiler state: slot 0 is the entry code before the first
+  // `make` marker, then one slot per function in IR order. Starts are the
+  // instruction index where each function's marker appeared at parse time.
+  hold dq_fn_counts = []
+  hold dq_fk = 0
+  while dq_fk <= len(fn_starts) {
+    dq_fn_counts = push(dq_fn_counts, 0)
+    dq_fk = dq_fk + 1
+  }
 
   hold cf = 0
   hold zf = 0
@@ -2345,6 +2517,17 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
           }
         }
       }
+      // Per-function profiler: bucket this visit by the last function whose
+      // start is <= ip (slot 0 = entry code before the first marker).
+      hold dq_fn_idx = 0
+      hold dq_fn_i = 0
+      while dq_fn_i < len(fn_starts) {
+        when ip >= fn_starts[dq_fn_i] {
+          dq_fn_idx = dq_fn_i + 1
+        }
+        dq_fn_i = dq_fn_i + 1
+      }
+      dq_fn_counts[dq_fn_idx] = dq_fn_counts[dq_fn_idx] + 1
       hold dq_dsteps = dq_dbg_st[1]
       hold dq_dnext = dq_dbg_st[5]
       hold dq_dnext_at = dq_dbg_st[4]
@@ -2628,6 +2811,24 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
                 show "sxdbg: no source line table available"
               } otherwise {
                 hold dq_pr = dbg_prof_show(dq_prof_counts, dq_prof_max)
+              }
+            }
+            when string_eq(dq_dw1, "proff") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_prf = dbg_proff_show(fn_blob, dq_fn_counts)
+            }
+            when string_eq(dq_dw1, "core") == 1 {
+              dq_dbg_st[7] = 1
+              when len(lmap_dir) == 0 {
+                show "sxdbg: no work directory for core dump"
+              } otherwise {
+                hold dq_core_path = concat(lmap_dir, "/core.txt")
+                hold dq_cn = dbg_core_dump(dq_core_path, ip, dq_nsrc, dq_dbg_st[6], dq_dbg_st[3], cf, zf, sf, pf, ret_ips, regs_hi, regs_lo, data, stack, heap)
+                when dq_cn < 0 {
+                  show "sxdbg: cannot write core dump"
+                } otherwise {
+                  show concat("sxdbg: core dumped (", concat(istr_ir(dq_cn), " bytes)"))
+                }
               }
             }
             when string_eq(dq_dw1, "help") == 1 || string_eq(dq_dw1, "h") == 1 {
