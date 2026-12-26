@@ -1,0 +1,13 @@
+# A scripted debugging session for the per-function profiler on fact.sa.
+#
+# `proff` prints retired-instruction counts bucketed by function, parsed
+# from the `; --- make NAME[i] at ... ---` markers emit_to_ir writes into
+# the IR (slot 0 is the entry code before the first marker). At the entry
+# stop only the first entry instruction has been visited. `break line 25`
+# stops just before main prints the total, so the second `proff` shows the
+# whole computation split across entry/fact/total/main.
+proff
+break line 25
+continue
+proff
+quit

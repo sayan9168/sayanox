@@ -997,6 +997,13 @@ make ep_ir() -> num {
   hold dbg_run8 = pg_capture(dbg_cmd8, concat(dir, "/debug_core.out"))
   hold dbg_a8 = gl_assert_files_eq(concat(dir, "/debug_core.out"), "selfhost/debug_tests/core.session.want", "core dump session")
   hold dbg_a9 = gl_assert_files_eq(concat(dir, "/debug_core/core.txt"), "selfhost/debug_tests/core.dump.want", "core dump contents")
+  // Per-function profiler (`proff`): retired-instruction counts by function,
+  // pinned byte for byte on the same fact.sa program.
+  hold dbg_w8 = bt_require_file("selfhost/debug_tests/proff.session.want")
+  hold dbg_proff_s = "selfhost/debug_tests/proff.session"
+  hold dbg_cmd9 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_proff")), concat(" ", dbg_proff_s)))))
+  hold dbg_run9 = pg_capture(dbg_cmd9, concat(dir, "/debug_proff.out"))
+  hold dbg_a10 = gl_assert_files_eq(concat(dir, "/debug_proff.out"), "selfhost/debug_tests/proff.session.want", "per-function profiler session")
 
   // Cross-backend parity (seed-profile, gen2, native_aot, sxc_native, IR VM,
   // plus native32 arm64 + riscv64 via sxisaexec) for the 4 Sayanox constructs.

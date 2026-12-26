@@ -1,0 +1,14 @@
+sxdbg: at src 0x00006d (ip 0/163, depth 0)
+sxdbg: profile by function (1 retired)
+sxdbg: (entry): 1
+sxdbg: break at ip 149 (line 25, src 0x000318)
+2
+3
+2
+sxdbg: at src 0x000318 (ip 149/163, depth 1)
+sxdbg: profile by function (411 retired)
+sxdbg: fact: 243
+sxdbg: total: 147
+sxdbg: main: 16
+sxdbg: (entry): 5
+sxdbg: quit after 411 instructions and 2 stops
