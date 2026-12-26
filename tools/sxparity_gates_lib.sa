@@ -981,6 +981,13 @@ make ep_ir() -> num {
   hold dbg_cmd6 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_watch")), concat(" ", dbg_watch_s)))))
   hold dbg_run6 = pg_capture(dbg_cmd6, concat(dir, "/debug_watch.out"))
   hold dbg_a6 = gl_assert_files_eq(concat(dir, "/debug_watch.out"), "selfhost/debug_tests/watch.session.want", "watchpoint session")
+  // Per-line profiler (`prof`): retired-instruction counts by source line,
+  // pinned byte for byte on the same fact.sa program.
+  hold dbg_w5 = bt_require_file("selfhost/debug_tests/prof.session.want")
+  hold dbg_prof_s = "selfhost/debug_tests/prof.session"
+  hold dbg_cmd7 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_prof")), concat(" ", dbg_prof_s)))))
+  hold dbg_run7 = pg_capture(dbg_cmd7, concat(dir, "/debug_prof.out"))
+  hold dbg_a7 = gl_assert_files_eq(concat(dir, "/debug_prof.out"), "selfhost/debug_tests/prof.session.want", "per-line profiler session")
 
   // Cross-backend parity (seed-profile, gen2, native_aot, sxc_native, IR VM,
   // plus native32 arm64 + riscv64 via sxisaexec) for the 4 Sayanox constructs.

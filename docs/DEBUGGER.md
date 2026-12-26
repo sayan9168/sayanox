@@ -122,6 +122,7 @@ A stop line carries three coordinates:
 | `watch <reg>` / `watch mem <addr>` | stop before the first instruction after the register / the 8 bytes at the address change |
 | `unwatch <reg>` / `unwatch mem <addr>` | drop that watchpoint |
 | `watches` | list the watchpoints |
+| `prof` (`profile`) | retired-instruction counts by source line (top 10; needs the line table) |
 | `help` | the command list |
 | `quit` | stop the session, leaving the program where it is |
 
@@ -151,8 +152,8 @@ stopping.
 
 The debugger debugs the **portable IR**, so it can show what the VM has:
 instructions, source offsets, optional emitted source-line tables, registers,
-memory, the call stack, conditional register breakpoints, and program output in
-order.
+memory, the call stack, conditional register breakpoints, per-line retired
+instruction counts, and program output in order.
 
 * **Source line table (`SX_LINE_MAP`).** `sxirexec debug` passes
   `SX_LINE_MAP=<work>/lines.map` when emitting the bundle, so `line` (`l`)
@@ -173,6 +174,11 @@ order.
   with the new value already readable via `reg`/`mem`; the snapshot is then
   refreshed, so `continue` cannot retrigger the same change. Up to 16
   watchpoints (register or memory) can be live at once.
+* **Per-line profiler (`prof`).** While debugging with a line table, every
+  visited instruction is bucketed by the source line its offset maps to, and
+  `prof` prints the total plus the top 10 lines (ties keep the smaller line).
+  These are exact retired counts, so a pinned session is reproducible byte
+  for byte; there is no per-function or memory profiler.
 * **No reverse execution or core dumps.** Each of those is a feature with its
   own evidence, not a flag to be added quietly.
 * **No machine-binary debugging.** The subject is the portable listing, which is
@@ -191,6 +197,9 @@ order.
 * runs `selfhost/debug_tests/watch.session` (register and memory watchpoints,
   duplicate/unknown rejection, `watches` listing, `unwatch`) and compares that
   transcript with `watch.session.want`;
+* runs `selfhost/debug_tests/prof.session` (per-line retired counts at the
+  entry stop and at a late line breakpoint) and compares that transcript
+  with `prof.session.want`;
 * runs the same program undebugged and compares the result with a native build,
   which is what makes the program output inside a transcript checkable against
   something the debugger did not produce;

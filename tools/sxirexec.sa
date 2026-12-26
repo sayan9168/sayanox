@@ -1450,6 +1450,54 @@ make dbg_watches_list(wk: list, wid: list, n: num) -> num {
   give 0
 }
 
+// Prints the per-line retired-instruction profile: total first, then the
+// top 10 lines by count (ties keep the smaller line number). `counts` is
+// indexed by 1-based source line; 0..max_line slots are preallocated.
+make dbg_prof_show(counts: list, max_line: num) -> num {
+  hold total = 0
+  hold nz = 0
+  hold i = 1
+  while i <= max_line {
+    when counts[i] > 0 {
+      total = total + counts[i]
+      nz = nz + 1
+    }
+    i = i + 1
+  }
+  when total == 0 {
+    show "sxdbg: no instructions retired yet"
+    give 0
+  }
+  show concat("sxdbg: profile by source line (", concat(istr_ir(total), " retired)"))
+  hold work = []
+  hold j = 0
+  while j <= max_line {
+    work = push(work, counts[j])
+    j = j + 1
+  }
+  hold shown = 0
+  while shown < 10 && shown < nz {
+    hold best = 0 - 1
+    hold best_c = 0
+    hold k = 1
+    while k <= max_line {
+      when work[k] > best_c {
+        best_c = work[k]
+        best = k
+      }
+      k = k + 1
+    }
+    when best < 0 {
+      shown = 10
+    } otherwise {
+      show concat("sxdbg: line ", concat(istr_ir(best), concat(": ", istr_ir(best_c))))
+      work[best] = 0
+      shown = shown + 1
+    }
+  }
+  give 0
+}
+
 // Parse optional `if <reg> <op> <num>` suffix from a `break ...` argument tail.
 // Returns head before `if`; fills `cspec = [reg, op, val, raw, ok]`.
 make dbg_parse_break_if(raw: str, cspec: list) -> str {
@@ -1811,6 +1859,8 @@ make dbg_help() -> num {
   show "sxdbg: break <ip> | break src 0x<off> | break line <n> [if <reg> <op> <val>]"
   show "sxdbg: delete <ip> | clear | info | line"
   show "sxdbg: step [k] | next | continue | regs | reg <name> | mem <addr> [n]"
+  show "sxdbg: watch <reg> | watch mem <addr> | unwatch <reg|mem addr> | watches"
+  show "sxdbg: prof | profile -- retired-instruction counts by source line (top 10)"
   show "sxdbg: where | bt | help | quit"
   give 0
 }
@@ -2243,6 +2293,22 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
       lm_src = read_file(lms_path)
     }
   }
+  // Per-line profiler state: one counter per source line (1-based), zero
+  // when no line table was loaded. The loop increments at retire time.
+  hold dq_prof_counts = []
+  hold dq_prof_max = 0
+  hold dq_pi = 0
+  while dq_pi < len(lm_lines) {
+    when lm_lines[dq_pi] > dq_prof_max {
+      dq_prof_max = lm_lines[dq_pi]
+    }
+    dq_pi = dq_pi + 1
+  }
+  hold dq_pj = 0
+  while dq_pj <= dq_prof_max {
+    dq_prof_counts = push(dq_prof_counts, 0)
+    dq_pj = dq_pj + 1
+  }
 
   hold cf = 0
   hold zf = 0
@@ -2268,6 +2334,17 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     // loop: a debugging session and a plain run cannot drift apart.
     when dq_dbg_on == 1 {
       dq_dbg_st[6] = dq_dbg_st[6] + 1
+      // Per-line profiler: bucket this visit by its source line. Only while
+      // debugging with a line table, so plain runs never pay for it.
+      when len(lm_offs) > 0 {
+        hold dq_psrc = dbg_src(map_ips, map_offs, ip)
+        when dq_psrc >= 0 {
+          hold dq_pln2 = dbg_line_for_src(lm_offs, lm_lines, dq_psrc)
+          when dq_pln2 >= 1 && dq_pln2 <= dq_prof_max {
+            dq_prof_counts[dq_pln2] = dq_prof_counts[dq_pln2] + 1
+          }
+        }
+      }
       hold dq_dsteps = dq_dbg_st[1]
       hold dq_dnext = dq_dbg_st[5]
       hold dq_dnext_at = dq_dbg_st[4]
@@ -2544,6 +2621,14 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
             when string_eq(dq_dw1, "watches") == 1 {
               dq_dbg_st[7] = 1
               hold dq_wl = dbg_watches_list(dq_watch_kind, dq_watch_id, dq_watchn[0])
+            }
+            when string_eq(dq_dw1, "prof") == 1 || string_eq(dq_dw1, "profile") == 1 {
+              dq_dbg_st[7] = 1
+              when len(lm_offs) == 0 {
+                show "sxdbg: no source line table available"
+              } otherwise {
+                hold dq_pr = dbg_prof_show(dq_prof_counts, dq_prof_max)
+              }
             }
             when string_eq(dq_dw1, "help") == 1 || string_eq(dq_dw1, "h") == 1 {
               dq_dbg_st[7] = 1

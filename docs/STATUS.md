@@ -1097,7 +1097,8 @@ would be the first lie in a debugging session.
 It is honest about its limits too: no variable names or types (the portable IR
 carries no debug information, so stack slots are what the machine offers), and
 no reverse execution or machine-binary debugging. Source-line tables,
-conditional breakpoints and register/memory watchpoints have since landed;
+conditional breakpoints, register/memory watchpoints and a per-line retired
+instruction profiler (`prof`) have since landed;
 each remaining limit is written down in [DEBUGGER.md](DEBUGGER.md) rather than
 approximated.
 
