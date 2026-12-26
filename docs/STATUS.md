@@ -128,7 +128,15 @@ sentence.
   framed slot-5/slot-6 facts in `test-lsp`; see
   [the gate log](gate-logs/2026-12-25-r05-uniform-six-buffer.md). R05 stays
   open for workspace-wide diagnostic push, compiler-grade incremental
-  re-parse and project-scale IDE behavior.)
+  re-parse and project-scale IDE behavior. Superseded in part 2026-12-25:
+  workspace-wide diagnostic push landed — a `didChangeWatchedFiles` change
+  now republishes open dependents after the changed files (buffers whose
+  `use`/`module` targets changed; diagnostics read those targets from
+  disk), pinned by seven framed facts in `test-lsp`
+  including a module deleted mid-session; see
+  [the gate log](gate-logs/2026-12-25-r05-watched-diagnostic-push.md). R05
+  stays open for compiler-grade incremental re-parse, edit merging and
+  project-scale indexing.)
 * **Linguist and release truth:** the 2026-12-12 GitHub languages API result was
   `{}`, and the fetched upstream registry has neither `Sayanox:` nor an exact
   `.sa` mapping. Local preparation is not upstream eligibility. The R07 Stage 2
@@ -1086,11 +1094,13 @@ then the VM instruction index and call depth, because the listing's `I<n>` label
 and the VM's index are different numbering schemes and pretending otherwise
 would be the first lie in a debugging session.
 
-It is honest about its limits too: no source line table (the emitter records byte
-offsets, not lines), no variable names or types (the portable IR carries no debug
-information, so stack slots are what the machine offers), and no conditional
-breakpoints, watchpoints, reverse execution or machine-binary debugging. Each of
-those is written down in [DEBUGGER.md](DEBUGGER.md) rather than approximated.
+It is honest about its limits too: no variable names or types (the portable IR
+carries no debug information, so stack slots are what the machine offers), and
+no reverse execution or machine-binary debugging. Source-line tables,
+conditional breakpoints, register/memory watchpoints and a per-line retired
+instruction profiler (`prof`) have since landed;
+each remaining limit is written down in [DEBUGGER.md](DEBUGGER.md) rather than
+approximated.
 
 Evidence: `./sx target test-ir-exec` pins two sessions byte for byte
 (`selfhost/debug_tests/fact.session` and the stdin `stdin.session`), compares the

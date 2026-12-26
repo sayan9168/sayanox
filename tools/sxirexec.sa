@@ -1331,6 +1331,173 @@ make dbg_bps_ext(bps: list, bp_meta: list, n: num) -> num {
   give 0
 }
 
+// Watchpoints share the breakpoint table style: parallel preallocated lists
+// (16 slots) plus a one-word count, so no outer binding is reassigned from a
+// nested block. Slot i stores kind (0 = register, 1 = memory), id (register
+// index or VM address) and the (hi, lo) snapshot the value had when the
+// watch was set or last fired. The interpreter loop compares the live value
+// against the snapshot before every instruction while debugging.
+make dbg_watch_read(kind: num, id: num, regs_hi: list, regs_lo: list, data: list, stack: list, heap: list, out: list) -> num {
+  when kind == 0 {
+    out[0] = regs_hi[id]
+    out[1] = regs_lo[id]
+    give 0
+  }
+  hold tmp = [0, 0]
+  hold z = vm_read_qword(id, data, stack, heap, tmp)
+  out[0] = tmp[0]
+  out[1] = tmp[1]
+  give 0
+}
+
+// Adds one watchpoint; gives the slot index, or -1 when the same (kind, id)
+// is already watched or the table is full.
+make dbg_watch_add(wk: list, wid: list, whi: list, wlo: list, wn: list, kind: num, id: num, regs_hi: list, regs_lo: list, data: list, stack: list, heap: list) -> num {
+  hold n = wn[0]
+  hold i = 0
+  while i < n {
+    when wk[i] == kind && wid[i] == id {
+      give 0 - 1
+    }
+    i = i + 1
+  }
+  when n >= len(wk) {
+    give 0 - 1
+  }
+  hold snap = [0, 0]
+  hold zs = dbg_watch_read(kind, id, regs_hi, regs_lo, data, stack, heap, snap)
+  wk[n] = kind
+  wid[n] = id
+  whi[n] = snap[0]
+  wlo[n] = snap[1]
+  wn[0] = n + 1
+  give n
+}
+
+// Drops the watchpoint for (kind, id) by compacting the table like
+// dbg_bp_del_ext; gives the new count, or -1 when none matches.
+make dbg_watch_del(wk: list, wid: list, whi: list, wlo: list, wn: list, kind: num, id: num) -> num {
+  hold n = wn[0]
+  hold i = 0
+  hold j = 0
+  hold found = 0
+  while i < n {
+    when wk[i] == kind && wid[i] == id {
+      found = 1
+    } otherwise {
+      wk[j] = wk[i]
+      wid[j] = wid[i]
+      whi[j] = whi[i]
+      wlo[j] = wlo[i]
+      j = j + 1
+    }
+    i = i + 1
+  }
+  when found == 0 {
+    give 0 - 1
+  }
+  wn[0] = j
+  give j
+}
+
+// Compares every watchpoint with its snapshot. A changed value prints one
+// line and re-snapshots that slot, so `continue` cannot retrigger the same
+// change. Gives 1 when any watchpoint fired.
+make dbg_watch_check(wk: list, wid: list, whi: list, wlo: list, wn: list, regs_hi: list, regs_lo: list, data: list, stack: list, heap: list) -> num {
+  hold fired = 0
+  hold cur = [0, 0]
+  hold i = 0
+  while i < wn[0] {
+    hold zc = dbg_watch_read(wk[i], wid[i], regs_hi, regs_lo, data, stack, heap, cur)
+    when cur[0] != whi[i] || cur[1] != wlo[i] {
+      fired = 1
+      hold old_s = dbg_hex64(whi[i], wlo[i])
+      hold new_s = dbg_hex64(cur[0], cur[1])
+      when wk[i] == 0 {
+        hold what = dbg_reg_name(wid[i])
+        show concat("sxdbg: watchpoint ", concat(what, concat(" changed 0x", concat(old_s, concat(" -> 0x", new_s)))))
+      } otherwise {
+        hold mwhat = concat("mem 0x", dbg_hex(wid[i]))
+        show concat("sxdbg: watchpoint ", concat(mwhat, concat(" changed 0x", concat(old_s, concat(" -> 0x", new_s)))))
+      }
+      whi[i] = cur[0]
+      wlo[i] = cur[1]
+    }
+    i = i + 1
+  }
+  give fired
+}
+
+make dbg_watches_list(wk: list, wid: list, n: num) -> num {
+  when n == 0 {
+    show "sxdbg: no watchpoints"
+    give 0
+  }
+  hold out = ""
+  hold i = 0
+  while i < n {
+    when i > 0 {
+      out = concat(out, ", ")
+    }
+    when wk[i] == 0 {
+      out = concat(out, dbg_reg_name(wid[i]))
+    } otherwise {
+      out = concat(out, concat("mem 0x", dbg_hex(wid[i])))
+    }
+    i = i + 1
+  }
+  show concat("sxdbg: watchpoints: ", out)
+  give 0
+}
+
+// Prints the per-line retired-instruction profile: total first, then the
+// top 10 lines by count (ties keep the smaller line number). `counts` is
+// indexed by 1-based source line; 0..max_line slots are preallocated.
+make dbg_prof_show(counts: list, max_line: num) -> num {
+  hold total = 0
+  hold nz = 0
+  hold i = 1
+  while i <= max_line {
+    when counts[i] > 0 {
+      total = total + counts[i]
+      nz = nz + 1
+    }
+    i = i + 1
+  }
+  when total == 0 {
+    show "sxdbg: no instructions retired yet"
+    give 0
+  }
+  show concat("sxdbg: profile by source line (", concat(istr_ir(total), " retired)"))
+  hold work = []
+  hold j = 0
+  while j <= max_line {
+    work = push(work, counts[j])
+    j = j + 1
+  }
+  hold shown = 0
+  while shown < 10 && shown < nz {
+    hold best = 0 - 1
+    hold best_c = 0
+    hold k = 1
+    while k <= max_line {
+      when work[k] > best_c {
+        best_c = work[k]
+        best = k
+      }
+      k = k + 1
+    }
+    when best < 0 {
+      shown = 10
+    } otherwise {
+      show concat("sxdbg: line ", concat(istr_ir(best), concat(": ", istr_ir(best_c))))
+      work[best] = 0
+      shown = shown + 1
+    }
+  }
+  give 0
+}
+
 // Parse optional `if <reg> <op> <num>` suffix from a `break ...` argument tail.
 // Returns head before `if`; fills `cspec = [reg, op, val, raw, ok]`.
 make dbg_parse_break_if(raw: str, cspec: list) -> str {
@@ -1692,6 +1859,8 @@ make dbg_help() -> num {
   show "sxdbg: break <ip> | break src 0x<off> | break line <n> [if <reg> <op> <val>]"
   show "sxdbg: delete <ip> | clear | info | line"
   show "sxdbg: step [k] | next | continue | regs | reg <name> | mem <addr> [n]"
+  show "sxdbg: watch <reg> | watch mem <addr> | unwatch <reg|mem addr> | watches"
+  show "sxdbg: prof | profile -- retired-instruction counts by source line (top 10)"
   show "sxdbg: where | bt | help | quit"
   give 0
 }
@@ -2097,6 +2266,19 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
   }
   hold dq_dbg_bpn = [0]
   hold dq_dbg_st = [0, 0, 0, 0, 0, 0, 0, 0]
+  hold dq_watch_kind = []
+  hold dq_watch_id = []
+  hold dq_watch_hi = []
+  hold dq_watch_lo = []
+  hold dq_wslot = 0
+  while dq_wslot < 16 {
+    dq_watch_kind = push(dq_watch_kind, 0)
+    dq_watch_id = push(dq_watch_id, 0 - 1)
+    dq_watch_hi = push(dq_watch_hi, 0)
+    dq_watch_lo = push(dq_watch_lo, 0)
+    dq_wslot = dq_wslot + 1
+  }
+  hold dq_watchn = [0]
   hold lm_offs = []
   hold lm_lines = []
   hold lm_src = ""
@@ -2110,6 +2292,22 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     when path_kind(lms_path) == 1 {
       lm_src = read_file(lms_path)
     }
+  }
+  // Per-line profiler state: one counter per source line (1-based), zero
+  // when no line table was loaded. The loop increments at retire time.
+  hold dq_prof_counts = []
+  hold dq_prof_max = 0
+  hold dq_pi = 0
+  while dq_pi < len(lm_lines) {
+    when lm_lines[dq_pi] > dq_prof_max {
+      dq_prof_max = lm_lines[dq_pi]
+    }
+    dq_pi = dq_pi + 1
+  }
+  hold dq_pj = 0
+  while dq_pj <= dq_prof_max {
+    dq_prof_counts = push(dq_prof_counts, 0)
+    dq_pj = dq_pj + 1
   }
 
   hold cf = 0
@@ -2136,6 +2334,17 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     // loop: a debugging session and a plain run cannot drift apart.
     when dq_dbg_on == 1 {
       dq_dbg_st[6] = dq_dbg_st[6] + 1
+      // Per-line profiler: bucket this visit by its source line. Only while
+      // debugging with a line table, so plain runs never pay for it.
+      when len(lm_offs) > 0 {
+        hold dq_psrc = dbg_src(map_ips, map_offs, ip)
+        when dq_psrc >= 0 {
+          hold dq_pln2 = dbg_line_for_src(lm_offs, lm_lines, dq_psrc)
+          when dq_pln2 >= 1 && dq_pln2 <= dq_prof_max {
+            dq_prof_counts[dq_pln2] = dq_prof_counts[dq_pln2] + 1
+          }
+        }
+      }
       hold dq_dsteps = dq_dbg_st[1]
       hold dq_dnext = dq_dbg_st[5]
       hold dq_dnext_at = dq_dbg_st[4]
@@ -2153,6 +2362,14 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
       }
       when dbg_bp_hit(dq_bps, dq_bp_meta, dq_dbg_bpn[0], ip, regs_hi, regs_lo) == 1 {
         dq_dstop = 1
+      }
+      // Watchpoints compare before this instruction runs, so the stop lands
+      // on the first instruction that follows the change, with the new value
+      // already readable in `reg`/`mem`.
+      when dq_watchn[0] > 0 {
+        when dbg_watch_check(dq_watch_kind, dq_watch_id, dq_watch_hi, dq_watch_lo, dq_watchn, regs_hi, regs_lo, data, stack, heap) == 1 {
+          dq_dstop = 1
+        }
       }
       when dq_dstop == 1 {
         dq_dbg_st[5] = 0
@@ -2342,6 +2559,76 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
               hold dq_ma = dbg_num(dbg_word(dq_dwn))
               hold dq_mn2 = dbg_num(dq_mrest)
               hold dq_dmem = dbg_mem(dq_ma, dq_mn2, data, stack, heap)
+            }
+            when string_eq(dq_dw1, "watch") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_wmkind = 0
+              hold dq_wmid = 0 - 1
+              hold dq_wm2 = dbg_word(dq_dwn)
+              hold dq_wm3 = dbg_word(dbg_rest(dq_dwn))
+              when string_eq(dq_wm2, "mem") == 1 {
+                dq_wmkind = 1
+                dq_wmid = dbg_num(dq_wm3)
+              } otherwise {
+                dq_wmid = reg_id_ir(dq_wm2)
+              }
+              when dq_wmid < 0 {
+                show "sxdbg: usage: watch <reg> | watch mem <addr>"
+              } otherwise {
+                hold dq_wslot_idx = dbg_watch_add(dq_watch_kind, dq_watch_id, dq_watch_hi, dq_watch_lo, dq_watchn, dq_wmkind, dq_wmid, regs_hi, regs_lo, data, stack, heap)
+                when dq_wslot_idx < 0 {
+                  show "sxdbg: watchpoint already set or table full"
+                } otherwise {
+                  when dq_wmkind == 0 {
+                    hold dq_wwhat = dbg_reg_name(dq_wmid)
+                    show concat("sxdbg: watching ", dq_wwhat)
+                  } otherwise {
+                    hold dq_mwwhat = concat("mem 0x", dbg_hex(dq_wmid))
+                    show concat("sxdbg: watching ", dq_mwwhat)
+                  }
+                }
+              }
+            }
+            when string_eq(dq_dw1, "unwatch") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_umkind = 0
+              hold dq_umid = 0 - 1
+              hold dq_um2 = dbg_word(dq_dwn)
+              hold dq_um3 = dbg_word(dbg_rest(dq_dwn))
+              when string_eq(dq_um2, "mem") == 1 {
+                dq_umkind = 1
+                dq_umid = dbg_num(dq_um3)
+              } otherwise {
+                dq_umid = reg_id_ir(dq_um2)
+              }
+              when dq_umid < 0 {
+                show "sxdbg: usage: unwatch <reg> | unwatch mem <addr>"
+              } otherwise {
+                hold dq_uc = dbg_watch_del(dq_watch_kind, dq_watch_id, dq_watch_hi, dq_watch_lo, dq_watchn, dq_umkind, dq_umid)
+                when dq_uc < 0 {
+                  show "sxdbg: watchpoint not found"
+                } otherwise {
+                  when dq_umkind == 0 {
+                    hold dq_uuwhat = dbg_reg_name(dq_umid)
+                    show concat("sxdbg: stopped watching ", dq_uuwhat)
+                  } otherwise {
+                    hold dq_muuwhat = concat("mem 0x", dbg_hex(dq_umid))
+                    show concat("sxdbg: stopped watching ", dq_muuwhat)
+                  }
+                }
+              }
+            }
+            when string_eq(dq_dw1, "watches") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_wl = dbg_watches_list(dq_watch_kind, dq_watch_id, dq_watchn[0])
+            }
+            when string_eq(dq_dw1, "prof") == 1 || string_eq(dq_dw1, "profile") == 1 {
+              dq_dbg_st[7] = 1
+              when len(lm_offs) == 0 {
+                show "sxdbg: no source line table available"
+              } otherwise {
+                hold dq_pr = dbg_prof_show(dq_prof_counts, dq_prof_max)
+              }
             }
             when string_eq(dq_dw1, "help") == 1 || string_eq(dq_dw1, "h") == 1 {
               dq_dbg_st[7] = 1

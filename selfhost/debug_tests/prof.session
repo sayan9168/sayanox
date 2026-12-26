@@ -1,0 +1,12 @@
+# A scripted debugging session for the per-line profiler on fact.sa.
+#
+# `prof` prints retired-instruction counts bucketed by source line (from
+# the SX_LINE_MAP table) -- total first, then the top 10 lines. At the
+# entry stop nothing on a mapped line has retired yet. `break line 25`
+# stops just before main prints the total, so the second `prof` shows the
+# whole computation: the `when n <= 1` test and recursive call dominate.
+prof
+break line 25
+continue
+prof
+quit

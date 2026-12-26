@@ -1,0 +1,19 @@
+sxdbg: at src 0x00006d (ip 0/163, depth 0)
+sxdbg: no instructions retired yet
+sxdbg: break at ip 149 (line 25, src 0x000318)
+2
+3
+2
+sxdbg: at src 0x000318 (ip 149/163, depth 1)
+sxdbg: profile by source line (408 retired)
+sxdbg: line 6: 87
+sxdbg: line 10: 72
+sxdbg: line 5: 60
+sxdbg: line 16: 56
+sxdbg: line 17: 36
+sxdbg: line 18: 33
+sxdbg: line 7: 18
+sxdbg: line 13: 10
+sxdbg: line 23: 9
+sxdbg: line 9: 6
+sxdbg: quit after 411 instructions and 2 stops

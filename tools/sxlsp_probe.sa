@@ -737,6 +737,160 @@ make run_probe_part5(bin: str, work: str) -> num {
   give 0
 }
 
+// Phased sessions (part 6): read exactly n response frames, so the probe can
+// mutate the workspace between batches. The server answers each message
+// synchronously before reading the next, so frame counts are deterministic.
+make read_frame(h: num) -> str {
+  hold nl = chr(10)
+  hold line = child_line(h)
+  when len(line) == 0 {
+    give ""
+  }
+  hold cl = parse_cl_header(line)
+  when cl < 0 {
+    give ""
+  }
+  hold sep = child_line(h)
+  while len(sep) > 0 && sx_index(sep, 0) != 13 && sx_index(sep, 0) != 10 {
+    sep = child_line(h)
+  }
+  hold body = ""
+  when cl > 0 {
+    body = child_recv(h, cl)
+  }
+  give concat(body, nl)
+}
+
+make read_frames(h: num, n: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < n {
+    out = concat(out, read_frame(h))
+    i = i + 1
+  }
+  give out
+}
+
+make read_to_eof(h: num) -> str {
+  hold out = ""
+  hold one = "x"
+  while len(one) > 0 {
+    one = read_frame(h)
+    out = concat(out, one)
+  }
+  give out
+}
+
+make idx_from(hay: str, needle: str, start: num) -> num {
+  hold nh = len(hay)
+  hold nn = len(needle)
+  when nn == 0 || nn > nh {
+    give 0 - 1
+  }
+  hold lim = nh - nn
+  hold i = start
+  while i <= lim {
+    when sx_index(hay, i) == sx_index(needle, 0) {
+      hold j = 1
+      hold ok = 1
+      while j < nn {
+        when sx_index(hay, i + j) != sx_index(needle, j) {
+          ok = 0
+          j = nn
+        } otherwise {
+          j = j + 1
+        }
+      }
+      when ok == 1 {
+        give i
+      }
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make idx_of(hay: str, needle: str) -> num {
+  give idx_from(hay, needle, 0)
+}
+
+make occ_count(hay: str, needle: str) -> num {
+  hold n = 0
+  hold from = 0
+  hold at = idx_from(hay, needle, from)
+  while at >= 0 {
+    n = n + 1
+    from = at + len(needle)
+    at = idx_from(hay, needle, from)
+  }
+  give n
+}
+
+// Session 10 (part 6): workspace-wide diagnostic push. watchmain.sa (open
+// buffer) uses watchdep.sa from disk. While dep exists the open publish is
+// clean; the probe then deletes dep.sa and sends didChangeWatchedFiles:
+// the changed file is republished (unreadable -> empty), and the open
+// dependent must be republished too, now naming the missing module.
+make run_probe_part6(bin: str, work: str) -> num {
+  hold abs_work = path_real(work)
+  when len(abs_work) == 0 {
+    abs_work = work
+  }
+  hold nl = chr(10)
+  hold jnl = concat(chr(92), "n")
+  hold jq_esc = concat(chr(92), chr(34))
+  hold dep_path = concat(abs_work, "/watchdep.sa")
+  hold uriD = concat("file://", dep_path)
+  hold uriM = concat("file://", concat(abs_work, "/watchmain.sa"))
+  hold dep_txt = concat("make depfn(v: num) -> num {", nl)
+  dep_txt = concat(dep_txt, concat("  give v + 1", nl))
+  dep_txt = concat(dep_txt, concat("}", nl))
+  when write_file(dep_path, dep_txt) != 1 {
+    hold fd = fail_probe("cannot write watchdep.sa", abs_work)
+  }
+  hold main_txt = concat("use ", concat(jq_esc, concat("watchdep.sa", concat(jq_esc, jnl))))
+  main_txt = concat(main_txt, concat("show 1", jnl))
+  hold init = lsp_frame("~\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":~\"capabilities\":~~||")
+  hold openM = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":~\"uri\":", concat(jq(uriM), concat(",\"text\":", concat(jq(main_txt), "||")))))
+  hold watched = lsp_frame(concat("~\"jsonrpc\":\"2.0\",\"method\":\"workspace/didChangeWatchedFiles\",\"params\":~\"changes\":[~\"uri\":", concat(jq(uriD), ",\"type\":2|]||")))
+  hold shut = lsp_frame("~\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"shutdown\",\"params\":~~|")
+  hold exitmsg = lsp_frame("~\"jsonrpc\":\"2.0\",\"method\":\"exit\"|")
+  hold h = spawn(bin)
+  when h < 0 {
+    hold fs = fail_probe(concat("spawn failed for ", bin), "")
+  }
+  hold s1 = child_send(h, init)
+  hold out_init = read_frames(h, 1)
+  hold s2 = child_send(h, openM)
+  hold out_open = read_frames(h, 1)
+  hold rmrc = run_command(concat("rm -f ", jq(dep_path)))
+  when rmrc != 0 {
+    hold frm = fail_probe("cannot delete watchdep.sa", dep_path)
+  }
+  hold s3 = child_send(h, concat(watched, concat(shut, exitmsg)))
+  hold out_watch = read_to_eof(h)
+  hold rc = child_close(h)
+  when rc != 0 {
+    hold fc = fail_probe(concat("LSP exited with status ", istr(rc)), out_watch)
+  }
+  hold ok = check_has("dependent publish is clean while its module exists", out_open, concat("~\"uri\":", concat(jq(uriM), ",\"diagnostics\":[]")))
+  ok = check_lacks("open publish has no missing-module diagnostic", out_open, "SX1005")
+  ok = check_has("watched change republishes the changed file", out_watch, concat("~\"uri\":", concat(jq(uriD), ",\"diagnostics\":[]")))
+  ok = check_has("dependent diagnostics name the missing module", out_watch, "\"code\":\"SX1005\"")
+  ok = check_has("dependent diagnostics explain the missing module", out_watch, "cannot read module")
+  hold at_dep = idx_of(out_watch, concat(jq(uriD), ",\"diagnostics\":"))
+  hold at_main = idx_of(out_watch, concat(jq(uriM), ",\"diagnostics\":"))
+  when at_dep < 0 || at_main < 0 || at_main <= at_dep {
+    hold fo = fail_probe("dependent republish follows the changed-file publish", out_watch)
+  }
+  show "dependent republish follows the changed-file publish"
+  when occ_count(out_watch, concat(jq(uriM), ",\"diagnostics\":")) != 1 {
+    hold fcx = fail_probe("dependent is republished exactly once by the refresh", out_watch)
+  }
+  show "dependent is republished exactly once by the refresh"
+  give 0
+}
+
 // ---- Entry ----------------------------------------------------------------
 
 when arg_count() < 3 {
@@ -756,6 +910,7 @@ when string_eq(mode, "probe") == 1 {
   hold r1c = run_probe_part3(lsp_bin, wd)
   hold r1d = run_probe_part4(lsp_bin, wd)
   hold r1e = run_probe_part5(lsp_bin, wd)
+  hold r1f = run_probe_part6(lsp_bin, wd)
   hold e1 = exit(0)
 }
 when string_eq(mode, "budget") == 1 {

@@ -3424,12 +3424,51 @@ make workspace_rename(manifest: str, w: str, newtext: str, pre: str, open0: str,
   give out
 }
 
+// Does txt use/module a file whose path appears in a watched-files body?
+// diagnostics() only consults the disk for the document's own use/module
+// targets, so those are exactly the open buffers a watched change can
+// invalidate; a changed file that is itself open is not a dependency (its
+// buffer is the truth and didChange owns it). Path matching is by literal
+// substring of the resolved disk path inside the notification body, which
+// holds for the plain file:// URIs clients send for local paths.
+make buffer_uses_hit(txt: str, dir: str, body: str, mark: str) -> num {
+  hold rest = txt
+  hold at = find(rest, mark)
+  while at >= 0 {
+    hold start = at + len(mark)
+    hold path = ""
+    hold z = start
+    while z < len(rest) && sx_index(rest, z) != 34 {
+      path = path + chr(sx_index(rest, z))
+      z = z + 1
+    }
+    hold full = path
+    when len(path) > 0 && sx_index(path, 0) != 47 {
+      full = concat(dir, path)
+    }
+    when len(path) > 0 && find(body, full) >= 0 {
+      give 1
+    }
+    rest = sub_str(rest, z + 1, len(rest))
+    at = find(rest, mark)
+  }
+  give 0
+}
+
+make buffer_depends_on(txt: str, dir: str, body: str) -> num {
+  when buffer_uses_hit(txt, dir, body, "use \"") == 1 {
+    give 1
+  }
+  give buffer_uses_hit(txt, dir, body, "module \"")
+}
+
 // watched_refresh: answer workspace/didChangeWatchedFiles. For every changed
 // file the client is NOT editing, publish the diagnostics of the file as it
 // now is on disk; a file that was deleted (type 3) or can no longer be read
 // gets an empty list, which is how the protocol says to clear diagnostics.
-// Files the client has open are skipped: the buffer, not the disk, is the
-// truth for those, and didChange already republishes them.
+// Files the client has open are skipped HERE (the buffer, not the disk, is
+// the truth for their own text); the caller republishes open dependents
+// right after this returns, because their diagnostics depend on disk state.
 // At most 32 changes are answered per notification, so a mass checkout cannot
 // make the server write an unbounded burst of frames.
 make watched_refresh(body: str, open0: str, open1: str, open2: str, open3: str, open4: str, open5: str) -> num {
@@ -5238,6 +5277,53 @@ while running == 1 {
       when string_eq(method, "workspace/didChangeWatchedFiles") {
         workspace_index = workspace_manifest(workspace_root)
         d = watched_refresh(body, uri0, uri1, uri2, uri3, uri4, uri5)
+        // Workspace-wide push: diagnostics() reads `use` targets from disk,
+        // so a watched change can invalidate an open document that was not
+        // itself edited (the target may have been fixed, broken or removed
+        // since the buffer was published). Republish open dependents only:
+        // buffers whose use/module targets name a changed file.
+        when len(uri0) > 0 && buffer_depends_on(txt0, dir_of(uri0), body) == 1 {
+          params = concat("{\"uri\":\"", json_esc(uri0))
+          params = concat(params, "\",\"diagnostics\":")
+          params = concat(params, diagnostics(txt0, dir_of(uri0)))
+          params = concat(params, "}")
+          d = notify("textDocument/publishDiagnostics", params)
+        }
+        when len(uri1) > 0 && buffer_depends_on(txt1, dir_of(uri1), body) == 1 {
+          params = concat("{\"uri\":\"", json_esc(uri1))
+          params = concat(params, "\",\"diagnostics\":")
+          params = concat(params, diagnostics(txt1, dir_of(uri1)))
+          params = concat(params, "}")
+          d = notify("textDocument/publishDiagnostics", params)
+        }
+        when len(uri2) > 0 && buffer_depends_on(txt2, dir_of(uri2), body) == 1 {
+          params = concat("{\"uri\":\"", json_esc(uri2))
+          params = concat(params, "\",\"diagnostics\":")
+          params = concat(params, diagnostics(txt2, dir_of(uri2)))
+          params = concat(params, "}")
+          d = notify("textDocument/publishDiagnostics", params)
+        }
+        when len(uri3) > 0 && buffer_depends_on(txt3, dir_of(uri3), body) == 1 {
+          params = concat("{\"uri\":\"", json_esc(uri3))
+          params = concat(params, "\",\"diagnostics\":")
+          params = concat(params, diagnostics(txt3, dir_of(uri3)))
+          params = concat(params, "}")
+          d = notify("textDocument/publishDiagnostics", params)
+        }
+        when len(uri4) > 0 && buffer_depends_on(txt4, dir_of(uri4), body) == 1 {
+          params = concat("{\"uri\":\"", json_esc(uri4))
+          params = concat(params, "\",\"diagnostics\":")
+          params = concat(params, diagnostics(txt4, dir_of(uri4)))
+          params = concat(params, "}")
+          d = notify("textDocument/publishDiagnostics", params)
+        }
+        when len(uri5) > 0 && buffer_depends_on(txt5, dir_of(uri5), body) == 1 {
+          params = concat("{\"uri\":\"", json_esc(uri5))
+          params = concat(params, "\",\"diagnostics\":")
+          params = concat(params, diagnostics(txt5, dir_of(uri5)))
+          params = concat(params, "}")
+          d = notify("textDocument/publishDiagnostics", params)
+        }
       }
       when string_eq(method, "shutdown") {
         d = reply(idraw, "null")
