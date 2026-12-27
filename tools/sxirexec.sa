@@ -556,10 +556,21 @@ make le32_ir(bs: list, off: num) -> num {
   give b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
 }
 
+// Memory-profiler counters in bytes: [data_r, data_w, stack_r, stack_w,
+// heap_r, heap_w]. Counting is gated by vm_mem_on, which execute_ir holds
+// on only while an instruction executes under the debugger, so plain runs
+// pay nothing and the debugger's own reads (watch checks, mem/core) do
+// not pollute the profile.
+hold vm_mem_counts = [0, 0, 0, 0, 0, 0]
+hold vm_mem_on = 0
+
 // ---- Unified VM memory (data @ 0x10000000, stack @ 0x20000000, heap @ 0x30000000)
 
 make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
   when addr >= 268435456 && addr < 536870912 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[0] = vm_mem_counts[0] + 1
+    }
     hold doff = addr - 268435456
     when doff >= 0 && doff < len(data) {
       give data[doff]
@@ -567,6 +578,9 @@ make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
     give 0
   }
   when addr >= 536870912 && addr < 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[2] = vm_mem_counts[2] + 1
+    }
     hold soff = addr - 536870912
     when soff >= 0 && soff < len(stack) {
       give stack[soff]
@@ -574,6 +588,9 @@ make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
     give 0
   }
   when addr >= 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[4] = vm_mem_counts[4] + 1
+    }
     hold hoff = addr - 805306368
     when hoff >= 0 && hoff < len(heap) {
       give heap[hoff]
@@ -587,16 +604,25 @@ make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
 make vm_write_byte(addr: num, b: num, data: list, stack: list, heap: list) -> num {
   hold ub = bit_and(low32_ir(b), 255)
   when addr >= 268435456 && addr < 536870912 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[1] = vm_mem_counts[1] + 1
+    }
     hold doff = addr - 268435456
     data[doff] = ub
     give 0
   }
   when addr >= 536870912 && addr < 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[3] = vm_mem_counts[3] + 1
+    }
     hold soff = addr - 536870912
     stack[soff] = ub
     give 0
   }
   when addr >= 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[5] = vm_mem_counts[5] + 1
+    }
     hold hoff = addr - 805306368
     heap[hoff] = ub
     give 0
@@ -1573,6 +1599,21 @@ make dbg_proff_show(blob: str, counts: list) -> num {
   give 0
 }
 
+// Prints per-region memory access counts in bytes: [data_r, data_w,
+// stack_r, stack_w, heap_r, heap_w].
+make dbg_mem_show(counts: list) -> num {
+  hold total = counts[0] + counts[1] + counts[2] + counts[3] + counts[4] + counts[5]
+  when total == 0 {
+    show "sxdbg: no memory accesses recorded yet"
+    give 0
+  }
+  show concat("sxdbg: memory accesses by region (", concat(istr_ir(total), " bytes)"))
+  show concat("sxdbg: data: ", concat(istr_ir(counts[0]), concat(" read, ", concat(istr_ir(counts[1]), " written"))))
+  show concat("sxdbg: stack: ", concat(istr_ir(counts[2]), concat(" read, ", concat(istr_ir(counts[3]), " written"))))
+  show concat("sxdbg: heap: ", concat(istr_ir(counts[4]), concat(" read, ", concat(istr_ir(counts[5]), " written"))))
+  give 0
+}
+
 make dbg_hex_byte(b: num) -> str {
   hold digits = "0123456789abcdef"
   hold hi = bit_and(shr(b, 4), 15)
@@ -2015,6 +2056,7 @@ make dbg_help() -> num {
   show "sxdbg: prof | profile -- retired-instruction counts by source line (top 10)"
   show "sxdbg: proff -- retired-instruction counts by function"
   show "sxdbg: back [n] -- rewind registers/ip/flags n visits (memory and output are not undone)"
+  show "sxdbg: profmem -- memory accesses (bytes) by region: data/stack/heap"
   show "sxdbg: core -- write a bounded VM state dump to <workdir>/core.txt"
   show "sxdbg: where | bt | help | quit"
   give 0
@@ -2493,6 +2535,12 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     dq_hist = push(dq_hist, 0)
     dq_hz = dq_hz + 1
   }
+  vm_mem_on = 0
+  hold dq_mz = 0
+  while dq_mz < 6 {
+    vm_mem_counts[dq_mz] = 0
+    dq_mz = dq_mz + 1
+  }
 
   hold cf = 0
   hold zf = 0
@@ -2517,6 +2565,7 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     // that must survive a stop lives in dq_dbg_st, so the loop itself stays one
     // loop: a debugging session and a plain run cannot drift apart.
     when dq_dbg_on == 1 {
+      vm_mem_on = 0
       dq_dbg_st[6] = dq_dbg_st[6] + 1
       // Per-line profiler: bucket this visit by its source line. Only while
       // debugging with a line table, so plain runs never pay for it.
@@ -2892,6 +2941,10 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
               dq_dbg_st[7] = 1
               hold dq_prf = dbg_proff_show(fn_blob, dq_fn_counts)
             }
+            when string_eq(dq_dw1, "profmem") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_pm = dbg_mem_show(vm_mem_counts)
+            }
             when string_eq(dq_dw1, "core") == 1 {
               dq_dbg_st[7] = 1
               when len(lmap_dir) == 0 {
@@ -2952,6 +3005,9 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     }
     when dq_dbg_on == 1 && dq_dbg_st[2] == 1 {
       running = 0
+    }
+    when dq_dbg_on == 1 {
+      vm_mem_on = 1
     }
 
     when op == 0 {

@@ -125,6 +125,7 @@ A stop line carries three coordinates:
 | `watches` | list the watchpoints |
 | `prof` (`profile`) | retired-instruction counts by source line (top 10; needs the line table) |
 | `proff` | retired-instruction counts by function (from the IR `make` markers) |
+| `profmem` | VM memory accesses in bytes by region (data/stack/heap, reads/writes) |
 | `core` | write a bounded text dump of the stopped VM state to `<workdir>/core.txt` |
 | `help` | the command list |
 | `quit` | stop the session, leaving the program where it is |
@@ -188,6 +189,12 @@ instruction counts, and program output in order.
   is the entry code before the first marker. Every visited instruction is
   bucketed by the last function whose start is <= its ip, and `proff`
   prints the total plus every nonzero function (ties keep IR order).
+* **Memory profiler (`profmem`).** Byte counters per region
+  (data/stack/heap, reads and writes separately) live in the VM byte
+  helpers, gated by `vm_mem_on`: on only while an instruction executes
+  under the debugger, off inside the stop block — so plain runs pay
+  nothing and the debugger's own reads (watch checks, `mem`, `core`) are
+  not counted. Qword accesses count as the 8 byte accesses they are.
 * **Core dumps (`core`).** Writes `<workdir>/core.txt`: a header (ip, source
   offset, depth, retired/stop counters, flags), the return stack
   (innermost first), all twenty registers as 64-bit hex, and per region
@@ -232,6 +239,9 @@ instruction counts, and program output in order.
 * runs `selfhost/debug_tests/rev.session` (entry-stop `back` refusal, rewind
   to ip 2 and replay to the same breakpoint twice) and compares that
   transcript with `rev.session.want`;
+* runs `selfhost/debug_tests/mem.session` (memory-profiler counts at the
+  entry stop and at a late line breakpoint) and compares that transcript
+  with `mem.session.want`;
 * runs the same program undebugged and compares the result with a native build,
   which is what makes the program output inside a transcript checkable against
   something the debugger did not produce;

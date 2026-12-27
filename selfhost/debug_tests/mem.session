@@ -1,0 +1,14 @@
+# A scripted debugging session for the memory profiler (`profmem`) on
+# fact.sa.
+#
+# `profmem` prints VM memory accesses in bytes by region (data/stack/heap,
+# reads and writes separately), counted only while instructions execute
+# under the debugger -- the debugger's own reads (watch checks, `mem`,
+# `core`) are not counted. At the entry stop nothing has run yet.
+# `break line 25` stops just before main prints the total, so the second
+# `profmem` shows the whole computation: stack traffic dominates.
+profmem
+break line 25
+continue
+profmem
+quit
