@@ -1,0 +1,17 @@
+# A scripted debugging session for reverse execution (`back`) on fact.sa.
+#
+# `back [n]` restores the register/ip/flags/return-stack state from n
+# visits ago (a ring of pre-execution snapshots; memory writes and program
+# output are NOT undone) and re-executes from there. `break 4` + `continue`
+# stops at ip 4; `back 2` rewinds to ip 2, execution reaches the same
+# breakpoint again, and `reg A` shows the rewound-then-replayed register.
+# A second `back` rewinds one more visit from the replayed stop. At the
+# entry stop there is only the current visit recorded, so `back` refuses.
+back
+break 4
+continue
+back 2
+reg A
+back
+continue
+quit

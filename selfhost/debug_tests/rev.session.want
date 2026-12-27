@@ -1,0 +1,14 @@
+sxdbg: at src 0x00006d (ip 0/163, depth 0)
+sxdbg: back: no earlier state recorded
+sxdbg: break at ip 4
+sxdbg: at src 0x00007c (ip 4/163, depth 0)
+sxdbg: at src 0x000077 (ip 2/163, depth 0)
+sxdbg: at src 0x00007c (ip 4/163, depth 0)
+sxdbg: A = 0x00000000 (0)
+sxdbg: at src 0x00007c (ip 3/163, depth 0)
+sxdbg: at src 0x00007c (ip 4/163, depth 0)
+2
+3
+2
+9
+sxdbg: end of program after 426 instructions and 4 stops

@@ -2014,6 +2014,7 @@ make dbg_help() -> num {
   show "sxdbg: watch <reg> | watch mem <addr> | unwatch <reg|mem addr> | watches"
   show "sxdbg: prof | profile -- retired-instruction counts by source line (top 10)"
   show "sxdbg: proff -- retired-instruction counts by function"
+  show "sxdbg: back [n] -- rewind registers/ip/flags n visits (memory and output are not undone)"
   show "sxdbg: core -- write a bounded VM state dump to <workdir>/core.txt"
   show "sxdbg: where | bt | help | quit"
   give 0
@@ -2428,7 +2429,7 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     dq_bslot = dq_bslot + 1
   }
   hold dq_dbg_bpn = [0]
-  hold dq_dbg_st = [0, 0, 0, 0, 0, 0, 0, 0]
+  hold dq_dbg_st = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   hold dq_watch_kind = []
   hold dq_watch_id = []
   hold dq_watch_hi = []
@@ -2481,6 +2482,17 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     dq_fn_counts = push(dq_fn_counts, 0)
     dq_fk = dq_fk + 1
   }
+  // Reverse-execution history: a ring of pre-execution snapshots, each
+  // 110 numbers (ip, flags x4, depth, regs_hi x20, regs_lo x20, ret x64).
+  // dq_dbg_st[8] skips the next push right after a `back`.
+  hold dq_hist = []
+  hold dq_hist_head = 0
+  hold dq_hist_count = 0
+  hold dq_hz = 0
+  while dq_hz < 450560 {
+    dq_hist = push(dq_hist, 0)
+    dq_hz = dq_hz + 1
+  }
 
   hold cf = 0
   hold zf = 0
@@ -2528,6 +2540,41 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
         dq_fn_i = dq_fn_i + 1
       }
       dq_fn_counts[dq_fn_idx] = dq_fn_counts[dq_fn_idx] + 1
+      // Reverse-execution snapshot of this pre-execution state. Skipped
+      // when the visit re-executes right after `back` (its state is
+      // already the newest snapshot) and when the call depth exceeds the
+      // 64 return slots a snapshot can hold.
+      when dq_dbg_st[8] == 1 {
+        dq_dbg_st[8] = 0
+      } otherwise {
+        when len(ret_ips) <= 64 {
+          hold dq_hb = dq_hist_head * 110
+          dq_hist[dq_hb] = ip
+          dq_hist[dq_hb + 1] = cf
+          dq_hist[dq_hb + 2] = zf
+          dq_hist[dq_hb + 3] = sf
+          dq_hist[dq_hb + 4] = pf
+          dq_hist[dq_hb + 5] = len(ret_ips)
+          hold dq_hr = 0
+          while dq_hr < 20 {
+            dq_hist[dq_hb + 6 + dq_hr] = regs_hi[dq_hr]
+            dq_hist[dq_hb + 26 + dq_hr] = regs_lo[dq_hr]
+            dq_hr = dq_hr + 1
+          }
+          hold dq_ht = 0
+          while dq_ht < len(ret_ips) {
+            dq_hist[dq_hb + 46 + dq_ht] = ret_ips[dq_ht]
+            dq_ht = dq_ht + 1
+          }
+          dq_hist_head = dq_hist_head + 1
+          when dq_hist_head >= 4096 {
+            dq_hist_head = 0
+          }
+          when dq_hist_count < 4096 {
+            dq_hist_count = dq_hist_count + 1
+          }
+        }
+      }
       hold dq_dsteps = dq_dbg_st[1]
       hold dq_dnext = dq_dbg_st[5]
       hold dq_dnext_at = dq_dbg_st[4]
@@ -2563,6 +2610,7 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
         hold dq_nsrc = dbg_src(map_ips, map_offs, ip)
         show dbg_where(ip, dq_nsrc, len(ret_ips), nins)
         hold dq_dgoing = 1
+        hold dq_back_done = 0
         while dq_dgoing == 1 {
           hold dq_dline = dbg_line(dq_dbg_text, dq_dbg_st)
           when len(dq_dline) == 0 {
@@ -2596,6 +2644,33 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
               dq_dbg_st[1] = 0
               dq_dbg_st[7] = 1
               dq_dgoing = 0
+            }
+            when string_eq(dq_dw1, "back") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_bk_n = 1
+              when len(dq_dwn) > 0 {
+                hold dq_bkv = dbg_num(dq_dwn)
+                when dq_bkv > 0 {
+                  dq_bk_n = dq_bkv
+                }
+              }
+              when dq_hist_count <= dq_bk_n {
+                show "sxdbg: back: no earlier state recorded"
+              } otherwise {
+                hold dq_bk_slot = dq_hist_head - 1 - dq_bk_n
+                when dq_bk_slot < 0 {
+                  dq_bk_slot = dq_bk_slot + 4096
+                }
+                hold dq_bk_base = dq_bk_slot * 110
+                dq_dbg_st[9] = dq_bk_slot
+                dq_dbg_st[10] = dq_bk_n
+                dq_dbg_st[8] = 1
+                dq_dbg_st[1] = 0
+                dq_dbg_st[5] = 0
+                dq_back_done = 1
+                show dbg_where(dq_hist[dq_bk_base], dbg_src(map_ips, map_offs, dq_hist[dq_bk_base]), dq_hist[dq_bk_base + 5], nins)
+                dq_dgoing = 0
+              }
             }
             when string_eq(dq_dw1, "quit") == 1 || string_eq(dq_dw1, "q") == 1 {
               dq_dbg_st[2] = 1
@@ -2843,6 +2918,34 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
             when dq_dbg_st[7] == 0 {
               show concat("sxdbg: unknown command: ", concat(dq_dw1, " (help lists the commands)"))
             }
+          }
+          when dq_back_done == 1 {
+            hold dq_rb = dq_dbg_st[9] * 110
+            ip = dq_hist[dq_rb]
+            next_ip = ip
+            cf = dq_hist[dq_rb + 1]
+            zf = dq_hist[dq_rb + 2]
+            sf = dq_hist[dq_rb + 3]
+            pf = dq_hist[dq_rb + 4]
+            ret_ips = []
+            hold dq_rr = 0
+            while dq_rr < dq_hist[dq_rb + 5] {
+              ret_ips = push(ret_ips, dq_hist[dq_rb + 46 + dq_rr])
+              dq_rr = dq_rr + 1
+            }
+            hold dq_rg = 0
+            while dq_rg < 20 {
+              regs_hi[dq_rg] = dq_hist[dq_rb + 6 + dq_rg]
+              regs_lo[dq_rg] = dq_hist[dq_rb + 26 + dq_rg]
+              dq_rg = dq_rg + 1
+            }
+            dq_hist_head = dq_dbg_st[9] + 1
+            when dq_hist_head >= 4096 {
+              dq_hist_head = 0
+            }
+            dq_hist_count = dq_hist_count - dq_dbg_st[10]
+            op = 0 - 1
+            continue
           }
         }
       }

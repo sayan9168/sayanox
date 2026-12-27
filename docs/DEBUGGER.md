@@ -114,6 +114,7 @@ A stop line carries three coordinates:
 | `step [k]` | retire `k` instructions (default 1) and stop again |
 | `next` | run until the current call returns, then stop |
 | `continue` (`run`) | run to the next breakpoint |
+| `back [n]` | rewind registers/ip/flags/return stack to the state `n` visits ago and re-execute from there (memory writes and program output are not undone) |
 | `where` | print the current stop line |
 | `src` | print the current source offset alone |
 | `bt` | the return addresses on the call stack, innermost first |
@@ -194,8 +195,15 @@ instruction counts, and program output in order.
   dump is bounded by design — sums cover every byte, hex previews are
   capped — and deterministic, so a pinned session can compare it byte
   for byte. It is a text snapshot for inspection, not a resumable image.
-* **No reverse execution.** That is a feature with its own evidence, not a
-  flag to be added quietly.
+* **Reverse execution (`back`).** While debugging, every visit snapshots
+  its pre-execution state (ip, flags, all twenty registers, return stack)
+  into a ring of the last 4,096 visits (110 numbers each; visits deeper
+  than 64 calls are not recorded). `back [n]` (default 1) restores the
+  state `n` visits ago, truncates the newer history, and re-executes from
+  there — breakpoints fire again on the replay. Memory writes and program
+  output are **not** undone: this is register-level rewind for inspection,
+  so a replayed program prints its output again. Re-executed visits count
+  in the visited/profiler counters like any other visit.
 * **No machine-binary debugging.** The subject is the portable listing, which is
   the point: the run that is debugged is the same run the parity gate compares
   with three other backends.
@@ -221,6 +229,9 @@ instruction counts, and program output in order.
 * runs `selfhost/debug_tests/proff.session` (per-function retired counts at
   the entry stop and at a late line breakpoint) and compares that transcript
   with `proff.session.want`;
+* runs `selfhost/debug_tests/rev.session` (entry-stop `back` refusal, rewind
+  to ip 2 and replay to the same breakpoint twice) and compares that
+  transcript with `rev.session.want`;
 * runs the same program undebugged and compares the result with a native build,
   which is what makes the program output inside a transcript checkable against
   something the debugger did not produce;

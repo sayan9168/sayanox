@@ -1004,6 +1004,13 @@ make ep_ir() -> num {
   hold dbg_cmd9 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_proff")), concat(" ", dbg_proff_s)))))
   hold dbg_run9 = pg_capture(dbg_cmd9, concat(dir, "/debug_proff.out"))
   hold dbg_a10 = gl_assert_files_eq(concat(dir, "/debug_proff.out"), "selfhost/debug_tests/proff.session.want", "per-function profiler session")
+  // Reverse execution (`back`): register-state rewind + replay, pinned byte
+  // for byte on the same fact.sa program (incl. the entry-stop refusal).
+  hold dbg_w9 = bt_require_file("selfhost/debug_tests/rev.session.want")
+  hold dbg_rev_s = "selfhost/debug_tests/rev.session"
+  hold dbg_cmd10 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_rev")), concat(" ", dbg_rev_s)))))
+  hold dbg_run10 = pg_capture(dbg_cmd10, concat(dir, "/debug_rev.out"))
+  hold dbg_a11 = gl_assert_files_eq(concat(dir, "/debug_rev.out"), "selfhost/debug_tests/rev.session.want", "reverse execution session")
 
   // Cross-backend parity (seed-profile, gen2, native_aot, sxc_native, IR VM,
   // plus native32 arm64 + riscv64 via sxisaexec) for the 4 Sayanox constructs.
