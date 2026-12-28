@@ -1,10 +1,12 @@
 struct Box {
   true,
+  false,
   num2
 }
 make go() -> num {
-  hold b = Box { true: 41, num2: 1 }
+  hold b = Box { true: 41, false: 1, num2: 1 }
   show b.true
+  show b.false
   give 0
 }
 hold rc = go()

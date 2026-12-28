@@ -3082,6 +3082,10 @@ make sxseed_c_names(text: str) -> str {
   hold prev2 = ""
   hold prevch = 0
   hold prevch2 = 0
+  hold structs = chr(10)
+  hold sstate = 0
+  hold indecl = 0
+  hold litdepth = 0
   hold bad = "auto,case,char,const,default,do,double,enum,extern,float,goto,inline,int,long,register,restrict,return,short,signed,sizeof,static,switch,typedef,union,unsigned,void,volatile,_Alignas,_Alignof,_Atomic,_Bool,_Complex,_Generic,_Imaginary,_Noreturn,_Static_assert,_Thread_local,_BitInt,bool,typeof,typeof_unqual,asm,main"
   while i < size {
     hold c = sx_index(text, i)
@@ -3111,10 +3115,40 @@ make sxseed_c_names(text: str) -> str {
         } otherwise {
           hold word = sxflowword(text, i)
           when len(word) > 0 {
-            when sxseed_csv_has(bad, word) == 1 && (string_eq(prev, "make") == 0 || string_eq(prev2, "foreign") == 0) && prevch != 58 && prevch != 91 && (prevch != 62 || prevch2 != 45) {
+            // `true`/`false` are literals in value position, but field
+            // names are identifiers: after a `.`, inside a struct
+            // declaration, and as a struct-literal label they rename like
+            // any other C-reserved identifier.
+            hold islit = 0
+            when string_eq(word, "true") == 1 || string_eq(word, "false") == 1 { islit = 1 }
+            hold fieldctx = 0
+            when islit == 1 && prevch == 46 { fieldctx = 1 }
+            when islit == 1 && indecl == 1 { fieldctx = 1 }
+            when islit == 1 && litdepth >= 1 {
+              hold lj = i + len(word)
+              hold lch = 0
+              while lj < size && lch == 0 {
+                hold lc = sx_index(text, lj)
+                when lc == 32 || lc == 9 || lc == 10 || lc == 13 {
+                  lj = lj + 1
+                } otherwise {
+                  lch = lc
+                }
+              }
+              when lch == 58 { fieldctx = 1 }
+            }
+            when (sxseed_csv_has(bad, word) == 1 && (string_eq(prev, "make") == 0 || string_eq(prev2, "foreign") == 0) && prevch != 58 && prevch != 91 && (prevch != 62 || prevch2 != 45)) || fieldctx == 1 {
               out = concat(out, sxseed_slice(text, copied, i))
               out = concat(out, concat("sxgen_", word))
               copied = i + len(word)
+            }
+            when sstate == 1 {
+              structs = concat(structs, concat(word, chr(10)))
+              sstate = 2
+            } otherwise {
+              when sstate == 0 && string_eq(word, "struct") == 1 && prevch != 46 {
+                sstate = 1
+              }
             }
             prev2 = prev
             prev = word
@@ -3122,6 +3156,27 @@ make sxseed_c_names(text: str) -> str {
             prevch = sx_index(text, i + len(word) - 1)
             i = i + len(word)
           } otherwise {
+            when c == 123 {
+              when sstate == 2 {
+                indecl = 1
+                sstate = 0
+              } otherwise {
+                when litdepth >= 1 {
+                  litdepth = litdepth + 1
+                } otherwise {
+                  when sxecontains(structs, concat(concat(chr(10), prev), chr(10))) == 1 {
+                    litdepth = 1
+                  }
+                }
+              }
+            }
+            when c == 125 {
+              when litdepth >= 1 {
+                litdepth = litdepth - 1
+              } otherwise {
+                when indecl == 1 { indecl = 0 }
+              }
+            }
             when c != 32 && c != 9 && c != 10 && c != 13 {
               prevch2 = prevch
               prevch = c
@@ -21349,10 +21404,6 @@ while tdi < tdn {
               }
             }
           }
-          when string_eq(tdfld, "true") == 1 || string_eq(tdfld, "false") == 1 {
-  perr = 1
-  permsg = concat("struct field name cannot be a language literal: ", tdfld)
-}
 hold tdclass = 0
           hold tdinn = ""
           hold tdkey = concat("|", tdname)

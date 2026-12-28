@@ -1038,9 +1038,12 @@ make xc_containers(d: str, arch: str) -> num {
       hold lalt = pg_command(xc_command(lsource, kp_join(d, "logic-i386.elf"), "i386"), "alternate encoder")
       // `mod_zero` takes the runtime floating-point `%` path on every target
       // (x87 on i386, hardware FP on AArch64, integer helper on RV64IM), so its
-      // data layout differs. The per-ISA golden and output/status checks below
-      // cover it.
-      when string_eq(lname, "mod_zero") == 0 { hold ldata = xc_data(limage, kp_join(d, "logic-i386.elf")) }
+      // data layout differs. `fp_logic` compares doubles inside chains: the
+      // i386 encoder reserves one extra zero word in the data segment for its
+      // x87 chain helper and RV64IM lays its FP data out differently again, so
+      // raw data equality is not meaningful for it either. The per-ISA golden
+      // and output/status checks below cover both.
+      when string_eq(lname, "mod_zero") == 0 && string_eq(lname, "fp_logic") == 0 { hold ldata = xc_data(limage, kp_join(d, "logic-i386.elf")) }
       hold lgolden = gl_assert_files_eq(limage, kp_join("selfhost/native32_tests/golden", concat(lname, concat(".", concat(arch, ".elf")))), "logic machine-code golden")
     }
     when lcan == 1 {

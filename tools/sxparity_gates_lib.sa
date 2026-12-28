@@ -1049,8 +1049,11 @@ make ep_ir() -> num {
   // them as function, parameter, local and field names runs identically
   // on every lane. The gen2 lane's C is also recompiled under the C23
   // dialect spelling the toolchain accepts (gnu23, else gnu2x) and run.
-  // `true`/`false` are Sayanox literals: using them as binders is refused
-  // by both C lanes with the pinned diagnostics below.
+  // `true`/`false` are Sayanox literals: using them as value binders
+  // (local, parameter, function, loop counter) is refused by both C lanes
+  // with the pinned diagnostics below. As field names -- declaration,
+  // struct-literal label and member access -- they are identifiers like
+  // any other, renamed to sxgen_true/sxgen_false by the same pass.
   hold kw_src = "selfhost/c23_names_test.sa"
   hold kw_want = "selfhost/c23_names_test.want"
   hold kw_req = bt_require_file(kw_want)
@@ -1079,8 +1082,10 @@ make ep_ir() -> num {
   hold kw_rp1 = ep_has_line(concat(dir, "/kw_rf_param.c"), "#error sayanox-min: parameter name cannot be a language literal: false")
   hold kw_rf2 = pg_emit(1, "selfhost/c23_refuse_fn.sa", concat(dir, "/kw_rf_fn.c"), 1)
   hold kw_rf3 = ep_has_line(concat(dir, "/kw_rf_fn.c"), "#error sayanox-min: function name cannot be a language literal: true")
-  hold kw_rd = pg_emit(1, "selfhost/c23_refuse_field.sa", concat(dir, "/kw_rf_field.c"), 1)
-  hold kw_rd1 = ep_has_line(concat(dir, "/kw_rf_field.c"), "#error sayanox-min: struct field name cannot be a language literal: true")
+  hold kw_fd = pg_emit(1, "selfhost/c23_fields_test.sa", concat(dir, "/kw_fields.c"), 0)
+  hold kw_fdb = gl_compile_c(concat(dir, "/kw_fields.c"), concat(dir, "/kw_fields"), "-O2")
+  hold kw_fdr = pg_capture(sh_quote(concat(dir, "/kw_fields")), concat(dir, "/kw_fields.out"))
+  hold kw_fdeq = gl_assert_files_eq("selfhost/c23_fields_test.want", concat(dir, "/kw_fields.out"), "literal field names parity")
   hold kw_ro = pg_emit(1, "selfhost/c23_refuse_for.sa", concat(dir, "/kw_rf_for.c"), 1)
   hold kw_ro1 = ep_has_line(concat(dir, "/kw_rf_for.c"), "#error sayanox-min: for loop: 'false' cannot be a language literal; pick another counter name")
   hold kw_rl0 = pg_emit(0, "selfhost/c23_refuse_local.sa", concat(dir, "/kw_rf_local0.c"), 1)
