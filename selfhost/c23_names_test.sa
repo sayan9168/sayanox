@@ -1,0 +1,23 @@
+// R17: C-reserved identifiers as Sayanox names. The C emitter renames
+// them (`sxgen_` prefix) so the program is valid under both
+// -std=gnu11 and C23 dialects; every backend must produce 62.
+struct Box {
+  bool,
+  int
+}
+make bool(int: num) -> num {
+  give int + 1
+}
+make int(bool: num) -> num {
+  give bool * 10
+}
+make main() -> num {
+  give bool(41)
+}
+make go() -> num {
+  hold b = Box { bool: 0, int: 2 }
+  hold long = main() + int(b.int) + b.bool
+  show long
+  give 0
+}
+hold rc = go()

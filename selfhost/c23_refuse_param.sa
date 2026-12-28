@@ -1,0 +1,8 @@
+make f(false: num) -> num {
+  give false + 1
+}
+make go() -> num {
+  show f(41)
+  give 0
+}
+hold rc = go()
