@@ -988,6 +988,43 @@ make ep_ir() -> num {
   hold dbg_cmd7 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_prof")), concat(" ", dbg_prof_s)))))
   hold dbg_run7 = pg_capture(dbg_cmd7, concat(dir, "/debug_prof.out"))
   hold dbg_a7 = gl_assert_files_eq(concat(dir, "/debug_prof.out"), "selfhost/debug_tests/prof.session.want", "per-line profiler session")
+  // Core dumps (`core`): the transcript and the dumped core.txt are both
+  // pinned byte for byte; the final dump is the one at the recursive call.
+  hold dbg_w6 = bt_require_file("selfhost/debug_tests/core.session.want")
+  hold dbg_w7 = bt_require_file("selfhost/debug_tests/core.dump.want")
+  hold dbg_core_s = "selfhost/debug_tests/core.session"
+  hold dbg_cmd8 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_core")), concat(" ", dbg_core_s)))))
+  hold dbg_run8 = pg_capture(dbg_cmd8, concat(dir, "/debug_core.out"))
+  hold dbg_a8 = gl_assert_files_eq(concat(dir, "/debug_core.out"), "selfhost/debug_tests/core.session.want", "core dump session")
+  hold dbg_a9 = gl_assert_files_eq(concat(dir, "/debug_core/core.txt"), "selfhost/debug_tests/core.dump.want", "core dump contents")
+  // Per-function profiler (`proff`): retired-instruction counts by function,
+  // pinned byte for byte on the same fact.sa program.
+  hold dbg_w8 = bt_require_file("selfhost/debug_tests/proff.session.want")
+  hold dbg_proff_s = "selfhost/debug_tests/proff.session"
+  hold dbg_cmd9 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_proff")), concat(" ", dbg_proff_s)))))
+  hold dbg_run9 = pg_capture(dbg_cmd9, concat(dir, "/debug_proff.out"))
+  hold dbg_a10 = gl_assert_files_eq(concat(dir, "/debug_proff.out"), "selfhost/debug_tests/proff.session.want", "per-function profiler session")
+  // Reverse execution (`back`): register-state rewind + replay, pinned byte
+  // for byte on the same fact.sa program (incl. the entry-stop refusal).
+  hold dbg_w9 = bt_require_file("selfhost/debug_tests/rev.session.want")
+  hold dbg_rev_s = "selfhost/debug_tests/rev.session"
+  hold dbg_cmd10 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_rev")), concat(" ", dbg_rev_s)))))
+  hold dbg_run10 = pg_capture(dbg_cmd10, concat(dir, "/debug_rev.out"))
+  hold dbg_a11 = gl_assert_files_eq(concat(dir, "/debug_rev.out"), "selfhost/debug_tests/rev.session.want", "reverse execution session")
+  // Memory profiler (`profmem`): per-region byte counts, pinned byte for
+  // byte on the same fact.sa program (entry stop + line-25 stop).
+  hold dbg_w10 = bt_require_file("selfhost/debug_tests/mem.session.want")
+  hold dbg_mem_s = "selfhost/debug_tests/mem.session"
+  hold dbg_cmd11 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_mem")), concat(" ", dbg_mem_s)))))
+  hold dbg_run11 = pg_capture(dbg_cmd11, concat(dir, "/debug_mem.out"))
+  hold dbg_a12 = gl_assert_files_eq(concat(dir, "/debug_mem.out"), "selfhost/debug_tests/mem.session.want", "memory profiler session")
+  // Variable inspection (`print`/`vars`): SX_VAR_MAP from native_aot swept
+  // at each function end, pinned byte for byte on the same fact.sa program.
+  hold dbg_w11 = bt_require_file("selfhost/debug_tests/vars.session.want")
+  hold dbg_vars_s = "selfhost/debug_tests/vars.session"
+  hold dbg_cmd12 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_vars")), concat(" ", dbg_vars_s)))))
+  hold dbg_run12 = pg_capture(dbg_cmd12, concat(dir, "/debug_vars.out"))
+  hold dbg_a13 = gl_assert_files_eq(concat(dir, "/debug_vars.out"), "selfhost/debug_tests/vars.session.want", "variable inspection session")
 
   // Cross-backend parity (seed-profile, gen2, native_aot, sxc_native, IR VM,
   // plus native32 arm64 + riscv64 via sxisaexec) for the 4 Sayanox constructs.
@@ -1005,6 +1042,54 @@ make ep_ir() -> num {
   hold nx_vm = concat(dir, "/nx_vm")
   hold nx_vm_c = pg_capture(concat("./tools/sxirexec compile-and-run ", concat(sh_quote(nx_src), concat(" ", sh_quote(nx_vm)))), concat(dir, "/nx_vm.out"))
   hold nx_vm_eq = gl_assert_files_eq(nx_want, concat(dir, "/nx_vm.out"), "sayanox_next IR VM parity")
+
+  // ---- R17: C-reserved identifiers --------------------------------------
+  // The C emitter renames C keywords, the C23 additions and `main` in
+  // user source to the `sxgen_` form before lowering, so a program using
+  // them as function, parameter, local and field names runs identically
+  // on every lane. The gen2 lane's C is also recompiled under the C23
+  // dialect spelling the toolchain accepts (gnu23, else gnu2x) and run.
+  // `true`/`false` are Sayanox literals: using them as value binders
+  // (local, parameter, function, loop counter) is refused by both C lanes
+  // with the pinned diagnostics below. As field names -- declaration,
+  // struct-literal label and member access -- they are identifiers like
+  // any other, renamed to sxgen_true/sxgen_false by the same pass.
+  hold kw_src = "selfhost/c23_names_test.sa"
+  hold kw_want = "selfhost/c23_names_test.want"
+  hold kw_req = bt_require_file(kw_want)
+  hold kw_k = 0
+  while kw_k < 4 {
+    hold kw_bin = concat(concat(dir, "/kw_b"), gl_istr(kw_k))
+    hold kw_c = ep_compile(kw_k, kw_src, kw_bin)
+    hold kw_r = pg_capture(sh_quote(kw_bin), concat(kw_bin, ".out"))
+    hold kw_eq = gl_assert_files_eq(kw_want, concat(kw_bin, ".out"), "c23 names parity")
+    kw_k = kw_k + 1
+  }
+  hold kw_genc = concat(dir, "/kw_b1.c")
+  hold kw_bin23 = concat(dir, "/kw_c23")
+  hold kw_cmd23 = concat(concat("LC_ALL=C ", sh_quote(cc_cmd())), concat(" -std=gnu23 -O2 -o ", concat(sh_quote(kw_bin23), concat(" ", sh_quote(kw_genc)))))
+  hold kw_rc23 = run_command(kw_cmd23)
+  when kw_rc23 != 0 {
+    hold kw_cmd2x = concat(concat("LC_ALL=C ", sh_quote(cc_cmd())), concat(" -std=gnu2x -O2 -o ", concat(sh_quote(kw_bin23), concat(" ", sh_quote(kw_genc)))))
+    hold kw_rc2x = run_command(kw_cmd2x)
+    hold kw_ok2x = gl_assert_eq_num(kw_rc2x, 0, "c23 names C compiles under gnu2x fallback")
+  }
+  hold kw_r23 = pg_capture(sh_quote(kw_bin23), concat(kw_bin23, ".out"))
+  hold kw_eq23 = gl_assert_files_eq(kw_want, concat(kw_bin23, ".out"), "c23 names under C23 dialect")
+  hold kw_rl = pg_emit(1, "selfhost/c23_refuse_local.sa", concat(dir, "/kw_rf_local.c"), 1)
+  hold kw_rl1 = ep_has_line(concat(dir, "/kw_rf_local.c"), "#error sayanox-min: variable name cannot be a language literal: true")
+  hold kw_rp = pg_emit(1, "selfhost/c23_refuse_param.sa", concat(dir, "/kw_rf_param.c"), 1)
+  hold kw_rp1 = ep_has_line(concat(dir, "/kw_rf_param.c"), "#error sayanox-min: parameter name cannot be a language literal: false")
+  hold kw_rf2 = pg_emit(1, "selfhost/c23_refuse_fn.sa", concat(dir, "/kw_rf_fn.c"), 1)
+  hold kw_rf3 = ep_has_line(concat(dir, "/kw_rf_fn.c"), "#error sayanox-min: function name cannot be a language literal: true")
+  hold kw_fd = pg_emit(1, "selfhost/c23_fields_test.sa", concat(dir, "/kw_fields.c"), 0)
+  hold kw_fdb = gl_compile_c(concat(dir, "/kw_fields.c"), concat(dir, "/kw_fields"), "-O2")
+  hold kw_fdr = pg_capture(sh_quote(concat(dir, "/kw_fields")), concat(dir, "/kw_fields.out"))
+  hold kw_fdeq = gl_assert_files_eq("selfhost/c23_fields_test.want", concat(dir, "/kw_fields.out"), "literal field names parity")
+  hold kw_ro = pg_emit(1, "selfhost/c23_refuse_for.sa", concat(dir, "/kw_rf_for.c"), 1)
+  hold kw_ro1 = ep_has_line(concat(dir, "/kw_rf_for.c"), "#error sayanox-min: for loop: 'false' cannot be a language literal; pick another counter name")
+  hold kw_rl0 = pg_emit(0, "selfhost/c23_refuse_local.sa", concat(dir, "/kw_rf_local0.c"), 1)
+  hold kw_rl01 = pg_contains(concat(dir, "/kw_rf_local0.c"), "variable name cannot be a language literal: true")
 
   // ---- the @budget contract is backend-independent -------------------------
   // Every fixture in selfhost/budget_tests carries a frozen .want. The lane

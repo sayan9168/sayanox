@@ -1,0 +1,2 @@
+hold s = "a"
+show s && 1

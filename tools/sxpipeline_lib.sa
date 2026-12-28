@@ -78,6 +78,46 @@ make flush_line_map_file(path: str, src: str, lp_st: list) -> num {
   give 0
 }
 
+// Writes the recorded variable map as `func name offset kind` lines
+// (offset signed decimal rbp-relative; kind: 0 number, 1 string, 2 list,
+// 3 struct, -1 unknown). Compiler-generated `$` names are skipped.
+make flush_var_map_file(path: str, pool: list) -> num {
+  hold out = ""
+  hold chunk = ""
+  hold n = len(vp_st)
+  hold i = 0
+  while i + 3 < n {
+    hold nm = unintern(pool, vp_st[i + 1])
+    when len(nm) > 0 && sx_index(nm, 0) != 36 {
+      hold fnm2 = unintern(pool, vp_st[i])
+      hold off = vp_st[i + 2]
+      hold offs = istr(off)
+      when off < 0 {
+        offs = concat("-", istr(0 - off))
+      }
+      hold row = fnm2
+      row = concat(row, " ")
+      row = concat(row, nm)
+      row = concat(row, " ")
+      row = concat(row, offs)
+      row = concat(row, " ")
+      row = concat(row, istr(vp_st[i + 3]))
+      row = concat(row, "\n")
+      chunk = concat(chunk, row)
+      when len(chunk) >= 2048 {
+        out = concat(out, chunk)
+        chunk = ""
+      }
+    }
+    i = i + 4
+  }
+  out = concat(out, chunk)
+  when write_file(path, out) != 1 {
+    hold ev1 = fail(1, concat("cannot write SX_VAR_MAP file ", path))
+  }
+  give 0
+}
+
 make compile_native_aot(in_path: str, out_path: str) -> num {
   // Minimal pipeline previously lacked support for string ordering (`<` etc.)
   // and left a rel32 label unbound, causing `a rel32 displacement does not
@@ -170,6 +210,11 @@ make compile_native_aot_full_raw(in_path: str, raw: str, out_path: str) -> num {
   hold lmap_on = 0
   when len(lmap_env) > 0 {
     lmap_on = 1
+  }
+  hold vmap_env = getenv("SX_VAR_MAP")
+  when len(vmap_env) > 0 {
+    vp_on = 1
+    vp_st = []
   }
 
   // Phase 3b: top-level statements
@@ -296,6 +341,9 @@ make compile_native_aot_full_raw(in_path: str, raw: str, out_path: str) -> num {
   }
   when lmap_on == 1 {
     hold flm2 = flush_line_map_file(lmap_env, src, lp_st)
+  }
+  when vp_on == 1 {
+    hold fvm2 = flush_var_map_file(vmap_env, pool)
   }
   give 0
 }

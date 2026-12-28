@@ -2215,6 +2215,13 @@ make emit_when_body(src: str, st: list, pool: list, est: list, data: list, lp_st
   give est
 }
 
+// Variable-map recording (SX_VAR_MAP): quadruples [func_intern,
+// name_intern, frame_offset, kind] swept by emit_fn at function end when
+// vp_on == 1; flushed to a text file by the pipeline. Recording never
+// touches the emitter state `est`, so generated code is unchanged.
+hold vp_st = []
+hold vp_on = 0
+
 make for_slot_em(st: list, pool: list, nm: str) -> num {
   when st[5] < 0 {
     give g_decl(st, pool, nm)
@@ -2658,6 +2665,40 @@ make emit_fn(src: str, st: list, pool: list, est: list, data: list, lp_st: list,
     i = i + 1
   }
   est = patch_imm32(est, map_disp_at, map_off)
+
+  // Variable-map sweep (SX_VAR_MAP): params from the fn table, then this
+  // function's locals from the g table (param slots skipped -- already
+  // recorded). Kinds are final here; offsets are rbp-relative.
+  when vp_on == 1 {
+    i = 0
+    while i < nparam {
+      vp_st = push(vp_st, st[fb])
+      vp_st = push(vp_st, st[fn_pn_slot(fb, i)])
+      vp_st = push(vp_st, 0 - 8 * (i + 3))
+      vp_st = push(vp_st, st[fn_pk_slot(fb, i)])
+      i = i + 1
+    }
+    i = st[32]
+    while i < st[11] {
+      hold vgb = g_base(i)
+      hold voff = st[vgb + 3]
+      hold vis_param = 0
+      hold vj = 0
+      while vj < nparam {
+        when voff == 0 - 8 * (vj + 3) {
+          vis_param = 1
+        }
+        vj = vj + 1
+      }
+      when vis_param == 0 {
+        vp_st = push(vp_st, st[fb])
+        vp_st = push(vp_st, st[vgb])
+        vp_st = push(vp_st, voff)
+        vp_st = push(vp_st, st[vgb + 1])
+      }
+      i = i + 1
+    }
+  }
 
   st[11] = st[32]
   st[5] = 0 - 1

@@ -1,0 +1,6 @@
+make go() -> num {
+  hold true = 41
+  show true
+  give 0
+}
+hold rc = go()

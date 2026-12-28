@@ -114,6 +114,7 @@ A stop line carries three coordinates:
 | `step [k]` | retire `k` instructions (default 1) and stop again |
 | `next` | run until the current call returns, then stop |
 | `continue` (`run`) | run to the next breakpoint |
+| `back [n]` | rewind registers/ip/flags/return stack to the state `n` visits ago and re-execute from there (memory writes and program output are not undone) |
 | `where` | print the current stop line |
 | `src` | print the current source offset alone |
 | `bt` | the return addresses on the call stack, innermost first |
@@ -123,6 +124,10 @@ A stop line carries three coordinates:
 | `unwatch <reg>` / `unwatch mem <addr>` | drop that watchpoint |
 | `watches` | list the watchpoints |
 | `prof` (`profile`) | retired-instruction counts by source line (top 10; needs the line table) |
+| `proff` | retired-instruction counts by function (from the IR `make` markers) |
+| `profmem` | VM memory accesses in bytes by region (data/stack/heap, reads/writes) |
+| `print <var>` / `vars` | value of a local/parameter of the current function / all of them |
+| `core` | write a bounded text dump of the stopped VM state to `<workdir>/core.txt` |
 | `help` | the command list |
 | `quit` | stop the session, leaving the program where it is |
 
@@ -178,9 +183,44 @@ instruction counts, and program output in order.
   visited instruction is bucketed by the source line its offset maps to, and
   `prof` prints the total plus the top 10 lines (ties keep the smaller line).
   These are exact retired counts, so a pinned session is reproducible byte
-  for byte; there is no per-function or memory profiler.
-* **No reverse execution or core dumps.** Each of those is a feature with its
-  own evidence, not a flag to be added quietly.
+  for byte; there is no memory profiler.
+* **Per-function profiler (`proff`).** The IR loader records a function
+  table from the `; --- make NAME[i] at ... ---` markers `emit_to_ir`
+  writes (name + the instruction index where the marker appeared); slot 0
+  is the entry code before the first marker. Every visited instruction is
+  bucketed by the last function whose start is <= its ip, and `proff`
+  prints the total plus every nonzero function (ties keep IR order).
+* **Memory profiler (`profmem`).** Byte counters per region
+  (data/stack/heap, reads and writes separately) live in the VM byte
+  helpers, gated by `vm_mem_on`: on only while an instruction executes
+  under the debugger, off inside the stop block — so plain runs pay
+  nothing and the debugger's own reads (watch checks, `mem`, `core`) are
+  not counted. Qword accesses count as the 8 byte accesses they are.
+* **Variable inspection (`print`/`vars`).** `emit_bundle` asks `native_aot`
+  for a fifth env-gated seam, `SX_VAR_MAP=<workdir>/vars.map`: at each
+  function end the emitter sweeps parameters (from the fn table) and
+  locals (from the g table) as `func name rbp-offset kind` lines (kind:
+  0 number, 1 string, 2 list, 3 struct). Recording never touches `est`,
+  so generated code is byte-identical with or without it. The debugger
+  resolves a name against the current function (later records win) and
+  reads the slot at `BP+offset`: numbers print as values, everything
+  else as raw bits in `reg` format. Globals are not in the map.
+* **Core dumps (`core`).** Writes `<workdir>/core.txt`: a header (ip, source
+  offset, depth, retired/stop counters, flags), the return stack
+  (innermost first), all twenty registers as 64-bit hex, and per region
+  (data/stack/heap) the length, byte sum and first 256 bytes in hex. The
+  dump is bounded by design — sums cover every byte, hex previews are
+  capped — and deterministic, so a pinned session can compare it byte
+  for byte. It is a text snapshot for inspection, not a resumable image.
+* **Reverse execution (`back`).** While debugging, every visit snapshots
+  its pre-execution state (ip, flags, all twenty registers, return stack)
+  into a ring of the last 4,096 visits (110 numbers each; visits deeper
+  than 64 calls are not recorded). `back [n]` (default 1) restores the
+  state `n` visits ago, truncates the newer history, and re-executes from
+  there — breakpoints fire again on the replay. Memory writes and program
+  output are **not** undone: this is register-level rewind for inspection,
+  so a replayed program prints its output again. Re-executed visits count
+  in the visited/profiler counters like any other visit.
 * **No machine-binary debugging.** The subject is the portable listing, which is
   the point: the run that is debugged is the same run the parity gate compares
   with three other backends.
@@ -200,6 +240,21 @@ instruction counts, and program output in order.
 * runs `selfhost/debug_tests/prof.session` (per-line retired counts at the
   entry stop and at a late line breakpoint) and compares that transcript
   with `prof.session.want`;
+* runs `selfhost/debug_tests/core.session` and compares both the transcript
+  with `core.session.want` and the dumped `core.txt` with
+  `core.dump.want`;
+* runs `selfhost/debug_tests/proff.session` (per-function retired counts at
+  the entry stop and at a late line breakpoint) and compares that transcript
+  with `proff.session.want`;
+* runs `selfhost/debug_tests/rev.session` (entry-stop `back` refusal, rewind
+  to ip 2 and replay to the same breakpoint twice) and compares that
+  transcript with `rev.session.want`;
+* runs `selfhost/debug_tests/mem.session` (memory-profiler counts at the
+  entry stop and at a late line breakpoint) and compares that transcript
+  with `mem.session.want`;
+* runs `selfhost/debug_tests/vars.session` (per-function variable values:
+  entry-stop emptiness, `total` locals at two loop iterations, cross-function
+  refusal) and compares that transcript with `vars.session.want`;
 * runs the same program undebugged and compares the result with a native build,
   which is what makes the program output inside a transcript checkable against
   something the debugger did not produce;

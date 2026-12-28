@@ -44,7 +44,10 @@ x86-64 test host. RV64GC as a whole is **not** implemented or claimed.
   `||`, parentheses group, and the answer is 0 or 1. A term may be an integer
   expression or comparison, or a scalar floating-point value/comparison in the
   supported standalone condition contexts below; FP terms embedded in a
-  compound `&&`/`||` chain are not part of the cross-target guarantee. `!` is
+  compound `&&`/`||` chain are supported on all three targets (pinned by
+  `fp_logic.sa`, 2026-12-28): a term may be a double value, a comparison
+  over double arithmetic, a double list element, a double struct field, a
+  double parameter or a call result. `!` is
   not part of this subset. Fixtures `logic.sa` and `logic_value.sa` pin the
   integer-chain behavior; AArch64/RV64IM images run under `sxisaexec`.
 - Floating-point values have two explicitly bounded target scopes. Literal-only
@@ -1007,8 +1010,8 @@ divisor — integer or double — exits 1 with no output on all three targets. A
 list of doubles gives every element 8 bytes (literal, computed element, `push`
 into a growable list, indexed store, alias of a growable list, double index).
 `&&` and `||` work in a condition and as a value on **all three** targets, left
-to right and short-circuiting, with 0 or 1 as the answer and a floating-point
-term allowed on i386. Fixtures `fp_expr.sa` (9886-byte i386), `fp_cmp.sa`
+to right and short-circuiting, with 0 or 1 as the answer and floating-point
+terms allowed on all three targets. Fixtures `fp_expr.sa` (9886-byte i386), `fp_cmp.sa`
 (9220), `fp_list.sa` (9270), `fp_mod_zero.sa` (8418), `logic.sa` (8353, all
 three targets), `logic_value.sa` (8244, all three) and `mod_zero.sa` (8248, all
 three); every oracle comes from the C lane except `logic_value.want`, which

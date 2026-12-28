@@ -3063,6 +3063,133 @@ make sxseed_c_symbols(text: str, registered: str) -> str {
   give concat(out, sxseed_slice(text, copied, size))
 }
 
+// R17: C-reserved identifiers (classic C keywords, the C23 additions
+// bool/_BitInt/typeof_unqual, and `main`) cannot appear verbatim in the
+// generated C, where they would be keywords or collide with the entry
+// point. Rename every such whole-word identifier in the source to the
+// `sxgen_` form before lowering, so user programs keep working under
+// both -std=gnu11 and -std=gnu23. Strings and comments are untouched,
+// and a name declared with `foreign make` is never renamed (it names a
+// real C symbol; the foreign checks refuse reserved names there).
+// `true`/`false` are deliberately absent: they are Sayanox literals, and
+// using them as binders is refused at the registration sites instead.
+make sxseed_c_names(text: str) -> str {
+  hold size = len(text)
+  hold i = 0
+  hold copied = 0
+  hold out = ""
+  hold prev = ""
+  hold prev2 = ""
+  hold prevch = 0
+  hold prevch2 = 0
+  hold structs = chr(10)
+  hold sstate = 0
+  hold indecl = 0
+  hold litdepth = 0
+  hold bad = "auto,case,char,const,default,do,double,enum,extern,float,goto,inline,int,long,register,restrict,return,short,signed,sizeof,static,switch,typedef,union,unsigned,void,volatile,_Alignas,_Alignof,_Atomic,_Bool,_Complex,_Generic,_Imaginary,_Noreturn,_Static_assert,_Thread_local,_BitInt,bool,typeof,typeof_unqual,asm,main"
+  while i < size {
+    hold c = sx_index(text, i)
+    when c == 34 || c == 39 {
+      hold quote = c
+      i = i + 1
+      hold quoted = 1
+      while i < size && quoted == 1 {
+        c = sx_index(text, i)
+        i = i + 1
+        when c == 92 { i = i + 1 } otherwise { when c == quote { quoted = 0 } }
+      }
+      prevch2 = prevch
+      prevch = 34
+    } otherwise {
+      when c == 47 && i + 1 < size && sx_index(text, i + 1) == 47 {
+        while i < size && sx_index(text, i) != 10 { i = i + 1 }
+      } otherwise {
+        when c == 47 && i + 1 < size && sx_index(text, i + 1) == 42 {
+          i = i + 2
+          hold comment = 1
+          while i + 1 < size && comment == 1 {
+            when sx_index(text, i) == 42 && sx_index(text, i + 1) == 47 { comment = 0 }
+            i = i + 1
+          }
+          i = i + 1
+        } otherwise {
+          hold word = sxflowword(text, i)
+          when len(word) > 0 {
+            // `true`/`false` are literals in value position, but field
+            // names are identifiers: after a `.`, inside a struct
+            // declaration, and as a struct-literal label they rename like
+            // any other C-reserved identifier.
+            hold islit = 0
+            when string_eq(word, "true") == 1 || string_eq(word, "false") == 1 { islit = 1 }
+            hold fieldctx = 0
+            when islit == 1 && prevch == 46 { fieldctx = 1 }
+            when islit == 1 && indecl == 1 { fieldctx = 1 }
+            when islit == 1 && litdepth >= 1 {
+              hold lj = i + len(word)
+              hold lch = 0
+              while lj < size && lch == 0 {
+                hold lc = sx_index(text, lj)
+                when lc == 32 || lc == 9 || lc == 10 || lc == 13 {
+                  lj = lj + 1
+                } otherwise {
+                  lch = lc
+                }
+              }
+              when lch == 58 { fieldctx = 1 }
+            }
+            when (sxseed_csv_has(bad, word) == 1 && (string_eq(prev, "make") == 0 || string_eq(prev2, "foreign") == 0) && prevch != 58 && prevch != 91 && (prevch != 62 || prevch2 != 45)) || fieldctx == 1 {
+              out = concat(out, sxseed_slice(text, copied, i))
+              out = concat(out, concat("sxgen_", word))
+              copied = i + len(word)
+            }
+            when sstate == 1 {
+              structs = concat(structs, concat(word, chr(10)))
+              sstate = 2
+            } otherwise {
+              when sstate == 0 && string_eq(word, "struct") == 1 && prevch != 46 {
+                sstate = 1
+              }
+            }
+            prev2 = prev
+            prev = word
+            prevch2 = prevch
+            prevch = sx_index(text, i + len(word) - 1)
+            i = i + len(word)
+          } otherwise {
+            when c == 123 {
+              when sstate == 2 {
+                indecl = 1
+                sstate = 0
+              } otherwise {
+                when litdepth >= 1 {
+                  litdepth = litdepth + 1
+                } otherwise {
+                  when sxecontains(structs, concat(concat(chr(10), prev), chr(10))) == 1 {
+                    litdepth = 1
+                  }
+                }
+              }
+            }
+            when c == 125 {
+              when litdepth >= 1 {
+                litdepth = litdepth - 1
+              } otherwise {
+                when indecl == 1 { indecl = 0 }
+              }
+            }
+            when c != 32 && c != 9 && c != 10 && c != 13 {
+              prevch2 = prevch
+              prevch = c
+            }
+            i = i + 1
+          }
+        }
+      }
+    }
+  }
+  give concat(out, sxseed_slice(text, copied, size))
+}
+
 make sxseed_has_plus(text: str) -> num {
   hold i = 0
   hold size = len(text)
@@ -3542,6 +3669,7 @@ hold lgout = concat(lgout, lgchunk)
 // Normalize C-output FFI declarations before signature collection. The
 // ordinary declaration parser still sees a `make`, while ffi_names preserves
 // which declarations are foreign so no local body is emitted for them.
+hold lgout = sxseed_c_names(lgout)
 hold ffi_record = sxffi_normalize(lgout)
 hold lgout = sxesegment(ffi_record, 0)
 hold ffi_names = sxesegment(ffi_record, 1)
@@ -5067,13 +5195,17 @@ while fsi < n {
               perr = 1
               permsg = concat("foreign function name conflicts with Sayanox builtin: ", fsname)
             }
-            when fsforeign == 1 && sxseed_csv_has("auto,break,case,char,const,continue,default,do,double,else,enum,extern,float,for,goto,if,inline,int,long,register,restrict,return,short,signed,sizeof,static,struct,switch,typedef,union,unsigned,void,volatile,while,_Alignas,_Alignof,_Atomic,_Bool,_Complex,_Generic,_Imaginary,_Noreturn,_Static_assert,_Thread_local,asm,typeof,true,false,and,or,not,in,hold,show,make,give,when,elif,otherwise,foreign,use", fsname) == 1 {
+            when fsforeign == 1 && sxseed_csv_has("auto,break,case,char,const,continue,default,do,double,else,enum,extern,float,for,goto,if,inline,int,long,register,restrict,return,short,signed,sizeof,static,struct,switch,typedef,union,unsigned,void,volatile,while,_Alignas,_Alignof,_Atomic,_Bool,_Complex,_Generic,_Imaginary,_Noreturn,_Static_assert,_Thread_local,asm,typeof,bool,_BitInt,typeof_unqual,true,false,and,or,not,in,hold,show,make,give,when,elif,otherwise,foreign,use", fsname) == 1 {
               perr = 1
               permsg = concat("foreign function name is reserved in C or Sayanox: ", fsname)
             }
             when fsforeign == 1 && string_eq(fsname, "main") == 1 {
               perr = 1
               permsg = "foreign function name conflicts with generated C entry point: main"
+            }
+            when fsforeign == 0 && len(fsname) > 0 && (string_eq(fsname, "true") == 1 || string_eq(fsname, "false") == 1) {
+              perr = 1
+              permsg = concat("function name cannot be a language literal: ", fsname)
             }
             when seed_profile == 1 && (fsc3 == 40 || fsc3 == 60) && len(fsname) > 0 {
               seed_function_total = seed_function_total + 1
@@ -5232,7 +5364,11 @@ while fsi < n {
                             permsg = "duplicate function parameter"
                           }
                         }
-                        seed_params = concat(seed_params, concat(fspn, ","))
+                                                when string_eq(fspn, "true") == 1 || string_eq(fspn, "false") == 1 {
+                          perr = 1
+                          permsg = concat("parameter name cannot be a language literal: ", fspn)
+                        }
+seed_params = concat(seed_params, concat(fspn, ","))
                         hold fstx = concat(fstx, fspn)
                         when len(fsstructparam) > 0 {
                           hold fspks = concat(fspks, "u")
@@ -5754,7 +5890,11 @@ while fgi < n {
                           when fgfirst == 0 {
                             hold fgpn1 = concat(fgpn1, ",")
                           }
-                          hold fgpn1 = concat(fgpn1, fgpn)
+                                                    when string_eq(fgpn, "true") == 1 || string_eq(fgpn, "false") == 1 {
+                            perr = 1
+                            permsg = concat("parameter name cannot be a language literal: ", fgpn)
+                          }
+hold fgpn1 = concat(fgpn1, fgpn)
                           hold fgfirst = 0
                           hold fgntot = fgntot + 1
                           // every parameter must name one of the type
@@ -13464,7 +13604,11 @@ hold ec = 0
         hold body = concat(body, rhs)
         hold body = concat(body, ";")
         hold body = concat(body, nl)
-        hold decls = concat(decls, nm)
+                when string_eq(nm, "true") == 1 || string_eq(nm, "false") == 1 {
+          perr = 1
+          permsg = concat("variable name cannot be a language literal: ", nm)
+        }
+hold decls = concat(decls, nm)
         hold decls = concat(decls, "|")
         when rk == 1 {
           hold sdecls = concat(sdecls, nm)
@@ -20210,6 +20354,11 @@ hold ec = 0
           }
         }
       }
+      when ferr == 0 && (string_eq(fvname, "true") == 1 || string_eq(fvname, "false") == 1) {
+        hold ferr = 1
+        hold fmsg = concat("for loop: '", fvname)
+        hold fmsg = concat(fmsg, "' cannot be a language literal; pick another counter name")
+      }
       // the counter must not already be a string or list
       when ferr == 0 {
         hold fvkey = concat("|", fvname)
@@ -21255,7 +21404,7 @@ while tdi < tdn {
               }
             }
           }
-          hold tdclass = 0
+hold tdclass = 0
           hold tdinn = ""
           hold tdkey = concat("|", tdname)
           hold tdkey = concat(tdkey, ".")

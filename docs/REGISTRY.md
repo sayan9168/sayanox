@@ -340,7 +340,13 @@ them.
   under `SAYANOX_REQUIRE_PUBKEY=1` (`./sx target test-sxpkg-pubkey`, verified with the
   publisher's `.sec` secret seed deleted from disk). Online key distribution /
   certificate authorities are still outside scope, and transfers stage via
-  `.part` files.
+  `.part` files. Since **2026-12-25** keys can also be revoked:
+  `sxpkg trust-revoke <pubkey-hex-or-file>` records a key in
+  `.sayanox/revoked_keys`, and a revoked key is refused by `verify`,
+  `verify-pub`, `verify-index` and `sync` even when it is also pinned in
+  `trusted_keys` (`test-sxpkg-pubkey` section 5). That is the rotation
+  primitive — pin the new key, revoke the old — not a distribution policy:
+  how keys reach a project in the first place stays out of scope.
 
 ### Offline search and process failures (2026-10-11)
 

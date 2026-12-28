@@ -1,0 +1,40 @@
+// R02: floating-point terms inside && / || chains on every native32
+// target. A term may be a double value (true when nonzero), a comparison
+// over double arithmetic, or an integer comparison; the chain still
+// short-circuits (the 0.0 divisors are never evaluated).
+struct Box {
+  d
+}
+make f(d: num) -> num {
+  show d > 2.0 && 1
+  show d * 2.0 > 4.9 || 0
+  when d > 2.0 && d < 3.0 {
+    show 111
+  } otherwise {
+    show 222
+  }
+  give d > 2.0 && d < 3.0
+}
+hold d = 2.5
+hold i = 3
+hold xs = [2.5, 9]
+hold b = Box { d: 2.5 }
+show d > 2.0 && i < 5
+show d < 2.0 || i < 5
+show d && i == 3
+show d * 2.0 > 4.0 && 1
+show xs[0] > 2.0 && 1
+show b.d + 1.0 > 3.0 && 1
+show f(2.5)
+show f(1.5)
+show 0 && d / 0.0 > 1.0
+show 1 || d / 0.0 > 1.0
+hold r = d > 2.0 && i == 3 || d < 1.0
+show r
+show (d > 2.0) && 1
+show d > 2.0 && (d < 10.0 || d < 1.0)
+hold e = 0.5
+while e < 3.0 && e > 0.0 {
+  show 7
+  e = e + 1.0
+}

@@ -556,10 +556,21 @@ make le32_ir(bs: list, off: num) -> num {
   give b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
 }
 
+// Memory-profiler counters in bytes: [data_r, data_w, stack_r, stack_w,
+// heap_r, heap_w]. Counting is gated by vm_mem_on, which execute_ir holds
+// on only while an instruction executes under the debugger, so plain runs
+// pay nothing and the debugger's own reads (watch checks, mem/core) do
+// not pollute the profile.
+hold vm_mem_counts = [0, 0, 0, 0, 0, 0]
+hold vm_mem_on = 0
+
 // ---- Unified VM memory (data @ 0x10000000, stack @ 0x20000000, heap @ 0x30000000)
 
 make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
   when addr >= 268435456 && addr < 536870912 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[0] = vm_mem_counts[0] + 1
+    }
     hold doff = addr - 268435456
     when doff >= 0 && doff < len(data) {
       give data[doff]
@@ -567,6 +578,9 @@ make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
     give 0
   }
   when addr >= 536870912 && addr < 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[2] = vm_mem_counts[2] + 1
+    }
     hold soff = addr - 536870912
     when soff >= 0 && soff < len(stack) {
       give stack[soff]
@@ -574,6 +588,9 @@ make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
     give 0
   }
   when addr >= 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[4] = vm_mem_counts[4] + 1
+    }
     hold hoff = addr - 805306368
     when hoff >= 0 && hoff < len(heap) {
       give heap[hoff]
@@ -587,16 +604,25 @@ make vm_read_byte(addr: num, data: list, stack: list, heap: list) -> num {
 make vm_write_byte(addr: num, b: num, data: list, stack: list, heap: list) -> num {
   hold ub = bit_and(low32_ir(b), 255)
   when addr >= 268435456 && addr < 536870912 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[1] = vm_mem_counts[1] + 1
+    }
     hold doff = addr - 268435456
     data[doff] = ub
     give 0
   }
   when addr >= 536870912 && addr < 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[3] = vm_mem_counts[3] + 1
+    }
     hold soff = addr - 536870912
     stack[soff] = ub
     give 0
   }
   when addr >= 805306368 {
+    when vm_mem_on == 1 {
+      vm_mem_counts[5] = vm_mem_counts[5] + 1
+    }
     hold hoff = addr - 805306368
     heap[hoff] = ub
     give 0
@@ -1183,9 +1209,6 @@ make dbg_num(tok: str) -> num {
     give 0 - 1
   }
   hold v = parse_signed_dec(tok)
-  when neg == 1 {
-    give 0 - v
-  }
   give v
 }
 
@@ -1496,6 +1519,270 @@ make dbg_prof_show(counts: list, max_line: num) -> num {
     }
   }
   give 0
+}
+
+// Nth (0-based) name in a newline-joined blob; slot 0 is "(entry)".
+make dbg_fn_name_at(blob: str, idx: num) -> str {
+  hold n = len(blob)
+  hold seen = 0
+  hold start = 0
+  hold i = 0
+  while i <= n {
+    hold done = 0
+    when i == n {
+      done = 1
+    }
+    when i < n && sx_index(blob, i) == 10 {
+      done = 1
+    }
+    when done == 1 {
+      when seen == idx {
+        give slice_ir(blob, start, i)
+      }
+      seen = seen + 1
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// Prints the per-function retired-instruction profile: total first, then
+// every function with a nonzero count (ties keep IR order). `blob` holds
+// the newline-joined names parallel to `counts` (slot 0 = entry code).
+make dbg_proff_show(blob: str, counts: list) -> num {
+  hold total = 0
+  hold nz = 0
+  hold i = 0
+  hold nn = len(counts)
+  while i < nn {
+    when counts[i] > 0 {
+      total = total + counts[i]
+      nz = nz + 1
+    }
+    i = i + 1
+  }
+  when total == 0 {
+    show "sxdbg: no instructions retired yet"
+    give 0
+  }
+  show concat("sxdbg: profile by function (", concat(istr_ir(total), " retired)"))
+  hold work = []
+  hold j = 0
+  while j < nn {
+    work = push(work, counts[j])
+    j = j + 1
+  }
+  hold shown = 0
+  while shown < nz {
+    hold best = 0 - 1
+    hold best_c = 0
+    hold k = 0
+    while k < nn {
+      when work[k] > best_c {
+        best_c = work[k]
+        best = k
+      }
+      k = k + 1
+    }
+    when best < 0 {
+      shown = nz
+    } otherwise {
+      show concat("sxdbg: ", concat(dbg_fn_name_at(blob, best), concat(": ", istr_ir(best_c))))
+      work[best] = 0
+      shown = shown + 1
+    }
+  }
+  give 0
+}
+
+// Prints per-region memory access counts in bytes: [data_r, data_w,
+// stack_r, stack_w, heap_r, heap_w].
+make dbg_mem_show(counts: list) -> num {
+  hold total = counts[0] + counts[1] + counts[2] + counts[3] + counts[4] + counts[5]
+  when total == 0 {
+    show "sxdbg: no memory accesses recorded yet"
+    give 0
+  }
+  show concat("sxdbg: memory accesses by region (", concat(istr_ir(total), " bytes)"))
+  show concat("sxdbg: data: ", concat(istr_ir(counts[0]), concat(" read, ", concat(istr_ir(counts[1]), " written"))))
+  show concat("sxdbg: stack: ", concat(istr_ir(counts[2]), concat(" read, ", concat(istr_ir(counts[3]), " written"))))
+  show concat("sxdbg: heap: ", concat(istr_ir(counts[4]), concat(" read, ", concat(istr_ir(counts[5]), " written"))))
+  give 0
+}
+
+// Nth (0-based) space-separated field of a vars.map line.
+make dbg_field(line: str, idx: num) -> str {
+  hold n = len(line)
+  hold seen = 0
+  hold start = 0
+  hold i = 0
+  while i <= n {
+    hold done = 0
+    when i == n {
+      done = 1
+    }
+    when i < n && sx_index(line, i) == 32 {
+      done = 1
+    }
+    when done == 1 {
+      when seen == idx {
+        give slice_ir(line, start, i)
+      }
+      seen = seen + 1
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// Parses vars.map lines (`func name offset kind`) into parallel numeric
+// lists. One entry per line (dummies for malformed lines) so list indexes
+// stay aligned with line indexes in the raw text.
+make dbg_load_vmap(text: str, offs: list, kinds: list) -> num {
+  hold n = len(text)
+  hold p = 0
+  while p < n {
+    hold e = p
+    while e < n && sx_index(text, e) != 10 {
+      e = e + 1
+    }
+    hold line = trim_ir(slice_ir(text, p, e))
+    hold sp1 = find_ch_ir(line, 32, 0)
+    hold sp2 = 0 - 1
+    when sp1 >= 0 {
+      hold sp2a = find_ch_ir(line, 32, sp1 + 1)
+      sp2 = sp2a
+    }
+    hold sp3 = 0 - 1
+    when sp2 > sp1 && sp1 >= 0 {
+      hold sp3a = find_ch_ir(line, 32, sp2 + 1)
+      sp3 = sp3a
+    }
+    when sp3 > sp2 && sp2 > sp1 && sp1 > 0 {
+      offs = push(offs, dbg_num(slice_ir(line, sp2 + 1, sp3)))
+      kinds = push(kinds, dbg_num(slice_ir(line, sp3 + 1, len(line))))
+    } otherwise {
+      offs = push(offs, 0)
+      kinds = push(kinds, 0 - 1)
+    }
+    p = e + 1
+  }
+  give 0
+}
+
+// Name of the function containing ip, from the make-marker table.
+make dbg_func_at(fn_starts: list, fn_blob: str, ip: num) -> str {
+  hold idx = 0
+  hold i = 0
+  while i < len(fn_starts) {
+    when ip >= fn_starts[i] {
+      idx = i + 1
+    }
+    i = i + 1
+  }
+  give dbg_fn_name_at(fn_blob, idx)
+}
+
+// Last vars.map entry index for (func, name), or -1. Later entries win
+// (a typed re-record follows the allocation record for the same slot).
+make dbg_vp_find(text: str, offs: list, func: str, name: str) -> num {
+  hold i = len(offs) - 1
+  while i >= 0 {
+    hold line = dbg_fn_name_at(text, i)
+    when string_eq(dbg_field(line, 0), func) == 1 && string_eq(dbg_field(line, 1), name) == 1 {
+      give i
+    }
+    i = i - 1
+  }
+  give 0 - 1
+}
+
+// Value text for a variable slot: numbers (kind 0) as f64, everything
+// else as raw bits in the same format `reg` uses.
+make dbg_var_value(kind: num, hi: num, lo: num) -> str {
+  when kind == 0 {
+    give istr_ir(hl_to_f64(hi, lo))
+  }
+  give concat("0x", concat(dbg_hex64(hi, lo), concat(" (", concat(istr_ir(lo), ")"))))
+}
+
+make dbg_hex_byte(b: num) -> str {
+  hold digits = "0123456789abcdef"
+  hold hi = bit_and(shr(b, 4), 15)
+  hold lo = bit_and(b, 15)
+  give concat(chr(sx_index(digits, hi)), chr(sx_index(digits, lo)))
+}
+
+// Sum of the first n bytes of a VM region (n is the region list length).
+make dbg_mem_sum(base: num, n: num, data: list, stack: list, heap: list) -> num {
+  hold sum = 0
+  hold i = 0
+  while i < n {
+    sum = sum + vm_read_byte(base + i, data, stack, heap)
+    i = i + 1
+  }
+  give sum
+}
+
+// Hex of the first min(n, 256) bytes of a VM region, two digits per byte.
+make dbg_mem_hex(base: num, n: num, data: list, stack: list, heap: list) -> str {
+  hold hex = ""
+  hold lim = n
+  when lim > 256 {
+    lim = 256
+  }
+  hold i = 0
+  while i < lim {
+    hex = concat(hex, dbg_hex_byte(vm_read_byte(base + i, data, stack, heap)))
+    i = i + 1
+  }
+  give hex
+}
+
+// Writes a bounded text core dump of the stopped VM state: header (ip,
+// source offset, depth, retired/stop counters, flags), the return stack
+// (innermost first), all twenty registers as 64-bit hex, and per region
+// (data/stack/heap) the length, byte sum and first 256 bytes in hex.
+// Gives the byte count written, or -1 when the file cannot be written.
+make dbg_core_dump(path: str, ip: num, src_off: num, retired: num, stops: num, cf: num, zf: num, sf: num, pf: num, ret_ips: list, regs_hi: list, regs_lo: list, data: list, stack: list, heap: list) -> num {
+  hold nl = chr(10)
+  hold txt = "sxcore 1\n"
+  txt = concat(txt, concat("ip ", concat(istr_ir(ip), concat(" src 0x", dbg_hex6(src_off)))))
+  txt = concat(txt, concat(" depth ", istr_ir(len(ret_ips))))
+  txt = concat(txt, concat(" retired ", concat(istr_ir(retired), concat(" stops ", concat(istr_ir(stops), nl)))))
+  txt = concat(txt, "flags cf=")
+  txt = concat(txt, concat(istr_ir(cf), " zf="))
+  txt = concat(txt, concat(istr_ir(zf), " sf="))
+  txt = concat(txt, concat(istr_ir(sf), " pf="))
+  txt = concat(txt, concat(istr_ir(pf), nl))
+  txt = concat(txt, "ret")
+  hold ri = len(ret_ips) - 1
+  while ri >= 0 {
+    txt = concat(txt, concat(" ", istr_ir(ret_ips[ri])))
+    ri = ri - 1
+  }
+  txt = concat(txt, nl)
+  hold r = 0
+  while r < 20 {
+    txt = concat(txt, concat("reg ", dbg_reg_name(r)))
+    txt = concat(txt, concat(" ", dbg_hex64(regs_hi[r], regs_lo[r])))
+    txt = concat(txt, nl)
+    r = r + 1
+  }
+  txt = concat(txt, concat("mem data len=", concat(istr_ir(len(data)), concat(" sum=", concat(istr_ir(dbg_mem_sum(268435456, len(data), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("mem stack len=", concat(istr_ir(len(stack)), concat(" sum=", concat(istr_ir(dbg_mem_sum(536870912, len(stack), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("mem heap len=", concat(istr_ir(len(heap)), concat(" sum=", concat(istr_ir(dbg_mem_sum(805306368, len(heap), data, stack, heap)), nl)))))
+  txt = concat(txt, concat("hex data ", concat(dbg_mem_hex(268435456, len(data), data, stack, heap), nl)))
+  txt = concat(txt, concat("hex stack ", concat(dbg_mem_hex(536870912, len(stack), data, stack, heap), nl)))
+  txt = concat(txt, concat("hex heap ", concat(dbg_mem_hex(805306368, len(heap), data, stack, heap), nl)))
+  hold result = 0 - 1
+  hold wrc = write_file(path, txt)
+  when wrc == 1 {
+    result = len(txt)
+  }
+  give result
 }
 
 // Parse optional `if <reg> <op> <num>` suffix from a `break ...` argument tail.
@@ -1861,6 +2148,11 @@ make dbg_help() -> num {
   show "sxdbg: step [k] | next | continue | regs | reg <name> | mem <addr> [n]"
   show "sxdbg: watch <reg> | watch mem <addr> | unwatch <reg|mem addr> | watches"
   show "sxdbg: prof | profile -- retired-instruction counts by source line (top 10)"
+  show "sxdbg: proff -- retired-instruction counts by function"
+  show "sxdbg: back [n] -- rewind registers/ip/flags n visits (memory and output are not undone)"
+  show "sxdbg: profmem -- memory accesses (bytes) by region: data/stack/heap"
+  show "sxdbg: print <var> | vars -- local/parameter values in the current function"
+  show "sxdbg: core -- write a bounded VM state dump to <workdir>/core.txt"
   show "sxdbg: where | bt | help | quit"
   give 0
 }
@@ -1869,6 +2161,8 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
   hold ins = []
   hold map_offs = []
   hold map_ips = []
+  hold fn_blob = "(entry)"
+  hold fn_starts = []
   hold fix_at = []
   hold fix_to = []
   hold slot_ips = []
@@ -1912,6 +2206,13 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
           when (mode == 1 || mode == 2) && starts_with_ir(line, "; source-offset ") == 1 {
             hold hex6 = slice_ir(line, 16, 22)
             cur_src_off = parse_hex32_ir(hex6)
+          }
+          when (mode == 1 || mode == 2) && starts_with_ir(line, "; --- make ") == 1 {
+            hold fn_br = find_ch_ir(line, 91, 11)
+            when fn_br > 11 {
+              fn_blob = concat(fn_blob, concat(chr(10), slice_ir(line, 11, fn_br)))
+              fn_starts = push(fn_starts, len(ins) / 7)
+            }
           }
           when mode == 1 && starts_with_ir(line, "; slot sub rsp imm32 at ") == 1 {
             hold shex = slice_ir(line, 24, 30)
@@ -2265,7 +2566,7 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     dq_bslot = dq_bslot + 1
   }
   hold dq_dbg_bpn = [0]
-  hold dq_dbg_st = [0, 0, 0, 0, 0, 0, 0, 0]
+  hold dq_dbg_st = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   hold dq_watch_kind = []
   hold dq_watch_id = []
   hold dq_watch_hi = []
@@ -2280,6 +2581,9 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
   }
   hold dq_watchn = [0]
   hold lm_offs = []
+  hold dq_vp_text = ""
+  hold dq_vp_offs = []
+  hold dq_vp_kinds = []
   hold lm_lines = []
   hold lm_src = ""
   when dq_dbg_on == 1 && len(lmap_dir) > 0 {
@@ -2291,6 +2595,11 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     hold lms_path = concat(lmap_dir, "/lines.map.src")
     when path_kind(lms_path) == 1 {
       lm_src = read_file(lms_path)
+    }
+    hold vp_path = concat(lmap_dir, "/vars.map")
+    when path_kind(vp_path) == 1 {
+      dq_vp_text = read_file(vp_path)
+      hold z_vp = dbg_load_vmap(dq_vp_text, dq_vp_offs, dq_vp_kinds)
     }
   }
   // Per-line profiler state: one counter per source line (1-based), zero
@@ -2308,6 +2617,32 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
   while dq_pj <= dq_prof_max {
     dq_prof_counts = push(dq_prof_counts, 0)
     dq_pj = dq_pj + 1
+  }
+  // Per-function profiler state: slot 0 is the entry code before the first
+  // `make` marker, then one slot per function in IR order. Starts are the
+  // instruction index where each function's marker appeared at parse time.
+  hold dq_fn_counts = []
+  hold dq_fk = 0
+  while dq_fk <= len(fn_starts) {
+    dq_fn_counts = push(dq_fn_counts, 0)
+    dq_fk = dq_fk + 1
+  }
+  // Reverse-execution history: a ring of pre-execution snapshots, each
+  // 110 numbers (ip, flags x4, depth, regs_hi x20, regs_lo x20, ret x64).
+  // dq_dbg_st[8] skips the next push right after a `back`.
+  hold dq_hist = []
+  hold dq_hist_head = 0
+  hold dq_hist_count = 0
+  hold dq_hz = 0
+  while dq_hz < 450560 {
+    dq_hist = push(dq_hist, 0)
+    dq_hz = dq_hz + 1
+  }
+  vm_mem_on = 0
+  hold dq_mz = 0
+  while dq_mz < 6 {
+    vm_mem_counts[dq_mz] = 0
+    dq_mz = dq_mz + 1
   }
 
   hold cf = 0
@@ -2333,6 +2668,7 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     // that must survive a stop lives in dq_dbg_st, so the loop itself stays one
     // loop: a debugging session and a plain run cannot drift apart.
     when dq_dbg_on == 1 {
+      vm_mem_on = 0
       dq_dbg_st[6] = dq_dbg_st[6] + 1
       // Per-line profiler: bucket this visit by its source line. Only while
       // debugging with a line table, so plain runs never pay for it.
@@ -2342,6 +2678,52 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
           hold dq_pln2 = dbg_line_for_src(lm_offs, lm_lines, dq_psrc)
           when dq_pln2 >= 1 && dq_pln2 <= dq_prof_max {
             dq_prof_counts[dq_pln2] = dq_prof_counts[dq_pln2] + 1
+          }
+        }
+      }
+      // Per-function profiler: bucket this visit by the last function whose
+      // start is <= ip (slot 0 = entry code before the first marker).
+      hold dq_fn_idx = 0
+      hold dq_fn_i = 0
+      while dq_fn_i < len(fn_starts) {
+        when ip >= fn_starts[dq_fn_i] {
+          dq_fn_idx = dq_fn_i + 1
+        }
+        dq_fn_i = dq_fn_i + 1
+      }
+      dq_fn_counts[dq_fn_idx] = dq_fn_counts[dq_fn_idx] + 1
+      // Reverse-execution snapshot of this pre-execution state. Skipped
+      // when the visit re-executes right after `back` (its state is
+      // already the newest snapshot) and when the call depth exceeds the
+      // 64 return slots a snapshot can hold.
+      when dq_dbg_st[8] == 1 {
+        dq_dbg_st[8] = 0
+      } otherwise {
+        when len(ret_ips) <= 64 {
+          hold dq_hb = dq_hist_head * 110
+          dq_hist[dq_hb] = ip
+          dq_hist[dq_hb + 1] = cf
+          dq_hist[dq_hb + 2] = zf
+          dq_hist[dq_hb + 3] = sf
+          dq_hist[dq_hb + 4] = pf
+          dq_hist[dq_hb + 5] = len(ret_ips)
+          hold dq_hr = 0
+          while dq_hr < 20 {
+            dq_hist[dq_hb + 6 + dq_hr] = regs_hi[dq_hr]
+            dq_hist[dq_hb + 26 + dq_hr] = regs_lo[dq_hr]
+            dq_hr = dq_hr + 1
+          }
+          hold dq_ht = 0
+          while dq_ht < len(ret_ips) {
+            dq_hist[dq_hb + 46 + dq_ht] = ret_ips[dq_ht]
+            dq_ht = dq_ht + 1
+          }
+          dq_hist_head = dq_hist_head + 1
+          when dq_hist_head >= 4096 {
+            dq_hist_head = 0
+          }
+          when dq_hist_count < 4096 {
+            dq_hist_count = dq_hist_count + 1
           }
         }
       }
@@ -2380,6 +2762,7 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
         hold dq_nsrc = dbg_src(map_ips, map_offs, ip)
         show dbg_where(ip, dq_nsrc, len(ret_ips), nins)
         hold dq_dgoing = 1
+        hold dq_back_done = 0
         while dq_dgoing == 1 {
           hold dq_dline = dbg_line(dq_dbg_text, dq_dbg_st)
           when len(dq_dline) == 0 {
@@ -2413,6 +2796,33 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
               dq_dbg_st[1] = 0
               dq_dbg_st[7] = 1
               dq_dgoing = 0
+            }
+            when string_eq(dq_dw1, "back") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_bk_n = 1
+              when len(dq_dwn) > 0 {
+                hold dq_bkv = dbg_num(dq_dwn)
+                when dq_bkv > 0 {
+                  dq_bk_n = dq_bkv
+                }
+              }
+              when dq_hist_count <= dq_bk_n {
+                show "sxdbg: back: no earlier state recorded"
+              } otherwise {
+                hold dq_bk_slot = dq_hist_head - 1 - dq_bk_n
+                when dq_bk_slot < 0 {
+                  dq_bk_slot = dq_bk_slot + 4096
+                }
+                hold dq_bk_base = dq_bk_slot * 110
+                dq_dbg_st[9] = dq_bk_slot
+                dq_dbg_st[10] = dq_bk_n
+                dq_dbg_st[8] = 1
+                dq_dbg_st[1] = 0
+                dq_dbg_st[5] = 0
+                dq_back_done = 1
+                show dbg_where(dq_hist[dq_bk_base], dbg_src(map_ips, map_offs, dq_hist[dq_bk_base]), dq_hist[dq_bk_base + 5], nins)
+                dq_dgoing = 0
+              }
             }
             when string_eq(dq_dw1, "quit") == 1 || string_eq(dq_dw1, "q") == 1 {
               dq_dbg_st[2] = 1
@@ -2630,6 +3040,68 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
                 hold dq_pr = dbg_prof_show(dq_prof_counts, dq_prof_max)
               }
             }
+            when string_eq(dq_dw1, "proff") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_prf = dbg_proff_show(fn_blob, dq_fn_counts)
+            }
+            when string_eq(dq_dw1, "profmem") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_pm = dbg_mem_show(vm_mem_counts)
+            }
+            when string_eq(dq_dw1, "print") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_pname = dbg_word(dq_dwn)
+              when len(dq_pname) == 0 {
+                show "sxdbg: usage: print <name>"
+              } otherwise {
+                hold dq_pfunc = dbg_func_at(fn_starts, fn_blob, ip)
+                hold dq_pidx = dbg_vp_find(dq_vp_text, dq_vp_offs, dq_pfunc, dq_pname)
+                when dq_pidx < 0 {
+                  show concat("sxdbg: no variable named ", concat(dq_pname, " in the current function"))
+                } otherwise {
+                  hold dq_paddr = regs_lo[5] + dq_vp_offs[dq_pidx]
+                  hold dq_pq = vm_read_qword(dq_paddr, data, stack, heap, hl)
+                  show concat("sxdbg: ", concat(dq_pname, concat(" = ", dbg_var_value(dq_vp_kinds[dq_pidx], hl[0], hl[1]))))
+                }
+              }
+            }
+            when string_eq(dq_dw1, "vars") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_vfunc = dbg_func_at(fn_starts, fn_blob, ip)
+              hold dq_vshown = 0
+              hold dq_vi = 0
+              while dq_vi < len(dq_vp_offs) {
+                hold dq_vline = dbg_fn_name_at(dq_vp_text, dq_vi)
+                when string_eq(dbg_field(dq_vline, 0), dq_vfunc) == 1 {
+                  hold dq_vname = dbg_field(dq_vline, 1)
+                  hold dq_vlast = dbg_vp_find(dq_vp_text, dq_vp_offs, dq_vfunc, dq_vname)
+                  when dq_vlast == dq_vi {
+                    hold dq_vaddr = regs_lo[5] + dq_vp_offs[dq_vi]
+                    hold dq_vq = vm_read_qword(dq_vaddr, data, stack, heap, hl)
+                    show concat("sxdbg: ", concat(dq_vname, concat(" = ", dbg_var_value(dq_vp_kinds[dq_vi], hl[0], hl[1]))))
+                    dq_vshown = dq_vshown + 1
+                  }
+                }
+                dq_vi = dq_vi + 1
+              }
+              when dq_vshown == 0 {
+                show "sxdbg: no variables in the current function"
+              }
+            }
+            when string_eq(dq_dw1, "core") == 1 {
+              dq_dbg_st[7] = 1
+              when len(lmap_dir) == 0 {
+                show "sxdbg: no work directory for core dump"
+              } otherwise {
+                hold dq_core_path = concat(lmap_dir, "/core.txt")
+                hold dq_cn = dbg_core_dump(dq_core_path, ip, dq_nsrc, dq_dbg_st[6], dq_dbg_st[3], cf, zf, sf, pf, ret_ips, regs_hi, regs_lo, data, stack, heap)
+                when dq_cn < 0 {
+                  show "sxdbg: cannot write core dump"
+                } otherwise {
+                  show concat("sxdbg: core dumped (", concat(istr_ir(dq_cn), " bytes)"))
+                }
+              }
+            }
             when string_eq(dq_dw1, "help") == 1 || string_eq(dq_dw1, "h") == 1 {
               dq_dbg_st[7] = 1
               hold dq_dh = dbg_help()
@@ -2643,11 +3115,42 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
               show concat("sxdbg: unknown command: ", concat(dq_dw1, " (help lists the commands)"))
             }
           }
+          when dq_back_done == 1 {
+            hold dq_rb = dq_dbg_st[9] * 110
+            ip = dq_hist[dq_rb]
+            next_ip = ip
+            cf = dq_hist[dq_rb + 1]
+            zf = dq_hist[dq_rb + 2]
+            sf = dq_hist[dq_rb + 3]
+            pf = dq_hist[dq_rb + 4]
+            ret_ips = []
+            hold dq_rr = 0
+            while dq_rr < dq_hist[dq_rb + 5] {
+              ret_ips = push(ret_ips, dq_hist[dq_rb + 46 + dq_rr])
+              dq_rr = dq_rr + 1
+            }
+            hold dq_rg = 0
+            while dq_rg < 20 {
+              regs_hi[dq_rg] = dq_hist[dq_rb + 6 + dq_rg]
+              regs_lo[dq_rg] = dq_hist[dq_rb + 26 + dq_rg]
+              dq_rg = dq_rg + 1
+            }
+            dq_hist_head = dq_dbg_st[9] + 1
+            when dq_hist_head >= 4096 {
+              dq_hist_head = 0
+            }
+            dq_hist_count = dq_hist_count - dq_dbg_st[10]
+            op = 0 - 1
+            continue
+          }
         }
       }
     }
     when dq_dbg_on == 1 && dq_dbg_st[2] == 1 {
       running = 0
+    }
+    when dq_dbg_on == 1 {
+      vm_mem_on = 1
     }
 
     when op == 0 {
@@ -3330,6 +3833,7 @@ make emit_bundle(src: str, work: str) -> num {
   hold elf_p = concat(work, "/unused.elf")
   hold ir_p = concat(work, "/prog.ir")
   hold env_pre = concat("SX_EMIT_LOG=", concat(log_p, concat(" SX_LINK_DUMP=", concat(work, concat(" SX_LINE_MAP=", lmap_p)))))
+  env_pre = concat(env_pre, concat(" SX_VAR_MAP=", concat(work, "/vars.map")))
   hold cmd1 = concat(env_pre, concat(" ./selfhost/native_aot ", concat(src, concat(" ", concat(elf_p, " 2>/dev/null")))))
   hold rc1 = run_command(cmd1)
   when rc1 != 0 && path_kind("./tools/sxc_native") == 1 {

@@ -176,6 +176,32 @@ make run_suite(work: str) -> num {
   hold atk_url = concat("file://", concat(atk_root, "/.sayanox/registry"))
   hold t6 = must_fail(concat(cons_env, concat("SAYANOX_REQUIRE_PUBKEY=1 SAYANOX_REGISTRY=", concat(sh_quote_pkt(atk_url), " ./tools/sxpkg sync >/dev/null 2>&1"))), "untrusted key sync refusal")
   hold t7 = must_fail(concat(cons_env, concat("./tools/sxpkg verify-index ", concat(sh_quote_pkt(concat(atk_root, "/.sayanox/registry")), " >/dev/null 2>&1"))), "untrusted key verify-index refusal")
+  // 5. Revocation: a pinned key that is revoked must stop verifying everywhere
+  hold rv1 = must_ok(concat(cons_env, concat("./tools/sxpkg trust-revoke ", concat(sh_quote_pkt(pub_file), " >/dev/null"))), "cons trust-revoke")
+  hold rv2_out = concat(work, "/revoke2.out")
+  hold rv2 = must_ok(concat(cons_env, concat("./tools/sxpkg trust-revoke ", concat(sh_quote_pkt(pub_file), concat(" > ", sh_quote_pkt(rv2_out))))), "cons trust-revoke again")
+  when has_sub(read_file(rv2_out), "already revoked") == 0 {
+    hold drv2 = die_pkt("second trust-revoke did not report already revoked")
+  }
+  hold rv3 = must_fail(concat(cons_env, "./tools/sxpkg trust-revoke ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff >/dev/null 2>&1"), "reject off-curve revoke")
+  hold rv_out = concat(work, "/revoked_verify.out")
+  hold rv4 = must_fail(concat(cons_env, concat("./tools/sxpkg verify > ", sh_quote_pkt(rv_out))), "revoked key verify")
+  when has_sub(read_file(rv_out), "revoked") == 0 {
+    hold drv4 = die_pkt("verify did not report the revoked key")
+  }
+  hold rvp_out = concat(work, "/revoked_verify_pub.out")
+  hold rv5 = must_fail(concat(cons_env, concat("./tools/sxpkg verify-pub math > ", sh_quote_pkt(rvp_out))), "revoked key verify-pub")
+  when has_sub(read_file(rvp_out), "revoked") == 0 {
+    hold drv5 = die_pkt("verify-pub did not report the revoked key")
+  }
+  hold rv6 = must_fail(concat(cons_env, "./tools/sxpkg verify-index >/dev/null 2>&1"), "revoked key verify-index")
+  hold rv8 = must_fail(concat(cons_env, concat("SAYANOX_REQUIRE_PUBKEY=1 SAYANOX_REGISTRY=", concat(sh_quote_pkt(reg_url), " ./tools/sxpkg sync >/dev/null 2>&1"))), "revoked key sync refusal")
+  hold rvl_out = concat(work, "/revoked_list.out")
+  hold rv7 = must_ok(concat(cons_env, concat("./tools/sxpkg trust-list > ", sh_quote_pkt(rvl_out))), "cons trust-list after revoke")
+  when has_sub(read_file(rvl_out), "sxpkg: revoked ") == 0 {
+    hold drv7 = die_pkt("trust-list did not show the revoked key")
+  }
+  show "[OK] revocation: trust-revoke records, repeats idempotently, refuses malformed keys, and revoked keys fail verify/verify-pub/verify-index/sync"
   show "[OK] adversarial refusals: tampered main.sa, truncated INDEX, forged pubsig, off-curve key, unpinned key (all exit 1)"
   give 0
 }

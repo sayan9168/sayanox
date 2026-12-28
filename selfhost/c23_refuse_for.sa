@@ -1,0 +1,9 @@
+make go() -> num {
+  hold total = 0
+  for false in [41, 42] {
+    total = total + 1
+  }
+  show total
+  give 0
+}
+hold rc = go()

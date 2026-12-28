@@ -1,0 +1,12 @@
+sxdbg: at src 0x00006d (ip 0/163, depth 0)
+sxdbg: no memory accesses recorded yet
+sxdbg: break at ip 149 (line 25, src 0x000318)
+2
+3
+2
+sxdbg: at src 0x000318 (ip 149/163, depth 1)
+sxdbg: memory accesses by region (1408 bytes)
+sxdbg: data: 64 read, 120 written
+sxdbg: stack: 608 read, 616 written
+sxdbg: heap: 0 read, 0 written
+sxdbg: quit after 411 instructions and 2 stops

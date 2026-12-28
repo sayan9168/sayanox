@@ -1,0 +1,8 @@
+make true(n: num) -> num {
+  give n + 1
+}
+make go() -> num {
+  show true(41)
+  give 0
+}
+hold rc = go()
