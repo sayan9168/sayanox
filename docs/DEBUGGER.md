@@ -126,6 +126,7 @@ A stop line carries three coordinates:
 | `prof` (`profile`) | retired-instruction counts by source line (top 10; needs the line table) |
 | `proff` | retired-instruction counts by function (from the IR `make` markers) |
 | `profmem` | VM memory accesses in bytes by region (data/stack/heap, reads/writes) |
+| `print <var>` / `vars` | value of a local/parameter of the current function / all of them |
 | `core` | write a bounded text dump of the stopped VM state to `<workdir>/core.txt` |
 | `help` | the command list |
 | `quit` | stop the session, leaving the program where it is |
@@ -195,6 +196,15 @@ instruction counts, and program output in order.
   under the debugger, off inside the stop block — so plain runs pay
   nothing and the debugger's own reads (watch checks, `mem`, `core`) are
   not counted. Qword accesses count as the 8 byte accesses they are.
+* **Variable inspection (`print`/`vars`).** `emit_bundle` asks `native_aot`
+  for a fifth env-gated seam, `SX_VAR_MAP=<workdir>/vars.map`: at each
+  function end the emitter sweeps parameters (from the fn table) and
+  locals (from the g table) as `func name rbp-offset kind` lines (kind:
+  0 number, 1 string, 2 list, 3 struct). Recording never touches `est`,
+  so generated code is byte-identical with or without it. The debugger
+  resolves a name against the current function (later records win) and
+  reads the slot at `BP+offset`: numbers print as values, everything
+  else as raw bits in `reg` format. Globals are not in the map.
 * **Core dumps (`core`).** Writes `<workdir>/core.txt`: a header (ip, source
   offset, depth, retired/stop counters, flags), the return stack
   (innermost first), all twenty registers as 64-bit hex, and per region
@@ -242,6 +252,9 @@ instruction counts, and program output in order.
 * runs `selfhost/debug_tests/mem.session` (memory-profiler counts at the
   entry stop and at a late line breakpoint) and compares that transcript
   with `mem.session.want`;
+* runs `selfhost/debug_tests/vars.session` (per-function variable values:
+  entry-stop emptiness, `total` locals at two loop iterations, cross-function
+  refusal) and compares that transcript with `vars.session.want`;
 * runs the same program undebugged and compares the result with a native build,
   which is what makes the program output inside a transcript checkable against
   something the debugger did not produce;

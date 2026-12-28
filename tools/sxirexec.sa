@@ -1209,9 +1209,6 @@ make dbg_num(tok: str) -> num {
     give 0 - 1
   }
   hold v = parse_signed_dec(tok)
-  when neg == 1 {
-    give 0 - v
-  }
   give v
 }
 
@@ -1612,6 +1609,103 @@ make dbg_mem_show(counts: list) -> num {
   show concat("sxdbg: stack: ", concat(istr_ir(counts[2]), concat(" read, ", concat(istr_ir(counts[3]), " written"))))
   show concat("sxdbg: heap: ", concat(istr_ir(counts[4]), concat(" read, ", concat(istr_ir(counts[5]), " written"))))
   give 0
+}
+
+// Nth (0-based) space-separated field of a vars.map line.
+make dbg_field(line: str, idx: num) -> str {
+  hold n = len(line)
+  hold seen = 0
+  hold start = 0
+  hold i = 0
+  while i <= n {
+    hold done = 0
+    when i == n {
+      done = 1
+    }
+    when i < n && sx_index(line, i) == 32 {
+      done = 1
+    }
+    when done == 1 {
+      when seen == idx {
+        give slice_ir(line, start, i)
+      }
+      seen = seen + 1
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// Parses vars.map lines (`func name offset kind`) into parallel numeric
+// lists. One entry per line (dummies for malformed lines) so list indexes
+// stay aligned with line indexes in the raw text.
+make dbg_load_vmap(text: str, offs: list, kinds: list) -> num {
+  hold n = len(text)
+  hold p = 0
+  while p < n {
+    hold e = p
+    while e < n && sx_index(text, e) != 10 {
+      e = e + 1
+    }
+    hold line = trim_ir(slice_ir(text, p, e))
+    hold sp1 = find_ch_ir(line, 32, 0)
+    hold sp2 = 0 - 1
+    when sp1 >= 0 {
+      hold sp2a = find_ch_ir(line, 32, sp1 + 1)
+      sp2 = sp2a
+    }
+    hold sp3 = 0 - 1
+    when sp2 > sp1 && sp1 >= 0 {
+      hold sp3a = find_ch_ir(line, 32, sp2 + 1)
+      sp3 = sp3a
+    }
+    when sp3 > sp2 && sp2 > sp1 && sp1 > 0 {
+      offs = push(offs, dbg_num(slice_ir(line, sp2 + 1, sp3)))
+      kinds = push(kinds, dbg_num(slice_ir(line, sp3 + 1, len(line))))
+    } otherwise {
+      offs = push(offs, 0)
+      kinds = push(kinds, 0 - 1)
+    }
+    p = e + 1
+  }
+  give 0
+}
+
+// Name of the function containing ip, from the make-marker table.
+make dbg_func_at(fn_starts: list, fn_blob: str, ip: num) -> str {
+  hold idx = 0
+  hold i = 0
+  while i < len(fn_starts) {
+    when ip >= fn_starts[i] {
+      idx = i + 1
+    }
+    i = i + 1
+  }
+  give dbg_fn_name_at(fn_blob, idx)
+}
+
+// Last vars.map entry index for (func, name), or -1. Later entries win
+// (a typed re-record follows the allocation record for the same slot).
+make dbg_vp_find(text: str, offs: list, func: str, name: str) -> num {
+  hold i = len(offs) - 1
+  while i >= 0 {
+    hold line = dbg_fn_name_at(text, i)
+    when string_eq(dbg_field(line, 0), func) == 1 && string_eq(dbg_field(line, 1), name) == 1 {
+      give i
+    }
+    i = i - 1
+  }
+  give 0 - 1
+}
+
+// Value text for a variable slot: numbers (kind 0) as f64, everything
+// else as raw bits in the same format `reg` uses.
+make dbg_var_value(kind: num, hi: num, lo: num) -> str {
+  when kind == 0 {
+    give istr_ir(hl_to_f64(hi, lo))
+  }
+  give concat("0x", concat(dbg_hex64(hi, lo), concat(" (", concat(istr_ir(lo), ")"))))
 }
 
 make dbg_hex_byte(b: num) -> str {
@@ -2057,6 +2151,7 @@ make dbg_help() -> num {
   show "sxdbg: proff -- retired-instruction counts by function"
   show "sxdbg: back [n] -- rewind registers/ip/flags n visits (memory and output are not undone)"
   show "sxdbg: profmem -- memory accesses (bytes) by region: data/stack/heap"
+  show "sxdbg: print <var> | vars -- local/parameter values in the current function"
   show "sxdbg: core -- write a bounded VM state dump to <workdir>/core.txt"
   show "sxdbg: where | bt | help | quit"
   give 0
@@ -2486,6 +2581,9 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
   }
   hold dq_watchn = [0]
   hold lm_offs = []
+  hold dq_vp_text = ""
+  hold dq_vp_offs = []
+  hold dq_vp_kinds = []
   hold lm_lines = []
   hold lm_src = ""
   when dq_dbg_on == 1 && len(lmap_dir) > 0 {
@@ -2497,6 +2595,11 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
     hold lms_path = concat(lmap_dir, "/lines.map.src")
     when path_kind(lms_path) == 1 {
       lm_src = read_file(lms_path)
+    }
+    hold vp_path = concat(lmap_dir, "/vars.map")
+    when path_kind(vp_path) == 1 {
+      dq_vp_text = read_file(vp_path)
+      hold z_vp = dbg_load_vmap(dq_vp_text, dq_vp_offs, dq_vp_kinds)
     }
   }
   // Per-line profiler state: one counter per source line (1-based), zero
@@ -2944,6 +3047,46 @@ make execute_ir(ir_text: str, data: list, patch_bs: list, prog_args: list, dbg_s
             when string_eq(dq_dw1, "profmem") == 1 {
               dq_dbg_st[7] = 1
               hold dq_pm = dbg_mem_show(vm_mem_counts)
+            }
+            when string_eq(dq_dw1, "print") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_pname = dbg_word(dq_dwn)
+              when len(dq_pname) == 0 {
+                show "sxdbg: usage: print <name>"
+              } otherwise {
+                hold dq_pfunc = dbg_func_at(fn_starts, fn_blob, ip)
+                hold dq_pidx = dbg_vp_find(dq_vp_text, dq_vp_offs, dq_pfunc, dq_pname)
+                when dq_pidx < 0 {
+                  show concat("sxdbg: no variable named ", concat(dq_pname, " in the current function"))
+                } otherwise {
+                  hold dq_paddr = regs_lo[5] + dq_vp_offs[dq_pidx]
+                  hold dq_pq = vm_read_qword(dq_paddr, data, stack, heap, hl)
+                  show concat("sxdbg: ", concat(dq_pname, concat(" = ", dbg_var_value(dq_vp_kinds[dq_pidx], hl[0], hl[1]))))
+                }
+              }
+            }
+            when string_eq(dq_dw1, "vars") == 1 {
+              dq_dbg_st[7] = 1
+              hold dq_vfunc = dbg_func_at(fn_starts, fn_blob, ip)
+              hold dq_vshown = 0
+              hold dq_vi = 0
+              while dq_vi < len(dq_vp_offs) {
+                hold dq_vline = dbg_fn_name_at(dq_vp_text, dq_vi)
+                when string_eq(dbg_field(dq_vline, 0), dq_vfunc) == 1 {
+                  hold dq_vname = dbg_field(dq_vline, 1)
+                  hold dq_vlast = dbg_vp_find(dq_vp_text, dq_vp_offs, dq_vfunc, dq_vname)
+                  when dq_vlast == dq_vi {
+                    hold dq_vaddr = regs_lo[5] + dq_vp_offs[dq_vi]
+                    hold dq_vq = vm_read_qword(dq_vaddr, data, stack, heap, hl)
+                    show concat("sxdbg: ", concat(dq_vname, concat(" = ", dbg_var_value(dq_vp_kinds[dq_vi], hl[0], hl[1]))))
+                    dq_vshown = dq_vshown + 1
+                  }
+                }
+                dq_vi = dq_vi + 1
+              }
+              when dq_vshown == 0 {
+                show "sxdbg: no variables in the current function"
+              }
             }
             when string_eq(dq_dw1, "core") == 1 {
               dq_dbg_st[7] = 1
@@ -3690,6 +3833,7 @@ make emit_bundle(src: str, work: str) -> num {
   hold elf_p = concat(work, "/unused.elf")
   hold ir_p = concat(work, "/prog.ir")
   hold env_pre = concat("SX_EMIT_LOG=", concat(log_p, concat(" SX_LINK_DUMP=", concat(work, concat(" SX_LINE_MAP=", lmap_p)))))
+  env_pre = concat(env_pre, concat(" SX_VAR_MAP=", concat(work, "/vars.map")))
   hold cmd1 = concat(env_pre, concat(" ./selfhost/native_aot ", concat(src, concat(" ", concat(elf_p, " 2>/dev/null")))))
   hold rc1 = run_command(cmd1)
   when rc1 != 0 && path_kind("./tools/sxc_native") == 1 {

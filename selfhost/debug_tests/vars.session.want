@@ -1,0 +1,17 @@
+sxdbg: at src 0x00006d (ip 0/163, depth 0)
+sxdbg: no variables in the current function
+sxdbg: break at ip 99 (line 17, src 0x00023f)
+sxdbg: at src 0x000239 (ip 99/163, depth 2)
+sxdbg: k = 3
+sxdbg: i = 1
+sxdbg: sum = 0
+sxdbg: i = 1
+sxdbg: sum = 0
+sxdbg: break at ip 40 (line 10, src 0x00013b)
+sxdbg: at src 0x000239 (ip 99/163, depth 2)
+sxdbg: no variable named n in the current function
+sxdbg: sum = 1
+sxdbg: k = 3
+sxdbg: i = 2
+sxdbg: sum = 1
+sxdbg: quit after 117 instructions and 3 stops

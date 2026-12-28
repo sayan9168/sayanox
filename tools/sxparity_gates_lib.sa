@@ -1018,6 +1018,13 @@ make ep_ir() -> num {
   hold dbg_cmd11 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_mem")), concat(" ", dbg_mem_s)))))
   hold dbg_run11 = pg_capture(dbg_cmd11, concat(dir, "/debug_mem.out"))
   hold dbg_a12 = gl_assert_files_eq(concat(dir, "/debug_mem.out"), "selfhost/debug_tests/mem.session.want", "memory profiler session")
+  // Variable inspection (`print`/`vars`): SX_VAR_MAP from native_aot swept
+  // at each function end, pinned byte for byte on the same fact.sa program.
+  hold dbg_w11 = bt_require_file("selfhost/debug_tests/vars.session.want")
+  hold dbg_vars_s = "selfhost/debug_tests/vars.session"
+  hold dbg_cmd12 = concat("./tools/sxirexec debug ", concat(dbg_src, concat(" ", concat(sh_quote(concat(dir, "/debug_vars")), concat(" ", dbg_vars_s)))))
+  hold dbg_run12 = pg_capture(dbg_cmd12, concat(dir, "/debug_vars.out"))
+  hold dbg_a13 = gl_assert_files_eq(concat(dir, "/debug_vars.out"), "selfhost/debug_tests/vars.session.want", "variable inspection session")
 
   // Cross-backend parity (seed-profile, gen2, native_aot, sxc_native, IR VM,
   // plus native32 arm64 + riscv64 via sxisaexec) for the 4 Sayanox constructs.

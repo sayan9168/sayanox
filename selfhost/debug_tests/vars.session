@@ -1,0 +1,22 @@
+# A scripted debugging session for variable inspection (`print`/`vars`)
+# on fact.sa.
+#
+# native_aot records a per-function variable map (SX_VAR_MAP: name, frame
+# offset, kind) swept at each function end; the debugger loads it and
+# resolves names against the current function. `vars` at the entry stop
+# finds nothing (no current function); at the first line-17 stop (total,
+# i=1) it lists k/i/sum with their values. `print n` inside total refuses
+# (scoping is per-function); `print sum` at the second line-17 stop is 1
+# (0 + fact(1)).
+vars
+break line 17
+continue
+vars
+print i
+print sum
+break line 10
+continue
+print n
+print sum
+vars
+quit
