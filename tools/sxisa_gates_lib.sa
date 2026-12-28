@@ -729,8 +729,11 @@ make xc_containers(d: str, arch: str) -> num {
   // numeric variable, a number on the left, a number at the end of a chain, a
   // parenthesised number, an indexed string, a `-` between two strings and a
   // floating-point operand.
+  // 154 -> 156: FP terms inside && / || chains are supported on all three
+  // targets (fp_logic.sa); a string term and len() of a double inside a
+  // chain stay refused by name.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 154)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 156)
   when string_eq(arch, "i386") == 0 {
   }
   // The eight legacy double-list controls now build on every target: the
@@ -985,7 +988,7 @@ make xc_containers(d: str, arch: str) -> num {
   // host go through the Sayanox ELF64 emulator, so "the right operand of a
   // short-circuited chain is not evaluated" is a checked statement on AArch64
   // and RV64IM as well, not only on i386.
-  hold lg_names = "logic\nlogic_value\nmod_zero\n"
+  hold lg_names = "logic\nlogic_value\nmod_zero\nfp_logic\n"
   hold li = 0
   while li < len(lg_names) {
     hold lbegin = li
@@ -1006,6 +1009,7 @@ make xc_containers(d: str, arch: str) -> num {
       hold lexpected = 8353
       when string_eq(lname, "logic_value") == 1 { lexpected = 8244 }
       when string_eq(lname, "mod_zero") == 1 { lexpected = 8528 }
+      when string_eq(lname, "fp_logic") == 1 { lexpected = 9116 }
       hold lsize = gl_assert_eq_num(path_size(limage), lexpected, "logic i386 image size")
       when string_eq(lname, "logic") == 1 {
         hold lg_legal = pg_emit(0, lsource, kp_join(d, "logic.c"), 0)
@@ -1021,6 +1025,14 @@ make xc_containers(d: str, arch: str) -> num {
         hold lv_pub = xb_publish(kp_join(d, "logic_value-aot"))
         hold lv_run = pg_capture(gl_sh_quote(kp_join(d, "logic_value-aot")), kp_join(d, "logic_value-aot.out"))
         hold lv_value = gl_assert_files_eq(kp_join(d, "logic_value-aot.out"), "selfhost/native32_tests/logic_value.want", "native_aot agrees with logic_value.want")
+      }
+      when string_eq(lname, "fp_logic") == 1 {
+        // FP terms inside chains: the seed profile has no value-position
+        // chain, so the oracle is native_aot as for logic_value.
+        hold lf_legal = pg_emit(2, lsource, kp_join(d, "fp_logic-aot"), 0)
+        hold lf_pub = xb_publish(kp_join(d, "fp_logic-aot"))
+        hold lf_run = pg_capture(gl_sh_quote(kp_join(d, "fp_logic-aot")), kp_join(d, "fp_logic-aot.out"))
+        hold lf_value = gl_assert_files_eq(kp_join(d, "fp_logic-aot.out"), "selfhost/native32_tests/fp_logic.want", "native_aot agrees with fp_logic.want")
       }
     } otherwise {
       hold lalt = pg_command(xc_command(lsource, kp_join(d, "logic-i386.elf"), "i386"), "alternate encoder")
