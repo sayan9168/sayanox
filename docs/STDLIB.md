@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **145** Sayanox files directly under `stdlib/`:
-**104 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **146** Sayanox files directly under `stdlib/`:
+**105 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -33,6 +33,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/csv_stream.sa` | incremental RFC 4180 reading (`cs_*`) over `stdlib/csv.sa`: `cs_feed`/`cs_feed_d` take a chunk and return the status, the leftover state and the completed rows, so memory is bounded by the longest record instead of the document; quoted CRLF and doubled quotes may be split across any chunk boundary, CRLF and bare LF terminate identically, `cs_flush` refuses an unterminated quoted field instead of inventing a record, and a record past `cs_max_bytes()` (64 KiB) is refused rather than buffered without bound | `selfhost/stdlib_csv_stream_test.sa` |
 | `stdlib/csv_table.sa` | whole CSV documents, validated packed tables, updates, filtering and projection; `ct_parse_d`/`ct_write_d` read and write any supported delimiter | `selfhost/stdlib_csv_dialect_test.sa` |
 | `stdlib/data_toolkit.sa` | bounded header-based CSV analysis composed from CSV tables/queries, exact decimals, JSON writer and UTF-8 ([guide](DATA_TOOLKIT.md)) | `selfhost/stdlib_data_toolkit_test.sa` |
+| `stdlib/database.sa` | storage-engine internals (`db_*`): slotted pages as `[capacity, key, value, ...]` with sorted keys, binary-searched `db_page_find`/`db_page_get`, status-first `db_page_put`/`db_page_del` (insert, replace, remove, absent, refused), `db_page_split` at the median with `db_split_mid`/`db_split_left`/`db_split_right`, and a printed byte model (`db_page_used`, `db_page_free`, `db_page_fits`, `db_page_fill` against a 4096-byte page); a checksummed four-number write-ahead log with `db_wal_append`, `db_wal_ok`, `db_wal_broken` and `db_wal_replay`; and conflict serializability (`db_serializable`, `db_conflict_count`) delegating cycle detection to `stdlib/parallel.sa`; no file I/O, mmap, fsync, B+tree, buffer pool, MVCC or recovery protocol | `selfhost/stdlib_database_test.sa` |
 | `stdlib/datetime.sa` | proleptic Gregorian calendar: `dt_is_leap`, `dt_days_in_month`, `dt_valid`, `dt_jdn`, `dt_from_jdn`, `dt_weekday`, `dt_weekday_name`, `dt_month_name`, `dt_day_of_year`, `dt_days_between`, `dt_add_days`, `dt_format`, `dt_parse`, `dt_istr` | `selfhost/stdlib_datetime_test.sa` |
 | `stdlib/decimal.sa` | exact, bounded decimal-string arithmetic: validation, normalization, comparison predicates, add/sub/mul/div, rounding, `abs`/`sign`/`min`/`max`, `trunc`/`floor`/`ceil`, `mod`, integer `pow`, and fixed-point formatting (`dec_to_fixed`) | `selfhost/stdlib_decimal_mature_test.sa` |
 | `stdlib/deque.sa` | persistent fixed-capacity numeric ring deque (`Deque`, `DequePop`) | `selfhost/stdlib_vnext_test.sa` |
