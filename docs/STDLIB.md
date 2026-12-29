@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **140** Sayanox files directly under `stdlib/`:
-**99 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **141** Sayanox files directly under `stdlib/`:
+**100 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -111,6 +111,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/uwidth.sa` | terminal display width (`uw_*`) over `stdlib/utf8.sa`: 0/1/2 columns per code point from Unicode 17.0.0 `EastAsianWidth` and `General_Category`, string width, monospace test, column padding and non-splitting column truncation; Ambiguous is 1, controls are 0; sums code points, so use `ug_width` for ZWJ sequences | `selfhost/stdlib_uwidth_test.sa` |
 | `stdlib/uword.sa` | UAX #29 word boundaries (`uwb_*`) over `stdlib/utf8.sa` + `stdlib/uwidth.sa`: 19 `Word_Break` classes and `Extended_Pictographic` from the Unicode 17.0.0 data files (1,432 property entries merged to 1,100 class triples, 451 emoji entries to 156 pairs, bisection), WB1-WB999 including WB3c `ZWJ` x pictograph, WB4 skipping of `Extend`/`Format`/`ZWJ` on both sides, WB7a/b/c Hebrew quotes, WB11/WB12 decimals, WB13a/b `ExtendNumLet` and WB15/16 regional-indicator pairing; `uwb_class`/`uwb_is_extpict` for one code point, `uwb_breaks_cp`/`uwb_count_cp` over a code-point list, `uwb_breaks`/`uwb_count` over a string in byte offsets, and `uwb_word_start`/`uwb_word_end`/`uwb_slice`/`uwb_take`/`uwb_drop`; refuses malformed UTF-8 and text over 4,096 code points | `selfhost/stdlib_uword_test.sa` |
 | `stdlib/vector.sa` | numeric vector add, subtract, scale, dot product and squared lengths/distances | `selfhost/stdlib_text_test.sa` |
+| `stdlib/video.sa` | frame pipeline over `stdlib/canvas.sa` (`vd_*`): BT.601 full-range YUV 4:2:0 packing/unpacking with integer-only averaging, `vd_y`/`vd_u`/`vd_v` and the inverse `vd_r_of`/`vd_g_of`/`vd_b_of`, frame differencing (`vd_diff_mean` in thousandths of a full step, `vd_diff_max`) and `vd_scene_cut`, a frame clock (`vd_frame_ms`, `vd_frame_of`, `vd_ms_of`, `vd_timecode`) for 1-120 fps, and an uncompressed AVI writer (`vd_clip_add`, `vd_clip_frames`, `vd_avi`) producing RIFF/AVI with avih, strh/strf 24-bit BI_RGB, bottom-up 4-byte-strided `00db` frames and an idx1 key-frame index; 256x256 frame cap, 64-frame clip cap, odd or 1-pixel frame sides refused rather than cropped; no decode, no H.264/VP8/MP4/MKV, no audio stream, no studio-range Y | `selfhost/stdlib_video_test.sa` |
 | `stdlib/winpath.sa` | lexical Windows/POSIX path normalization, join and checked child join; no I/O or OS port claim | `selfhost/stdlib_vnext_test.sa` |
 | `stdlib/ws.sa` | WebSocket wire codec (RFC 6455, `ws_*`): SHA-1 accept key, base64, opening request/101 response, frame encode/decode with the 7/16/64-bit length forms, mask transform, fragmentation and control frames, close codes; every non-minimal, truncated, RSV-set or oversized input answered with an explicit refusal; no transport, no TLS, no permessage-deflate | `selfhost/stdlib_ws_test.sa` |
 | `stdlib/xml.sa` | basic XML reader (`xml_parse`, `xml_get`, `xml_tag`, `xml_count`, `xml_child`, `xml_attr`, `xml_text`): nested-string tree, tag paths, attribute lookup and entity decode; no namespaces, CDATA or comments | `selfhost/stdlib_xml_test.sa` |
