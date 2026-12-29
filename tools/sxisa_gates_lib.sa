@@ -161,12 +161,14 @@ make xc_text_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable:
   when string_eq(arch, "i386") == 0 {
     hold alt = kp_join(d, concat(tag, "-i386.elf"))
     hold altbuild = pg_command(xc_command(source, alt, "i386"), concat(tag, " alternate encoder"))
-    when string_eq(name, "list_literal_grow") == 1 || string_eq(name, "list_fixed_alias") == 1 || string_eq(name, "list_literal_grow_reset") == 1 {
+    when string_eq(name, "list_literal_grow") == 1 || string_eq(name, "list_fixed_alias") == 1 || string_eq(name, "list_literal_grow_reset") == 1 || string_eq(name, "list_grow_local") == 1 {
       // Runtime numeric arithmetic gives this fixture target-specific data:
       // i386 keeps x87 pairs, while the no-x87 images use the helper ABI. Its
       // deterministic image and shared output oracle are checked below.
       // list_fixed_alias and list_literal_grow_reset joined this set when
-      // run-time arithmetic list elements widened to the double kind.
+      // run-time arithmetic list elements widened to the double kind;
+      // list_grow_local when `collect` widened through its recursive
+      // whole-call hold site.
     } otherwise {
       hold data = xc_data(image, alt)
     }
@@ -634,6 +636,12 @@ make xc_containers(d: str, arch: str) -> num {
         // target image and execute it against the shared fixture oracle below.
         hold lgx_run = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(image)), kp_join(d, "list-grow-extra.out"))
         hold lgx_value = gl_assert_files_eq(kp_join(d, "list-grow-extra.out"), "selfhost/native32_tests/list_grow_extra.want", "growing list runtime output oracle")
+      } otherwise when string_eq(name, "list_set") == 1 {
+        // `change` widened through its recursive whole-call hold site, so
+        // this fixture now takes the runtime-FP path on every target and
+        // its data layout differs across ISAs like list_grow_extra above.
+        // The deterministic image, golden and shared output oracle below
+        // still pin it per target.
       } otherwise {
         hold data = xc_data(image, kp_join(d, "write-i386.elf"))
       }
@@ -642,7 +650,7 @@ make xc_containers(d: str, arch: str) -> num {
         equal = gl_assert_files_eq(image, golden, "list write machine-code golden")
       }
     } otherwise {
-      when string_eq(name, "list_set") == 1 { hold size = gl_assert_eq_num(path_size(image), 8268, "list write i386 image size") }
+      when string_eq(name, "list_set") == 1 { hold size = gl_assert_eq_num(path_size(image), 8540, "list write i386 image size") }
       // 8296 -> 8300: the fixture filled the shared allocation to the
       // 16-element cap through both names, which cost one more print site and
       // the loop that drives it. Aliasing itself emits no code.
@@ -859,7 +867,7 @@ make xc_containers(d: str, arch: str) -> num {
   // (fp_int_width_call_give, wired through the store checker below), as do
   // the scalar/direct and eligible make-return cases above.
   hold iw_scope_size = 22868
-  when string_eq(arch, "i386") == 1 { iw_scope_size = 8492 }
+  when string_eq(arch, "i386") == 1 { iw_scope_size = 8500 }
   when string_eq(arch, "riscv64") == 1 { iw_scope_size = 25256 }
   hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
   hold iw_cg_size = 22868
@@ -877,6 +885,13 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { iw_list_size = 9104 }
   when string_eq(arch, "riscv64") == 1 { iw_list_size = 25256 }
   hold iw_list = xc_native_width_store("fp_int_width_list", "fp-int-width-list", iw_list_size, d, arch, can_run)
+  // In-body FP-operand call sites, multi-call lines and logic-chain
+  // conditions widen the same way (fp_int_width_body_calls); recursive and
+  // mutually recursive shapes stay pinned in fp_int_width_scope above.
+  hold iw_body_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_body_size = 8892 }
+  when string_eq(arch, "riscv64") == 1 { iw_body_size = 25256 }
+  hold iw_body = xc_native_width_store("fp_int_width_body_calls", "fp-int-width-body-calls", iw_body_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")
@@ -1449,7 +1464,7 @@ make xc_containers(d: str, arch: str) -> num {
   // 8566 -> 8258: use loop indices directly so this stress fixture stays inside
   // RV64IM's two-page budget while still testing local growth, alias writes,
   // recursive frames and two growable lists alongside the runtime-FP helper.
-  hold local_grow = xc_text_oracle("list_grow_local", "list-grow-local", 8258, d, arch, can_run)
+  hold local_grow = xc_text_oracle("list_grow_local", "list-grow-local", 8530, d, arch, can_run)
   // The four `literal_grow` fixtures each grow a literal-origin list, so they
   // pay the same +8 as `list_grow`: the allocator no longer carries the
   // raise/retry path, because the list heap is one `brk` grant.

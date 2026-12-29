@@ -1,0 +1,44 @@
+// In-body arithmetic call sites and multi-call lines: a widened make's
+// result may be consumed as an FP operand inside another body (show, hold,
+// assignment, a when condition -- also inside a logic chain), a guarded
+// call-mixed `give` may hand it on, and several calls may share one line.
+// In-body FP-operand sites require the callee chain to be unable to
+// re-enter the containing body (fn_reaches); recursive and mutually
+// recursive shapes stay 32-bit (fp_int_width_scope.sa pins those).
+make big(n: num) -> num {
+  give n * n
+}
+make idf(n: num) -> num {
+  give n
+}
+make probe_body(n: num) -> num {
+  show big(n) + 1
+  hold y = big(n) + 1
+  show y
+  hold z = 0
+  z = big(n) + 1
+  show z
+  hold w = big(n)
+  show w
+  when big(n) + 1 > 0 && n > 0 {
+    show 9
+  }
+  give 0
+}
+make use_give(n: num) -> num {
+  give big(n) + 1
+}
+make use_double_give(n: num) -> num {
+  give big(n) + big(n)
+}
+show probe_body(46341)
+show use_give(46341)
+show use_double_give(46341)
+show big(46341) + big(2)
+show big(46341) + idf(2)
+show big(46341) + 1
+when big(46341) + 1 > 0 && big(2) > 0 {
+  show 7
+}
+hold saved = big(46341) + big(2)
+show saved
