@@ -1,0 +1,863 @@
+// stdlib/audio.sa -- RIFF/WAVE PCM codec and small DSP helpers (prefix `au_`).
+//
+// WHAT THIS IS: a bounded, exact codec for uncompressed PCM WAVE files plus
+// deterministic integer sample operations. A file is a list of bytes and a
+// sample stream is a flat list of interleaved signed integers; nothing here
+// touches a file, a device or a clock, so it runs on seed-min, gen2,
+// native_aot and sxc_native and its bytes are pinned against an independent
+// oracle.
+//
+// Supported container: RIFF/WAVE, format tag 1 (PCM) only, 8/16/24/32-bit
+// signed samples (8-bit is the unsigned-offset-by-128 form the standard
+// requires), 1 or 2 channels, 8000..192000 Hz, one `fmt ` chunk before one
+// `data` chunk. Unknown chunks before `data` are skipped by their declared
+// size, as RIFF requires. Refused, never approximated: IEEE float (tag 3),
+// WAVE_FORMAT_EXTENSIBLE (tag 0xFFFE), more than two channels, bit depths
+// other than 8/16/24/32, a missing/repeated/truncated chunk, a `data` length
+// that is not a whole number of frames, a declared size past the end of the
+// buffer, and anything over au_max_bytes() / au_max_frames().
+//
+// Sample values are exact doubles: 24-bit fits in 2^23 and the 32-bit form is
+// refused outside the IEEE-double exact integer window, so a value is never
+// silently rounded. Building a file with a sample outside the bit depth's
+// range is refused ([]), not clipped -- call au_clip or au_gain first when
+// clipping is what you mean.
+//
+// HONEST SCOPE: no resampling filter beyond linear interpolation, no dither,
+// no compression, no ID3/metadata, no streaming (a whole file is in memory),
+// and no audio device. Playback/recording is a separate capability that needs
+// a host command; this module is the format layer such a command would use.
+
+// ---------------------------------------------------------------------------
+// Limits and little-endian helpers
+// ---------------------------------------------------------------------------
+
+make au_max_bytes() -> num {
+  give 1048576
+}
+
+make au_max_frames() -> num {
+  give 262144
+}
+
+// Append a 16-bit little-endian value.
+make au_put16(out: list, v: num) -> list {
+  hold x = v % 65536
+  out = push(out, x % 256)
+  out = push(out, (x - (x % 256)) / 256)
+  give out
+}
+
+// Append a 32-bit little-endian value (v must be below 2^32).
+make au_put32(out: list, v: num) -> list {
+  hold x = v % 4294967296
+  hold b0 = x % 256
+  hold b1 = (x - b0) / 256 % 256
+  hold b2 = (x - b0 - b1 * 256) / 65536 % 256
+  hold b3 = (x - b0 - b1 * 256 - b2 * 65536) / 16777216
+  out = push(out, b0)
+  out = push(out, b1)
+  out = push(out, b2)
+  out = push(out, b3)
+  give out
+}
+
+// Case-sensitive ASCII test of four bytes at an offset.
+make au_at(bytes: list, off: num, a: num, b: num, c: num, d: num) -> num {
+  when off < 0 or off + 4 > len(bytes) {
+    give 0
+  }
+  when bytes[off] == a and bytes[off + 1] == b and bytes[off + 2] == c and bytes[off + 3] == d {
+    give 1
+  }
+  give 0
+}
+
+// Exact floor of a non-negative double. `%` truncates both operands in this
+// dialect (docs/SYNTAX.md), so a fractional part cannot be read from `x % 1`;
+// this binary search finds the largest integer <= x instead, which is lane
+// independent. Values at or above 2^52 saturate at 2^52.
+make au_floor(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Strict byte test.
+make au_byte_ok(v: num) -> num {
+  when v < 0 or v != au_floor(v) {
+    give 0
+  }
+  when v < 0 or v > 255 {
+    give 0
+  }
+  give 1
+}
+
+// 16-bit little-endian read, or -1 when out of range.
+make au_get16(bytes: list, off: num) -> num {
+  when off < 0 or off + 2 > len(bytes) {
+    give 0 - 1
+  }
+  hold a = bytes[off]
+  hold b = bytes[off + 1]
+  when au_byte_ok(a) == 0 or au_byte_ok(b) == 0 {
+    give 0 - 1
+  }
+  give a + b * 256
+}
+
+// 32-bit little-endian read, or -1 when out of range.
+make au_get32(bytes: list, off: num) -> num {
+  when off < 0 or off + 4 > len(bytes) {
+    give 0 - 1
+  }
+  hold a = bytes[off]
+  hold b = bytes[off + 1]
+  hold c = bytes[off + 2]
+  hold d = bytes[off + 3]
+  when au_byte_ok(a) == 0 or au_byte_ok(b) == 0 or au_byte_ok(c) == 0 or au_byte_ok(d) == 0 {
+    give 0 - 1
+  }
+  give a + b * 256 + c * 65536 + d * 16777216
+}
+
+// 1 when x is an exact integer (of either sign), 0 otherwise.
+make au_int_ok(x: num) -> num {
+  when x >= 0 {
+    when au_floor(x) == x {
+      give 1
+    }
+    give 0
+  }
+  hold p = 0 - x
+  when au_floor(p) == p {
+    give 1
+  }
+  give 0
+}
+
+// Sample range for a bit depth: [lo, hi]; [] when the depth is unsupported.
+make au_range(bits: num) -> list {
+  when bits == 8 {
+    give [0 - 128, 127]
+  }
+  when bits == 16 {
+    give [0 - 32768, 32767]
+  }
+  when bits == 24 {
+    give [0 - 8388608, 8388607]
+  }
+  when bits == 32 {
+    give [0 - 2147483648, 2147483647]
+  }
+  give []
+}
+
+make au_bits_ok(bits: num) -> num {
+  when bits == 8 or bits == 16 or bits == 24 or bits == 32 {
+    give 1
+  }
+  give 0
+}
+
+make au_channels_ok(channels: num) -> num {
+  when channels == 1 or channels == 2 {
+    give 1
+  }
+  give 0
+}
+
+// Any sample rate this module will convert between: a whole number of hertz
+// in 1..384000.
+make au_rate_valid(rate: num) -> num {
+  when rate < 1 or rate > 384000 {
+    give 0
+  }
+  when au_int_ok(rate) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// A WAVE header rate: the same rule, restricted to the 8000..192000 range the
+// container contract documents.
+make au_rate_ok(rate: num) -> num {
+  when au_rate_valid(rate) == 0 {
+    give 0
+  }
+  when rate < 8000 or rate > 192000 {
+    give 0
+  }
+  give 1
+}
+
+make au_block_align(channels: num, bits: num) -> num {
+  give channels * (bits / 8)
+}
+
+make au_byte_rate(channels: num, rate: num, bits: num) -> num {
+  give rate * au_block_align(channels, bits)
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+// Parse a WAVE file. Answers [] on any refusal, otherwise
+// [channels, rate, bits, frames, data_offset, data_length].
+make au_wav_info(bytes: list) -> list {
+  hold n = len(bytes)
+  when n < 44 or n > au_max_bytes() {
+    give []
+  }
+  when au_at(bytes, 0, 82, 73, 70, 70) == 0 {
+    give []
+  }
+  when au_at(bytes, 8, 87, 65, 86, 69) == 0 {
+    give []
+  }
+  hold riff_size = au_get32(bytes, 4)
+  when riff_size < 0 or riff_size + 8 > n {
+    give []
+  }
+  hold pos = 12
+  hold channels = 0
+  hold rate = 0
+  hold bits = 0
+  hold data_off = 0
+  hold data_len = 0 - 1
+  hold seen_fmt = 0
+  while pos + 8 <= n {
+    when au_at(bytes, pos, 100, 97, 116, 97) == 1 and seen_fmt == 1 {
+      hold size = au_get32(bytes, pos + 4)
+      when size < 0 or pos + 8 + size > n {
+        give []
+      }
+      data_off = pos + 8
+      data_len = size
+      pos = n
+    } otherwise {
+      when au_at(bytes, pos, 102, 109, 116, 32) == 1 {
+        hold size = au_get32(bytes, pos + 4)
+        when seen_fmt == 1 {
+          give []
+        }
+        when size < 16 or pos + 8 + size > n {
+          give []
+        }
+        hold tag = au_get16(bytes, pos + 8)
+        channels = au_get16(bytes, pos + 10)
+        rate = au_get32(bytes, pos + 12)
+        bits = au_get16(bytes, pos + 22)
+        when tag != 1 {
+          give []
+        }
+        when au_channels_ok(channels) == 0 or au_rate_ok(rate) == 0 or au_bits_ok(bits) == 0 {
+          give []
+        }
+        hold align = au_get16(bytes, pos + 20)
+        hold brate = au_get32(bytes, pos + 16)
+        when align != au_block_align(channels, bits) {
+          give []
+        }
+        when brate != au_byte_rate(channels, rate, bits) {
+          give []
+        }
+        seen_fmt = 1
+        pos = pos + 8 + size
+        when pos % 2 != 0 {
+          pos = pos + 1
+        }
+      } otherwise {
+        hold size = au_get32(bytes, pos + 4)
+        when size < 0 or pos + 8 + size > n {
+          give []
+        }
+        pos = pos + 8 + size
+        when pos % 2 != 0 {
+          pos = pos + 1
+        }
+      }
+    }
+  }
+  when seen_fmt == 0 or data_len < 0 {
+    give []
+  }
+  hold align = au_block_align(channels, bits)
+  when data_len % align != 0 {
+    give []
+  }
+  hold frames = data_len / align
+  when frames > au_max_frames() {
+    give []
+  }
+  give [channels, rate, bits, frames, data_off, data_len]
+}
+
+// 1 for a file this module accepts, 0 otherwise.
+make au_wav_ok(bytes: list) -> num {
+  when len(au_wav_info(bytes)) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Interleaved signed samples of a WAVE file; [] on refusal.
+make au_wav_samples(bytes: list) -> list {
+  hold info = au_wav_info(bytes)
+  when len(info) == 0 {
+    give []
+  }
+  hold channels = info[0]
+  hold bits = info[2]
+  hold off = info[4]
+  hold data_len = info[5]
+  hold out = []
+  hold at = off
+  hold end = off + data_len
+  while at < end {
+    hold v = 0
+    when bits == 8 {
+      hold u = bytes[at]
+      when au_byte_ok(u) == 0 {
+        give []
+      }
+      v = u - 128
+      at = at + 1
+    }
+    when bits == 16 {
+      hold u = au_get16(bytes, at)
+      when u < 0 {
+        give []
+      }
+      v = u
+      when v > 32767 {
+        v = v - 65536
+      }
+      at = at + 2
+    }
+    when bits == 24 {
+      hold lo = au_get16(bytes, at)
+      hold hi = au_get16(bytes, at + 2)
+      when lo < 0 or hi < 0 {
+        give []
+      }
+      v = lo + (hi % 256) * 65536
+      when v > 8388607 {
+        v = v - 16777216
+      }
+      at = at + 3
+    }
+    when bits == 32 {
+      hold u = au_get32(bytes, at)
+      when u < 0 or u >= 4294967296 {
+        give []
+      }
+      v = u
+      when v > 2147483647 {
+        v = v - 4294967296
+      }
+      at = at + 4
+    }
+    out = push(out, v)
+  }
+  give out
+}
+
+// Whole frames of a sample stream for a channel count (floor).
+make au_len_div(n: num, d: num) -> num {
+  when d <= 0 {
+    give 0
+  }
+  hold r = n % d
+  give (n - r) / d
+}
+
+make au_frame_count(samples: list, channels: num) -> num {
+  when au_channels_ok(channels) == 0 {
+    give 0
+  }
+  give au_len_div(len(samples), channels)
+}
+
+// Duration in whole milliseconds; -1 when the file is refused.
+make au_duration_ms(bytes: list) -> num {
+  hold info = au_wav_info(bytes)
+  when len(info) == 0 {
+    give 0 - 1
+  }
+  hold rate = info[1]
+  hold frames = info[3]
+  hold ms = (frames * 1000 - (frames * 1000) % rate) / rate
+  give ms
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+// Round half away from zero, exactly.
+make au_round(x: num) -> num {
+  hold neg = 0
+  hold v = x
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold fl = au_floor(v)
+  hold frac = v - fl
+  when frac >= 0.5 {
+    fl = fl + 1
+  }
+  when neg == 1 {
+    fl = 0 - fl
+  }
+  when fl == 0 {
+    give 0
+  }
+  give fl
+}
+
+// True when every sample is inside the bit depth's exact range.
+make au_samples_ok(samples: list, bits: num) -> num {
+  hold r = au_range(bits)
+  when len(r) == 0 {
+    give 0
+  }
+  hold lo = r[0]
+  hold hi = r[1]
+  hold i = 0
+  while i < len(samples) {
+    hold v = samples[i]
+    when au_int_ok(v) == 0 {
+      give 0
+    }
+    when v < lo or v > hi {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Encode one PCM sample into the byte list.
+make au_put_sample(out: list, v: num, bits: num) -> list {
+  hold u = v
+  when bits == 8 {
+    out = push(out, v + 128)
+  }
+  when bits == 16 {
+    when u < 0 {
+      u = u + 65536
+    }
+    out = au_put16(out, u)
+  }
+  when bits == 24 {
+    when u < 0 {
+      u = u + 16777216
+    }
+    hold b0 = u % 256
+    hold b1 = (u - b0) / 256 % 256
+    hold b2 = (u - b0 - b1 * 256) / 65536
+    out = push(out, b0)
+    out = push(out, b1)
+    out = push(out, b2)
+  }
+  when bits == 32 {
+    when u < 0 {
+      u = u + 4294967296
+    }
+    out = au_put32(out, u)
+  }
+  give out
+}
+
+// Build a complete PCM WAVE file. Answers [] when a header field is outside
+// the supported set, a sample is not an exact in-range integer, the sample
+// count is not a whole number of frames, or the result would exceed
+// au_max_bytes() / au_max_frames().
+make au_wav_build(channels: num, rate: num, bits: num, samples: list) -> list {
+  when au_channels_ok(channels) == 0 or au_rate_ok(rate) == 0 or au_bits_ok(bits) == 0 {
+    give []
+  }
+  hold n = len(samples)
+  when n % channels != 0 {
+    give []
+  }
+  when au_len_div(n, channels) > au_max_frames() {
+    give []
+  }
+  when au_samples_ok(samples, bits) == 0 {
+    give []
+  }
+  hold align = au_block_align(channels, bits)
+  hold data_len = n * (bits / 8)
+  hold pad = 0
+  when data_len % 2 != 0 {
+    pad = 1
+  }
+  hold total = 44 + data_len + pad
+  when total > au_max_bytes() {
+    give []
+  }
+  hold out = []
+  out = push(out, 82)
+  out = push(out, 73)
+  out = push(out, 70)
+  out = push(out, 70)
+  out = au_put32(out, total - 8)
+  out = push(out, 87)
+  out = push(out, 65)
+  out = push(out, 86)
+  out = push(out, 69)
+  out = push(out, 102)
+  out = push(out, 109)
+  out = push(out, 116)
+  out = push(out, 32)
+  out = au_put32(out, 16)
+  out = au_put16(out, 1)
+  out = au_put16(out, channels)
+  out = au_put32(out, rate)
+  out = au_put32(out, au_byte_rate(channels, rate, bits))
+  out = au_put16(out, align)
+  out = au_put16(out, bits)
+  out = push(out, 100)
+  out = push(out, 97)
+  out = push(out, 116)
+  out = push(out, 97)
+  out = au_put32(out, data_len)
+  hold i = 0
+  while i < n {
+    out = au_put_sample(out, samples[i], bits)
+    i = i + 1
+  }
+  when pad == 1 {
+    out = push(out, 0)
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Sample operations (all return new lists; the caller's list is never changed)
+// ---------------------------------------------------------------------------
+
+// Largest absolute sample value (0 for an empty stream).
+make au_peak(samples: list) -> num {
+  hold peak = 0
+  hold i = 0
+  while i < len(samples) {
+    hold v = samples[i]
+    when v < 0 {
+      v = 0 - v
+    }
+    when v > peak {
+      peak = v
+    }
+    i = i + 1
+  }
+  give peak
+}
+
+// Square root by Newton iteration, 40 steps: enough for a rate/level estimate
+// and exact to well under one part in 10^9 for the ranges used here.
+make au_sqrt(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold g = x
+  when g < 1 {
+    g = 1
+  }
+  hold i = 0
+  while i < 40 {
+    g = (g + x / g) / 2
+    i = i + 1
+  }
+  give g
+}
+
+// Root-mean-square amplitude as a double (0 for an empty stream).
+make au_rms(samples: list) -> num {
+  hold n = len(samples)
+  when n == 0 {
+    give 0
+  }
+  hold acc = 0
+  hold i = 0
+  while i < len(samples) {
+    acc = acc + samples[i] * samples[i]
+    i = i + 1
+  }
+  give au_sqrt(acc / n)
+}
+
+// Multiply every sample by num/den and round half away from zero. Values are
+// not clipped here; au_clip is the explicit clipper.
+make au_scale(samples: list, numer: num, denom: num) -> list {
+  when denom == 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    out = push(out, au_round(samples[i] * numer / denom))
+    i = i + 1
+  }
+  give out
+}
+
+// Clamp every sample into [lo, hi]; [] when the bounds are inverted.
+make au_clip(samples: list, lo: num, hi: num) -> list {
+  when lo > hi {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    hold v = samples[i]
+    when v < lo {
+      v = lo
+    }
+    when v > hi {
+      v = hi
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Multiply by a factor and clamp into [lo, hi] in one pass.
+make au_gain(samples: list, factor: num, lo: num, hi: num) -> list {
+  when lo > hi {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    hold v = au_round(samples[i] * factor)
+    when v < lo {
+      v = lo
+    }
+    when v > hi {
+      v = hi
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Scale the whole stream so its peak becomes `target`. A silent stream is
+// returned unchanged. [] when target is not a positive integer.
+make au_normalize(samples: list, target: num) -> list {
+  when target % 1 != 0 or target <= 0 {
+    give []
+  }
+  hold peak = au_peak(samples)
+  when peak == 0 {
+    give samples
+  }
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    out = push(out, au_round(samples[i] * target / peak))
+    i = i + 1
+  }
+  give out
+}
+
+// Element-wise sum, clamped into [lo, hi]. Lengths must match.
+make au_mix(a: list, b: list, lo: num, hi: num) -> list {
+  when len(a) != len(b) or lo > hi {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    hold v = a[i] + b[i]
+    when v < lo {
+      v = lo
+    }
+    when v > hi {
+      v = hi
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Linear fade-in over the first `frames` frames of every channel.
+make au_fade_in(samples: list, frames: num, channels: num) -> list {
+  when au_channels_ok(channels) == 0 or frames <= 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    hold frame = au_len_div(i, channels)
+    hold v = samples[i]
+    when frame < frames {
+      v = au_round(samples[i] * frame / frames)
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Linear fade-out over the last `frames` frames of every channel.
+make au_fade_out(samples: list, frames: num, channels: num) -> list {
+  when au_channels_ok(channels) == 0 or frames <= 0 {
+    give []
+  }
+  hold total = au_frame_count(samples, channels)
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    hold frame = au_len_div(i, channels)
+    hold v = samples[i]
+    hold left = total - 1 - frame
+    when left < frames {
+      v = au_round(samples[i] * left / frames)
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Downmix interleaved stereo to mono: the rounded average of each pair.
+make au_mono(samples: list, channels: num) -> list {
+  when channels != 2 {
+    give []
+  }
+  when len(samples) % 2 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    out = push(out, au_round((samples[i] + samples[i + 1]) / 2))
+    i = i + 2
+  }
+  give out
+}
+
+// Duplicate every mono sample into a stereo pair.
+make au_to_stereo(samples: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(samples) {
+    out = push(out, samples[i])
+    out = push(out, samples[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Reverse the frame order, keeping each frame's channels in order.
+make au_reverse(samples: list, channels: num) -> list {
+  when au_channels_ok(channels) == 0 {
+    give []
+  }
+  hold frames = au_frame_count(samples, channels)
+  hold out = []
+  hold f = frames - 1
+  while f >= 0 {
+    hold c = 0
+    while c < channels {
+      out = push(out, samples[f * channels + c])
+      c = c + 1
+    }
+    f = f - 1
+  }
+  give out
+}
+
+// Append b after a.
+make au_concat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  i = 0
+  while i < len(b) {
+    out = push(out, b[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Silence of the given length.
+make au_silence(frames: num, channels: num) -> list {
+  when au_channels_ok(channels) == 0 or frames < 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < frames * channels {
+    out = push(out, 0)
+    i = i + 1
+  }
+  give out
+}
+
+// Resample by linear interpolation between frame centres. Rates must be
+// inside au_rate_ok's range and must divide nothing in particular -- the
+// output frame count is floor(len * to / from), so the mapping is exact and
+// reviewable rather than approximate.
+make au_resample(samples: list, channels: num, from_rate: num, to_rate: num) -> list {
+  when au_channels_ok(channels) == 0 {
+    give []
+  }
+  when au_rate_valid(from_rate) == 0 or au_rate_valid(to_rate) == 0 {
+    give []
+  }
+  when len(samples) % channels != 0 {
+    give []
+  }
+  hold frames = len(samples) / channels
+  hold out_frames = au_floor(frames * to_rate / from_rate)
+  when out_frames > au_max_frames() {
+    give []
+  }
+  hold out = []
+  hold f = 0
+  while f < out_frames {
+    hold src = f * from_rate / to_rate
+    hold base = au_floor(src)
+    hold frac = src - base
+    hold i0 = base
+    hold i1 = i0 + 1
+    when i1 >= frames {
+      i1 = frames - 1
+    }
+    hold c = 0
+    while c < channels {
+      hold v0 = samples[i0 * channels + c]
+      hold v1 = samples[i1 * channels + c]
+      out = push(out, au_round(v0 + (v1 - v0) * frac))
+      c = c + 1
+    }
+    f = f + 1
+  }
+  give out
+}

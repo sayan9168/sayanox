@@ -1,0 +1,175 @@
+// Self-host test: stdlib/security.sa (PBKDF2-HMAC-SHA256, constant-time
+// comparison, redaction and the structural guards).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/security.sa"
+
+// Integer to decimal text (seed-min has no numstr, so every fixture carries
+// its own tiny formatter, as the other selfhost fixtures do).
+make tz_istr(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold n = v
+  when n < 0 {
+    neg = 1
+    n = 0 - n
+  }
+  hold out = ""
+  while n > 0 {
+    hold d = n % 10
+    out = concat(chr(48 + d), out)
+    n = (n - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+
+make tz_join(xs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(xs) {
+    when i > 0 {
+      out = concat(out, ",")
+    }
+    out = concat(out, tz_istr(xs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make tz_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+make tz_range(n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, i)
+    i = i + 1
+  }
+  give out
+}
+
+make tz_eq_num(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make tz_empty_list(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make tz_empty_str(x: str) -> num {
+  when len(x) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), tz_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- constant-time comparison --------------------------------------------
+fails = fails + rep("ct.hex.equal", sec_ct_eq_hex("00ff10", "00ff10"))
+fails = fails + rep("ct.hex.case", sec_ct_eq_hex("00FF10", "00ff10"))
+fails = fails + rep("ct.hex.differ", 1 - sec_ct_eq_hex("00ff10", "00ff11"))
+fails = fails + rep("ct.hex.length", 1 - sec_ct_eq_hex("00ff", "00ff10"))
+fails = fails + rep("ct.list.equal", sec_ct_eq_list([1, 2, 3], [1, 2, 3]))
+fails = fails + rep("ct.list.differ", 1 - sec_ct_eq_list([1, 2, 3], [1, 2, 4]))
+fails = fails + rep("ct.list.length", 1 - sec_ct_eq_list([1, 2], [1, 2, 3]))
+
+// --- PBKDF2-HMAC-SHA256 (RFC 7914 section 11 and independent hashlib) ----
+fails = fails + rep("pbkdf2.rfc7914", string_eq(sec_pbkdf2_hex("passwd", "salt", 1, 64), "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"))
+fails = fails + rep("pbkdf2.c3", string_eq(sec_pbkdf2_hex("passwd", "salt", 3, 32), "92df5c4cd7d900ab0b42336ea617caa1d3440cb93b8e8fb03fe3b31781c723cc"))
+fails = fails + rep("pbkdf2.c2", string_eq(sec_pbkdf2_hex("p", "s", 2, 48), "1998f3d3f22119b7f9a77c8ae8b1df0d6e5dde8ae44a6adea8bd836734ca367379812ed24a007ecf9a6393c65872ed62"))
+fails = fails + rep("pbkdf2.len", tz_eq_num(len(sec_pbkdf2_hex("passwd", "salt", 1, 40)), 80))
+fails = fails + rep("pbkdf2.refuse.zero-iter", tz_empty_str(sec_pbkdf2_hex("a", "b", 0, 32)))
+fails = fails + rep("pbkdf2.refuse.iter-cap", tz_empty_str(sec_pbkdf2_hex("a", "b", 100001, 32)))
+fails = fails + rep("pbkdf2.refuse.fraction", tz_empty_str(sec_pbkdf2_hex("a", "b", 1.5, 32)))
+fails = fails + rep("pbkdf2.refuse.len", tz_empty_str(sec_pbkdf2_hex("a", "b", 1, 65)))
+fails = fails + rep("pbkdf2.refuse.byte", tz_empty_list(sec_pbkdf2_raw([1, 2, 300], [1], 1, 32)))
+
+// --- token derivation ----------------------------------------------------
+hold entropy = tz_range(16)
+fails = fails + rep("token.16", string_eq(sec_token_hex(entropy, 16), "1f9e7360c60008401b88a3acdcdefb60"))
+fails = fails + rep("token.64", string_eq(sec_token_hex(entropy, 64), "1f9e7360c60008401b88a3acdcdefb6089d4d925e727dc3771e398daeeb5834bc21a3c7603b400f22984600fa73bd6a9f48c3b9e60120589679271d71805be07"))
+fails = fails + rep("token.stable", sec_ct_eq_hex(sec_token_hex(entropy, 32), sec_token_hex(entropy, 32)))
+fails = fails + rep("token.differs", 1 - sec_ct_eq_hex(sec_token_hex(entropy, 32), sec_token_hex(tz_range(17), 32)))
+fails = fails + rep("token.refuse.short-entropy", tz_empty_str(sec_token_hex(tz_range(15), 16)))
+fails = fails + rep("token.refuse.len", tz_empty_str(sec_token_hex(entropy, 65)))
+
+// --- redaction -----------------------------------------------------------
+fails = fails + rep("redact.password", string_eq(sec_redact_line("user=bob password=hunter2 ok", "password"), "user=bob password=*** ok"))
+fails = fails + rep("redact.spaces", string_eq(sec_redact_line("token = abc123; done", "token"), "token = ***; done"))
+fails = fails + rep("redact.colon", string_eq(sec_redact_line("api_key: sk-1 and more", "api_key"), "api_key: *** and more"))
+fails = fails + rep("redact.quoted", string_eq(sec_redact_line("password=\"a b\" tail", "password"), "password=\"***\" tail"))
+fails = fails + rep("redact.case", string_eq(sec_redact_line("PASSWORD=x", "password"), "PASSWORD=***"))
+fails = fails + rep("redact.multi", string_eq(sec_redact_line("user=bob password=p token=t", "password,token"), "user=bob password=*** token=***"))
+fails = fails + rep("redact.untouched", string_eq(sec_redact_line("user=bob", "password"), "user=bob"))
+fails = fails + rep("redact.no-value", string_eq(sec_redact_line("password=", "password"), "password="))
+fails = fails + rep("redact.hex", string_eq(sec_redact_hex("00112233445566778899aabb", 2), "0011...(24 hex)"))
+fails = fails + rep("redact.hex.keep-cap", string_eq(sec_redact_hex("0011", 40), "0011...(4 hex)"))
+
+// --- structural guards ---------------------------------------------------
+fails = fails + rep("path.safe", sec_path_safe("a/b/c.txt"))
+fails = fails + rep("path.refuse.dotdot", 1 - sec_path_safe("../etc/passwd"))
+fails = fails + rep("path.refuse.dotdot-mid", 1 - sec_path_safe("a/../b"))
+fails = fails + rep("path.refuse.dot", 1 - sec_path_safe("./a"))
+fails = fails + rep("path.refuse.absolute", 1 - sec_path_safe("/etc/passwd"))
+fails = fails + rep("path.refuse.backslash", 1 - sec_path_safe("a\\b"))
+fails = fails + rep("path.refuse.empty", 1 - sec_path_safe(""))
+fails = fails + rep("path.refuse.control", 1 - sec_path_safe("a\nb"))
+fails = fails + rep("path.join", string_eq(sec_path_join("/data", "a/b"), "/data/a/b"))
+fails = fails + rep("path.join.slash", string_eq(sec_path_join("/data/", "a"), "/data/a"))
+fails = fails + rep("path.join.refuse", tz_empty_str(sec_path_join("/data", "../x")))
+fails = fails + rep("header.safe", sec_header_safe("text/plain; charset=utf-8"))
+fails = fails + rep("header.refuse.crlf", 1 - sec_header_safe("a\r\nInjected: 1"))
+fails = fails + rep("header.refuse.tab", 1 - sec_header_safe(concat("a", concat(chr(9), "b"))))
+fails = fails + rep("header.refuse.bell", 1 - sec_header_safe(concat("a", concat(chr(7), "b"))))
+fails = fails + rep("url.host", string_eq(sec_url_host("https://Example.COM:8443/x?y#z"), "example.com"))
+fails = fails + rep("url.host.plain", string_eq(sec_url_host("http://a.b/c"), "a.b"))
+fails = fails + rep("url.refuse.ftp", tz_empty_str(sec_url_host("ftp://a.b/c")))
+fails = fails + rep("url.refuse.userinfo", tz_empty_str(sec_url_host("http://user@a.b/c")))
+fails = fails + rep("url.refuse.port", tz_empty_str(sec_url_host("http://a.b:x/c")))
+fails = fails + rep("host.allowed", sec_host_allowed("https://api.example.com/v1", "api.example.com,other.test"))
+fails = fails + rep("host.allowed.newline", sec_host_allowed("https://other.test/", "api.example.com\nother.test"))
+fails = fails + rep("host.refuse.suffix", 1 - sec_host_allowed("https://evil-example.com/", "example.com"))
+fails = fails + rep("host.refuse.missing", 1 - sec_host_allowed("https://nope.test/", "example.com"))
+fails = fails + rep("host.refuse.scheme", 1 - sec_host_allowed("ftp://example.com/", "example.com"))
+
+// --- password policy -----------------------------------------------------
+fails = fails + rep("pw.score.strong", tz_eq_num(sec_password_score("Tr0ub4dor&3xtra-Long"), 4))
+fails = fails + rep("pw.score.common", tz_eq_num(sec_password_score("password"), 0))
+fails = fails + rep("pw.score.empty", tz_eq_num(sec_password_score(""), 0))
+fails = fails + rep("pw.ok", sec_password_ok("correct-horse-battery-staple", 12))
+fails = fails + rep("pw.refuse.short", 1 - sec_password_ok("Short1!", 12))
+fails = fails + rep("pw.refuse.common", 1 - sec_password_ok("password", 12))
+fails = fails + rep("pw.common.case", sec_common_password("PASSWORD"))
+fails = fails + rep("pw.common.other", 1 - sec_common_password("sayanox-lang-2026"))
+
+when fails == 0 {
+  show "security-done"
+}

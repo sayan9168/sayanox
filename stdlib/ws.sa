@@ -1,0 +1,1087 @@
+// stdlib/ws.sa -- WebSocket protocol codec (RFC 6455), written in Sayanox.
+//
+// WHAT THIS IS: the wire format. SHA-1 (FIPS 180-4) for the opening-handshake
+// accept key, standard base64, the client opening request, the server 101
+// response, frame encode/decode with the 7/16/64-bit length forms, the mask
+// transform, fragmentation bits, control frames and close codes.
+//
+// WHAT THIS IS NOT: a transport. Sockets live in stdlib/net.sa (a Linux/Python
+// relay) and stdlib/http_client.sa; this module never touches a file, a socket
+// or the network, so it runs on seed-min, gen2, native_aot and sxc_native and
+// its bytes are pinned by an oracle. A caller that owns a TCP stream feeds the
+// bytes it read to ws_frame_decode and writes the list from ws_frame_encode.
+// No permessage-deflate (RSV1 is refused, never negotiated), no HTTP/2, no
+// TLS, no client authentication, no subprotocol negotiation.
+//
+// WHY ARITHMETIC AND NOT bit_and/shl: the same reason stdlib/crypto.sa gives.
+// A Sayanox number is an IEEE-754 double and every value here stays below
+// 2^32, so 32-bit and/or/xor/rotate are computed with /, % and * and are exact
+// on every backend. SHA-1 is a portable reference, NOT constant time: compare
+// digests with cx_eq_hex (stdlib/crypto.sa) when the comparison matters.
+//
+// Refusals are explicit and total, never approximated: every encoder answers
+// [] and every decoder answers [] / "" when its input breaks a rule below.
+//   * opcode outside 0x0..0xA, or 0x3..0x7 / 0xB..0xF          -> refused
+//   * RSV1/RSV2/RSV3 set                                        -> refused
+//   * fragmented control frame, or control payload over 125      -> refused
+//   * non-minimal length form (126 form with len < 126, 127 form
+//     with len < 65536)                                         -> refused
+//   * a 64-bit length whose high 32 bits are non-zero           -> refused
+//   * frame shorter than its declared length, or a truncated
+//     header or mask key                                        -> refused
+//   * payload over ws_max_frame() (65536) bytes                 -> refused
+// Byte values must be integers in 0..255; anything else is refused, not
+// truncated. Framing is synchronous: there is no buffering, no timer, no ping
+// schedule and no per-connection state in this module.
+
+// ---------------------------------------------------------------------------
+// 32-bit arithmetic helpers (exact in a double)
+// ---------------------------------------------------------------------------
+
+// 2^n for 0 <= n <= 63.
+make ws_pow2(n: num) -> num {
+  hold p = 1
+  hold i = 0
+  while i < n {
+    p = p * 2
+    i = i + 1
+  }
+  give p
+}
+
+// Bitwise AND of two 32-bit words.
+make ws_and32(a: num, b: num) -> num {
+  hold r = 0
+  hold p = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb == 1 and yb == 1 {
+      r = r + p
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    p = p * 2
+    i = i + 1
+  }
+  give r
+}
+
+// Bitwise OR of two 32-bit words.
+make ws_or32(a: num, b: num) -> num {
+  hold r = 0
+  hold p = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb + yb > 0 {
+      r = r + p
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    p = p * 2
+    i = i + 1
+  }
+  give r
+}
+
+// Bitwise XOR of two 32-bit words.
+make ws_xor32(a: num, b: num) -> num {
+  hold r = 0
+  hold p = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      r = r + p
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    p = p * 2
+    i = i + 1
+  }
+  give r
+}
+
+// One's complement inside 32 bits.
+make ws_not32(a: num) -> num {
+  give 4294967295 - a
+}
+
+// Logical right shift inside 32 bits.
+make ws_shr32(x: num, n: num) -> num {
+  hold d = ws_pow2(n)
+  hold lo = x % d
+  give (x - lo) / d
+}
+
+// Rotate right inside 32 bits. lo * back stays below 2^32, so it is exact.
+make ws_rotr32(x: num, n: num) -> num {
+  hold d = ws_pow2(n)
+  hold lo = x % d
+  hold hi = (x - lo) / d
+  hold back = ws_pow2(32 - n)
+  give hi + lo * back
+}
+
+// Rotate left inside 32 bits.
+make ws_rotl32(x: num, n: num) -> num {
+  give ws_rotr32(x, 32 - n)
+}
+
+// Addition modulo 2^32.
+make ws_add32(a: num, b: num) -> num {
+  give (a + b) % 4294967296
+}
+
+// ---------------------------------------------------------------------------
+// Bytes, hex and base64
+// ---------------------------------------------------------------------------
+
+make ws_max_frame() -> num {
+  give 65536
+}
+
+// Exact floor of a value in 0..256. `%` truncates both operands in this
+// dialect, so a fractional part cannot be read from `v % 1`; this search is
+// lane independent.
+make ws_floor_small(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 256
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Strict byte test: an integer in 0..255.
+make ws_byte_ok(v: num) -> num {
+  when v < 0 or v > 255 {
+    give 0
+  }
+  when v != ws_floor_small(v) {
+    give 0
+  }
+  give 1
+}
+
+// Bytes of a text string. A Sayanox string is a C string, so it cannot carry
+// a NUL byte; binary payloads are always built as lists of numbers.
+make ws_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// One lowercase hex digit.
+make ws_hex_digit(n: num) -> str {
+  hold tab = "0123456789abcdef"
+  give chr(sx_index(tab, n))
+}
+
+// Two lowercase hex digits for one byte.
+make ws_hex_byte(b: num) -> str {
+  hold hi = (b - (b % 16)) / 16
+  give concat(ws_hex_digit(hi), ws_hex_digit(b % 16))
+}
+
+// Lowercase hex of a byte list; "" when any value is not a byte.
+make ws_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    when ws_byte_ok(bs[i]) == 0 {
+      give ""
+    }
+    out = concat(out, ws_hex_byte(bs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// Value of one hex character, or -1.
+make ws_hex_val(c: num) -> num {
+  when c >= 48 and c <= 57 {
+    give c - 48
+  }
+  when c >= 65 and c <= 70 {
+    give c - 55
+  }
+  when c >= 97 and c <= 102 {
+    give c - 87
+  }
+  give 0 - 1
+}
+
+// Bytes of a lowercase/uppercase hex string; [] when it is not even or has a
+// non-hex character.
+make ws_unhex(s: str) -> list {
+  when len(s) % 2 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    hold hi = ws_hex_val(sx_index(s, i))
+    hold lo = ws_hex_val(sx_index(s, i + 1))
+    when hi < 0 or lo < 0 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+make ws_b64_chars() -> str {
+  give "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+}
+
+// Standard base64 with '=' padding (RFC 4648 section 4); "" when a value is
+// not a byte.
+make ws_b64_encode(bs: list) -> str {
+  hold tab = ws_b64_chars()
+  hold n = len(bs)
+  hold out = ""
+  hold i = 0
+  while i + 2 < n {
+    when ws_byte_ok(bs[i]) == 0 or ws_byte_ok(bs[i + 1]) == 0 or ws_byte_ok(bs[i + 2]) == 0 {
+      give ""
+    }
+    hold v = bs[i] * 65536 + bs[i + 1] * 256 + bs[i + 2]
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 18))))
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 12) % 64)))
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 6) % 64)))
+    out = concat(out, chr(sx_index(tab, v % 64)))
+    i = i + 3
+  }
+  hold rem = n - i
+  when rem == 1 {
+    when ws_byte_ok(bs[i]) == 0 {
+      give ""
+    }
+    hold v = bs[i] * 65536
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 18))))
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 12) % 64)))
+    out = concat(out, "==")
+  }
+  when rem == 2 {
+    when ws_byte_ok(bs[i]) == 0 or ws_byte_ok(bs[i + 1]) == 0 {
+      give ""
+    }
+    hold v = bs[i] * 65536 + bs[i + 1] * 256
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 18))))
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 12) % 64)))
+    out = concat(out, chr(sx_index(tab, ws_shr32(v, 6) % 64)))
+    out = concat(out, "=")
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// SHA-1 (FIPS 180-4), 20-byte digest, needed only for the accept key
+// ---------------------------------------------------------------------------
+
+make ws_pad_byte(msg: list, i: num, n: num, total: num) -> num {
+  when i < n {
+    give msg[i]
+  }
+  when i == n {
+    give 128
+  }
+  hold tail = total - 8
+  when i < tail {
+    give 0
+  }
+  hold k = i - tail
+  hold sh = 8 * (7 - k)
+  hold d = ws_pow2(sh)
+  hold bits = n * 8
+  hold v = bits - (bits % d)
+  give (v / d) % 256
+}
+
+// SHA-1 of a byte list as 20 bytes; [] when a value is not a byte.
+make ws_sha1_raw(msg: list) -> list {
+  hold n = len(msg)
+  hold i = 0
+  while i < n {
+    when ws_byte_ok(msg[i]) == 0 {
+      give []
+    }
+    i = i + 1
+  }
+  hold total = n + 1
+  hold rem = total % 64
+  while rem != 56 {
+    total = total + 1
+    rem = total % 64
+  }
+  total = total + 8
+  hold h0 = 1732584193
+  hold h1 = 4023233417
+  hold h2 = 2562383102
+  hold h3 = 271733878
+  hold h4 = 3285377520
+  hold pos = 0
+  while pos < total {
+    hold w = []
+    hold t = 0
+    while t < 16 {
+      hold base = pos + t * 4
+      hold b0 = ws_pad_byte(msg, base, n, total)
+      hold b1 = ws_pad_byte(msg, base + 1, n, total)
+      hold b2 = ws_pad_byte(msg, base + 2, n, total)
+      hold b3 = ws_pad_byte(msg, base + 3, n, total)
+      w = push(w, b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+      t = t + 1
+    }
+    t = 16
+    while t < 80 {
+      hold x = ws_xor32(w[t - 3], ws_xor32(w[t - 8], ws_xor32(w[t - 14], w[t - 16])))
+      w = push(w, ws_rotl32(x, 1))
+      t = t + 1
+    }
+    hold a = h0
+    hold b = h1
+    hold c = h2
+    hold d = h3
+    hold e = h4
+    t = 0
+    while t < 80 {
+      hold f = ws_xor32(b, ws_xor32(c, d))
+      hold k = 3395469782
+      when t < 20 {
+        f = ws_or32(ws_and32(b, c), ws_and32(ws_not32(b), d))
+        k = 1518500249
+      }
+      when t >= 20 and t < 40 {
+        f = ws_xor32(b, ws_xor32(c, d))
+        k = 1859775393
+      }
+      when t >= 40 and t < 60 {
+        f = ws_or32(ws_and32(b, c), ws_or32(ws_and32(b, d), ws_and32(c, d)))
+        k = 2400959708
+      }
+      when t >= 60 {
+        f = ws_xor32(b, ws_xor32(c, d))
+        k = 3395469782
+      }
+      hold t1 = ws_add32(ws_add32(ws_rotl32(a, 5), f), ws_add32(ws_add32(e, k), w[t]))
+      e = d
+      d = c
+      c = ws_rotl32(b, 30)
+      b = a
+      a = t1
+      t = t + 1
+    }
+    h0 = ws_add32(h0, a)
+    h1 = ws_add32(h1, b)
+    h2 = ws_add32(h2, c)
+    h3 = ws_add32(h3, d)
+    h4 = ws_add32(h4, e)
+    pos = pos + 64
+  }
+  hold words = [h0, h1, h2, h3, h4]
+  hold out = []
+  i = 0
+  while i < 5 {
+    out = push(out, ws_shr32(words[i], 24))
+    out = push(out, ws_shr32(words[i], 16) % 256)
+    out = push(out, ws_shr32(words[i], 8) % 256)
+    out = push(out, words[i] % 256)
+    i = i + 1
+  }
+  give out
+}
+
+// SHA-1 of a text string as 40 lowercase hex characters.
+make ws_sha1(s: str) -> str {
+  give ws_hex(ws_sha1_raw(ws_bytes(s)))
+}
+
+// ---------------------------------------------------------------------------
+// Opening handshake (RFC 6455 section 4.1)
+// ---------------------------------------------------------------------------
+
+make ws_guid() -> str {
+  give "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+}
+
+// Sec-WebSocket-Accept for a client key: base64(SHA-1(key + GUID)).
+make ws_accept_key(key: str) -> str {
+  when len(key) == 0 {
+    give ""
+  }
+  hold digest = ws_sha1_raw(ws_bytes(concat(key, ws_guid())))
+  give ws_b64_encode(digest)
+}
+
+// A client key is base64 of exactly 16 bytes: 24 characters ending "==".
+make ws_key_ok(key: str) -> num {
+  when len(key) != 24 {
+    give 0
+  }
+  when sx_index(key, 22) != 61 or sx_index(key, 23) != 61 {
+    give 0
+  }
+  hold i = 0
+  hold tab = ws_b64_chars()
+  while i < 22 {
+    hold c = sx_index(key, i)
+    hold found = 0
+    hold j = 0
+    while j < 64 {
+      when sx_index(tab, j) == c {
+        found = 1
+      }
+      j = j + 1
+    }
+    when found == 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// A request path: "/" followed by printable ASCII, no space/CR/LF/NUL.
+make ws_path_ok(path: str) -> num {
+  when len(path) == 0 or len(path) > 2048 {
+    give 0
+  }
+  when sx_index(path, 0) != 47 {
+    give 0
+  }
+  hold i = 0
+  while i < len(path) {
+    hold c = sx_index(path, i)
+    when c < 33 or c > 126 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// A Host value: printable ASCII without space, CR, LF, NUL or a path.
+make ws_host_ok(host: str) -> num {
+  when len(host) == 0 or len(host) > 255 {
+    give 0
+  }
+  hold i = 0
+  while i < len(host) {
+    hold c = sx_index(host, i)
+    when c < 33 or c > 126 {
+      give 0
+    }
+    when c == 47 or c == 92 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The client opening request, CRLF line endings included. "" on refusal.
+make ws_request(host: str, path: str, key: str) -> str {
+  when ws_host_ok(host) == 0 or ws_path_ok(path) == 0 or ws_key_ok(key) == 0 {
+    give ""
+  }
+  hold out = concat("GET ", concat(path, " HTTP/1.1\r\n"))
+  out = concat(out, concat("Host: ", concat(host, "\r\n")))
+  out = concat(out, "Upgrade: websocket\r\n")
+  out = concat(out, "Connection: Upgrade\r\n")
+  out = concat(out, concat("Sec-WebSocket-Key: ", concat(key, "\r\n")))
+  out = concat(out, "Sec-WebSocket-Version: 13\r\n\r\n")
+  give out
+}
+
+// The server 101 response for a key. "" on refusal.
+make ws_response(key: str) -> str {
+  hold accept = ws_accept_key(key)
+  when len(accept) == 0 {
+    give ""
+  }
+  hold out = "HTTP/1.1 101 Switching Protocols\r\n"
+  out = concat(out, "Upgrade: websocket\r\n")
+  out = concat(out, "Connection: Upgrade\r\n")
+  out = concat(out, concat("Sec-WebSocket-Accept: ", concat(accept, "\r\n\r\n")))
+  give out
+}
+
+// Lowercase a byte value when it is an ASCII upper-case letter.
+make ws_lower(c: num) -> num {
+  when c >= 65 and c <= 90 {
+    give c + 32
+  }
+  give c
+}
+
+// Case-insensitive prefix test used by the header lookup.
+make ws_starts_ci(text: str, at: num, part: str) -> num {
+  when at + len(part) > len(text) {
+    give 0
+  }
+  hold i = 0
+  while i < len(part) {
+    when ws_lower(sx_index(text, at + i)) != ws_lower(sx_index(part, i)) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Copy bytes [a, b) of a string.
+make ws_slice(s: str, a: num, b: num) -> str {
+  when a < 0 or b > len(s) or a > b {
+    give ""
+  }
+  hold out = ""
+  hold i = a
+  while i < b {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// Value of one header in a CRLF message, without the trailing CR; "" when the
+// header is absent or the message has no header section. Header names are
+// compared case-insensitively, values are not.
+make ws_header(text: str, name: str) -> str {
+  hold at = 0
+  hold value = ""
+  hold done = 0
+  while done == 0 and at < len(text) {
+    hold eol = at
+    while eol < len(text) and sx_index(text, eol) != 10 {
+      eol = eol + 1
+    }
+    when eol == at {
+      done = 1
+    } otherwise {
+      when ws_starts_ci(text, at, name) == 1 {
+        hold colon = at + len(name)
+        when colon < eol and sx_index(text, colon) == 58 {
+          hold start = colon + 1
+          while start < eol and (sx_index(text, start) == 32 or sx_index(text, start) == 9) {
+            start = start + 1
+          }
+          hold stop = start
+          while stop < eol and sx_index(text, stop) != 13 {
+            stop = stop + 1
+          }
+          value = ws_slice(text, start, stop)
+          done = 1
+        }
+      }
+      at = eol + 1
+    }
+  }
+  give value
+}
+
+// Status code of a response line: "HTTP/1.1 101 ..." answers 101, anything
+// that is not exactly three digits answers -1.
+make ws_status(text: str) -> num {
+  when ws_starts_ci(text, 0, "HTTP/1.1 ") == 0 and ws_starts_ci(text, 0, "HTTP/1.0 ") == 0 {
+    give 0 - 1
+  }
+  hold at = 9
+  hold digits = 0
+  hold value = 0
+  while at < len(text) and digits < 3 {
+    hold c = sx_index(text, at)
+    when c < 48 or c > 57 {
+      give 0 - 1
+    }
+    value = value * 10 + (c - 48)
+    digits = digits + 1
+    at = at + 1
+  }
+  when digits != 3 {
+    give 0 - 1
+  }
+  give value
+}
+
+// Case-insensitive substring test.
+make ws_contains_ci(text: str, part: str) -> num {
+  hold i = 0
+  while i + len(part) <= len(text) {
+    when ws_starts_ci(text, i, part) == 1 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// 1 only for a complete, correct 101 response to this key: the status line,
+// an Upgrade mentioning websocket, a Connection mentioning Upgrade and the
+// exact Sec-WebSocket-Accept the key derives.
+make ws_handshake_ok(response: str, key: str) -> num {
+  when ws_status(response) != 101 {
+    give 0
+  }
+  hold upgrade = ws_header(response, "Upgrade")
+  hold connection = ws_header(response, "Connection")
+  hold accept = ws_header(response, "Sec-WebSocket-Accept")
+  when ws_contains_ci(upgrade, "websocket") == 0 {
+    give 0
+  }
+  when ws_contains_ci(connection, "upgrade") == 0 {
+    give 0
+  }
+  hold want = ws_accept_key(key)
+  when len(want) == 0 {
+    give 0
+  }
+  when string_eq(accept, want) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Sec-WebSocket-Version this codec speaks.
+make ws_version() -> num {
+  give 13
+}
+
+// ---------------------------------------------------------------------------
+// Frame encoding (RFC 6455 section 5.2)
+// ---------------------------------------------------------------------------
+
+make ws_op_continuation() -> num { 
+  give 0
+}
+make ws_op_text() -> num { 
+  give 1
+}
+make ws_op_binary() -> num { 
+  give 2
+}
+make ws_op_close() -> num { 
+  give 8
+}
+make ws_op_ping() -> num { 
+  give 9
+}
+make ws_op_pong() -> num { 
+  give 10
+}
+
+make ws_op_ok(opcode: num) -> num {
+  when opcode == 0 or opcode == 1 or opcode == 2 or opcode == 8 or opcode == 9 or opcode == 10 {
+    give 1
+  }
+  give 0
+}
+
+// XOR two bytes without bitwise builtins; exact below 256.
+make ws_xor_byte(a: num, b: num) -> num {
+  hold r = 0
+  hold p = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      r = r + p
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    p = p * 2
+    i = i + 1
+  }
+  give r
+}
+
+// Encode one frame. `fin` is 0 or 1; `mask` is [] for a server frame or the
+// four mask bytes for a client frame. The result is a list of bytes, or [] on
+// any refusal listed in the header comment.
+make ws_frame_encode(opcode: num, payload: list, fin: num, mask: list) -> list {
+  when ws_op_ok(opcode) == 0 {
+    give []
+  }
+  when fin != 0 and fin != 1 {
+    give []
+  }
+  hold n = len(payload)
+  when n > ws_max_frame() {
+    give []
+  }
+  hold control = 0
+  when opcode >= 8 {
+    control = 1
+  }
+  when control == 1 and n > 125 {
+    give []
+  }
+  when control == 1 and fin == 0 {
+    give []
+  }
+  hold masked = 0
+  when len(mask) > 0 {
+    when len(mask) != 4 {
+      give []
+    }
+    masked = 1
+  }
+  hold i = 0
+  while i < n {
+    when ws_byte_ok(payload[i]) == 0 {
+      give []
+    }
+    i = i + 1
+  }
+  i = 0
+  while i < len(mask) {
+    when ws_byte_ok(mask[i]) == 0 {
+      give []
+    }
+    i = i + 1
+  }
+  hold out = []
+  hold b0 = opcode
+  when fin == 1 {
+    b0 = 128 + opcode
+  }
+  out = push(out, b0)
+  hold form = 0
+  when n > 65535 {
+    form = 127
+  }
+  when n > 125 and n <= 65535 {
+    form = 126
+  }
+  hold b1 = form
+  when form == 0 {
+    b1 = n
+  }
+  when masked == 1 {
+    b1 = b1 + 128
+  }
+  out = push(out, b1)
+  when form == 126 {
+    out = push(out, ws_shr32(n, 8) % 256)
+    out = push(out, n % 256)
+  }
+  when form == 127 {
+    out = push(out, 0)
+    out = push(out, 0)
+    out = push(out, 0)
+    out = push(out, 0)
+    out = push(out, ws_shr32(n, 24) % 256)
+    out = push(out, ws_shr32(n, 16) % 256)
+    out = push(out, ws_shr32(n, 8) % 256)
+    out = push(out, n % 256)
+  }
+  when masked == 1 {
+    out = push(out, mask[0])
+    out = push(out, mask[1])
+    out = push(out, mask[2])
+    out = push(out, mask[3])
+  }
+  i = 0
+  while i < n {
+    hold v = payload[i]
+    when masked == 1 {
+      v = ws_xor_byte(v, mask[i % 4])
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Apply or remove the mask transform over a payload. `mask` must be four
+// bytes; use [] for an unmasked payload. M masking is its own inverse.
+make ws_apply_mask(payload: list, mask: list) -> list {
+  when len(mask) != 4 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(payload) {
+    when ws_byte_ok(payload[i]) == 0 or ws_byte_ok(mask[i % 4]) == 0 {
+      give []
+    }
+    out = push(out, ws_xor_byte(payload[i], mask[i % 4]))
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Frame decoding (RFC 6455 section 5.2)
+// ---------------------------------------------------------------------------
+
+// Decode the header of the frame that starts at `at`. Answers [] on refusal,
+// otherwise [next, fin, opcode, masked, payload_len, payload_offset] where
+// `next` is the offset just past this frame and `payload_offset` is the offset
+// of the (still masked, when masked == 1) payload. The mask key, when present,
+// sits at payload_offset - 4.
+make ws_frame_decode(data: list, at: num) -> list {
+  hold n = len(data)
+  when at < 0 or at + 2 > n {
+    give []
+  }
+  hold b0 = data[at]
+  hold b1 = data[at + 1]
+  when ws_byte_ok(b0) == 0 or ws_byte_ok(b1) == 0 {
+    give []
+  }
+  hold rsv = (b0 % 128 - (b0 % 16)) / 16
+  when rsv != 0 {
+    give []
+  }
+  hold opcode = b0 % 16
+  when ws_op_ok(opcode) == 0 {
+    give []
+  }
+  hold fin = 0
+  when b0 >= 128 {
+    fin = 1
+  }
+  hold masked = 0
+  when b1 >= 128 {
+    masked = 1
+  }
+  hold len7 = b1 % 128
+  hold pos = at + 2
+  hold plen = len7
+  when len7 == 126 {
+    when pos + 2 > n {
+      give []
+    }
+    when ws_byte_ok(data[pos]) == 0 or ws_byte_ok(data[pos + 1]) == 0 {
+      give []
+    }
+    plen = data[pos] * 256 + data[pos + 1]
+    pos = pos + 2
+    when plen < 126 {
+      give []
+    }
+  }
+  when len7 == 127 {
+    when pos + 8 > n {
+      give []
+    }
+    hold hi = 0
+    hold k = 0
+    while k < 4 {
+      when ws_byte_ok(data[pos + k]) == 0 {
+        give []
+      }
+      hi = hi * 256 + data[pos + k]
+      k = k + 1
+    }
+    when hi != 0 {
+      give []
+    }
+    plen = 0
+    k = 4
+    while k < 8 {
+      when ws_byte_ok(data[pos + k]) == 0 {
+        give []
+      }
+      plen = plen * 256 + data[pos + k]
+      k = k + 1
+    }
+    pos = pos + 8
+    when plen < 65536 {
+      give []
+    }
+  }
+  hold control = 0
+  when opcode >= 8 {
+    control = 1
+  }
+  when control == 1 and plen > 125 {
+    give []
+  }
+  when control == 1 and fin == 0 {
+    give []
+  }
+  when plen > ws_max_frame() {
+    give []
+  }
+  when masked == 1 {
+    when pos + 4 > n {
+      give []
+    }
+    pos = pos + 4
+  }
+  when pos + plen > n {
+    give []
+  }
+  give [pos + plen, fin, opcode, masked, plen, pos]
+}
+
+// Payload bytes of a decoded frame header, with the mask removed. For a masked
+// frame this reads the key that sits at payload_offset - 4.
+make ws_payload(data: list, header: list) -> list {
+  when len(header) != 6 {
+    give []
+  }
+  hold plen = header[4]
+  hold off = header[5]
+  hold out = []
+  hold i = 0
+  while i < plen {
+    hold v = data[off + i]
+    when ws_byte_ok(v) == 0 {
+      give []
+    }
+    when header[3] == 1 {
+      hold kb = data[off - 4 + (i % 4)]
+      when ws_byte_ok(kb) == 0 {
+        give []
+      }
+      v = ws_xor_byte(v, kb)
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Control frames and close codes (RFC 6455 section 5.5 and 7.4)
+// ---------------------------------------------------------------------------
+
+// 1000-1011 except the three reserved codes, plus the 3000-4999 application
+// space. 1005/1006/1015 are reserved for local reporting and are refused on
+// the wire.
+make ws_close_code_ok(code: num) -> num {
+  when code % 1 != 0 {
+    give 0
+  }
+  when code == 1000 or code == 1001 or code == 1002 or code == 1003 {
+    give 1
+  }
+  when code == 1007 or code == 1008 or code == 1009 or code == 1010 or code == 1011 {
+    give 1
+  }
+  when code >= 3000 and code <= 4999 {
+    give 1
+  }
+  give 0
+}
+
+// A close payload: two big-endian code bytes plus an optional UTF-8 reason.
+// "" reason means code only. [] on refusal.
+make ws_close_payload(code: num, reason: list) -> list {
+  when ws_close_code_ok(code) == 0 {
+    give []
+  }
+  when len(reason) > 123 {
+    give []
+  }
+  hold i = 0
+  while i < len(reason) {
+    when ws_byte_ok(reason[i]) == 0 {
+      give []
+    }
+    i = i + 1
+  }
+  hold out = []
+  out = push(out, ws_shr32(code, 8) % 256)
+  out = push(out, code % 256)
+  i = 0
+  while i < len(reason) {
+    out = push(out, reason[i])
+    i = i + 1
+  }
+  give out
+}
+
+make ws_close_frame(code: num, reason: list) -> list {
+  hold payload = ws_close_payload(code, reason)
+  when len(payload) == 0 {
+    give []
+  }
+  give ws_frame_encode(8, payload, 1, [])
+}
+
+make ws_ping_frame(payload: list) -> list {
+  give ws_frame_encode(9, payload, 1, [])
+}
+
+make ws_pong_frame(payload: list) -> list {
+  give ws_frame_encode(10, payload, 1, [])
+}
+
+// A text frame from a Sayanox string; a client frame applies a mask.
+make ws_text_frame(s: str, mask: list) -> list {
+  give ws_frame_encode(1, ws_bytes(s), 1, mask)
+}
+
+// A binary frame from bytes; a client frame applies a mask.
+make ws_binary_frame(bytes: list, mask: list) -> list {
+  give ws_frame_encode(2, bytes, 1, mask)
+}
+
+// Payload of a decoded frame as a string. A payload containing a NUL byte
+// cannot be represented as a Sayanox string, so it answers "" instead of a
+// silently truncated value -- use ws_payload and compare bytes.
+make ws_payload_text(payload: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(payload) {
+    hold v = payload[i]
+    when ws_byte_ok(v) == 0 or v == 0 {
+      give ""
+    }
+    out = concat(out, chr(v))
+    i = i + 1
+  }
+  give out
+}
+
+// The close code of a close payload, or -1 when the payload is not a valid
+// close body (including an empty body, which means "no code").
+make ws_close_code_of(payload: list) -> num {
+  when len(payload) == 0 {
+    give 0 - 1
+  }
+  when len(payload) > 125 {
+    give 0 - 1
+  }
+  when ws_byte_ok(payload[0]) == 0 or ws_byte_ok(payload[1]) == 0 {
+    give 0 - 1
+  }
+  hold code = payload[0] * 256 + payload[1]
+  when ws_close_code_ok(code) == 0 {
+    give 0 - 1
+  }
+  give code
+}

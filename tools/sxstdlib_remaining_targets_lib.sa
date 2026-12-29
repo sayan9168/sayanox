@@ -19,9 +19,10 @@ make xq_name(index: num) -> str {
   when index == 16 { give "test-stdlib-sqlite" }
   when index == 17 { give "test-stdlib-image-png" }
   when index == 18 { give "test-stdlib-http-client" }
+  when index == 19 { give "test-stdlib-platform" }
   give ""
 }
-make xq_count() -> num { give 19 }
+make xq_count() -> num { give 20 }
 make xq_known(name: str) -> num {
   hold i = 0
   while i < xq_count() {

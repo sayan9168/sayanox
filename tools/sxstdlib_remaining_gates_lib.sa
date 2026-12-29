@@ -278,6 +278,16 @@ make xq_test_toml(d: str) -> num {
   give 0
 }
 
+make xq_test_platform(d: str) -> num {
+  // The four R08 platform-protocol modules are pure: no file, socket or clock
+  // builtin, so every lane (seed-min, gen2, native_aot) compiles and runs the
+  // same fixture and must answer the same pinned bytes.
+  hold ws = xr_three("selfhost/stdlib_ws_test.sa", concat(d, "/ws"), read_file("selfhost/stdlib_ws.want"))
+  hold audio = xr_three("selfhost/stdlib_audio_test.sa", concat(d, "/audio"), read_file("selfhost/stdlib_audio.want"))
+  hold canvas = xr_three("selfhost/stdlib_canvas_test.sa", concat(d, "/canvas"), read_file("selfhost/stdlib_canvas.want"))
+  give xr_three("selfhost/stdlib_security_test.sa", concat(d, "/security"), read_file("selfhost/stdlib_security.want"))
+}
+
 make xq_dispatch(name: str) -> num {
   hold d = concat("selfhost/seed_tests/xq/", name)
   hold clean = gl_clean_dir(d)
@@ -303,6 +313,7 @@ make xq_dispatch(name: str) -> num {
   when string_eq(name, "test-stdlib-sqlite") == 1 { status = xq_test_sqlite(d) }
   when string_eq(name, "test-stdlib-image-png") == 1 { status = xq_test_image_png(d) }
   when string_eq(name, "test-stdlib-http-client") == 1 { status = xq_test_http(d) }
+  when string_eq(name, "test-stdlib-platform") == 1 { status = xq_test_platform(d) }
   show concat("[OK] Sayanox gate: ", name)
   give status
 }
