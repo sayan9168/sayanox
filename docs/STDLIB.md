@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **144** Sayanox files directly under `stdlib/`:
-**103 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **145** Sayanox files directly under `stdlib/`:
+**104 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -66,6 +66,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/net.sa` | strict IPv4/CIDR/hostname helpers plus bounded literal-IPv4 TCP/UDP sockets (`net_tcp_*`, `net_udp_*`, `net_socket_*`); process-backed API and Linux/Python capability boundary documented below | `selfhost/stdlib_net_socket_test.sa` |
 | `stdlib/notify.sa` | notification payload decisions (`nt_*`): title/body/tag validation and space collapsing (`nt_text_ok`, `nt_trim`, `nt_collapse`), the five levels and their names (`nt_priority_ok`, `nt_priority_name`/`nt_priority_of`, `nt_interrupts`), a one-line `1|priority|tag|title|body` record with escape-aware `nt_escape`/`nt_unescape`, `nt_record`/`nt_field`/`nt_parse_ok`/`nt_record_priority`, `{key}` template rendering, quiet hours (`nt_quiet_hour`, `nt_may_show`), a fixed-window limiter (`nt_window_hit`, `nt_rate_ok`), a djb2-style 32-bit dedup key and `nt_group_label`; no APNs/FCM/WebPush envelope, no channels, badges or receipts, no clock and no persistence | `selfhost/stdlib_notify_test.sa` |
 | `stdlib/num_util.sa` | 17 untyped numeric helpers (`nu_trunc`, `nu_floor`, `nu_ceil`, `nu_round`, `nu_frac`, `nu_min`, `nu_max`, `nu_mod_pos`, `nu_int_div`, `nu_wrap`, `nu_map_range`, `nu_avg`, `nu_median3`, `nu_pi`, `nu_deg2rad`, `nu_rad2deg`, `nu_turn`) | `selfhost/stdlib_modules_test.sa` |
+| `stdlib/parallel.sa` | deterministic concurrency control (`par_*`): a recursive mutex (`par_mutex_lock`/`unlock`/`free`), a writer-preferred read/write lock (`par_rw_read_try`/`write_try`/`unread`/`unwrite`), a counting semaphore with waiter hand-off, a reusable barrier and a countdown latch, all as pure `[status, ...state]` transitions on flat number lists; wait-for deadlock analysis (`par_waits`, `par_reach` Warshall closure, `par_deadlock`, `par_deadlock_size`); work-stealing policy (`par_steal_ok`/`par_steal_count`), earliest-deadline-first selection with tie-breaking (`par_edf_next`, `par_edf_late`), capped exponential backoff, pool sizing and the Amdahl ceiling in Q8 (`par_amdahl_q8`); no OS mutex, futex, fence or atomic, and no progress guarantee | `selfhost/stdlib_parallel_test.sa` |
 | `stdlib/path.sa` | lexical POSIX path normalization, joining and component extraction (`spath_*`); no filesystem access | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/process.sa` | shell-backed processes (`process_spawn`, `process_wait`, `process_kill`): pidfile spawn over `/bin/sh`, bounded liveness polling, signal range 1..64; exit status not captured for non-child jobs | `selfhost/stdlib_process_test.sa` |
 | `stdlib/pubkey.sa` | Curve25519 Schnorr-SHA256 key generation, signing and verification (`pk_*`) with domain separation and bounded 16-bit limbs; mathematical construction is documented, not an independent security audit | `selfhost/stdlib_pubkey_test.sa` |

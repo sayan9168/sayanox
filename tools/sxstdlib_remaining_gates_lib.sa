@@ -289,7 +289,8 @@ make xq_test_platform(d: str) -> num {
   hold video = xr_three("selfhost/stdlib_video_test.sa", concat(d, "/video"), read_file("selfhost/stdlib_video.want"))
   hold camera = xr_three("selfhost/stdlib_camera_test.sa", concat(d, "/camera"), read_file("selfhost/stdlib_camera.want"))
   hold notify = xr_three("selfhost/stdlib_notify_test.sa", concat(d, "/notify"), read_file("selfhost/stdlib_notify.want"))
-  give xr_three("selfhost/stdlib_bluetooth_test.sa", concat(d, "/bluetooth"), read_file("selfhost/stdlib_bluetooth.want"))
+  hold bluetooth = xr_three("selfhost/stdlib_bluetooth_test.sa", concat(d, "/bluetooth"), read_file("selfhost/stdlib_bluetooth.want"))
+  give xr_three("selfhost/stdlib_parallel_test.sa", concat(d, "/parallel"), read_file("selfhost/stdlib_parallel.want"))
 }
 
 make xq_dispatch(name: str) -> num {
