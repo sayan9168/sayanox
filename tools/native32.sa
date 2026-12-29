@@ -20500,6 +20500,69 @@ make dbl_fp_arith_operand_all(text: str, fi: num) -> num {
   give 0
 }
 
+// The nested form of the FP-operand shape: every call of fi in text sits
+// outside an index bracket (`xs[fi()]` keeps the integer kind -- the result
+// is consumed as an index, not a double operand), but may sit inside a
+// group or another call's arguments (`(fi() + 1) * 2`, `g(fi() + 1)`, a
+// list-literal element `[fi() + 1]`). A `[` only opens an index bracket
+// when the previous significant character ends an operand (a name, `)` or
+// `]`); after an operator, `(` or `,` it opens a literal. The evaluator
+// materializes the call's pair before the surrounding expression reads it,
+// so nesting changes nothing about the pending-slot hazard the
+// `fn_reaches` guard covers.
+make dbl_fp_arith_operand_inner(text: str, fi: num) -> num {
+  when text_has_logic(text) == 1 { give 0 }
+  hold total = dbl_line_calls_function(text, fi)
+  when total < 1 { give 0 }
+  hold fname = nth_field(fn_nametbl, fi)
+  hold fnlen = len(fname)
+  when fnlen == 0 { give 0 }
+  hold n = len(text)
+  hold quoted = 0
+  hold brack = 0
+  hold prev_sig = 0
+  hold foundcall = 0
+  hold i = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when quoted == 1 {
+      when c == 92 && i + 1 < n {
+        i = i + 1
+      } otherwise {
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 {
+        quoted = 1
+      } otherwise {
+        when c == 91 {
+          when is_name_char(prev_sig) == 1 || prev_sig == 41 || prev_sig == 93 { brack = brack + 1 }
+        }
+        when c == 93 {
+          when brack > 0 { brack = brack - 1 }
+        }
+        when brack == 0 && is_name_char(c) == 1 && (i == 0 || is_name_char(sx_index(text, i - 1)) == 0) && (i == 0 || sx_index(text, i - 1) != 46) {
+          hold j = i
+          while j < n && is_name_char(sx_index(text, j)) == 1 { j = j + 1 }
+          when j - i == fnlen && string_eq(sub(text, i, j), fname) == 1 {
+            hold k = j
+            while k < n && (sx_index(text, k) == 32 || sx_index(text, k) == 9) { k = k + 1 }
+            when k < n && sx_index(text, k) == 40 { foundcall = foundcall + 1 }
+          }
+          i = j - 1
+          prev_sig = sx_index(text, j - 1)
+        }
+      }
+      when quoted == 0 && c != 32 && c != 9 {
+        prev_sig = c
+      }
+    }
+    i = i + 1
+  }
+  when foundcall == total { give 1 }
+  give 0
+}
+
 // A `when` / `while` condition that consumes fi's result as an FP operand,
 // possibly inside a logic chain: split the condition at depth-0 `&&` /
 // `||` and require the FP-operand shape (one or several calls, all at
@@ -20536,7 +20599,7 @@ make dbl_cond_operand_ok(text: str, fi: num) -> num {
       hold term = trim(sub(text, start, i))
       when dbl_line_calls_function(term, fi) > 0 {
         found = 1
-        when dbl_fp_arith_operand_all(term, fi) == 0 { give 0 }
+        when dbl_fp_arith_operand_inner(term, fi) == 0 { give 0 }
       }
       start = i + 2
       i = i + 1
@@ -20544,6 +20607,14 @@ make dbl_cond_operand_ok(text: str, fi: num) -> num {
     i = i + 1
   }
   give found
+}
+
+// A value-position operand shape: a plain nested/grouped expression, or a
+// logic chain whose every calling term has that shape (the condition rule,
+// reused for `show`/`hold`/assignment/`give` values).
+make dbl_value_operand_ok(text: str, fi: num) -> num {
+  when text_has_logic(text) == 1 { give dbl_cond_operand_ok(text, fi) }
+  give dbl_fp_arith_operand_inner(text, fi)
 }
 
 // Does this body text call function gj anywhere? Line-wise reuse of the
@@ -20670,9 +20741,12 @@ make body_has_bad_mixed_give(text: str, fi: num) -> num {
 // (`f() + f()`), and in a `when`/`while` condition possibly inside a logic
 // chain. The destination's kind is promoted by the next fixed-point scan,
 // so the caller copies the pair into an 8-byte slot instead of
-// reinterpreting it as a word. List elements, calls hidden in another
-// call's arguments or a group, and other call-site shapes keep the integer
-// result kind. FP-operand sites inside a body additionally require that
+// reinterpreting it as a word. Calls may also sit inside a group, another
+// call's arguments or a list literal's elements, and a logic chain may
+// carry the operand shape in value position as well as in a condition
+// (`dbl_fp_arith_operand_inner`, `dbl_value_operand_ok`); index brackets
+// and other call-site shapes keep the integer result kind. FP-operand
+// sites inside a body additionally require that
 // the callee chain cannot re-enter that body (`fn_reaches`): the pending
 // operand pair is a static slot, and a re-entrant evaluation of the same
 // site would overwrite it. Whole-call sites copy the result out before
@@ -20705,10 +20779,18 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
         // first and need no guard.
         hold reach_bad = 0
         when scope > 0 && fn_reaches(fi, scope - 1) == 1 { reach_bad = 1 }
+        // A body with an unguarded call-mixed give publishes integer
+        // results from every give, so a double value stored there (a held
+        // call result, a call element in a list it later gives from) would
+        // meet an integer give the emitter must refuse. Sites that only
+        // show the value stay safe; storing sites in such a body keep the
+        // callee on the integer kind.
+        hold home_bad = 0
+        when scope > 0 && body_has_bad_mixed_give(text, scope - 1) == 1 { home_bad = 1 }
         when starts(line, "show ") == 1 {
           hold show_value = trim(sub(line, 5, len(line)))
           when dbl_whole_call(show_value) == fi { accepted = 1 }
-          when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(show_value, fi) == 1 { accepted = 1 }
+          when accepted == 0 && reach_bad == 0 && dbl_value_operand_ok(show_value, fi) == 1 { accepted = 1 }
         }
         when starts(line, "hold ") == 1 {
           hold rest = trim(sub(line, 5, len(line)))
@@ -20716,16 +20798,18 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
           hold after = trim(sub(rest, len(nm), len(rest)))
           when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
             // A top-level destination must be a declared scalar slot; a
-            // `hold` in a body always declares a fresh scalar local here
-            // (a list RHS would put the call inside brackets and fail the
-            // operand shape below).
+            // `hold` in a body always declares a fresh local here. A list
+            // literal destination is fine too: its call elements take the
+            // operand shape below (index brackets still reject).
+            hold assigned = trim(sub(after, 1, len(after)))
             hold dest_ok = 0
             when scope == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 { dest_ok = 1 }
             when scope > 0 { dest_ok = 1 }
+            when len(assigned) > 0 && sx_index(assigned, 0) == 91 { dest_ok = 1 }
+            when struct_type_index(first_word(assigned)) >= 0 { dest_ok = 1 }
             when dest_ok == 1 {
-              hold assigned = trim(sub(after, 1, len(after)))
-              when dbl_whole_call(assigned) == fi { accepted = 1 }
-              when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(assigned, fi) == 1 { accepted = 1 }
+              when dbl_whole_call(assigned) == fi && home_bad == 0 { accepted = 1 }
+              when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(assigned, fi) == 1 { accepted = 1 }
             }
           }
         }
@@ -20733,13 +20817,15 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
           hold nm = first_word(line)
           hold after = trim(sub(line, len(nm), len(line)))
           when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+            hold assigned = trim(sub(after, 1, len(after)))
             hold dest_ok2 = 0
             when scope == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 { dest_ok2 = 1 }
             when scope > 0 { dest_ok2 = 1 }
+            when len(assigned) > 0 && sx_index(assigned, 0) == 91 { dest_ok2 = 1 }
+            when struct_type_index(first_word(assigned)) >= 0 { dest_ok2 = 1 }
             when dest_ok2 == 1 {
-              hold assigned = trim(sub(after, 1, len(after)))
-              when dbl_whole_call(assigned) == fi { accepted = 1 }
-              when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(assigned, fi) == 1 { accepted = 1 }
+              when dbl_whole_call(assigned) == fi && home_bad == 0 { accepted = 1 }
+              when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(assigned, fi) == 1 { accepted = 1 }
             }
           }
         }
@@ -20762,8 +20848,8 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
         // call-mixed give rule applies to the giving body itself.
         when accepted == 0 && scope > 0 && starts(line, "give ") == 1 {
           hold gvtext = trim(sub(line, 5, len(line)))
-          when dbl_whole_call(gvtext) == fi { accepted = 1 }
-          when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(gvtext, fi) == 1 { accepted = 1 }
+          when dbl_whole_call(gvtext) == fi && home_bad == 0 { accepted = 1 }
+          when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(gvtext, fi) == 1 { accepted = 1 }
         }
         when accepted == 0 { give 0 }
       }

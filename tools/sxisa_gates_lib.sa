@@ -22,8 +22,12 @@ make xc_hex(file: str, offset: num, want: str) -> num {
   }
   give 0
 }
+// Fixtures whose widened makes take the runtime-FP path (target-specific
+// helper data, so no raw cross-ISA data compare; goldens + output oracle
+// instead). concat_call_chr joined when `step` widened through its
+// chr-nested call sites.
 make xc_runtime_fp_fixture(name: str) -> num {
-  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 { give 1 }
+  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 || string_eq(name, "concat_call_chr") == 1 { give 1 }
   give 0
 }
 make xc_data_off(bs: list) -> num {
@@ -584,10 +588,10 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "concat_expr") == 1 { expected = 8590 }
       when string_eq(name, "concat_general") == 1 { expected = 8617 }
       when string_eq(name, "concat_call") == 1 { expected = 8613 }
-      when string_eq(name, "concat_call_chr") == 1 { expected = 8464 }
+      when string_eq(name, "concat_call_chr") == 1 { expected = 8660 }
       when string_eq(name, "http_get") == 1 { expected = 16582 }
       when string_eq(name, "chr_expr") == 1 { expected = 8515 }
-      when string_eq(name, "fn") == 1 { expected = 8597 }
+      when string_eq(name, "fn") == 1 { expected = 9169 }
       when string_eq(name, "recursion") == 1 { expected = 8511 }
       when string_eq(name, "strfn") == 1 { expected = 8608 }
       when string_eq(name, "strrec") == 1 { expected = 8433 }
@@ -867,7 +871,7 @@ make xc_containers(d: str, arch: str) -> num {
   // (fp_int_width_call_give, wired through the store checker below), as do
   // the scalar/direct and eligible make-return cases above.
   hold iw_scope_size = 22868
-  when string_eq(arch, "i386") == 1 { iw_scope_size = 8500 }
+  when string_eq(arch, "i386") == 1 { iw_scope_size = 8512 }
   when string_eq(arch, "riscv64") == 1 { iw_scope_size = 25256 }
   hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
   hold iw_cg_size = 22868
@@ -892,6 +896,13 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { iw_body_size = 8892 }
   when string_eq(arch, "riscv64") == 1 { iw_body_size = 25256 }
   hold iw_body = xc_native_width_store("fp_int_width_body_calls", "fp-int-width-body-calls", iw_body_size, d, arch, can_run)
+  // Nested/grouped sites, call elements and value-position chains widen
+  // the same way (fp_int_width_nested_calls); index consumption stays
+  // pinned in fp_int_width_scope above.
+  hold iw_nested_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_nested_size = 9040 }
+  when string_eq(arch, "riscv64") == 1 { iw_nested_size = 25256 }
+  hold iw_nested = xc_native_width_store("fp_int_width_nested_calls", "fp-int-width-nested-calls", iw_nested_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")
