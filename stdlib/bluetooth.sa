@@ -1,0 +1,785 @@
+// stdlib/bluetooth.sa -- Bluetooth Low Energy wire helpers: device addresses,
+// 16-bit UUID text, advertising payloads (AD structures), the link-layer
+// CRC-24, ATT MTU fragmentation, connection-parameter rules, an RSSI path-loss
+// estimate and a GATT handle table (prefix `ble_`).
+//
+// Everything here is pure: a caller owns the controller. This module decides
+// whether bytes are well formed, packs and unpacks them, and refuses anything
+// that a real controller would reject instead of guessing.
+//
+// Advertising is the classic 31-byte legacy payload, a sequence of
+// [length, type, data...] structures where length counts the type byte:
+//
+//   [2, 0x01, flags]  [9, 0x09, 'S','a','y','a','n','o','x']  [3, 0x03, lo, hi]
+//
+// ble_adv_ok walks such a payload strictly: a zero length is accepted only as
+// the final padding byte, and a structure that runs past the end is refused.
+// Service UUIDs are carried little-endian, as the spec requires.
+//
+// HONEST SCOPE: no HCI transport, no GAP/GATT client or server state machine,
+// no pairing protocol (only a passkey *derivation* helper), no L2CAP, no
+// extended (255-byte) advertising, no extended advertising sets, no periodic
+// advertising, no directed advertising, no LE Audio, no mesh, no channel
+// sounding. The CRC-24 here is the on-air link-layer check; it is not the
+// 24-bit CRC of other protocols.
+
+// ---------------------------------------------------------------------------
+// Limits and small helpers
+// ---------------------------------------------------------------------------
+
+// Largest legacy advertising payload, in bytes.
+make ble_max_adv() -> num {
+  give 31
+}
+
+// Largest local name, in bytes.
+make ble_max_name() -> num {
+  give 248
+}
+
+// Decimal text for an integer of either sign.
+make ble_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// Largest integer <= x for x >= 0 (numeric modulo cannot be used: `%`
+// truncates both operands).
+make ble_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Floor of x for either sign.
+make ble_floor(x: num) -> num {
+  when x >= 0 {
+    give ble_floor_pos(x)
+  }
+  hold y = ble_floor_pos(0 - x)
+  when y == 0 - x {
+    give 0 - y
+  }
+  give 0 - y - 1
+}
+
+// One lowercase hex digit for 0..15; "?" otherwise.
+make ble_hexdigit(v: num) -> str {
+  when v < 0 or v > 15 {
+    give "?"
+  }
+  hold n = ble_floor_pos(v)
+  when n < 10 {
+    give chr(48 + n)
+  }
+  give chr(87 + n)
+}
+
+// Two lowercase hex digits.
+make ble_hex2(v: num) -> str {
+  hold x = ble_floor_pos(v)
+  hold lo = x % 16
+  hold hi = (x - lo) / 16
+  hi = hi % 16
+  give concat(ble_hexdigit(hi), ble_hexdigit(lo))
+}
+
+// Four lowercase hex digits.
+make ble_hex4(v: num) -> str {
+  hold x = ble_floor_pos(v)
+  hold b0 = x % 16
+  hold r1 = (x - b0) / 16
+  hold b1 = r1 % 16
+  hold r2 = (r1 - b1) / 16
+  hold b2 = r2 % 16
+  hold r3 = (r2 - b2) / 16
+  r3 = r3 % 16
+  hold hi = concat(ble_hexdigit(r3), ble_hexdigit(b2))
+  give concat(hi, concat(ble_hexdigit(b1), ble_hexdigit(b0)))
+}
+
+// Bitwise exclusive-or of two non-negative integers over `bits` bits.
+make ble_xor(a: num, b: num, bits: num) -> num {
+  hold out = 0
+  hold p = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < bits {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + p
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    p = p * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Byte at `i` as a number, or -1 when out of range.
+make ble_byte(bs: list, i: num) -> num {
+  when i < 0 or i >= len(bs) {
+    give 0 - 1
+  }
+  give bs[i]
+}
+
+// 1 when every element is an integer 0..255.
+make ble_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    when v < 0 or v > 255 {
+      give 0
+    }
+    when v != ble_floor_pos(v) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Bytes [a, b) of a byte list, clipped.
+make ble_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b and i < len(bs) {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Addresses
+// ---------------------------------------------------------------------------
+
+// 1 when the list is exactly six bytes.
+make ble_addr_ok(bs: list) -> num {
+  when len(bs) != 6 {
+    give 0
+  }
+  give ble_bytes_ok(bs)
+}
+
+// "AA:BB:CC:DD:EE:FF" (uppercase, most significant octet first).
+make ble_addr_str(bs: list) -> str {
+  when ble_addr_ok(bs) == 0 {
+    give ""
+  }
+  hold out = ""
+  hold i = 0
+  while i < 6 {
+    when i > 0 {
+      out = concat(out, ":")
+    }
+    hold v = bs[i]
+    hold lo = v % 16
+    hold hi = (v - lo) / 16
+    hold a = 48 + hi
+    when hi > 9 {
+      a = 55 + hi
+    }
+    hold b = 48 + lo
+    when lo > 9 {
+      b = 55 + lo
+    }
+    out = concat(out, chr(a))
+    out = concat(out, chr(b))
+    i = i + 1
+  }
+  give out
+}
+
+// The value of one hex character, or -1 when it is not a hex digit.
+make ble_hexval(ch: num) -> num {
+  when ch >= 48 and ch <= 57 {
+    give ch - 48
+  }
+  when ch >= 65 and ch <= 70 {
+    give ch - 55
+  }
+  when ch >= 97 and ch <= 102 {
+    give ch - 87
+  }
+  give 0 - 1
+}
+
+// Six bytes from "AA:BB:CC:DD:EE:FF" (either case), or [] when malformed.
+make ble_addr_of(s: str) -> list {
+  when len(s) != 17 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < 6 {
+    hold at = i * 3
+    hold hi = ble_hexval(sx_index(s, at))
+    hold lo = ble_hexval(sx_index(s, at + 1))
+    when hi < 0 or lo < 0 {
+      give []
+    }
+    hold pair = i * 3 + 2
+    when i < 5 and sx_index(s, pair) != 58 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when the name is 1..248 printable ASCII bytes (no controls, no DEL).
+make ble_name_ok(s: str) -> num {
+  hold n = len(s)
+  when n < 1 or n > ble_max_name() {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold b = sx_index(s, i)
+    when b < 32 or b > 126 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// ---------------------------------------------------------------------------
+// UUID text
+// ---------------------------------------------------------------------------
+
+// The canonical 128-bit text of a 16-bit Bluetooth SIG UUID, lowercase:
+// 0000xxxx-0000-1000-8000-00805f9b34fb. "" when out of range.
+make ble_uuid16_str(u: num) -> str {
+  when u < 0 or u > 65535 {
+    give ""
+  }
+  hold head = concat("0000", ble_hex4(u))
+  give concat(head, "-0000-1000-8000-00805f9b34fb")
+}
+
+// 1 when the 16-bit UUID is a SIG base UUID (the only ones this module
+// renders); reserved ranges are still accepted as text.
+make ble_uuid16_ok(u: num) -> num {
+  when u < 0 or u > 65535 {
+    give 0
+  }
+  when u != ble_floor_pos(u) {
+    give 0
+  }
+  give 1
+}
+
+// ---------------------------------------------------------------------------
+// Link-layer CRC-24
+// ---------------------------------------------------------------------------
+
+// CRC-24 of a byte list: init 0x555555, poly 0x00065B, MSB-first, as the BLE
+// link layer computes it. Answers -1 when a byte is out of range.
+make ble_crc24(bs: list) -> num {
+  when ble_bytes_ok(bs) == 0 {
+    give 0 - 1
+  }
+  // 0x555555, the link-layer CRC init value.
+  hold crc = 5592405
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    hold k = 7
+    while k >= 0 {
+      hold top = ble_floor_pos(crc / 8388608)
+      hold p = 1
+      hold t = 0
+      while t < k {
+        p = p * 2
+        t = t + 1
+      }
+      hold scaled = ble_floor_pos(b / p)
+      hold dbit = scaled % 2
+      crc = crc * 2
+      crc = crc % 16777216
+      when top != dbit {
+        crc = ble_xor(crc, 1627, 24)
+      }
+      k = k - 1
+    }
+    i = i + 1
+  }
+  give crc
+}
+
+// ---------------------------------------------------------------------------
+// Advertising payloads
+// ---------------------------------------------------------------------------
+
+// AD structure: flags.
+make ble_ad_flags(flags: num) -> list {
+  // Bound first: gen0 emits `%` inside a list literal without the integer
+  // lowering it applies to statements, so the C lane would not compile.
+  hold f = flags % 256
+  give [2, 1, f]
+}
+
+// AD structure: complete local name.
+make ble_ad_name(name: str) -> list {
+  when ble_name_ok(name) == 0 {
+    give []
+  }
+  hold size = len(name) + 1
+  hold out = [size, 9]
+  hold i = 0
+  while i < len(name) {
+    out = push(out, sx_index(name, i))
+    i = i + 1
+  }
+  give out
+}
+
+// AD structure: complete list of 16-bit service UUIDs (one UUID, LE order).
+make ble_ad_service(u: num) -> list {
+  when ble_uuid16_ok(u) == 0 {
+    give []
+  }
+  hold lo = u % 256
+  hold hi = (u - lo) / 256
+  give [3, 3, lo, hi]
+}
+
+// AD structure: TX power level in dBm (signed, carried as a byte).
+make ble_ad_tx(power: num) -> list {
+  hold p = ble_floor(power)
+  when p < 0 - 127 or p > 127 {
+    give []
+  }
+  hold v = p
+  when p < 0 {
+    v = 256 + p
+  }
+  give [2, 10, v]
+}
+
+// Concatenate two byte lists.
+make ble_cat(a: list, b: list) -> list {
+  hold out = a
+  hold i = 0
+  while i < len(b) {
+    out = push(out, b[i])
+    i = i + 1
+  }
+  give out
+}
+
+// A full legacy advertising payload: flags, complete local name, 16-bit
+// service UUID and TX power, in that order. [] when any part is invalid or
+// the result would not fit in 31 bytes.
+make ble_adv_build(name: str, u: num, flags: num, tx: num) -> list {
+  when ble_name_ok(name) == 0 {
+    give []
+  }
+  when ble_uuid16_ok(u) == 0 {
+    give []
+  }
+  when flags < 0 or flags > 255 {
+    give []
+  }
+  hold out = ble_ad_flags(flags)
+  out = ble_cat(out, ble_ad_name(name))
+  out = ble_cat(out, ble_ad_service(u))
+  out = ble_cat(out, ble_ad_tx(tx))
+  when len(out) > ble_max_adv() {
+    give []
+  }
+  give out
+}
+
+// 1 when the payload is a well-formed sequence of AD structures of at most 31
+// bytes, with a zero length only as the final padding byte.
+make ble_adv_ok(adv: list) -> num {
+  when len(adv) > ble_max_adv() {
+    give 0
+  }
+  when ble_bytes_ok(adv) == 0 {
+    give 0
+  }
+  hold i = 0
+  hold n = len(adv)
+  while i < n {
+    hold l = adv[i]
+    when l == 0 {
+      when i != n - 1 {
+        give 0
+      }
+      give 1
+    }
+    hold end = i + 1 + l
+    when end > n {
+      give 0
+    }
+    i = end
+  }
+  give 1
+}
+
+// The payload of the first AD structure of `kind`, or [] when absent.
+make ble_ad_find(adv: list, kind: num) -> list {
+  when ble_adv_ok(adv) == 0 {
+    give []
+  }
+  hold i = 0
+  hold n = len(adv)
+  while i < n {
+    hold l = adv[i]
+    when l == 0 {
+      give []
+    }
+    hold t = adv[i + 1]
+    when t == kind {
+      give ble_slice(adv, i + 2, i + 1 + l)
+    }
+    i = i + 1 + l
+  }
+  give []
+}
+
+// Number of AD structures in a valid payload.
+make ble_ad_count(adv: list) -> num {
+  when ble_adv_ok(adv) == 0 {
+    give 0
+  }
+  hold i = 0
+  hold n = len(adv)
+  hold count = 0
+  while i < n {
+    hold l = adv[i]
+    when l == 0 {
+      give count
+    }
+    count = count + 1
+    i = i + 1 + l
+  }
+  give count
+}
+
+// ---------------------------------------------------------------------------
+// ATT MTU and fragmentation
+// ---------------------------------------------------------------------------
+
+// 1 when the MTU is in the allowed 23..517 window.
+make ble_mtu_ok(mtu: num) -> num {
+  when mtu < 23 or mtu > 517 {
+    give 0
+  }
+  when mtu != ble_floor_pos(mtu) {
+    give 0
+  }
+  give 1
+}
+
+// Payload bytes one write carries: MTU minus the 3-byte ATT header.
+make ble_chunk_size(mtu: num) -> num {
+  when ble_mtu_ok(mtu) == 0 {
+    give 0
+  }
+  give mtu - 3
+}
+
+// Number of chunks needed for `n` payload bytes.
+make ble_chunk_count(n: num, mtu: num) -> num {
+  when n < 0 {
+    give 0
+  }
+  hold size = ble_chunk_size(mtu)
+  when size < 1 {
+    give 0
+  }
+  hold padded = n + size - 1
+  give ble_floor_pos(padded / size)
+}
+
+// Chunk `i` of a payload, or [] when out of range.
+make ble_chunk(bs: list, i: num, mtu: num) -> list {
+  hold size = ble_chunk_size(mtu)
+  when size < 1 or i < 0 {
+    give []
+  }
+  hold start = i * size
+  when start >= len(bs) {
+    give []
+  }
+  give ble_slice(bs, start, start + size)
+}
+
+// ---------------------------------------------------------------------------
+// Connection parameters
+// ---------------------------------------------------------------------------
+
+// 1 when the connection interval is 6..3200 units (7.5 ms .. 4 s).
+make ble_interval_ok(u: num) -> num {
+  when u < 6 or u > 3200 {
+    give 0
+  }
+  when u != ble_floor_pos(u) {
+    give 0
+  }
+  give 1
+}
+
+// 1 when the supervision timeout is 10..3200 units (100 ms .. 32 s).
+make ble_timeout_ok(u: num) -> num {
+  when u < 10 or u > 3200 {
+    give 0
+  }
+  when u != ble_floor_pos(u) {
+    give 0
+  }
+  give 1
+}
+
+// 1 when (interval, latency, timeout) satisfy the spec rule that the
+// supervision timeout exceeds 2 x (1 + latency) x interval. Interval and
+// timeout are in 1.25 ms and 10 ms units, so both sides are scaled by 40 to
+// stay integral: 20 x timeout > 5 x (1 + latency) x interval.
+make ble_params_ok(interval: num, latency: num, timeout: num) -> num {
+  when ble_interval_ok(interval) == 0 {
+    give 0
+  }
+  when ble_timeout_ok(timeout) == 0 {
+    give 0
+  }
+  when latency < 0 or latency > 499 {
+    give 0
+  }
+  when latency != ble_floor_pos(latency) {
+    give 0
+  }
+  hold left = 20 * timeout
+  hold right = 5 * (latency + 1) * interval
+  when left > right {
+    give 1
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// RSSI path loss
+// ---------------------------------------------------------------------------
+
+// Q8 gain of 10^(r/20) for r = 0..19, the fractional part of the log-distance
+// estimate (a pinned table; 256 = x1.000).
+make ble_rssi_frac(r: num) -> num {
+  when r <= 0 {
+    give 256
+  }
+  when r == 1 {
+    give 287
+  }
+  when r == 2 {
+    give 322
+  }
+  when r == 3 {
+    give 361
+  }
+  when r == 4 {
+    give 405
+  }
+  when r == 5 {
+    give 455
+  }
+  when r == 6 {
+    give 510
+  }
+  when r == 7 {
+    give 573
+  }
+  when r == 8 {
+    give 643
+  }
+  when r == 9 {
+    give 721
+  }
+  when r == 10 {
+    give 809
+  }
+  when r == 11 {
+    give 908
+  }
+  when r == 12 {
+    give 1019
+  }
+  when r == 13 {
+    give 1143
+  }
+  when r == 14 {
+    give 1283
+  }
+  when r == 15 {
+    give 1439
+  }
+  when r == 16 {
+    give 1615
+  }
+  when r == 17 {
+    give 1812
+  }
+  when r == 18 {
+    give 2033
+  }
+  give 2281
+}
+
+// Distance in centimetres for a measured RSSI and a reference TX power at one
+// metre, using the free-space path-loss model d = 10^((tx - rssi)/20).
+// Answers -1 for out-of-range input; values closer than 1 cm answer 0.
+make ble_rssi_cm(rssi: num, tx: num) -> num {
+  when rssi > 0 or rssi < 0 - 127 {
+    give 0 - 1
+  }
+  when tx < 0 - 127 or tx > 20 {
+    give 0 - 1
+  }
+  hold d = tx - rssi
+  hold q = ble_floor(d / 20)
+  hold rest = d - q * 20
+  when rest < 0 {
+    rest = 0
+  }
+  hold frac = ble_rssi_frac(rest)
+  hold base = ble_floor_pos(100 * frac / 256)
+  // Each whole 20 dB is a factor of ten: d/20 = q + rest/20.
+  hold cm = base
+  hold i = 0
+  when q > 6 {
+    q = 6
+  }
+  when q > 0 {
+    while i < q {
+      cm = cm * 10
+      i = i + 1
+    }
+  }
+  when q < 0 {
+    while i > q {
+      cm = ble_floor_pos(cm / 10)
+      i = i - 1
+    }
+  }
+  give cm
+}
+
+// ---------------------------------------------------------------------------
+// Pairing helper and GATT tables
+// ---------------------------------------------------------------------------
+
+// A six-digit passkey derived from caller-supplied entropy bytes (the same
+// djb2-style mixing stdlib/notify.sa uses), zero padded. "" when there are
+// fewer than four entropy bytes or one is out of range.
+make ble_passkey(entropy: list) -> str {
+  when len(entropy) < 4 {
+    give ""
+  }
+  when ble_bytes_ok(entropy) == 0 {
+    give ""
+  }
+  hold h = 2166136261
+  hold i = 0
+  while i < len(entropy) {
+    hold seeded = h * 131
+    h = seeded + entropy[i]
+    h = h % 4294967296
+    i = i + 1
+  }
+  hold n = h % 1000000
+  hold digits = ble_istr(n)
+  while len(digits) < 6 {
+    digits = concat("0", digits)
+  }
+  give digits
+}
+
+// 1 when a GATT attribute handle is in the legal 0x0001..0xFFFF range.
+make ble_handle_ok(h: num) -> num {
+  when h < 1 or h > 65535 {
+    give 0
+  }
+  when h != ble_floor_pos(h) {
+    give 0
+  }
+  give 1
+}
+
+// The UUID paired with `handle` in a flat [handle, uuid, handle, uuid, ...]
+// table, or -1 when the handle is absent or the table is ragged.
+make ble_gatt_lookup(table: list, handle: num) -> num {
+  when len(table) % 2 != 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  while i + 1 < len(table) {
+    when table[i] == handle {
+      give table[i + 1]
+    }
+    i = i + 2
+  }
+  give 0 - 1
+}
+
+// 1 when every handle in a table is legal and strictly increasing, which is
+// what a discovery walk needs.
+make ble_gatt_table_ok(table: list) -> num {
+  when len(table) % 2 != 0 {
+    give 0
+  }
+  hold i = 0
+  hold last = 0
+  while i + 1 < len(table) {
+    hold h = table[i]
+    when ble_handle_ok(h) == 0 {
+      give 0
+    }
+    when h <= last {
+      give 0
+    }
+    when ble_uuid16_ok(table[i + 1]) == 0 {
+      give 0
+    }
+    last = h
+    i = i + 2
+  }
+  give 1
+}
