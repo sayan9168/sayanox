@@ -1,8 +1,11 @@
-// Integer-list elements keep the 32-bit path in this slice: the element
-// expression is stored as one word even when the product leaves the 32-bit
-// range. Call-mixed arithmetic returns were widened separately (see
-// fp_int_width_call_give.sa); list-element widening is its own later slice.
+// The shapes that stay on the 32-bit path after the widening slices:
+// bare-name and literal list elements store one 32-bit word, and a list
+// whose elements only name variables never widens. Run-time arithmetic
+// elements widen (fp_int_width_list.sa) and guarded call-mixed arithmetic
+// returns widen (fp_int_width_call_give.sa); this fixture pins the
+// remaining integer list boundary.
 hold a = 46341
 hold b = 46341
-hold xs = [a * b]
-show xs[0]
+hold xs = [a, b]
+show xs[0] + xs[1]
+show len(xs)

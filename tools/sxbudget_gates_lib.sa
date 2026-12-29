@@ -511,7 +511,7 @@ make bg_erasure(d: str) -> num {
 // budget checker or emitter.
 make bg_preexisting(d: str) -> num {
   hold names = "fn\nrecursion\nlist_expr\nstrfn\nchr\nstrrec\n"
-  hold want = "8597\n8511\n8612\n8608\n8358\n8433\n"
+  hold want = "8597\n8511\n8876\n8608\n8358\n8433\n"
   hold pos = 0
   hold wpos = 0
   while pos < len(names) {

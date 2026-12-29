@@ -1925,7 +1925,7 @@ make emit_list_arg_literal(inner: str) -> num {
     when len(el) == 0 {
       hold empty_el = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list element"))
     }
-    when list_has_decimal(el) == 1 || expr_fp_walk(el) == 1 {
+    when list_has_decimal(el) == 1 || expr_fp_walk(el) == 1 || dbl_elem_wide(el) == 1 {
       isdbl = 1
     }
     n = n + 1
@@ -1985,7 +1985,7 @@ make emit_list_arg_literal(inner: str) -> num {
         }
       } otherwise {
         hold depair = 0
-        when expr_fp_walk(el2) == 1 {
+        when expr_fp_walk(el2) == 1 || dbl_elem_fp_ok(el2) == 1 {
           depair = emit_fp_expression(el2, 0)
         } otherwise {
           hold dee = emit_expression(el2)
@@ -6203,6 +6203,32 @@ make needs_fp_arith(t: str) -> num {
   give 0
 }
 
+// Does one run-time arithmetic list element widen the whole list to the
+// double kind, the way the scalar rule above widens a `hold`? The element
+// must carry a run-time arithmetic operator, hold no comparison token, and
+// pass the same no-call / no-logic / no-string-value guards as
+// `needs_fp_arith`. A bare name, a literal, a call or a comparison element
+// keeps the list on its existing integer path.
+make dbl_elem_wide(t: str) -> num {
+  when text_has_any_cmp(t) == 1 { give 0 }
+  when text_has_arith_op(t) == 0 { give 0 }
+  give needs_fp_arith(t)
+}
+
+// May this value be evaluated by the floating-point evaluator when it is
+// stored into a list that is already a double list? Run-time arithmetic
+// over integer operands is converted operand by operand, so a product such
+// as `a * b` keeps the C lane's double value instead of wrapping through a
+// 32-bit intermediate. Comparisons, logic chains and string values keep
+// their integer routes.
+make dbl_elem_fp_ok(t: str) -> num {
+  when text_has_logic(t) == 1 { give 0 }
+  when text_has_string_value(t) == 1 { give 0 }
+  when text_has_any_cmp(t) == 1 { give 0 }
+  when text_has_arith_op(t) == 0 { give 0 }
+  give 1
+}
+
 // Is there a comparison at the outer level? The condition path uses the
 // comparison itself as its branch result, rather than appending a truth test.
 make expr_has_cmp(t: str) -> num {
@@ -10155,7 +10181,7 @@ make emit_list_append(call: str, assigned: str) -> num {
     kind = 5
     hold pchecked = emit_checked_index(kind)
     hold ppair = 0
-    when expr_fp_walk(value) == 1 {
+    when expr_fp_walk(value) == 1 || dbl_elem_fp_ok(value) == 1 {
       ppair = emit_fp_expression(value, 0)
     } otherwise {
       hold pdone = emit_expression(value)
@@ -11819,7 +11845,7 @@ make emit_list_set(word: str, tail: str) -> num {
     when fn_active >= 0 && dynamic_len < 0 { kind = 6 }
     hold dchecked = emit_checked_index(kind)
     hold vpair = 0
-    when expr_fp_walk(value_text) == 1 {
+    when expr_fp_walk(value_text) == 1 || dbl_elem_fp_ok(value_text) == 1 {
       vpair = emit_fp_expression(value_text, 0)
     } otherwise {
       hold vdone = emit_expression(value_text)
@@ -12272,7 +12298,7 @@ make emit_statements() -> num {
               // An expression element: a double pair, or an integer expression
               // converted with x87 `fild`.
               hold depair = 0
-              when expr_fp_walk(deltext) == 1 {
+              when expr_fp_walk(deltext) == 1 || dbl_elem_fp_ok(deltext) == 1 {
                 depair = emit_fp_expression(deltext, 0)
               } otherwise {
                 hold dee = emit_expression(deltext)
@@ -20178,6 +20204,9 @@ make dbl_scan_calls(line: str, dv: str) -> num {
                         when len(dlp2) > 0 && dbl_expr_is_double(dlp2, dv) == 1 {
                           isdlist = 1
                         }
+                        when len(dlp2) > 0 && dbl_elem_wide(dlp2) == 1 {
+                          isdlist = 1
+                        }
                         dli2 = dlj2 + 1
                       }
                     }
@@ -20669,12 +20698,20 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
             while lli < lln {
               hold llj = list_element_end(llb, lli)
               hold lpiece = trim(sub(llb, lli, llj))
-              // Run-time integer arithmetic alone does NOT make a list a
-              // double list: its element width is a whole-scope decision, and
-              // recursive list paths are not re-entrant for a dynamic width.
               when len(lpiece) > 0 && dbl_expr_is_double(lpiece, dv) == 1 && slot_of(dv, nm) < 0 {
                 dv = concat(dv, concat(concat("|", nm), "=2|"))
                 hold lmark = dbl_scope_mark(sidx, nm, 2)
+                changed = 1
+              }
+              // Run-time integer arithmetic in an element widens the whole
+              // list too, under the same guards as the scalar `hold` rule:
+              // no comparison, no call, no logic chain and no string value.
+              // The elements are then evaluated operand-wise by the
+              // floating-point evaluator, so `a * b` keeps the C lane's
+              // double value instead of wrapping through a 32-bit word.
+              when len(lpiece) > 0 && slot_of(dv, nm) < 0 && dbl_elem_wide(lpiece) == 1 {
+                dv = concat(dv, concat(concat("|", nm), "=2|"))
+                hold lmarkw = dbl_scope_mark(sidx, nm, 2)
                 changed = 1
               }
               lli = llj + 1
