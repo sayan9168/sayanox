@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **147** Sayanox files directly under `stdlib/`:
-**106 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **148** Sayanox files directly under `stdlib/`:
+**107 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -118,6 +118,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/uword.sa` | UAX #29 word boundaries (`uwb_*`) over `stdlib/utf8.sa` + `stdlib/uwidth.sa`: 19 `Word_Break` classes and `Extended_Pictographic` from the Unicode 17.0.0 data files (1,432 property entries merged to 1,100 class triples, 451 emoji entries to 156 pairs, bisection), WB1-WB999 including WB3c `ZWJ` x pictograph, WB4 skipping of `Extend`/`Format`/`ZWJ` on both sides, WB7a/b/c Hebrew quotes, WB11/WB12 decimals, WB13a/b `ExtendNumLet` and WB15/16 regional-indicator pairing; `uwb_class`/`uwb_is_extpict` for one code point, `uwb_breaks_cp`/`uwb_count_cp` over a code-point list, `uwb_breaks`/`uwb_count` over a string in byte offsets, and `uwb_word_start`/`uwb_word_end`/`uwb_slice`/`uwb_take`/`uwb_drop`; refuses malformed UTF-8 and text over 4,096 code points | `selfhost/stdlib_uword_test.sa` |
 | `stdlib/vector.sa` | numeric vector add, subtract, scale, dot product and squared lengths/distances | `selfhost/stdlib_text_test.sa` |
 | `stdlib/video.sa` | frame pipeline over `stdlib/canvas.sa` (`vd_*`): BT.601 full-range YUV 4:2:0 packing/unpacking with integer-only averaging, `vd_y`/`vd_u`/`vd_v` and the inverse `vd_r_of`/`vd_g_of`/`vd_b_of`, frame differencing (`vd_diff_mean` in thousandths of a full step, `vd_diff_max`) and `vd_scene_cut`, a frame clock (`vd_frame_ms`, `vd_frame_of`, `vd_ms_of`, `vd_timecode`) for 1-120 fps, and an uncompressed AVI writer (`vd_clip_add`, `vd_clip_frames`, `vd_avi`) producing RIFF/AVI with avih, strh/strf 24-bit BI_RGB, bottom-up 4-byte-strided `00db` frames and an idx1 key-frame index; 256x256 frame cap, 64-frame clip cap, odd or 1-pixel frame sides refused rather than cropped; no decode, no H.264/VP8/MP4/MKV, no audio stream, no studio-range Y | `selfhost/stdlib_video_test.sa` |
+| `stdlib/windows.sa` | Windows wire formats (`wn_*`), no Win32 call and no OS port: printable-ASCII UTF-16LE text (`wn_utf16`, `wn_utf16_ok`, `wn_utf16_str`, `wn_utf16_len`, `wn_utf16_units`); `CommandLineToArgvW` quoting (`wn_quote_arg`, `wn_cmdline`) with backslash-run doubling pinned by an independent re-parser; sorted environment blocks (`wn_env_block`, `wn_env_sorted_text`, `wn_env_entry`, `wn_env_item_ok`) closed by the empty entry; registry roots (`wn_hive`, `wn_hive_name`), key paths and value payloads for REG_SZ/EXPAND_SZ/BINARY/DWORD/QWORD/MULTI_SZ (`wn_reg_type`, `wn_reg_key_ok`, `wn_reg_value`, `wn_unhex`); `HRESULT_FROM_WIN32` and its `0x` spelling (`wn_hr`, `wn_hr_ok`, `wn_hr_hex`, `wn_error_text`); binary SIDs with 48-bit authorities and up to 15 sub-authorities (`wn_sid_ok`, `wn_sid_subs`, `wn_sid_size`, `wn_sid_bin`, `wn_sid_text`); PE32+ headers (`wn_dos_header`, `wn_coff_header`, `wn_opt_header64`, `wn_section`, `wn_import_desc`, `wn_thunk_name`/`wn_thunk_ord`, `wn_hint_name`) and a whole one-section image with the folded PE checksum (`wn_pe64`, `wn_pe_checksum`), byte-checked by an independent header parser; and the SxS manifest with asInvoker trust info and per-monitor-v2 DPI (`wn_manifest`, `wn_manifest_ok`, `wn_xml_escape`); no signing, no loader, no DEX/IL, no registry access at run time | `selfhost/stdlib_windows_test.sa` |
 | `stdlib/winpath.sa` | lexical Windows/POSIX path normalization, join and checked child join; no I/O or OS port claim | `selfhost/stdlib_vnext_test.sa` |
 | `stdlib/ws.sa` | WebSocket wire codec (RFC 6455, `ws_*`): SHA-1 accept key, base64, opening request/101 response, frame encode/decode with the 7/16/64-bit length forms, mask transform, fragmentation and control frames, close codes; every non-minimal, truncated, RSV-set or oversized input answered with an explicit refusal; no transport, no TLS, no permessage-deflate | `selfhost/stdlib_ws_test.sa` |
 | `stdlib/xml.sa` | basic XML reader (`xml_parse`, `xml_get`, `xml_tag`, `xml_count`, `xml_child`, `xml_attr`, `xml_text`): nested-string tree, tag paths, attribute lookup and entity decode; no namespaces, CDATA or comments | `selfhost/stdlib_xml_test.sa` |
@@ -1913,6 +1914,39 @@ Executable oracles: `selfhost/stdlib_vnext_test.sa`,
 (portable subset), plus `selfhost/stdlib_vnext_io_test.sa` +
 `selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
+
+## Windows wire formats (2026-12-29)
+
+`stdlib/windows.sa` (`wn_*`) builds and checks the byte layouts Windows itself
+consumes, without a Win32 call, a registry handle, a loader or any claim of a
+Windows runtime port. Paths stay in `stdlib/winpath.sa`; this module starts at
+the bytes.
+
+```sayanox
+use "stdlib/windows.sa"
+
+hold pe = wn_pe64([176, 1, 0, 195], 5368709120)   // PE32+ with one .text section
+show wn_istr(len(pe))                              // 1024: 512-byte headers + one raw block
+show wn_hr_hex(wn_hr(5))                           // "0x80070005"
+show wn_sid_text(wn_sid_bin("S-1-5-18"))           // "S-1-5-18"
+```
+
+Text is UTF-16LE for printable ASCII only (`wn_utf16`), and command lines follow
+the `CommandLineToArgvW` rules: quotes wrap arguments holding a space, tab or
+quote, and backslash runs before a quote double (`2n+1` before a quote, `2n` at
+the end of a quoted argument). `wn_cmdline` and `wn_env_block` take
+newline-separated text because a Sayanox list holds numbers, not strings.
+
+The PE writer emits a 64-byte DOS header with `e_lfanew` at 0x80, the PE
+signature, a COFF header, the 240-byte PE32+ optional header (ImageBase
+0x140000000, 4096/512 alignment, subsystem 3, `0x0160` DLL characteristics) and
+one `.text` section at RVA 0x1000, then fills the folded PE checksum. Tests parse
+the result with an independent header reader and recompute the checksum with the
+field zeroed.
+
+Scope: no code signing, no relocations, no resource directory, no import-table
+linker (only the descriptor/thunk/hint-name byte builders), no DEX/IL, no actual
+registry or environment access.
 
 ## Byte regular expressions (2026-11-17)
 

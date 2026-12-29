@@ -295,7 +295,11 @@ make xq_test_platform(d: str) -> num {
   when database != 0 {
     give database
   }
-  give xr_three("selfhost/stdlib_android_test.sa", concat(d, "/android"), read_file("selfhost/stdlib_android.want"))
+  hold android = xr_three("selfhost/stdlib_android_test.sa", concat(d, "/android"), read_file("selfhost/stdlib_android.want"))
+  when android != 0 {
+    give android
+  }
+  give xr_three("selfhost/stdlib_windows_test.sa", concat(d, "/windows"), read_file("selfhost/stdlib_windows.want"))
 }
 
 make xq_dispatch(name: str) -> num {

@@ -1,0 +1,1601 @@
+// stdlib/windows.sa -- pure Windows wire formats: UTF-16LE text, command-line
+// quoting, environment blocks, registry values, HRESULT text, security
+// identifiers, PE/COFF image headers and the SxS application manifest.
+//
+// Nothing here is a Windows runtime port: there is no Win32 call, no registry
+// handle, no file I/O and no loader. Every function builds or checks bytes, so
+// tools and tests can produce and verify the same artifacts on any host. Path
+// syntax lives in `stdlib/winpath.sa`; this module starts at the byte layouts
+// Windows itself consumes.
+
+// ---------------------------------------------------------------------------
+// Byte model
+// ---------------------------------------------------------------------------
+
+// Decimal text for a number, including negatives.
+make wn_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// Largest integer <= x for x >= 0.
+make wn_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Append every byte of `xs` to `out`.
+make wn_put(out: list, xs: list) -> list {
+  hold i = 0
+  while i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Two bytes of a 16-bit little-endian value. A negative input is read as two's
+// complement, which is how 0xFFFF is written.
+make wn_le16(v: num) -> list {
+  hold raw = v
+  when v < 0 {
+    raw = 65536 + v
+  }
+  hold x = wn_floor_pos(raw)
+  hold out = []
+  out = push(out, x % 256)
+  hold hi = (x - (x % 256)) / 256
+  out = push(out, hi % 256)
+  give out
+}
+
+// Four bytes of a 32-bit little-endian value.
+make wn_le32(v: num) -> list {
+  hold raw = v
+  when v < 0 {
+    raw = 4294967296 + v
+  }
+  hold x = wn_floor_pos(raw)
+  hold out = []
+  out = push(out, x % 256)
+  hold r1 = (x - (x % 256)) / 256
+  out = push(out, r1 % 256)
+  hold r2 = (r1 - (r1 % 256)) / 256
+  out = push(out, r2 % 256)
+  hold r3 = (r2 - (r2 % 256)) / 256
+  out = push(out, r3 % 256)
+  give out
+}
+
+// Eight bytes of a 64-bit little-endian value. Values above 2^53 are not exact
+// in a Sayanox number, so only low/high halves are ever written by this module.
+make wn_le64(v: num) -> list {
+  hold x = v
+  when x < 0 {
+    x = 0
+  }
+  hold low = x % 4294967296
+  hold high = (x - low) / 4294967296
+  hold out = wn_le32(low)
+  out = wn_put(out, wn_le32(high))
+  give out
+}
+
+// A 64-bit little-endian pair from two 32-bit halves.
+make wn_le64_pair(low: num, high: num) -> list {
+  hold out = wn_le32(low)
+  out = wn_put(out, wn_le32(high))
+  give out
+}
+
+// The bytes of a string, one number per byte.
+make wn_ascii(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// A string rebuilt from byte values (values are taken modulo 256).
+make wn_str(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, chr(bs[i] % 256))
+    i = i + 1
+  }
+  give out
+}
+
+// Bytes [a, b) of a byte list.
+make wn_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b and i < len(bs) {
+    when i >= 0 {
+      out = push(out, bs[i])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Bytes [a, b) of a string as a string.
+make wn_strslice(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b and i < len(s) {
+    when i >= 0 {
+      out = concat(out, chr(sx_index(s, i)))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when every element is a byte value.
+make wn_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    when v < 0 or v > 255 {
+      give 0
+    }
+    when v != wn_floor_pos(v) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// `v` rounded up to the next multiple of `a` (a power of two in every caller).
+make wn_align_up(v: num, a: num) -> num {
+  when a <= 0 {
+    give 0
+  }
+  hold x = wn_floor_pos(v)
+  hold rem = x % a
+  when rem == 0 {
+    give x
+  }
+  give x + (a - rem)
+}
+
+// One upper-case hex digit.
+make wn_hexdig(d: num) -> str {
+  hold c = 48 + d
+  when d > 9 {
+    c = 55 + d
+  }
+  give chr(c)
+}
+
+// Two hex digits, no prefix.
+make wn_hex2(v: num) -> str {
+  hold x = wn_floor_pos(v)
+  hold hi = (x - (x % 16)) / 16
+  hold lo = x % 16
+  give concat(wn_hexdig(hi % 16), wn_hexdig(lo))
+}
+
+// "0x" plus eight upper-case hex digits, the usual HRESULT spelling.
+make wn_hex8(v: num) -> str {
+  hold x = wn_floor_pos(v)
+  hold out = "0x"
+  hold pow = 268435456
+  while pow >= 1 {
+    hold top = x - (x % pow)
+    hold d = top / pow
+    out = concat(out, wn_hexdig(d))
+    x = x - top
+    pow = pow / 16
+  }
+  give out
+}
+
+// 1 when `slug` appears anywhere in `s`.
+make wn_contains(s: str, slug: str) -> num {
+  hold n = len(slug)
+  when n == 0 {
+    give 1
+  }
+  hold i = 0
+  while i + n <= len(s) {
+    hold j = 0
+    hold hit = 1
+    while j < n {
+      when sx_index(s, i + j) != sx_index(slug, j) {
+        hit = 0
+      }
+      j = j + 1
+    }
+    when hit == 1 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// Byte-wise order: 1 when a > b, -1 when a < b, 0 when equal.
+make wn_cmp(a: str, b: str) -> num {
+  hold i = 0
+  while i < len(a) and i < len(b) {
+    hold ca = sx_index(a, i)
+    hold cb = sx_index(b, i)
+    when ca > cb {
+      give 1
+    }
+    when ca < cb {
+      give 0 - 1
+    }
+    i = i + 1
+  }
+  when len(a) > len(b) {
+    give 1
+  }
+  when len(a) < len(b) {
+    give 0 - 1
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// Limits Windows itself pins
+// ---------------------------------------------------------------------------
+
+make wn_page_bytes() -> num {
+  give 4096
+}
+
+make wn_file_align() -> num {
+  give 512
+}
+
+make wn_sect_align() -> num {
+  give 4096
+}
+
+make wn_max_sections() -> num {
+  give 96
+}
+
+make wn_max_path() -> num {
+  give 260
+}
+
+// ---------------------------------------------------------------------------
+// UTF-16LE text
+// ---------------------------------------------------------------------------
+
+// 1 when a string is printable ASCII, the only text this encoder claims.
+make wn_text_ok(s: str) -> num {
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 32 or c > 126 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when a byte list is well-formed UTF-16LE for code points below U+0100.
+make wn_utf16_ok(bs: list) -> num {
+  when len(bs) % 2 != 0 {
+    give 0
+  }
+  hold i = 1
+  while i < len(bs) {
+    when bs[i] != 0 {
+      give 0
+    }
+    i = i + 2
+  }
+  give 1
+}
+
+// Byte length of the UTF-16LE encoding, or 0 when `s` is not encodable.
+make wn_utf16_len(s: str) -> num {
+  when len(s) > 32766 {
+    give 0
+  }
+  when wn_text_ok(s) == 0 {
+    give 0
+  }
+  give len(s) * 2
+}
+
+// UTF-16LE bytes: every ASCII byte followed by a zero high byte.
+make wn_utf16(s: str) -> list {
+  when wn_utf16_len(s) == 0 and len(s) != 0 {
+    give []
+  }
+  when len(s) > 32766 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    hold zero = 0
+    out = push(out, zero)
+    i = i + 1
+  }
+  give out
+}
+
+// Text from UTF-16LE bytes; "" when the list is not well-formed.
+make wn_utf16_str(bs: list) -> str {
+  when wn_utf16_ok(bs) == 0 {
+    give ""
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, chr(bs[i]))
+    i = i + 2
+  }
+  give out
+}
+
+// Number of UTF-16 code units, or 0 when the list is not well-formed.
+make wn_utf16_units(bs: list) -> num {
+  when wn_utf16_ok(bs) == 0 {
+    give 0
+  }
+  give len(bs) / 2
+}
+
+// ASCII upper case, the collision rule Windows environment blocks sort with.
+make wn_upper(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 97 and c <= 122 {
+      c = c - 32
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Environment blocks
+// ---------------------------------------------------------------------------
+
+// 1 when `k` is usable as an environment variable name.
+make wn_env_key_ok(k: str) -> num {
+  hold n = len(k)
+  when n < 1 or n > 255 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(k, i)
+    when c == 61 or c < 32 or c > 126 {
+      give 0
+    }
+    i = i + 1
+  }
+  hold head = sx_index(k, 0)
+  when head == 61 {
+    give 0
+  }
+  give 1
+}
+
+// The text before the first '=' of a "NAME=value" item.
+make wn_env_key(item: str) -> str {
+  hold i = 0
+  while i < len(item) {
+    hold c = sx_index(item, i)
+    when c == 61 {
+      give wn_strslice(item, 0, i)
+    }
+    i = i + 1
+  }
+  give item
+}
+
+// The text after the first '=' of a "NAME=value" item ("" when there is none).
+make wn_env_value(item: str) -> str {
+  hold i = 0
+  while i < len(item) {
+    hold c = sx_index(item, i)
+    when c == 61 {
+      give wn_strslice(item, i + 1, len(item))
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// 1 when an item is a usable "NAME=value" pair.
+make wn_env_item_ok(item: str) -> num {
+  when len(item) > 32766 {
+    give 0
+  }
+  when wn_text_ok(item) == 0 {
+    give 0
+  }
+  when wn_contains(item, "=") == 0 {
+    give 0
+  }
+  give wn_env_key_ok(wn_env_key(item))
+}
+
+// One NUL-terminated UTF-16LE entry, or [] when the item is unusable.
+make wn_env_entry(item: str) -> list {
+  when wn_env_item_ok(item) == 0 {
+    give []
+  }
+  hold out = wn_utf16(item)
+  hold zero = 0
+  out = push(out, zero)
+  out = push(out, zero)
+  give out
+}
+
+// The byte offset of the `index`-th newline-separated item of `text`.
+make wn_item_start(text: str, index: num) -> num {
+  when index <= 0 {
+    give 0
+  }
+  hold seen = 0
+  hold i = 0
+  while i < len(text) {
+    when sx_index(text, i) == 10 {
+      seen = seen + 1
+      when seen == index {
+        give i + 1
+      }
+    }
+    i = i + 1
+  }
+  give len(text)
+}
+
+// The end offset of the item that starts at `at`.
+make wn_item_end(text: str, at: num) -> num {
+  hold i = at
+  while i < len(text) {
+    when sx_index(text, i) == 10 {
+      give i
+    }
+    i = i + 1
+  }
+  give len(text)
+}
+
+// Number of newline-separated items in `text`.
+make wn_item_count(text: str) -> num {
+  when len(text) == 0 {
+    give 0
+  }
+  hold n = 1
+  hold i = 0
+  while i < len(text) {
+    when sx_index(text, i) == 10 {
+      n = n + 1
+    }
+    i = i + 1
+  }
+  give n
+}
+
+// Text with its newline-separated items in the order Windows stores them:
+// ASCII upper case by variable name.
+make wn_env_sorted_text(text: str) -> str {
+  hold n = wn_item_count(text)
+  hold used = []
+  hold i = 0
+  while i < n {
+    used = push(used, 0)
+    i = i + 1
+  }
+  hold out = ""
+  hold placed = 0
+  while placed < n {
+    hold best = 0 - 1
+    hold best_key = ""
+    hold j = 0
+    while j < n {
+      when used[j] == 0 {
+        hold start = wn_item_start(text, j)
+        hold piece = wn_strslice(text, start, wn_item_end(text, start))
+        hold key = wn_upper(wn_env_key(piece))
+        when best < 0 or wn_cmp(key, best_key) < 0 {
+          best = j
+          best_key = key
+        }
+      }
+      j = j + 1
+    }
+    when best < 0 {
+      give out
+    }
+    used[best] = 1
+    hold at = wn_item_start(text, best)
+    hold item = wn_strslice(text, at, wn_item_end(text, at))
+    when placed > 0 {
+      out = concat(out, chr(10))
+    }
+    out = concat(out, item)
+    placed = placed + 1
+  }
+  give out
+}
+
+// A UTF-16LE environment block from newline-separated "NAME=value" items,
+// sorted by name and closed by the empty entry. [] when any item is unusable.
+make wn_env_block(text: str) -> list {
+  hold zero = 0
+  when len(text) == 0 {
+    hold empty = []
+    empty = push(empty, zero)
+    empty = push(empty, zero)
+    empty = push(empty, zero)
+    empty = push(empty, zero)
+    give empty
+  }
+  hold sorted = wn_env_sorted_text(text)
+  hold out = []
+  hold start = 0
+  hold i = 0
+  while i <= len(sorted) {
+    when i == len(sorted) or sx_index(sorted, i) == 10 {
+      hold piece = wn_strslice(sorted, start, i)
+      hold entry = wn_env_entry(piece)
+      when len(entry) == 0 {
+        give []
+      }
+      out = wn_put(out, entry)
+      start = i + 1
+    }
+    i = i + 1
+  }
+  out = push(out, zero)
+  out = push(out, zero)
+  out = push(out, zero)
+  out = push(out, zero)
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Command lines (the CommandLineToArgvW / MSVCRT quoting rules)
+// ---------------------------------------------------------------------------
+
+// Quote one argument so it survives a round trip through CommandLineToArgvW.
+make wn_quote_arg(s: str) -> str {
+  hold n = len(s)
+  hold quote = chr(34)
+  hold slash = chr(92)
+  hold need = 0
+  when n == 0 {
+    need = 1
+  }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when c == 32 or c == 9 or c == 34 {
+      need = 1
+    }
+    i = i + 1
+  }
+  when need == 0 {
+    give s
+  }
+  hold out = quote
+  hold run = 0
+  i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when c == 92 {
+      run = run + 1
+    }
+    when c != 92 {
+      when c == 34 {
+        hold k = 0
+        while k < run * 2 + 1 {
+          out = concat(out, slash)
+          k = k + 1
+        }
+        out = concat(out, quote)
+      }
+      when c != 34 {
+        hold k2 = 0
+        while k2 < run {
+          out = concat(out, slash)
+          k2 = k2 + 1
+        }
+        out = concat(out, chr(c))
+      }
+      run = 0
+    }
+    i = i + 1
+  }
+  hold k3 = 0
+  while k3 < run * 2 {
+    out = concat(out, slash)
+    k3 = k3 + 1
+  }
+  give concat(out, quote)
+}
+
+// A command line from newline-separated arguments: each one quoted and joined
+// with a single space.
+make wn_cmdline(text: str) -> str {
+  hold n = wn_item_count(text)
+  hold out = ""
+  hold i = 0
+  while i < n {
+    hold start = wn_item_start(text, i)
+    hold piece = wn_strslice(text, start, wn_item_end(text, start))
+    when i > 0 {
+      out = concat(out, " ")
+    }
+    out = concat(out, wn_quote_arg(piece))
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Registry
+// ---------------------------------------------------------------------------
+
+// The predefined root key value for a name such as "HKCU"; 0 when unknown.
+make wn_hive(name: str) -> num {
+  when string_eq(name, "HKCR") {
+    give 2147483648
+  }
+  when string_eq(name, "HKEY_CLASSES_ROOT") {
+    give 2147483648
+  }
+  when string_eq(name, "HKCU") {
+    give 2147483649
+  }
+  when string_eq(name, "HKEY_CURRENT_USER") {
+    give 2147483649
+  }
+  when string_eq(name, "HKLM") {
+    give 2147483650
+  }
+  when string_eq(name, "HKEY_LOCAL_MACHINE") {
+    give 2147483650
+  }
+  when string_eq(name, "HKU") {
+    give 2147483651
+  }
+  when string_eq(name, "HKEY_USERS") {
+    give 2147483651
+  }
+  when string_eq(name, "HKCC") {
+    give 2147483653
+  }
+  when string_eq(name, "HKEY_CURRENT_CONFIG") {
+    give 2147483653
+  }
+  give 0
+}
+
+// The canonical short name for a root key value, or "" when unknown.
+make wn_hive_name(v: num) -> str {
+  when v == 2147483648 {
+    give "HKCR"
+  }
+  when v == 2147483649 {
+    give "HKCU"
+  }
+  when v == 2147483650 {
+    give "HKLM"
+  }
+  when v == 2147483651 {
+    give "HKU"
+  }
+  when v == 2147483653 {
+    give "HKCC"
+  }
+  give ""
+}
+
+// 1 for the value types this module can encode.
+// 1 REG_SZ, 2 REG_EXPAND_SZ, 3 REG_BINARY, 4 REG_DWORD, 7 REG_MULTI_SZ,
+// 11 REG_QWORD.
+make wn_reg_type(t: num) -> num {
+  when t == 1 or t == 2 or t == 3 or t == 4 or t == 7 or t == 11 {
+    give 1
+  }
+  give 0
+}
+
+// A registry key path: no leading or trailing separator, no empty component,
+// no control characters, at most 255 bytes.
+make wn_reg_key_ok(s: str) -> num {
+  hold n = len(s)
+  when n < 1 or n > 255 {
+    give 0
+  }
+  when sx_index(s, 0) == 92 or sx_index(s, n - 1) == 92 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when c < 32 {
+      give 0
+    }
+    when c == 92 {
+      hold next = sx_index(s, i + 1)
+      when next == 92 {
+        give 0
+      }
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Decimal text to a number, or -1 when it is not all digits.
+make wn_dec(s: str) -> num {
+  when len(s) < 1 or len(s) > 15 {
+    give 0 - 1
+  }
+  hold v = 0
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 48 or c > 57 {
+      give 0 - 1
+    }
+    v = v * 10 + (c - 48)
+    i = i + 1
+  }
+  give v
+}
+
+// Hex digit value, or -1.
+make wn_hexval(c: num) -> num {
+  when c >= 48 and c <= 57 {
+    give c - 48
+  }
+  when c >= 65 and c <= 70 {
+    give c - 55
+  }
+  when c >= 97 and c <= 102 {
+    give c - 87
+  }
+  give 0 - 1
+}
+
+// An even-length hex string to bytes; [] when it is malformed.
+make wn_unhex(s: str) -> list {
+  when len(s) % 2 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    hold hi = wn_hexval(sx_index(s, i))
+    hold lo = wn_hexval(sx_index(s, i + 1))
+    when hi < 0 or lo < 0 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+// The data bytes of a registry value. Text types take ASCII, dword/qword take
+// decimal text, binary takes hex text and multi-string takes ';'-separated
+// ASCII strings. [] when the type or the text does not fit.
+make wn_reg_value(t: num, s: str) -> list {
+  when wn_reg_type(t) == 0 {
+    give []
+  }
+  when t == 1 or t == 2 {
+    hold text = wn_utf16(s)
+    when len(text) == 0 and len(s) != 0 {
+      give []
+    }
+    hold z = 0
+    text = push(text, z)
+    text = push(text, z)
+    give text
+  }
+  when t == 4 {
+    hold v = wn_dec(s)
+    when v < 0 or v > 4294967295 {
+      give []
+    }
+    give wn_le32(v)
+  }
+  when t == 11 {
+    hold q = wn_dec(s)
+    when q < 0 {
+      give []
+    }
+    give wn_le64(q)
+  }
+  when t == 3 {
+    give wn_unhex(s)
+  }
+  // REG_MULTI_SZ: entries separated by ';', the whole list NUL-terminated twice.
+  hold out = []
+  hold start = 0
+  hold i = 0
+  while i <= len(s) {
+    when i == len(s) or sx_index(s, i) == 59 {
+      hold piece = wn_strslice(s, start, i)
+      hold bytes = wn_utf16(piece)
+      when len(bytes) == 0 and len(piece) != 0 {
+        give []
+      }
+      out = wn_put(out, bytes)
+      hold z = 0
+      out = push(out, z)
+      out = push(out, z)
+      start = i + 1
+    }
+    i = i + 1
+  }
+  hold z2 = 0
+  out = push(out, z2)
+  out = push(out, z2)
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// HRESULT and Win32 error text
+// ---------------------------------------------------------------------------
+
+// HRESULT_FROM_WIN32: pass negative values through, wrap codes 1..65535 in
+// 0x8007xxxx, and answer 0 for anything else.
+make wn_hr(code: num) -> num {
+  when code < 0 {
+    give code
+  }
+  when code == 0 {
+    give 0
+  }
+  when code > 65535 {
+    give 0
+  }
+  give 2147942400 + code
+}
+
+// 1 when a 32-bit value reads as success (bit 31 clear).
+make wn_hr_ok(hr: num) -> num {
+  hold v = hr
+  when v < 0 {
+    v = 4294967296 + v
+  }
+  when v < 2147483648 {
+    give 1
+  }
+  give 0
+}
+
+// The eight-digit hex spelling used in logs and docs.
+make wn_hr_hex(hr: num) -> str {
+  give wn_hex8(hr)
+}
+
+// Short English text for the Win32 codes this module names.
+make wn_error_text(code: num) -> str {
+  when code == 2 {
+    give "file not found"
+  }
+  when code == 3 {
+    give "path not found"
+  }
+  when code == 5 {
+    give "access denied"
+  }
+  when code == 6 {
+    give "invalid handle"
+  }
+  when code == 13 {
+    give "invalid data"
+  }
+  when code == 15 {
+    give "drive not found"
+  }
+  when code == 32 {
+    give "sharing violation"
+  }
+  when code == 87 {
+    give "invalid parameter"
+  }
+  when code == 183 {
+    give "already exists"
+  }
+  when code == 267 {
+    give "invalid directory"
+  }
+  when code == 1093 {
+    give "cannot control service"
+  }
+  when code == 1168 {
+    give "element not found"
+  }
+  give "unknown error"
+}
+
+// ---------------------------------------------------------------------------
+// Security identifiers
+// ---------------------------------------------------------------------------
+
+// The next integer in a dotted SID string, or -1 when the digits are missing
+// or the value does not fit 48 bits.
+make wn_uint(s: str, at: num) -> num {
+  when at < 0 or at >= len(s) {
+    give 0 - 1
+  }
+  hold v = 0
+  hold digits = 0
+  hold i = at
+  while i < len(s) and sx_index(s, i) != 45 {
+    hold c = sx_index(s, i)
+    when c < 48 or c > 57 {
+      give 0 - 1
+    }
+    v = v * 10 + (c - 48)
+    when v > 281474976710655 {
+      give 0 - 1
+    }
+    digits = digits + 1
+    i = i + 1
+  }
+  when digits == 0 {
+    give 0 - 1
+  }
+  give v
+}
+
+// The index just past the integer that starts at `at`.
+make wn_uint_end(s: str, at: num) -> num {
+  hold i = at
+  while i < len(s) and sx_index(s, i) != 45 {
+    i = i + 1
+  }
+  when i < len(s) {
+    i = i + 1
+  }
+  give i
+}
+
+// 1 when `s` is an S-1-... identifier this module can encode.
+make wn_sid_ok(s: str) -> num {
+  when len(s) < 5 or len(s) > 184 {
+    give 0
+  }
+  when sx_index(s, 0) != 83 {
+    give 0
+  }
+  when sx_index(s, 1) != 45 {
+    give 0
+  }
+  hold rev = wn_uint(s, 2)
+  when rev != 1 {
+    give 0
+  }
+  hold at = wn_uint_end(s, 2)
+  hold authority = wn_uint(s, at)
+  when authority < 0 {
+    give 0
+  }
+  at = wn_uint_end(s, at)
+  hold subs = 0
+  while at < len(s) {
+    hold sub = wn_uint(s, at)
+    when sub < 0 or sub > 4294967295 {
+      give 0
+    }
+    at = wn_uint_end(s, at)
+    subs = subs + 1
+    when subs > 15 {
+      give 0
+    }
+  }
+  // A SID with no sub-authority is a bare authority, which Windows never
+  // assigns to a principal, so it is refused here.
+  when subs < 1 {
+    give 0
+  }
+  give 1
+}
+
+// Number of sub-authorities, or -1 when the identifier is malformed.
+make wn_sid_subs(s: str) -> num {
+  when wn_sid_ok(s) == 0 {
+    give 0 - 1
+  }
+  hold at = wn_uint_end(s, 2)
+  at = wn_uint_end(s, at)
+  hold subs = 0
+  while at < len(s) {
+    at = wn_uint_end(s, at)
+    subs = subs + 1
+  }
+  give subs
+}
+
+// Binary size of a SID: 8 fixed bytes plus four per sub-authority.
+make wn_sid_size(s: str) -> num {
+  hold subs = wn_sid_subs(s)
+  when subs < 0 {
+    give 0
+  }
+  give 8 + subs * 4
+}
+
+// The binary SID: revision, count, six big-endian authority bytes, then the
+// sub-authorities little-endian.
+make wn_sid_bin(s: str) -> list {
+  when wn_sid_ok(s) == 0 {
+    give []
+  }
+  hold subs = wn_sid_subs(s)
+  hold out = []
+  hold rev = 1
+  out = push(out, rev)
+  out = push(out, subs % 256)
+  hold at = wn_uint_end(s, 2)
+  hold authority = wn_uint(s, at)
+  hold pow = 1099511627776
+  while pow >= 1 {
+    hold top = authority - (authority % pow)
+    hold d = top / pow
+    out = push(out, d % 256)
+    authority = authority - top
+    pow = pow / 256
+  }
+  at = wn_uint_end(s, at)
+  while at < len(s) {
+    hold sub = wn_uint(s, at)
+    out = wn_put(out, wn_le32(sub))
+    at = wn_uint_end(s, at)
+  }
+  give out
+}
+
+// Canonical text of a binary SID; "" when the bytes are not a SID.
+make wn_sid_text(bs: list) -> str {
+  when len(bs) < 8 {
+    give ""
+  }
+  hold subs = bs[1]
+  when len(bs) != 8 + subs * 4 {
+    give ""
+  }
+  hold out = concat("S-", wn_istr(bs[0]))
+  hold authority = 0
+  hold i = 2
+  while i < 8 {
+    authority = authority * 256 + bs[i]
+    i = i + 1
+  }
+  out = concat(out, concat("-", wn_istr(authority)))
+  hold j = 0
+  while j < subs {
+    hold at = 8 + j * 4
+    hold v = bs[at] + 256 * bs[at + 1] + 65536 * bs[at + 2] + 16777216 * bs[at + 3]
+    out = concat(out, concat("-", wn_istr(v)))
+    j = j + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// PE/COFF image headers
+// ---------------------------------------------------------------------------
+
+// Machine value for an architecture name; 0 when unknown.
+make wn_machine(name: str) -> num {
+  when string_eq(name, "x64") {
+    give 34404
+  }
+  when string_eq(name, "amd64") {
+    give 34404
+  }
+  when string_eq(name, "x86") {
+    give 332
+  }
+  when string_eq(name, "arm64") {
+    give 43620
+  }
+  give 0
+}
+
+// 1 for the three machine values this module writes.
+make wn_machine_ok(v: num) -> num {
+  when v == 34404 or v == 332 or v == 43620 {
+    give 1
+  }
+  give 0
+}
+
+// Canonical name of a machine value, or "" when unknown.
+make wn_machine_name(v: num) -> str {
+  when v == 34404 {
+    give "x64"
+  }
+  when v == 332 {
+    give "x86"
+  }
+  when v == 43620 {
+    give "arm64"
+  }
+  give ""
+}
+
+// Subsystem value for a name; 0 when unknown. 2 is the GUI subsystem, 3 the
+// console subsystem.
+make wn_subsystem(name: str) -> num {
+  when string_eq(name, "console") {
+    give 3
+  }
+  when string_eq(name, "windows") {
+    give 2
+  }
+  give 0
+}
+
+// Characteristics: executable image plus large-address-aware (0x0022).
+make wn_file_char() -> num {
+  give 34
+}
+
+// DLL characteristics: high-entropy VA, dynamic base and NX compat (0x0160).
+make wn_dll_char() -> num {
+  give 352
+}
+
+// Section characteristics: code, executable, readable (0x60000020).
+make wn_code_char() -> num {
+  give 1610612768
+}
+
+// Section characteristics: initialised data, readable, writable (0xC0000040).
+make wn_data_char() -> num {
+  give 3221225536
+}
+
+// The 64-byte DOS header, with e_lfanew at 0x3C pointing at 0x80.
+make wn_dos_header() -> list {
+  hold out = []
+  out = push(out, 77)
+  out = push(out, 90)
+  out = wn_put(out, wn_le16(144))
+  out = wn_put(out, wn_le16(3))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(4))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(65535))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(184))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(64))
+  out = wn_put(out, wn_le16(0))
+  while len(out) < 60 {
+    out = push(out, 0)
+  }
+  out = wn_put(out, wn_le32(128))
+  while len(out) < 64 {
+    out = push(out, 0)
+  }
+  give out
+}
+
+// The 20-byte COFF file header.
+make wn_coff_header(machine: num, nsect: num, stamp: num, opt_size: num, traits: num) -> list {
+  hold out = wn_le16(machine)
+  out = wn_put(out, wn_le16(nsect))
+  out = wn_put(out, wn_le32(stamp))
+  out = wn_put(out, wn_le32(0))
+  out = wn_put(out, wn_le32(0))
+  out = wn_put(out, wn_le16(opt_size))
+  out = wn_put(out, wn_le16(traits))
+  give out
+}
+
+// The 240-byte PE32+ optional header for one code section at RVA 0x1000. The
+// checksum field is written as zero and patched in by `wn_pe64`.
+make wn_opt_header64(entry: num, base: num, size_code: num, size_image: num, size_headers: num, subsystem: num) -> list {
+  hold out = wn_le16(523)
+  hold linker_major = 14
+  hold linker_minor = 0
+  out = wn_put(out, [linker_major])
+  out = wn_put(out, [linker_minor])
+  out = wn_put(out, wn_le32(size_code))
+  out = wn_put(out, wn_le32(size_code))
+  hold none = 0
+  out = wn_put(out, wn_le32(none))
+  out = wn_put(out, wn_le32(entry))
+  hold code_rva = 4096
+  out = wn_put(out, wn_le32(code_rva))
+  out = wn_put(out, wn_le64(base))
+  out = wn_put(out, wn_le32(4096))
+  out = wn_put(out, wn_le32(512))
+  out = wn_put(out, wn_le16(6))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(6))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le32(none))
+  out = wn_put(out, wn_le32(size_image))
+  out = wn_put(out, wn_le32(size_headers))
+  out = wn_put(out, wn_le32(none))
+  out = wn_put(out, wn_le16(subsystem))
+  out = wn_put(out, wn_le16(wn_dll_char()))
+  out = wn_put(out, wn_le64(1048576))
+  out = wn_put(out, wn_le64(4096))
+  out = wn_put(out, wn_le64(1048576))
+  out = wn_put(out, wn_le64(4096))
+  out = wn_put(out, wn_le32(none))
+  hold dirs = 16
+  out = wn_put(out, wn_le32(dirs))
+  hold i = 0
+  while i < 16 {
+    out = wn_put(out, wn_le32(none))
+    out = wn_put(out, wn_le32(none))
+    i = i + 1
+  }
+  give out
+}
+
+// A 40-byte section header. Names are at most 8 bytes and zero padded.
+make wn_section(name: str, vsize: num, rva: num, rawsize: num, rawptr: num, traits: num) -> list {
+  when len(name) < 1 or len(name) > 8 {
+    give []
+  }
+  when wn_text_ok(name) == 0 {
+    give []
+  }
+  hold out = wn_ascii(name)
+  while len(out) < 8 {
+    out = push(out, 0)
+  }
+  out = wn_put(out, wn_le32(vsize))
+  out = wn_put(out, wn_le32(rva))
+  out = wn_put(out, wn_le32(rawsize))
+  out = wn_put(out, wn_le32(rawptr))
+  out = wn_put(out, wn_le32(0))
+  out = wn_put(out, wn_le32(0))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le16(0))
+  out = wn_put(out, wn_le32(traits))
+  give out
+}
+
+// The PE checksum: the sum of the 16-bit little-endian words plus the file
+// length, with carries folded back into 16 bits.
+make wn_pe_checksum(bs: list) -> num {
+  hold sum = 0
+  hold i = 0
+  while i + 1 < len(bs) {
+    sum = sum + bs[i] + 256 * bs[i + 1]
+    sum = sum % 4294967296
+    i = i + 2
+  }
+  when i < len(bs) {
+    sum = sum + bs[i]
+  }
+  sum = sum + len(bs)
+  while sum > 65535 {
+    hold carry = (sum - (sum % 65536)) / 65536
+    sum = (sum % 65536) + carry
+  }
+  give sum
+}
+
+// Store a 32-bit little-endian value at `at` inside `out`, in place.
+make wn_patch32(out: list, at: num, v: num) -> list {
+  hold x = wn_floor_pos(v)
+  hold b0 = x % 256
+  hold r1 = (x - b0) / 256
+  hold b1 = r1 % 256
+  hold r2 = (r1 - b1) / 256
+  hold b2 = r2 % 256
+  hold r3 = (r2 - b2) / 256
+  out[at] = b0
+  out[at + 1] = b1
+  out[at + 2] = b2
+  out[at + 3] = r3 % 256
+  give out
+}
+
+// A complete PE32+ image holding one `.text` section: DOS header, PE signature,
+// COFF and optional headers, the section header, then the code padded to the
+// file alignment, with the checksum filled in. [] when the input does not fit.
+make wn_pe64(code: list, base: num) -> list {
+  when len(code) < 1 or len(code) > 65536 {
+    give []
+  }
+  when wn_bytes_ok(code) == 0 {
+    give []
+  }
+  when base < 65536 or base > 4503599627370496 {
+    give []
+  }
+  hold lfanew = 128
+  hold header_bytes = 512
+  hold raw = wn_align_up(len(code), 512)
+  hold out = wn_dos_header()
+  while len(out) < lfanew {
+    out = push(out, 0)
+  }
+  hold sig = []
+  sig = push(sig, 80)
+  sig = push(sig, 69)
+  hold z = 0
+  sig = push(sig, z)
+  sig = push(sig, z)
+  out = wn_put(out, sig)
+  hold opt_size = 240
+  hold machine = 34404
+  hold nsect = 1
+  hold stamp = 1511710493
+  out = wn_put(out, wn_coff_header(machine, nsect, stamp, opt_size, wn_file_char()))
+  hold size_image = 8192
+  hold entry = 4096
+  out = wn_put(out, wn_opt_header64(entry, base, raw, size_image, header_bytes, 3))
+  out = wn_put(out, wn_section(".text", len(code), 4096, raw, 512, wn_code_char()))
+  while len(out) < header_bytes {
+    out = push(out, z)
+  }
+  out = wn_put(out, code)
+  while len(out) % 512 != 0 {
+    out = push(out, z)
+  }
+  hold ck = wn_pe_checksum(out)
+  hold ck_at = lfanew + 4 + 20 + 64
+  out = wn_patch32(out, ck_at, ck)
+  give out
+}
+
+// The RVA of the code section in every image this module writes.
+make wn_entry_rva() -> num {
+  give 4096
+}
+
+// Import directory entry: lookup table, timestamp, forwarder, name, IAT.
+make wn_import_desc(ilt: num, name_rva: num, iat: num) -> list {
+  hold out = wn_le32(ilt)
+  hold z = 0
+  out = wn_put(out, wn_le32(z))
+  out = wn_put(out, wn_le32(z))
+  out = wn_put(out, wn_le32(name_rva))
+  out = wn_put(out, wn_le32(iat))
+  give out
+}
+
+// An import thunk that names a function by RVA of its hint/name pair.
+make wn_thunk_name(rva: num) -> list {
+  hold out = wn_le32(rva)
+  out = wn_put(out, wn_le32(0))
+  give out
+}
+
+// An import thunk that selects an ordinal, with the high bit of the second
+// 32-bit half set.
+make wn_thunk_ord(ord: num) -> list {
+  when ord < 0 or ord > 65535 {
+    give []
+  }
+  hold out = wn_le32(ord)
+  out = wn_put(out, wn_le32(0))
+  out[7] = 128
+  give out
+}
+
+// A hint/name pair: the hint index, the ASCII name and a NUL.
+make wn_hint_name(hint: num, name: str) -> list {
+  when hint < 0 or hint > 65535 or len(name) < 1 {
+    give []
+  }
+  when wn_text_ok(name) == 0 {
+    give []
+  }
+  hold out = wn_le16(hint)
+  out = wn_put(out, wn_ascii(name))
+  hold z = 0
+  out = push(out, z)
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// SxS application manifest
+// ---------------------------------------------------------------------------
+
+// XML text escaping for the five characters that matter in element content.
+make wn_xml_escape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 38 {
+      out = concat(out, "&amp;")
+    }
+    when c != 38 {
+      when c == 60 {
+        out = concat(out, "&lt;")
+      }
+      when c == 62 {
+        out = concat(out, "&gt;")
+      }
+      when c == 34 {
+        out = concat(out, "&quot;")
+      }
+      when c == 39 {
+        out = concat(out, "&apos;")
+      }
+      when c != 60 and c != 62 and c != 34 and c != 39 {
+        out = concat(out, chr(c))
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// A four-part assembly version such as "1.2.0.0"; "" when the text is not 1-4
+// dotted decimal numbers that fit 16 bits each.
+make wn_version_quad(s: str) -> str {
+  when wn_text_ok(s) == 0 {
+    give ""
+  }
+  hold out = ""
+  hold parts = 0
+  hold start = 0
+  hold i = 0
+  while i <= len(s) {
+    when i == len(s) or sx_index(s, i) == 46 {
+      hold piece = wn_strslice(s, start, i)
+      hold v = wn_dec(piece)
+      when v < 0 or v > 65535 {
+        give ""
+      }
+      when parts > 0 {
+        out = concat(out, ".")
+      }
+      out = concat(out, wn_istr(v))
+      parts = parts + 1
+      when parts > 4 {
+        give ""
+      }
+      start = i + 1
+    }
+    i = i + 1
+  }
+  while parts < 4 {
+    out = concat(out, ".0")
+    parts = parts + 1
+  }
+  give out
+}
+
+// An application manifest: identity, asInvoker trust info, the Windows 10
+// compatibility GUID, and per-monitor DPI awareness. "" when an input is bad.
+make wn_manifest(name: str, version: str, arch: str) -> str {
+  when len(name) < 1 or len(name) > 64 {
+    give ""
+  }
+  when wn_text_ok(name) == 0 {
+    give ""
+  }
+  hold quad = wn_version_quad(version)
+  when len(quad) == 0 {
+    give ""
+  }
+  hold proc = ""
+  when string_eq(arch, "x64") {
+    proc = "amd64"
+  }
+  when string_eq(arch, "x86") {
+    proc = "x86"
+  }
+  when string_eq(arch, "arm64") {
+    proc = "arm64"
+  }
+  when len(proc) == 0 {
+    give ""
+  }
+  hold nl = chr(10)
+  hold out = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" + nl
+  out = out + "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">" + nl
+  out = out + "  <assemblyIdentity type=\"win32\" name=\"" + wn_xml_escape(name) + "\" version=\"" + quad + "\" processorArchitecture=\"" + proc + "\"/>" + nl
+  out = out + "  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">" + nl
+  out = out + "    <security>" + nl
+  out = out + "      <requestedPrivileges>" + nl
+  out = out + "        <requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/>" + nl
+  out = out + "      </requestedPrivileges>" + nl
+  out = out + "    </security>" + nl
+  out = out + "  </trustInfo>" + nl
+  out = out + "  <compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\">" + nl
+  out = out + "    <application>" + nl
+  out = out + "      <supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/>" + nl
+  out = out + "    </application>" + nl
+  out = out + "  </compatibility>" + nl
+  out = out + "  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">" + nl
+  out = out + "    <windowsSettings>" + nl
+  out = out + "      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware>" + nl
+  out = out + "      <dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">permonitorv2</dpiAwareness>" + nl
+  out = out + "    </windowsSettings>" + nl
+  out = out + "  </application>" + nl
+  out = out + "</assembly>" + nl
+  give out
+}
+
+// 1 when a manifest carries the pieces a loader needs.
+make wn_manifest_ok(xml: str) -> num {
+  when len(xml) < 200 {
+    give 0
+  }
+  when wn_contains(xml, "<?xml version=\"1.0\"") == 0 {
+    give 0
+  }
+  when wn_contains(xml, "urn:schemas-microsoft-com:asm.v1") == 0 {
+    give 0
+  }
+  when wn_contains(xml, "<assemblyIdentity") == 0 {
+    give 0
+  }
+  when wn_contains(xml, "requestedExecutionLevel level=\"asInvoker\"") == 0 {
+    give 0
+  }
+  when wn_contains(xml, "8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a") == 0 {
+    give 0
+  }
+  when wn_contains(xml, "<dpiAwareness") == 0 {
+    give 0
+  }
+  when wn_contains(xml, "</assembly>") == 0 {
+    give 0
+  }
+  give 1
+}

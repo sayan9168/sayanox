@@ -1,0 +1,409 @@
+// Self-host test: stdlib/windows.sa (UTF-16LE, cmdline, registry, HRESULT,
+// SIDs, PE/COFF image bytes, SxS manifest).
+// Pure: no Win32 call, no registry handle, no file or clock builtin.
+use "stdlib/windows.sa"
+
+make wt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+// Element `i` of a list, or -1 when out of range.
+make wt_at(xs: list, i: num) -> num {
+  when i < 0 or i >= len(xs) {
+    give 0 - 1
+  }
+  give xs[i]
+}
+
+// 1 when two number lists hold the same elements.
+make wt_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Copy of a number list with element `at` replaced.
+make wt_set(xs: list, at: num, v: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    when i == at {
+      out = push(out, v)
+    }
+    when i != at {
+      out = push(out, xs[i])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// A little-endian 16-bit field of a byte list.
+make wt_u16(xs: list, at: num) -> num {
+  give xs[at] + 256 * xs[at + 1]
+}
+
+// A little-endian 32-bit field of a byte list.
+make wt_u32(xs: list, at: num) -> num {
+  give xs[at] + 256 * xs[at + 1] + 65536 * xs[at + 2] + 16777216 * xs[at + 3]
+}
+
+// A byte list of `n` zeros.
+make wt_zeros(n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    hold z = 0
+    out = push(out, z)
+    i = i + 1
+  }
+  give out
+}
+
+// A copy of `xs` with the four bytes at `at` cleared, rebuilt element by
+// element so no lane can alias the source list.
+make wt_zero32(xs: list, at: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold v = xs[i]
+    when i >= at and i < at + 4 {
+      v = 0
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), wn_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- byte model -----------------------------------------------------------
+fails = fails + rep("istr.zero", wt_eq(len(wn_istr(0)), 1))
+fails = fails + rep("istr.neg", wt_eq(len(wn_istr(0 - 42)), 3))
+fails = fails + rep("floor.neg", wt_eq(wn_floor_pos(0 - 3), 0))
+fails = fails + rep("floor.frac", wt_eq(wn_floor_pos(3.9), 3))
+fails = fails + rep("le16.low", wt_eq(wt_at(wn_le16(258), 0), 2))
+fails = fails + rep("le16.high", wt_eq(wt_at(wn_le16(258), 1), 1))
+fails = fails + rep("le16.neg", wt_same(wn_le16(0 - 1), [255, 255]))
+fails = fails + rep("le32.one", wt_same(wn_le32(1), [1, 0, 0, 0]))
+fails = fails + rep("le32.neg", wt_same(wn_le32(0 - 1), [255, 255, 255, 255]))
+fails = fails + rep("le32.max", wt_same(wn_le32(4294967295), [255, 255, 255, 255]))
+fails = fails + rep("le64.one", wt_same(wn_le64(1), [1, 0, 0, 0, 0, 0, 0, 0]))
+fails = fails + rep("le64.base", wt_same(wn_le64(5368709120), [0, 0, 0, 64, 1, 0, 0, 0]))
+fails = fails + rep("le64.pair", wt_same(wn_le64_pair(2, 3), [2, 0, 0, 0, 3, 0, 0, 0]))
+fails = fails + rep("put.bytes", wt_same(wn_put([1], [2, 3]), [1, 2, 3]))
+fails = fails + rep("ascii.bytes", wt_same(wn_ascii("AB"), [65, 66]))
+fails = fails + rep("str.round", wt_eq(wn_cmp(wn_str(wn_ascii("Demo.App")), "Demo.App"), 0))
+fails = fails + rep("str.high", wt_eq(wt_at(wn_ascii(wn_str([200])), 0), 200))
+fails = fails + rep("slice.len", wt_eq(len(wn_slice([1, 2, 3, 4], 1, 3)), 2))
+fails = fails + rep("slice.first", wt_eq(wt_at(wn_slice([1, 2, 3, 4], 1, 3), 0), 2))
+fails = fails + rep("slice.clamp", wt_eq(len(wn_slice([1, 2], 1, 9)), 1))
+fails = fails + rep("strslice.len", wt_eq(len(wn_strslice("abcdef", 1, 4)), 3))
+fails = fails + rep("bytes.ok", wt_eq(wn_bytes_ok([0, 255, 128]), 1))
+fails = fails + rep("bytes.over", wt_eq(wn_bytes_ok([256]), 0))
+fails = fails + rep("bytes.neg", wt_eq(wn_bytes_ok([0 - 1]), 0))
+fails = fails + rep("align.exact", wt_eq(wn_align_up(512, 512), 512))
+fails = fails + rep("align.over", wt_eq(wn_align_up(513, 512), 1024))
+fails = fails + rep("align.small", wt_eq(wn_align_up(4, 512), 512))
+fails = fails + rep("align.zero", wt_eq(wn_align_up(0, 512), 0))
+fails = fails + rep("align.bad", wt_eq(wn_align_up(7, 0), 0))
+fails = fails + rep("hex2", wt_eq(wn_cmp(wn_hex2(255), "FF"), 0))
+fails = fails + rep("hex2.low", wt_eq(wn_cmp(wn_hex2(10), "0A"), 0))
+fails = fails + rep("hex8", wt_eq(wn_cmp(wn_hex8(2147942405), "0x80070005"), 0))
+fails = fails + rep("contains.yes", wt_eq(wn_contains("abcabc", "cab"), 1))
+fails = fails + rep("contains.no", wt_eq(wn_contains("abc", "cab"), 0))
+fails = fails + rep("cmp.lt", wt_eq(wn_cmp("abc", "abd"), 0 - 1))
+fails = fails + rep("cmp.prefix", wt_eq(wn_cmp("ab", "abc"), 0 - 1))
+fails = fails + rep("cmp.eq", wt_eq(wn_cmp("same", "same"), 0))
+fails = fails + rep("page.bytes", wt_eq(wn_page_bytes(), 4096))
+fails = fails + rep("file.align", wt_eq(wn_file_align(), 512))
+fails = fails + rep("sect.align", wt_eq(wn_sect_align(), 4096))
+fails = fails + rep("max.sections", wt_eq(wn_max_sections(), 96))
+fails = fails + rep("max.path", wt_eq(wn_max_path(), 260))
+
+// --- UTF-16LE -------------------------------------------------------------
+fails = fails + rep("text.ok", wt_eq(wn_text_ok("Demo"), 1))
+fails = fails + rep("text.tab", wt_eq(wn_text_ok("a\tb"), 0))
+fails = fails + rep("text.high", wt_eq(wn_text_ok(wn_str([200])), 0))
+fails = fails + rep("utf16.len", wt_eq(wn_utf16_len("AB"), 4))
+fails = fails + rep("utf16.empty", wt_eq(len(wn_utf16("")), 0))
+fails = fails + rep("utf16.bytes", wt_same(wn_utf16("AB"), [65, 0, 66, 0]))
+fails = fails + rep("utf16.hi.zero", wt_eq(wt_at(wn_utf16("A"), 1), 0))
+fails = fails + rep("utf16.bad", wt_eq(len(wn_utf16(wn_str([200]))), 0))
+fails = fails + rep("utf16.ok", wt_eq(wn_utf16_ok([65, 0, 66, 0]), 1))
+fails = fails + rep("utf16.odd", wt_eq(wn_utf16_ok([65, 0, 66]), 0))
+fails = fails + rep("utf16.wide", wt_eq(wn_utf16_ok([65, 1]), 0))
+fails = fails + rep("utf16.units", wt_eq(wn_utf16_units([65, 0, 66, 0]), 2))
+fails = fails + rep("utf16.back", wt_eq(wn_cmp(wn_utf16_str([65, 0, 66, 0]), "AB"), 0))
+fails = fails + rep("utf16.back.bad", wt_eq(len(wn_utf16_str([65])), 0))
+fails = fails + rep("upper.mixed", wt_eq(wn_cmp(wn_upper("aBc9"), "ABC9"), 0))
+
+// --- environment blocks ---------------------------------------------------
+fails = fails + rep("env.key.ok", wt_eq(wn_env_key_ok("PATH"), 1))
+fails = fails + rep("env.key.empty", wt_eq(wn_env_key_ok(""), 0))
+fails = fails + rep("env.key.equals", wt_eq(wn_env_key_ok("A=B"), 0))
+fails = fails + rep("env.split.key", wt_eq(wn_cmp(wn_env_key("A=B"), "A"), 0))
+fails = fails + rep("env.split.value", wt_eq(wn_cmp(wn_env_value("A=bc"), "bc"), 0))
+fails = fails + rep("env.item.ok", wt_eq(wn_env_item_ok("A=1"), 1))
+fails = fails + rep("env.item.noeq", wt_eq(wn_env_item_ok("A1"), 0))
+fails = fails + rep("env.entry.len", wt_eq(len(wn_env_entry("A=1")), 8))
+fails = fails + rep("env.entry.bad", wt_eq(len(wn_env_entry("A1")), 0))
+hold env1 = wn_env_block("B=2\na=1")
+fails = fails + rep("env.block.len", wt_eq(len(env1), 20))
+fails = fails + rep("env.block.sorted", wt_eq(wt_u16(env1, 0), 97))
+fails = fails + rep("env.block.second", wt_eq(wt_u16(env1, 8), 66))
+fails = fails + rep("env.block.tail", wt_eq(wt_u32(env1, 16), 0))
+fails = fails + rep("env.block.empty", wt_same(wn_env_block(""), [0, 0, 0, 0]))
+fails = fails + rep("env.block.bad", wt_eq(len(wn_env_block("B=2\nnokey")), 0))
+fails = fails + rep("env.sort.text", wt_eq(wn_cmp(wn_env_sorted_text("b=2\nA=1"), "A=1\nb=2"), 0))
+fails = fails + rep("env.items", wt_eq(wn_item_count("a\nb\nc"), 3))
+fails = fails + rep("env.items.none", wt_eq(wn_item_count(""), 0))
+fails = fails + rep("env.start", wt_eq(wn_item_start("ab\ncd", 1), 3))
+fails = fails + rep("env.end", wt_eq(wn_item_end("ab\ncd", 0), 2))
+
+// --- command lines --------------------------------------------------------
+fails = fails + rep("quote.plain", wt_eq(wn_cmp(wn_quote_arg("plain"), "plain"), 0))
+fails = fails + rep("quote.empty", wt_eq(len(wn_quote_arg("")), 2))
+fails = fails + rep("quote.space", wt_eq(len(wn_quote_arg("a b")), 5))
+fails = fails + rep("quote.space.edge", wt_eq(wt_at(wn_ascii(wn_quote_arg("a b")), 0), 34))
+fails = fails + rep("quote.quote", wt_eq(len(wn_quote_arg("a\"b")), 6))
+fails = fails + rep("quote.trailing", wt_eq(len(wn_quote_arg("tail\\")), 5))
+fails = fails + rep("quote.slash.quote", wt_eq(len(wn_quote_arg("x\\\"y")), 8))
+fails = fails + rep("cmd.single", wt_eq(wn_cmp(wn_cmdline("plain"), "plain"), 0))
+fails = fails + rep("cmd.two", wt_eq(len(wn_cmdline("a\nb")), 3))
+fails = fails + rep("cmd.empty.arg", wt_eq(wt_at(wn_ascii(wn_cmdline("\nb")), 0), 34))
+fails = fails + rep("cmd.count", wt_eq(wn_item_count("a\nb\nc"), 3))
+
+// --- registry -------------------------------------------------------------
+fails = fails + rep("hive.hklm", wt_eq(wn_hive("HKLM"), 2147483650))
+fails = fails + rep("hive.long", wt_eq(wn_hive("HKEY_CURRENT_USER"), 2147483649))
+fails = fails + rep("hive.hkcr", wt_eq(wn_hive("HKCR"), 2147483648))
+fails = fails + rep("hive.bad", wt_eq(wn_hive("HKXY"), 0))
+fails = fails + rep("hive.name", wt_eq(wn_cmp(wn_hive_name(2147483653), "HKCC"), 0))
+fails = fails + rep("hive.name.bad", wt_eq(len(wn_hive_name(1)), 0))
+fails = fails + rep("reg.type.sz", wt_eq(wn_reg_type(1), 1))
+fails = fails + rep("reg.type.qword", wt_eq(wn_reg_type(11), 1))
+fails = fails + rep("reg.type.bad", wt_eq(wn_reg_type(9), 0))
+fails = fails + rep("reg.key.ok", wt_eq(wn_reg_key_ok("Software\\Microsoft"), 1))
+fails = fails + rep("reg.key.lead", wt_eq(wn_reg_key_ok("\\Software"), 0))
+fails = fails + rep("reg.key.trail", wt_eq(wn_reg_key_ok("Software\\"), 0))
+fails = fails + rep("reg.key.double", wt_eq(wn_reg_key_ok("Soft\\\\ware"), 0))
+fails = fails + rep("dec.digits", wt_eq(wn_dec("2048"), 2048))
+fails = fails + rep("dec.bad", wt_eq(wn_dec("2x"), 0 - 1))
+fails = fails + rep("hexval.upper", wt_eq(wn_hexval(70), 15))
+fails = fails + rep("hexval.lower", wt_eq(wn_hexval(97), 10))
+fails = fails + rep("hexval.bad", wt_eq(wn_hexval(122), 0 - 1))
+fails = fails + rep("unhex", wt_same(wn_unhex("0aFF"), [10, 255]))
+fails = fails + rep("unhex.odd", wt_eq(len(wn_unhex("abc")), 0))
+fails = fails + rep("unhex.bad", wt_eq(len(wn_unhex("zz")), 0))
+fails = fails + rep("reg.sz", wt_same(wn_reg_value(1, "ab"), [97, 0, 98, 0, 0, 0]))
+fails = fails + rep("reg.dword", wt_same(wn_reg_value(4, "256"), [0, 1, 0, 0]))
+fails = fails + rep("reg.qword", wt_same(wn_reg_value(11, "5"), [5, 0, 0, 0, 0, 0, 0, 0]))
+fails = fails + rep("reg.binary", wt_same(wn_reg_value(3, "0aFF"), [10, 255]))
+fails = fails + rep("reg.multi", wt_same(wn_reg_value(7, "a;b"), [97, 0, 0, 0, 98, 0, 0, 0, 0, 0]))
+fails = fails + rep("reg.dword.bad", wt_eq(len(wn_reg_value(4, "abc")), 0))
+fails = fails + rep("reg.dword.over", wt_eq(len(wn_reg_value(4, "4294967296")), 0))
+fails = fails + rep("reg.type.unknown", wt_eq(len(wn_reg_value(9, "x")), 0))
+
+// --- HRESULT --------------------------------------------------------------
+fails = fails + rep("hr.5", wt_eq(wn_hr(5), 2147942405))
+fails = fails + rep("hr.zero", wt_eq(wn_hr(0), 0))
+fails = fails + rep("hr.neg", wt_eq(wn_hr(0 - 1), 0 - 1))
+fails = fails + rep("hr.over", wt_eq(wn_hr(70000), 0))
+fails = fails + rep("hr.ok.zero", wt_eq(wn_hr_ok(0), 1))
+fails = fails + rep("hr.ok.fail", wt_eq(wn_hr_ok(wn_hr(5)), 0))
+fails = fails + rep("hr.ok.neg", wt_eq(wn_hr_ok(0 - 1), 0))
+fails = fails + rep("hr.hex.len", wt_eq(len(wn_hr_hex(wn_hr(5))), 10))
+fails = fails + rep("hr.hex.text", wt_eq(wn_cmp(wn_hr_hex(wn_hr(5)), "0x80070005"), 0))
+fails = fails + rep("err.5", wt_eq(wn_cmp(wn_error_text(5), "access denied"), 0))
+fails = fails + rep("err.2", wt_eq(len(wn_error_text(2)), 14))
+fails = fails + rep("err.unknown", wt_eq(len(wn_error_text(9999)), 13))
+
+// --- security identifiers -------------------------------------------------
+fails = fails + rep("sid.system.ok", wt_eq(wn_sid_ok("S-1-5-18"), 1))
+fails = fails + rep("sid.system.subs", wt_eq(wn_sid_subs("S-1-5-18"), 1))
+fails = fails + rep("sid.system.size", wt_eq(wn_sid_size("S-1-5-18"), 12))
+fails = fails + rep("sid.system.bin", wt_eq(len(wn_sid_bin("S-1-5-18")), 12))
+fails = fails + rep("sid.system.rev", wt_eq(wt_at(wn_sid_bin("S-1-5-18"), 0), 1))
+fails = fails + rep("sid.system.count", wt_eq(wt_at(wn_sid_bin("S-1-5-18"), 1), 1))
+fails = fails + rep("sid.system.auth", wt_eq(wt_at(wn_sid_bin("S-1-5-18"), 7), 5))
+fails = fails + rep("sid.system.sub", wt_eq(wt_at(wn_sid_bin("S-1-5-18"), 8), 18))
+fails = fails + rep("sid.admins.ok", wt_eq(wn_sid_ok("S-1-5-21-1004336348-1177238915-682003330-512"), 1))
+fails = fails + rep("sid.admins.subs", wt_eq(wn_sid_subs("S-1-5-21-1004336348-1177238915-682003330-512"), 5))
+fails = fails + rep("sid.admins.size", wt_eq(wn_sid_size("S-1-5-21-1004336348-1177238915-682003330-512"), 28))
+fails = fails + rep("sid.admins.first", wt_eq(wt_at(wn_sid_bin("S-1-5-21-1004336348-1177238915-682003330-512"), 8), 21))
+fails = fails + rep("sid.admins.round", wt_eq(wn_cmp(wn_sid_text(wn_sid_bin("S-1-5-21-1004336348-1177238915-682003330-512")), "S-1-5-21-1004336348-1177238915-682003330-512"), 0))
+fails = fails + rep("sid.rev.bad", wt_eq(wn_sid_ok("S-2-5-1"), 0))
+fails = fails + rep("sid.empty", wt_eq(wn_sid_ok(""), 0))
+fails = fails + rep("sid.trail", wt_eq(wn_sid_ok("S-1-5-"), 0))
+fails = fails + rep("sid.many", wt_eq(wn_sid_ok("S-1-5-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1"), 0))
+fails = fails + rep("sid.size.bad", wt_eq(wn_sid_size("nope"), 0))
+fails = fails + rep("sid.text.empty", wt_eq(len(wn_sid_text([])), 0))
+fails = fails + rep("sid.text.short", wt_eq(len(wn_sid_text([1, 0])), 0))
+
+// --- PE/COFF --------------------------------------------------------------
+fails = fails + rep("machine.x64", wt_eq(wn_machine("x64"), 34404))
+fails = fails + rep("machine.amd64", wt_eq(wn_machine("amd64"), 34404))
+fails = fails + rep("machine.x86", wt_eq(wn_machine("x86"), 332))
+fails = fails + rep("machine.arm64", wt_eq(wn_machine("arm64"), 43620))
+fails = fails + rep("machine.bad", wt_eq(wn_machine("mips"), 0))
+fails = fails + rep("machine.ok", wt_eq(wn_machine_ok(34404), 1))
+fails = fails + rep("machine.notok", wt_eq(wn_machine_ok(1), 0))
+fails = fails + rep("machine.name", wt_eq(wn_cmp(wn_machine_name(43620), "arm64"), 0))
+fails = fails + rep("machine.name.bad", wt_eq(len(wn_machine_name(7)), 0))
+fails = fails + rep("subsystem.console", wt_eq(wn_subsystem("console"), 3))
+fails = fails + rep("subsystem.gui", wt_eq(wn_subsystem("windows"), 2))
+fails = fails + rep("subsystem.bad", wt_eq(wn_subsystem("efi"), 0))
+fails = fails + rep("char.file", wt_eq(wn_file_char(), 34))
+fails = fails + rep("char.dll", wt_eq(wn_dll_char(), 352))
+fails = fails + rep("char.code", wt_eq(wn_code_char(), 1610612768))
+fails = fails + rep("char.data", wt_eq(wn_data_char(), 3221225536))
+hold dos = wn_dos_header()
+fails = fails + rep("dos.len", wt_eq(len(dos), 64))
+fails = fails + rep("dos.magic", wt_eq(dos[0] + dos[1], 167))
+fails = fails + rep("dos.lfanew", wt_eq(wt_u32(dos, 60), 128))
+fails = fails + rep("dos.pages", wt_eq(wt_u16(dos, 2), 144))
+hold coff = wn_coff_header(34404, 2, 1511710493, 240, 34)
+fails = fails + rep("coff.len", wt_eq(len(coff), 20))
+fails = fails + rep("coff.machine", wt_eq(wt_u16(coff, 0), 34404))
+fails = fails + rep("coff.sections", wt_eq(wt_u16(coff, 2), 2))
+fails = fails + rep("coff.stamp", wt_eq(wt_u32(coff, 4), 1511710493))
+fails = fails + rep("coff.optsize", wt_eq(wt_u16(coff, 16), 240))
+fails = fails + rep("coff.chars", wt_eq(wt_u16(coff, 18), 34))
+hold opt = wn_opt_header64(4096, 5368709120, 512, 8192, 512, 3)
+fails = fails + rep("opt.len", wt_eq(len(opt), 240))
+fails = fails + rep("opt.magic", wt_eq(wt_u16(opt, 0), 523))
+fails = fails + rep("opt.linker", wt_eq(opt[2], 14))
+fails = fails + rep("opt.entry", wt_eq(wt_u32(opt, 16), 4096))
+fails = fails + rep("opt.base.low", wt_eq(wt_u32(opt, 24), 1073741824))
+fails = fails + rep("opt.base.high", wt_eq(wt_u32(opt, 28), 1))
+fails = fails + rep("opt.sect.align", wt_eq(wt_u32(opt, 32), 4096))
+fails = fails + rep("opt.file.align", wt_eq(wt_u32(opt, 36), 512))
+fails = fails + rep("opt.os", wt_eq(wt_u16(opt, 40), 6))
+fails = fails + rep("opt.image.size", wt_eq(wt_u32(opt, 56), 8192))
+fails = fails + rep("opt.headers", wt_eq(wt_u32(opt, 60), 512))
+fails = fails + rep("opt.checksum.zero", wt_eq(wt_u32(opt, 64), 0))
+fails = fails + rep("opt.subsystem", wt_eq(wt_u16(opt, 68), 3))
+fails = fails + rep("opt.dllchar", wt_eq(wt_u16(opt, 70), 352))
+fails = fails + rep("opt.stack", wt_eq(wt_u32(opt, 72), 1048576))
+fails = fails + rep("opt.nrva", wt_eq(wt_u32(opt, 108), 16))
+fails = fails + rep("opt.dirs.zero", wt_eq(wt_u32(opt, 112), 0))
+hold sect = wn_section(".text", 4, 4096, 512, 512, 1610612768)
+fails = fails + rep("sect.len", wt_eq(len(sect), 40))
+fails = fails + rep("sect.name", wt_eq(wn_cmp(wn_strslice(wn_str(sect), 0, 5), ".text"), 0))
+fails = fails + rep("sect.name.pad", wt_eq(sect[5], 0))
+fails = fails + rep("sect.vsize", wt_eq(wt_u32(sect, 8), 4))
+fails = fails + rep("sect.rva", wt_eq(wt_u32(sect, 12), 4096))
+fails = fails + rep("sect.rawsize", wt_eq(wt_u32(sect, 16), 512))
+fails = fails + rep("sect.rawptr", wt_eq(wt_u32(sect, 20), 512))
+fails = fails + rep("sect.chars", wt_eq(wt_u32(sect, 36), 1610612768))
+fails = fails + rep("sect.longname", wt_eq(len(wn_section(".verylong", 1, 1, 1, 1, 0)), 0))
+fails = fails + rep("ck.empty", wt_eq(wn_pe_checksum([]), 0))
+fails = fails + rep("ck.two", wt_eq(wn_pe_checksum([1, 0]), 3))
+fails = fails + rep("ck.odd", wt_eq(wn_pe_checksum([255]), 256))
+fails = fails + rep("ck.fold", wt_eq(wn_pe_checksum([255, 255]), 2))
+hold patch = wn_patch32([0, 0, 0, 0, 0], 1, 258)
+fails = fails + rep("patch.low", wt_eq(patch[1], 2))
+fails = fails + rep("patch.high", wt_eq(patch[2], 1))
+fails = fails + rep("patch.tail", wt_eq(patch[4], 0))
+hold code = []
+code = push(code, 176)
+code = push(code, 1)
+code = push(code, 0)
+code = push(code, 195)
+hold img = wn_pe64(code, 5368709120)
+fails = fails + rep("pe.len", wt_eq(len(img), 1024))
+fails = fails + rep("pe.mz", wt_eq(img[0] + img[1], 167))
+fails = fails + rep("pe.lfanew", wt_eq(wt_u32(img, 60), 128))
+fails = fails + rep("pe.signature", wt_eq(wt_u32(img, 128), 17744))
+fails = fails + rep("pe.machine", wt_eq(wt_u16(img, 132), 34404))
+fails = fails + rep("pe.sections", wt_eq(wt_u16(img, 134), 1))
+fails = fails + rep("pe.optsize", wt_eq(wt_u16(img, 148), 240))
+fails = fails + rep("pe.filechar", wt_eq(wt_u16(img, 150), 34))
+fails = fails + rep("pe.magic", wt_eq(wt_u16(img, 152), 523))
+fails = fails + rep("pe.entry", wt_eq(wt_u32(img, 168), 4096))
+fails = fails + rep("pe.base.low", wt_eq(wt_u32(img, 176), 1073741824))
+fails = fails + rep("pe.base.high", wt_eq(wt_u32(img, 180), 1))
+fails = fails + rep("pe.image.size", wt_eq(wt_u32(img, 208), 8192))
+fails = fails + rep("pe.headers", wt_eq(wt_u32(img, 212), 512))
+fails = fails + rep("pe.subsystem", wt_eq(wt_u16(img, 220), 3))
+fails = fails + rep("pe.dllchar", wt_eq(wt_u16(img, 222), 352))
+fails = fails + rep("pe.nrva", wt_eq(wt_u32(img, 260), 16))
+fails = fails + rep("pe.sect.rva", wt_eq(wt_u32(img, 404), 4096))
+fails = fails + rep("pe.sect.rawptr", wt_eq(wt_u32(img, 412), 512))
+fails = fails + rep("pe.sect.chars", wt_eq(wt_u32(img, 428), 1610612768))
+fails = fails + rep("pe.code0", wt_eq(img[512], 176))
+fails = fails + rep("pe.code3", wt_eq(img[515], 195))
+fails = fails + rep("pe.pad", wt_eq(img[516] + img[1023], 0))
+hold stored_ck = wt_u32(img, 216)
+fails = fails + rep("pe.checksum.at", wt_eq(wt_u32(img, 216), wn_pe_checksum(wt_zero32(img, 216))))
+fails = fails + rep("pe.checksum.nonzero", wt_eq(stored_ck > 0, 1))
+fails = fails + rep("pe.empty", wt_eq(len(wn_pe64([], 5368709120)), 0))
+fails = fails + rep("pe.badbase", wt_eq(len(wn_pe64([1], 0)), 0))
+fails = fails + rep("pe.badbyte", wt_eq(len(wn_pe64([300], 5368709120)), 0))
+fails = fails + rep("pe.entry.rva", wt_eq(wn_entry_rva(), 4096))
+hold desc = wn_import_desc(4096, 8192, 12288)
+fails = fails + rep("import.len", wt_eq(len(desc), 20))
+fails = fails + rep("import.ilt", wt_eq(wt_u32(desc, 0), 4096))
+fails = fails + rep("import.stamp", wt_eq(wt_u32(desc, 4), 0))
+fails = fails + rep("import.name", wt_eq(wt_u32(desc, 12), 8192))
+fails = fails + rep("import.iat", wt_eq(wt_u32(desc, 16), 12288))
+fails = fails + rep("thunk.name", wt_same(wn_thunk_name(8192), [0, 32, 0, 0, 0, 0, 0, 0]))
+hold ord = wn_thunk_ord(7)
+fails = fails + rep("thunk.ord.low", wt_eq(ord[0], 7))
+fails = fails + rep("thunk.ord.flag", wt_eq(ord[7], 128))
+fails = fails + rep("thunk.ord.mid", wt_eq(ord[4] + ord[5] + ord[6], 0))
+fails = fails + rep("thunk.ord.bad", wt_eq(len(wn_thunk_ord(70000)), 0))
+fails = fails + rep("hint.len", wt_eq(len(wn_hint_name(3, "GetStdHandle")), 15))
+fails = fails + rep("hint.value", wt_eq(wt_u16(wn_hint_name(3, "GetStdHandle"), 0), 3))
+fails = fails + rep("hint.name", wt_eq(wt_at(wn_hint_name(3, "Go"), 2), 71))
+fails = fails + rep("hint.tail", wt_eq(wt_at(wn_hint_name(3, "Go"), 4), 0))
+
+// --- SxS manifest ---------------------------------------------------------
+fails = fails + rep("xml.escape.amp", wt_eq(wn_cmp(wn_xml_escape("a&b"), "a&amp;b"), 0))
+fails = fails + rep("xml.escape.lt", wt_eq(len(wn_xml_escape("<")), 4))
+fails = fails + rep("xml.escape.plain", wt_eq(len(wn_xml_escape("abc")), 3))
+fails = fails + rep("quad.pad", wt_eq(wn_cmp(wn_version_quad("1.2"), "1.2.0.0"), 0))
+fails = fails + rep("quad.exact", wt_eq(wn_cmp(wn_version_quad("1.2.3.4"), "1.2.3.4"), 0))
+fails = fails + rep("quad.long", wt_eq(len(wn_version_quad("1.2.3.4.5")), 0))
+fails = fails + rep("quad.letters", wt_eq(len(wn_version_quad("a.b")), 0))
+hold man = wn_manifest("Demo.App", "1.2", "x64")
+fails = fails + rep("man.len", wt_eq(len(man), 985))
+fails = fails + rep("man.ok", wt_eq(wn_manifest_ok(man), 1))
+fails = fails + rep("man.head", wt_eq(wt_at(wn_ascii(man), 0), 60))
+fails = fails + rep("man.identity", wt_eq(wn_contains(man, "name=\"Demo.App\""), 1))
+fails = fails + rep("man.quad", wt_eq(wn_contains(man, "version=\"1.2.0.0\""), 1))
+fails = fails + rep("man.arch", wt_eq(wn_contains(man, "processorArchitecture=\"amd64\""), 1))
+fails = fails + rep("man.invoker", wt_eq(wn_contains(man, "level=\"asInvoker\""), 1))
+fails = fails + rep("man.dpi", wt_eq(wn_contains(man, "permonitorv2"), 1))
+fails = fails + rep("man.close", wt_eq(wn_contains(man, "</assembly>"), 1))
+fails = fails + rep("man.x86", wt_eq(wn_contains(wn_manifest("A", "1.0", "x86"), "processorArchitecture=\"x86\""), 1))
+fails = fails + rep("man.arm64", wt_eq(wn_contains(wn_manifest("A", "1.0", "arm64"), "processorArchitecture=\"arm64\""), 1))
+fails = fails + rep("man.badarch", wt_eq(len(wn_manifest("A", "1.0", "mips64")), 0))
+fails = fails + rep("man.badname", wt_eq(len(wn_manifest("", "1.0", "x64")), 0))
+fails = fails + rep("man.badversion", wt_eq(len(wn_manifest("A", "x", "x64")), 0))
+fails = fails + rep("man.garbage", wt_eq(wn_manifest_ok("not a manifest at all"), 0))
+
+when fails == 0 {
+  show "windows-done"
+}
