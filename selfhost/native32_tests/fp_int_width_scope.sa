@@ -1,19 +1,8 @@
-// Scalar holds initialized by no-call run-time arithmetic and caller-stored
-// results from show-only arithmetic makes now live in fp_int_width_store.
-// This fixture guards integer list elements and arithmetic mixed with a call.
-make identity(n: num) -> num {
-  give n
-}
-make mixed_square(n: num) -> num {
-  give n * n + identity(n)
-}
-
+// Integer-list elements keep the 32-bit path in this slice: the element
+// expression is stored as one word even when the product leaves the 32-bit
+// range. Call-mixed arithmetic returns were widened separately (see
+// fp_int_width_call_give.sa); list-element widening is its own later slice.
 hold a = 46341
 hold b = 46341
 hold xs = [a * b]
 show xs[0]
-
-// A call-mixed give remains an integer result, even when its caller stores it.
-hold saved_mixed = mixed_square(46341)
-show saved_mixed
-show mixed_square(46341)

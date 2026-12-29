@@ -563,11 +563,11 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "streq_expr") == 1 { expected = 8664 }
       when string_eq(name, "streq_body") == 1 { expected = 8361 }
       when string_eq(name, "list_num") == 1 { expected = 8612 }
-      when string_eq(name, "list_body") == 1 { expected = 8500 }
+      when string_eq(name, "list_body") == 1 { expected = 8544 }
       when string_eq(name, "list_neg") == 1 { expected = 8800 }
       when string_eq(name, "list_expr") == 1 { expected = 8612 }
       when string_eq(name, "list_call") == 1 { expected = 8524 }
-      when string_eq(name, "list_index") == 1 { expected = 8564 }
+      when string_eq(name, "list_index") == 1 { expected = 8596 }
       when string_eq(name, "struct_num") == 1 { expected = 8559 }
       when string_eq(name, "struct_string") == 1 { expected = 8323 }
       when string_eq(name, "struct_nested") == 1 { expected = 8555 }
@@ -851,12 +851,18 @@ make xc_containers(d: str, arch: str) -> num {
     hold iw_run = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(iw_image)), kp_join(d, "fp_int_width.out"))
     hold iw_value = gl_assert_files_eq(kp_join(d, "fp_int_width.out"), "selfhost/native32_tests/fp_int_width.want", "run-time integer-width output matches the C oracle")
   }
-  // Integer-list elements, call-mixed make results and arithmetic mixed with
-  // calls remain pinned to their existing 32-bit path; the scalar/direct and
-  // eligible make-return cases above now match the C lane on all three targets.
-  hold iw_scope_size = 8252
-  when string_eq(arch, "i386") == 0 { iw_scope_size = 16444 }
+  // Integer-list elements remain pinned to their existing 32-bit path
+  // (fp_int_width_scope); call-mixed arithmetic returns in the guarded
+  // depth-0/acyclic shape now match the C lane on all three targets
+  // (fp_int_width_call_give, wired through the store checker below), as do
+  // the scalar/direct and eligible make-return cases above.
+  hold iw_scope_size = 8240
+  when string_eq(arch, "i386") == 0 { iw_scope_size = 16432 }
   hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
+  hold iw_cg_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_cg_size = 8572 }
+  when string_eq(arch, "riscv64") == 1 { iw_cg_size = 25256 }
+  hold iw_cg = xc_native_width_store("fp_int_width_call_give", "fp-int-width-call-give", iw_cg_size, d, arch, can_run)
   hold iw_store_size = 22868
   when string_eq(arch, "i386") == 1 { iw_store_size = 8668 }
   when string_eq(arch, "riscv64") == 1 { iw_store_size = 25256 }
