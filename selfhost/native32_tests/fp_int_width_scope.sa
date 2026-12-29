@@ -1,11 +1,35 @@
 // The shapes that stay on the 32-bit path after the widening slices:
 // bare-name and literal list elements store one 32-bit word, and a list
 // whose elements only name variables never widens. Run-time arithmetic
-// elements widen (fp_int_width_list.sa) and guarded call-mixed arithmetic
-// returns widen (fp_int_width_call_give.sa); this fixture pins the
-// remaining integer list boundary.
+// elements widen (fp_int_width_list.sa), guarded call-mixed arithmetic
+// returns widen (fp_int_width_call_give.sa), and in-body/multi-call
+// FP-operand sites widen (fp_int_width_body_calls.sa); this fixture pins
+// the remaining boundaries: bare-name/literal elements, a recursive
+// arithmetic give, and an in-body site whose callee chain reaches back
+// into the containing body.
 hold a = 46341
 hold b = 46341
 hold xs = [a, b]
 show xs[0] + xs[1]
 show len(xs)
+make grow(n: num) -> num {
+  when n <= 0 {
+    give 46341
+  }
+  give grow(n - 1) * 46341
+}
+show grow(1)
+make host(n: num) -> num {
+  when n <= 0 {
+    give 0
+  }
+  hold y = callee(n) * 46341
+  give y
+}
+make callee(n: num) -> num {
+  when n <= 0 {
+    give 46341
+  }
+  give host(n - 1) + 1
+}
+show host(2)

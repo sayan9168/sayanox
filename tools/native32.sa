@@ -20440,6 +20440,112 @@ make dbl_fp_arith_operand(text: str, fi: num) -> num {
   give 0
 }
 
+// The multi-call form of the FP-operand shape: EVERY call of fi in text
+// sits at bracket depth 0 and an arithmetic or comparison operator joins
+// the value at depth 0 -- `f() + f()`, or `f() + g()` seen from f, on one
+// line. Each operand pair the evaluator materializes is a fresh slot, so
+// several calls on one line are as safe as one, provided the caller-side
+// re-entrancy guard (fn_reaches, for in-body sites) passes.
+make dbl_fp_arith_operand_all(text: str, fi: num) -> num {
+  when text_has_logic(text) == 1 { give 0 }
+  hold total = dbl_line_calls_function(text, fi)
+  when total < 1 { give 0 }
+  hold fname = nth_field(fn_nametbl, fi)
+  hold fnlen = len(fname)
+  when fnlen == 0 { give 0 }
+  hold n = len(text)
+  hold quoted = 0
+  hold depth = 0
+  hold hasop = 0
+  hold foundcall = 0
+  hold i = 0
+  while i < n {
+    hold c = sx_index(text, i)
+    when quoted == 1 {
+      when c == 92 && i + 1 < n {
+        i = i + 1
+      } otherwise {
+        when c == 34 { quoted = 0 }
+      }
+    } otherwise {
+      when c == 34 {
+        quoted = 1
+      } otherwise {
+        when c == 40 {
+          depth = depth + 1
+        } otherwise {
+          when c == 41 {
+            depth = depth - 1
+          } otherwise {
+            when depth == 0 && (c == 43 || c == 42 || c == 47 || c == 37 || c == 45 || c == 60 || c == 62 || c == 61) {
+              hasop = 1
+            }
+            when depth == 0 && is_name_char(c) == 1 && (i == 0 || is_name_char(sx_index(text, i - 1)) == 0) {
+              hold j = i
+              while j < n && is_name_char(sx_index(text, j)) == 1 { j = j + 1 }
+              when j - i == fnlen && string_eq(sub(text, i, j), fname) == 1 {
+                hold k = j
+                while k < n && (sx_index(text, k) == 32 || sx_index(text, k) == 9) { k = k + 1 }
+                when k < n && sx_index(text, k) == 40 { foundcall = foundcall + 1 }
+              }
+              i = j - 1
+            }
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  when hasop == 1 && foundcall == total { give 1 }
+  give 0
+}
+
+// A `when` / `while` condition that consumes fi's result as an FP operand,
+// possibly inside a logic chain: split the condition at depth-0 `&&` /
+// `||` and require the FP-operand shape (one or several calls, all at
+// depth 0) in every term that calls fi. Short-circuiting keeps each term's
+// pending operand pair inside its own evaluation, exactly like a plain
+// condition.
+make dbl_cond_operand_ok(text: str, fi: num) -> num {
+  hold n = len(text)
+  hold quoted = 0
+  hold depth = 0
+  hold start = 0
+  hold found = 0
+  hold i = 0
+  while i <= n {
+    hold boundary = 0
+    when i == n { boundary = 1 }
+    when i < n {
+      hold c = sx_index(text, i)
+      when quoted == 1 {
+        when c == 92 && i + 1 < n {
+          i = i + 1
+        } otherwise {
+          when c == 34 { quoted = 0 }
+        }
+      } otherwise {
+        when c == 34 { quoted = 1 }
+        when c == 40 || c == 91 { depth = depth + 1 }
+        when c == 41 || c == 93 { depth = depth - 1 }
+        when depth == 0 && c == 38 && i + 1 < n && sx_index(text, i + 1) == 38 { boundary = 1 }
+        when depth == 0 && c == 124 && i + 1 < n && sx_index(text, i + 1) == 124 { boundary = 1 }
+      }
+    }
+    when boundary == 1 {
+      hold term = trim(sub(text, start, i))
+      when dbl_line_calls_function(term, fi) > 0 {
+        found = 1
+        when dbl_fp_arith_operand_all(term, fi) == 0 { give 0 }
+      }
+      start = i + 2
+      i = i + 1
+    }
+    i = i + 1
+  }
+  give found
+}
+
 // Does this body text call function gj anywhere? Line-wise reuse of the
 // call-site scanner the site-eligibility rule uses (strings excluded there).
 make fn_body_calls(text: str, gj: num) -> num {
@@ -20557,15 +20663,21 @@ make body_has_bad_mixed_give(text: str, fi: num) -> num {
 }
 
 // Only promote a run-time arithmetic return when every use is either a
-// whole-call `show`, a whole-call stored in a top-level scalar declaration or
-// assignment, or a top-level arithmetic/comparison expression that consumes the
-// call as an FP operand (`f() + 1`, `hold y = f() * 2`, `when f() + 1 > 0`).
-// The destination's kind is promoted by the next fixed-point scan, so the
-// caller copies the pair into an 8-byte slot instead of reinterpreting it as a
-// word. Function-local stores, list elements, logic chains, calls hidden in
-// another call's arguments and other call-site shapes keep the integer result
-// kind until widened; the top-level restriction on the mixed forms is what
-// keeps a pending static operand pair away from a body a call could re-enter.
+// whole-call `show`, a whole-call stored in a scalar declaration or
+// assignment, or an arithmetic/comparison expression that consumes the call
+// as an FP operand (`f() + 1`, `hold y = f() * 2`, `when f() + 1 > 0`), at
+// top level or inside a body, on one line or beside further calls
+// (`f() + f()`), and in a `when`/`while` condition possibly inside a logic
+// chain. The destination's kind is promoted by the next fixed-point scan,
+// so the caller copies the pair into an 8-byte slot instead of
+// reinterpreting it as a word. List elements, calls hidden in another
+// call's arguments or a group, and other call-site shapes keep the integer
+// result kind. FP-operand sites inside a body additionally require that
+// the callee chain cannot re-enter that body (`fn_reaches`): the pending
+// operand pair is a static slot, and a re-entrant evaluation of the same
+// site would overwrite it. Whole-call sites copy the result out before
+// anything else runs, so they need no such guard (whole-call `show` in a
+// body was always accepted).
 make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
   when fi < 0 { give 0 }
   hold seen = 0
@@ -20584,38 +20696,58 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
       pos = pos + 1
       hold line = trim(dbl_strip_comment(raw))
       when len(line) > 0 && starts(line, "make ") == 0 && dbl_line_calls_function(line, fi) > 0 {
-        hold call_count = dbl_line_calls_function(line, fi)
         seen = 1
-        when call_count != 1 { give 0 }
         hold accepted = 0
+        // In-body FP-operand sites hold a pending static operand pair while
+        // the callee runs; they are safe only when the callee chain cannot
+        // re-enter this body and re-evaluate the same site. Top-level sites
+        // have no body to re-enter. Whole-call sites copy the result out
+        // first and need no guard.
+        hold reach_bad = 0
+        when scope > 0 && fn_reaches(fi, scope - 1) == 1 { reach_bad = 1 }
         when starts(line, "show ") == 1 {
           hold show_value = trim(sub(line, 5, len(line)))
           when dbl_whole_call(show_value) == fi { accepted = 1 }
-          when accepted == 0 && scope == 0 && dbl_fp_arith_operand(show_value, fi) == 1 { accepted = 1 }
+          when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(show_value, fi) == 1 { accepted = 1 }
         }
-        when starts(line, "hold ") == 1 && scope == 0 {
+        when starts(line, "hold ") == 1 {
           hold rest = trim(sub(line, 5, len(line)))
           hold nm = first_word(rest)
           hold after = trim(sub(rest, len(nm), len(rest)))
-          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
-            hold assigned = trim(sub(after, 1, len(after)))
-            when dbl_whole_call(assigned) == fi { accepted = 1 }
-            when accepted == 0 && dbl_fp_arith_operand(assigned, fi) == 1 { accepted = 1 }
+          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+            // A top-level destination must be a declared scalar slot; a
+            // `hold` in a body always declares a fresh scalar local here
+            // (a list RHS would put the call inside brackets and fail the
+            // operand shape below).
+            hold dest_ok = 0
+            when scope == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 { dest_ok = 1 }
+            when scope > 0 { dest_ok = 1 }
+            when dest_ok == 1 {
+              hold assigned = trim(sub(after, 1, len(after)))
+              when dbl_whole_call(assigned) == fi { accepted = 1 }
+              when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(assigned, fi) == 1 { accepted = 1 }
+            }
           }
         }
-        when scope == 0 && starts(line, "hold ") == 0 && starts(line, "show ") == 0 {
+        when starts(line, "hold ") == 0 && starts(line, "show ") == 0 && starts(line, "give ") == 0 {
           hold nm = first_word(line)
           hold after = trim(sub(line, len(nm), len(line)))
-          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 {
-            hold assigned = trim(sub(after, 1, len(after)))
-            when dbl_whole_call(assigned) == fi { accepted = 1 }
-            when accepted == 0 && dbl_fp_arith_operand(assigned, fi) == 1 { accepted = 1 }
+          when is_bare_name(nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+            hold dest_ok2 = 0
+            when scope == 0 && dbl_top_level_scalar_slot(nm, 0) == 1 { dest_ok2 = 1 }
+            when scope > 0 { dest_ok2 = 1 }
+            when dest_ok2 == 1 {
+              hold assigned = trim(sub(after, 1, len(after)))
+              when dbl_whole_call(assigned) == fi { accepted = 1 }
+              when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(assigned, fi) == 1 { accepted = 1 }
+            }
           }
         }
-        // A top-level `when` / `while` condition that joins the call to a value
-        // with an operator is the same FP-operand consumption: the comparison
-        // lowers through the target evaluator and the branch reads its 0/1.
-        when accepted == 0 && scope == 0 && (starts(line, "when ") == 1 || starts(line, "while ") == 1) {
+        // A `when` / `while` condition that joins the call to a value with
+        // an operator is the same FP-operand consumption, also inside a
+        // logic chain: the comparison lowers through the target evaluator
+        // and the branch reads its 0/1.
+        when accepted == 0 && (starts(line, "when ") == 1 || starts(line, "while ") == 1) {
           hold cpfx = 5
           when starts(line, "while ") == 1 { cpfx = 6 }
           hold ctext = trim(sub(line, cpfx, len(line)))
@@ -20623,7 +20755,15 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
             ctext = trim(sub(ctext, 0, len(ctext) - 1))
           }
           ctext = trim(ctext)
-          when dbl_fp_arith_operand(ctext, fi) == 1 { accepted = 1 }
+          when reach_bad == 0 && dbl_cond_operand_ok(ctext, fi) == 1 { accepted = 1 }
+        }
+        // A `give` that hands this call (beside arithmetic) to the caller
+        // consumes it the same way, under the same re-entrancy guard the
+        // call-mixed give rule applies to the giving body itself.
+        when accepted == 0 && scope > 0 && starts(line, "give ") == 1 {
+          hold gvtext = trim(sub(line, 5, len(line)))
+          when dbl_whole_call(gvtext) == fi { accepted = 1 }
+          when accepted == 0 && reach_bad == 0 && dbl_fp_arith_operand_all(gvtext, fi) == 1 { accepted = 1 }
         }
         when accepted == 0 { give 0 }
       }
