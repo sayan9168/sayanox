@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **142** Sayanox files directly under `stdlib/`:
-**101 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **143** Sayanox files directly under `stdlib/`:
+**102 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -63,6 +63,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/math_adv.sa` | complex (`ma_cadd`/`ma_cmul`), matrix (`ma_mmul`, `ma_transpose`, `ma_mdet2`, `ma_mat_inv2`) and statistics (`ma_mean`, `ma_median`, `ma_stddev`); integers in, division truncates toward zero, stddev integer-scaled | `selfhost/stdlib_math_adv_test.sa` |
 | `stdlib/money.sa` | exact decimal money helpers (`mo_*`) over `stdlib/decimal.sa`: packed amount lists, sum, largest-remainder allocation/split, tax/discount/rate rounding; never converts amounts through IEEE doubles | `selfhost/stdlib_library_pack_money_test.sa` |
 | `stdlib/net.sa` | strict IPv4/CIDR/hostname helpers plus bounded literal-IPv4 TCP/UDP sockets (`net_tcp_*`, `net_udp_*`, `net_socket_*`); process-backed API and Linux/Python capability boundary documented below | `selfhost/stdlib_net_socket_test.sa` |
+| `stdlib/notify.sa` | notification payload decisions (`nt_*`): title/body/tag validation and space collapsing (`nt_text_ok`, `nt_trim`, `nt_collapse`), the five levels and their names (`nt_priority_ok`, `nt_priority_name`/`nt_priority_of`, `nt_interrupts`), a one-line `1|priority|tag|title|body` record with escape-aware `nt_escape`/`nt_unescape`, `nt_record`/`nt_field`/`nt_parse_ok`/`nt_record_priority`, `{key}` template rendering, quiet hours (`nt_quiet_hour`, `nt_may_show`), a fixed-window limiter (`nt_window_hit`, `nt_rate_ok`), a djb2-style 32-bit dedup key and `nt_group_label`; no APNs/FCM/WebPush envelope, no channels, badges or receipts, no clock and no persistence | `selfhost/stdlib_notify_test.sa` |
 | `stdlib/num_util.sa` | 17 untyped numeric helpers (`nu_trunc`, `nu_floor`, `nu_ceil`, `nu_round`, `nu_frac`, `nu_min`, `nu_max`, `nu_mod_pos`, `nu_int_div`, `nu_wrap`, `nu_map_range`, `nu_avg`, `nu_median3`, `nu_pi`, `nu_deg2rad`, `nu_rad2deg`, `nu_turn`) | `selfhost/stdlib_modules_test.sa` |
 | `stdlib/path.sa` | lexical POSIX path normalization, joining and component extraction (`spath_*`); no filesystem access | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/process.sa` | shell-backed processes (`process_spawn`, `process_wait`, `process_kill`): pidfile spawn over `/bin/sh`, bounded liveness polling, signal range 1..64; exit status not captured for non-child jobs | `selfhost/stdlib_process_test.sa` |

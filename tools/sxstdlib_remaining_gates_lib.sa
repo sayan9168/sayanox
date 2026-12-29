@@ -287,7 +287,8 @@ make xq_test_platform(d: str) -> num {
   hold canvas = xr_three("selfhost/stdlib_canvas_test.sa", concat(d, "/canvas"), read_file("selfhost/stdlib_canvas.want"))
   hold security = xr_three("selfhost/stdlib_security_test.sa", concat(d, "/security"), read_file("selfhost/stdlib_security.want"))
   hold video = xr_three("selfhost/stdlib_video_test.sa", concat(d, "/video"), read_file("selfhost/stdlib_video.want"))
-  give xr_three("selfhost/stdlib_camera_test.sa", concat(d, "/camera"), read_file("selfhost/stdlib_camera.want"))
+  hold camera = xr_three("selfhost/stdlib_camera_test.sa", concat(d, "/camera"), read_file("selfhost/stdlib_camera.want"))
+  give xr_three("selfhost/stdlib_notify_test.sa", concat(d, "/notify"), read_file("selfhost/stdlib_notify.want"))
 }
 
 make xq_dispatch(name: str) -> num {
