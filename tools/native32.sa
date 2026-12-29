@@ -1925,7 +1925,7 @@ make emit_list_arg_literal(inner: str) -> num {
     when len(el) == 0 {
       hold empty_el = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list element"))
     }
-    when list_has_decimal(el) == 1 || expr_fp_walk(el) == 1 {
+    when list_has_decimal(el) == 1 || expr_fp_walk(el) == 1 || dbl_elem_wide(el) == 1 {
       isdbl = 1
     }
     n = n + 1
@@ -1985,7 +1985,7 @@ make emit_list_arg_literal(inner: str) -> num {
         }
       } otherwise {
         hold depair = 0
-        when expr_fp_walk(el2) == 1 {
+        when expr_fp_walk(el2) == 1 || dbl_elem_fp_ok(el2) == 1 {
           depair = emit_fp_expression(el2, 0)
         } otherwise {
           hold dee = emit_expression(el2)
@@ -6203,6 +6203,32 @@ make needs_fp_arith(t: str) -> num {
   give 0
 }
 
+// Does one run-time arithmetic list element widen the whole list to the
+// double kind, the way the scalar rule above widens a `hold`? The element
+// must carry a run-time arithmetic operator, hold no comparison token, and
+// pass the same no-call / no-logic / no-string-value guards as
+// `needs_fp_arith`. A bare name, a literal, a call or a comparison element
+// keeps the list on its existing integer path.
+make dbl_elem_wide(t: str) -> num {
+  when text_has_any_cmp(t) == 1 { give 0 }
+  when text_has_arith_op(t) == 0 { give 0 }
+  give needs_fp_arith(t)
+}
+
+// May this value be evaluated by the floating-point evaluator when it is
+// stored into a list that is already a double list? Run-time arithmetic
+// over integer operands is converted operand by operand, so a product such
+// as `a * b` keeps the C lane's double value instead of wrapping through a
+// 32-bit intermediate. Comparisons, logic chains and string values keep
+// their integer routes.
+make dbl_elem_fp_ok(t: str) -> num {
+  when text_has_logic(t) == 1 { give 0 }
+  when text_has_string_value(t) == 1 { give 0 }
+  when text_has_any_cmp(t) == 1 { give 0 }
+  when text_has_arith_op(t) == 0 { give 0 }
+  give 1
+}
+
 // Is there a comparison at the outer level? The condition path uses the
 // comparison itself as its branch result, rather than appending a truth test.
 make expr_has_cmp(t: str) -> num {
@@ -10155,7 +10181,7 @@ make emit_list_append(call: str, assigned: str) -> num {
     kind = 5
     hold pchecked = emit_checked_index(kind)
     hold ppair = 0
-    when expr_fp_walk(value) == 1 {
+    when expr_fp_walk(value) == 1 || dbl_elem_fp_ok(value) == 1 {
       ppair = emit_fp_expression(value, 0)
     } otherwise {
       hold pdone = emit_expression(value)
@@ -11819,7 +11845,7 @@ make emit_list_set(word: str, tail: str) -> num {
     when fn_active >= 0 && dynamic_len < 0 { kind = 6 }
     hold dchecked = emit_checked_index(kind)
     hold vpair = 0
-    when expr_fp_walk(value_text) == 1 {
+    when expr_fp_walk(value_text) == 1 || dbl_elem_fp_ok(value_text) == 1 {
       vpair = emit_fp_expression(value_text, 0)
     } otherwise {
       hold vdone = emit_expression(value_text)
@@ -12272,7 +12298,7 @@ make emit_statements() -> num {
               // An expression element: a double pair, or an integer expression
               // converted with x87 `fild`.
               hold depair = 0
-              when expr_fp_walk(deltext) == 1 {
+              when expr_fp_walk(deltext) == 1 || dbl_elem_fp_ok(deltext) == 1 {
                 depair = emit_fp_expression(deltext, 0)
               } otherwise {
                 hold dee = emit_expression(deltext)
@@ -20178,6 +20204,9 @@ make dbl_scan_calls(line: str, dv: str) -> num {
                         when len(dlp2) > 0 && dbl_expr_is_double(dlp2, dv) == 1 {
                           isdlist = 1
                         }
+                        when len(dlp2) > 0 && dbl_elem_wide(dlp2) == 1 {
+                          isdlist = 1
+                        }
                         dli2 = dlj2 + 1
                       }
                     }
@@ -20411,6 +20440,122 @@ make dbl_fp_arith_operand(text: str, fi: num) -> num {
   give 0
 }
 
+// Does this body text call function gj anywhere? Line-wise reuse of the
+// call-site scanner the site-eligibility rule uses (strings excluded there).
+make fn_body_calls(text: str, gj: num) -> num {
+  hold n = len(text)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when len(line) > 0 && dbl_line_calls_function(line, gj) > 0 { give 1 }
+  }
+  give 0
+}
+
+// Can `from_fi` reach `to_fi` through user-make calls, itself included? The
+// call-mixed give widening needs this: FP operand pairs are absolute data
+// slots allocated per emission site, so evaluating a give beside a call is
+// safe unless the call chain can re-enter the same body and overwrite the
+// pending operand with its own evaluation of the same slots.
+make fn_reaches(from_fi: num, to_fi: num) -> num {
+  when from_fi == to_fi { give 1 }
+  hold seen = []
+  seen = push(seen, from_fi)
+  hold queue = []
+  queue = push(queue, from_fi)
+  hold qh = 0
+  while qh < len(queue) {
+    hold cur = queue[qh]
+    qh = qh + 1
+    hold body = nth_part(fn_bodytbl, cur)
+    hold gj = 0
+    while gj < fn_count {
+      when gj != cur && fn_body_calls(body, gj) == 1 {
+        hold already = 0
+        hold si = 0
+        while si < len(seen) {
+          when seen[si] == gj { already = 1 }
+          si = si + 1
+        }
+        when already == 0 {
+          seen = push(seen, gj)
+          queue = push(queue, gj)
+          when gj == to_fi { give 1 }
+        }
+      }
+      gj = gj + 1
+    }
+  }
+  give 0
+}
+
+// The guarded call-mixed give shape: arithmetic with calls, no comparison,
+// logic chain or string value, and every call at bracket depth 0 naming a
+// numeric callee (a user make returning a number or double, `len` or
+// `string_eq` -- exactly the calls the FP evaluator materializes) whose call
+// chain cannot reach back into this body. Calls hidden in arguments, groups
+// or indexes keep the integer result kind, as do recursive shapes.
+make dbl_mixed_give_ok(t: str, fi: num) -> num {
+  when fi < 0 { give 0 }
+  when text_has_call(t) == 0 { give 0 }
+  when text_has_arith_op(t) == 0 { give 0 }
+  when text_has_logic(t) == 1 { give 0 }
+  when text_has_string_value(t) == 1 { give 0 }
+  when text_has_any_cmp(t) == 1 { give 0 }
+  when text_has_nested_cmp(t) == 1 { give 0 }
+  hold toks = tokenize(t)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold depth = 0
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    when string_eq(tk, "(") == 1 || string_eq(tk, "[") == 1 { depth = depth + 1 }
+    when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 { depth = depth - 1 }
+    when sx_index(tk, 0) == 118 && k + 1 < tn && string_eq(tok_at(toks, k + 1), "(") == 1 {
+      when depth != 0 { give 0 }
+      hold nm = sub(tk, 1, len(tk))
+      hold okc = 0
+      when string_eq(nm, "len") == 1 || string_eq(nm, "string_eq") == 1 { okc = 1 }
+      hold cfi = slot_of(fn_names, nm)
+      when cfi >= 0 && okc == 0 {
+        when fn_builtin[cfi] == 0 && fn_retstr[cfi] != 1 && fn_retstr[cfi] != 3 { okc = 1 }
+        when fn_reaches(cfi, fi) == 1 { give 0 }
+      }
+      when okc == 0 { give 0 }
+    }
+    k = k + 1
+  }
+  give 1
+}
+
+// Is a body hiding a call-mixed give in an unguarded shape? Every return site
+// must publish one shape, so one such give keeps the whole function integer.
+make body_has_bad_mixed_give(text: str, fi: num) -> num {
+  hold n = len(text)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "give ") == 1 {
+      hold gv = trim(sub(line, 5, len(line)))
+      when text_has_call(gv) == 1 && text_has_arith_op(gv) == 1 && dbl_mixed_give_ok(gv, fi) == 0 { give 1 }
+    }
+  }
+  give 0
+}
+
 // Only promote a run-time arithmetic return when every use is either a
 // whole-call `show`, a whole-call stored in a top-level scalar declaration or
 // assignment, or a top-level arithmetic/comparison expression that consumes the
@@ -20553,12 +20698,20 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
             while lli < lln {
               hold llj = list_element_end(llb, lli)
               hold lpiece = trim(sub(llb, lli, llj))
-              // Run-time integer arithmetic alone does NOT make a list a
-              // double list: its element width is a whole-scope decision, and
-              // recursive list paths are not re-entrant for a dynamic width.
               when len(lpiece) > 0 && dbl_expr_is_double(lpiece, dv) == 1 && slot_of(dv, nm) < 0 {
                 dv = concat(dv, concat(concat("|", nm), "=2|"))
                 hold lmark = dbl_scope_mark(sidx, nm, 2)
+                changed = 1
+              }
+              // Run-time integer arithmetic in an element widens the whole
+              // list too, under the same guards as the scalar `hold` rule:
+              // no comparison, no call, no logic chain and no string value.
+              // The elements are then evaluated operand-wise by the
+              // floating-point evaluator, so `a * b` keeps the C lane's
+              // double value instead of wrapping through a 32-bit word.
+              when len(lpiece) > 0 && slot_of(dv, nm) < 0 && dbl_elem_wide(lpiece) == 1 {
+                dv = concat(dv, concat(concat("|", nm), "=2|"))
+                hold lmarkw = dbl_scope_mark(sidx, nm, 2)
                 changed = 1
               }
               lli = llj + 1
@@ -20650,29 +20803,40 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
       }
       when fi >= 0 && starts(line, "give ") == 1 {
         hold gv = trim(sub(line, 5, len(line)))
-        // A `give` that mixes arithmetic with a call does not retype the body.
-        // Runtime-FP temporary pairs are static, and one call may re-enter the
-        // body and overwrite the value computed beside it.
+        // A `give` that mixes arithmetic with a call retypes the body only in
+        // the guarded shape dbl_mixed_give_ok accepts (depth-0 numeric calls
+        // that cannot reach back into this body; see fn_reaches). An unguarded
+        // mixed give keeps the whole function on the integer result shape.
         hold gv_mixed = 0
         when text_has_call(gv) == 1 && text_has_arith_op(gv) == 1 { gv_mixed = 1 }
+        hold gv_ok = 0
+        when gv_mixed == 1 && dbl_mixed_give_ok(gv, fi) == 1 { gv_ok = 1 }
+        hold gv_bad = 0
+        when gv_mixed == 1 && gv_ok == 0 { gv_bad = 1 }
         // Every return site must publish one shape. If another give mixes a
-        // call with arithmetic, keep this one on the same integer path too.
-        when gv_mixed == 0 && body_has_call_give(text) == 1 { gv_mixed = 1 }
+        // call with arithmetic in an unguarded shape, keep this one on the
+        // same integer path too.
+        when gv_mixed == 0 && body_has_bad_mixed_give(text, fi) == 1 { gv_bad = 1 }
         // A no-call run-time arithmetic give can use the double result ABI on
         // every target only when every caller consumes the whole call in `show`
         // or stores it in a top-level scalar slot that inference will widen.
         hold gv_double = dbl_expr_is_double(gv, dv)
-        when fn_retstr[fi] == 0 && gv_mixed == 0 && gv_double == 0 && text_has_any_cmp(gv) == 0 && needs_fp_arith(gv) == 1 {
+        when fn_retstr[fi] == 0 && gv_bad == 0 && gv_double == 0 && text_has_any_cmp(gv) == 0 && needs_fp_arith(gv) == 1 {
           hold give_call = body_has_any_call_give(text)
           when give_call == 0 && dbl_call_uses_show_or_top_level_store(fi) == 1 { gv_double = 1 }
         }
-        when fn_retstr[fi] == 0 && gv_mixed == 0 && gv_double == 1 {
+        // A guarded call-mixed give uses the same double result ABI under the
+        // same call-site rule.
+        when fn_retstr[fi] == 0 && gv_bad == 0 && gv_double == 0 && gv_ok == 1 {
+          when dbl_call_uses_show_or_top_level_store(fi) == 1 { gv_double = 1 }
+        }
+        when fn_retstr[fi] == 0 && gv_bad == 0 && gv_double == 1 {
           fn_retstr[fi] = 2
           changed = 1
         }
         // A `-> list` body that gives a double list makes every call to it a
         // double list expression, so the caller's hold marks with kind 2.
-        when fn_retstr[fi] == 3 && gv_mixed == 0 {
+        when fn_retstr[fi] == 3 && gv_bad == 0 {
           hold isdlist = 0
           when is_bare_name(gv) == 1 && slot_of(dv, gv) == 2 { isdlist = 1 }
           when len(gv) > 1 && sx_index(gv, 0) == 91 && sx_index(gv, len(gv) - 1) == 93 {
@@ -20885,7 +21049,7 @@ make emit_dbl_give(text: str) -> num {
   hold dslot = materialize_dbl_value(text)
   when dslot < 0 {
     hold give_arith = needs_fp_arith(text)
-    when expr_is_fp(text) == 1 || give_arith == 1 {
+    when expr_is_fp(text) == 1 || give_arith == 1 || dbl_mixed_give_ok(text, fn_active) == 1 {
       dslot = emit_fp_expression(text, 0)
     } otherwise {
       hold intdone = emit_expression(text)

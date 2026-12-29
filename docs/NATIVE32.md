@@ -704,8 +704,10 @@ the earlier single-token restriction.
 Cross-type assignment and using a string as a numeric value are rejected. `/`
 and fractional literals are floating-point: literal-only expressions fold on
 all targets, and the gated scalar runtime-FP contexts use the target paths
-above. Integer-list elements, call-mixed arithmetic and other ineligible call
-shapes retain their documented 32-bit behavior (see *Target and runtime
+above. Call-mixed arithmetic, bare-name/literal/call/comparison list
+elements and other ineligible call shapes retain their documented 32-bit
+behavior, while a guarded run-time arithmetic element widens the whole list
+to a double list (see *Target and runtime
 limits*). Broader double lists and uncovered composite expressions remain
 bounded by the refusals above.
 
@@ -837,9 +839,12 @@ compiler slice, not a claim of complete language or ABI coverage.
   in `show` or stores/assigns it directly to a top-level scalar slot, and no
   return path mixes arithmetic with a call. `fp_int_width.sa` and
   `fp_int_width_store.sa` check the supported contexts against the C-lane
-  oracle on all three targets; `fp_int_width_scope.sa` pins the intentionally
-  unchanged 32-bit behavior for integer-list elements, call-mixed arithmetic
-  and results from call-mixed/ineligible makes. Other call-site shapes and
+  oracle on all three targets; since 2026-12-28 a guarded call-mixed `give`
+  (depth-0 numeric calls that cannot re-enter the body) is widened too
+  (`fp_int_width_call_give.sa`); guarded run-time arithmetic list elements
+  widen the whole literal to a double list (`fp_int_width_list.sa`), and
+  `fp_int_width_scope.sa` pins the remaining 32-bit boundary: bare-name and
+  literal elements and ineligible shapes. Other call-site shapes and
   broader expression contexts remain outside the widening. This is not
   whole-scope integer retyping; existing double slots retain their established
   target-specific behavior. See [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
@@ -1080,7 +1085,10 @@ bytes on i386 (its run-time subtractions now use the x87 workspace) and 8308 on
 AArch64/RV64IM; the oracle is the C lane, asserted in the gate. The `fp_int_width.sa` and `fp_int_width_store.sa` regressions pin the direct,
 condition, scalar-hold/reassignment and eligible make-return/store cases against
 the C oracle on all three targets. `fp_int_width_scope.sa` verifies that
-integer-list elements and call-mixed arithmetic/results remain 32-bit. The
+bare-name/literal elements remain 32-bit, `fp_int_width_list.sa` checks the
+guarded arithmetic-element widening, and `fp_int_width_call_give.sa` checks
+the guarded call-mixed give widening against the C oracle on all three
+targets. The
 ELF64 images use the runtime-FP helper paths and run under `sxisaexec`. See
 [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
 
@@ -1352,8 +1360,14 @@ double result on all three targets for no-call scalar arithmetic used by direct
 `show`/numeric conditions, scalar holds/reassignment, and eligible arithmetic-
 only make results consumed by whole-call `show` or a top-level scalar store.
 `fp_int_width.sa` and `fp_int_width_store.sa` check that subset against the C
-oracle; `fp_int_width_scope.sa` pins integer-list elements, call-mixed
-arithmetic and ineligible make results to the existing 32-bit path. Other
+oracle; `fp_int_width_scope.sa` pins bare-name/literal elements to the
+existing 32-bit path; since 2026-12-28 guarded run-time arithmetic elements
+widen the whole list to a double list on all three targets
+(`fp_int_width_list.sa`), and guarded call-mixed gives (depth-0 numeric
+calls that cannot re-enter the body) also preserve the double result
+(`fp_int_width_call_give.sa`), while nested/recursive mixed gives,
+bare-name/literal/call/comparison list elements, struct-field lists and
+mixed gives reading a struct field stay 32-bit. Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
 131072-element list-heap bound,
