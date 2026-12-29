@@ -271,8 +271,10 @@ on all three targets (i386 8572); `fp_int_width_scope.sa` now pins only the
 integer-list boundary. Nested and recursive mixed gives (including
 `len(chr(...))` shapes), mixed gives reading a struct field, integer-list
 elements, in-body arithmetic call sites and multi-call lines stay 32-bit.
-Two existing fixtures widened with the rule (`list_body` pick, `list_index`
-choose; pins/goldens refreshed, outputs unchanged). See
+Existing fixtures widened with the rule (`list_body` pick, `list_index`
+choose, and the budget chains `chain2`/`chain3`/`chain8`; pins/goldens
+refreshed and the budget data compare exempted for the chains, outputs
+unchanged). See
 [the gate log](gate-logs/2026-12-28-r02-int-width-call-give.md). R02 remains
 open.
 

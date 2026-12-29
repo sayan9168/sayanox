@@ -34,17 +34,22 @@ shape:
 
 ## Side effects (audited, accepted)
 
-Two existing fixtures widened with the rule because their makes give
-`xs[0] + len(xs)` / `xs[pick] + len(xs)` under whole-call `show`
-sites: `list_body` (`pick`, i386 pin 8500 -> 8544) and `list_index`
-(`choose`, 8564 -> 8596), with AArch64/RV64IM goldens regenerated.
-Outputs are unchanged (small values); both fixtures were already in
-the runtime-FP family, so no cross-ISA data compare applied. Verified
-unchanged: `concat_len` (the `chr(...)` call sits inside `len(...)`
-arguments -- depth rule), `recursion`, `struct_num`, `struct_string`,
-`list_call` (cyclic gives -- reachability rule), `struct_string_frame`
-(its give reads string fields, which the existing string-value guard
-flags), and both `@budget` frame-refusal fixtures (same diagnostics).
+Existing fixtures that widened with the rule because their makes give
+a call beside arithmetic under whole-call `show` sites: `list_body`
+(`pick`, i386 pin 8500 -> 8544) and `list_index` (`choose`, 8564 ->
+8596), with AArch64/RV64IM goldens regenerated (both were already in
+the runtime-FP family, so no cross-ISA data compare applied); and the
+budget chain fixtures `chain2`/`chain3`/`chain8` (`give c() + 1`
+acyclic chains, i386 8236 -> 8496), which joined the seven
+runtime-width fixtures exempted from raw cross-ISA data comparison in
+`bg_cross_isa_data` (ELF64 helper-load headers validated instead, as
+for the four earlier no-call widenings). Outputs are unchanged
+everywhere (small values). Verified unchanged: `concat_len` (the
+`chr(...)` call sits inside `len(...)` arguments -- depth rule),
+`recursion`, `struct_num`, `struct_string`, `list_call` (cyclic gives
+-- reachability rule), `struct_string_frame` (its give reads string
+fields, which the existing string-value guard flags), and both
+`@budget` frame-refusal fixtures (same diagnostics).
 
 ## Still 32-bit in this slice
 
