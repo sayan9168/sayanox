@@ -291,7 +291,11 @@ make xq_test_platform(d: str) -> num {
   hold notify = xr_three("selfhost/stdlib_notify_test.sa", concat(d, "/notify"), read_file("selfhost/stdlib_notify.want"))
   hold bluetooth = xr_three("selfhost/stdlib_bluetooth_test.sa", concat(d, "/bluetooth"), read_file("selfhost/stdlib_bluetooth.want"))
   hold parallel = xr_three("selfhost/stdlib_parallel_test.sa", concat(d, "/parallel"), read_file("selfhost/stdlib_parallel.want"))
-  give xr_three("selfhost/stdlib_database_test.sa", concat(d, "/database"), read_file("selfhost/stdlib_database.want"))
+  hold database = xr_three("selfhost/stdlib_database_test.sa", concat(d, "/database"), read_file("selfhost/stdlib_database.want"))
+  when database != 0 {
+    give database
+  }
+  give xr_three("selfhost/stdlib_android_test.sa", concat(d, "/android"), read_file("selfhost/stdlib_android.want"))
 }
 
 make xq_dispatch(name: str) -> num {

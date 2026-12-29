@@ -1,0 +1,1278 @@
+// stdlib/android.sa -- Android build-surface checks and byte formats that do
+// not need a device: package/manifest validation, ABI and NDK triples, JNI
+// symbol mangling and type descriptors, a binary AndroidManifest.xml (AXML)
+// writer, a stored-entry ZIP writer, an APK builder, an AAB builder with its
+// BundleConfig.pb, and JDWP packet framing (prefix `ax_`).
+//
+// Everything here is a pure function over numbers and byte lists, so an APK
+// this module emits can be byte-compared in a test on every lane. The formats
+// are the real ones:
+//
+//   AXML   chunked binary XML: string pool (UTF-8, flag 0x0100), resource map,
+//          start/end namespace, start/end element with 20-byte attributes and
+//          8-byte typed values. Attribute-name strings occupy the first string
+//          indices and the resource map is indexed by those indices, which is
+//          what AOSP's ResXMLTree expects.
+//   ZIP    local file headers, central directory, end-of-central-directory,
+//          method 0 (stored) only, fixed 1980-01-01 timestamps so two runs give
+//          the same bytes.
+//   AAB    the same ZIP with BundleConfig.pb (protobuf: bundleconfig.Bundletool
+//          { Version { major, minor, patch } }) plus base/manifest/.
+//   JDWP   the debugger's 11-byte packet header and the JDWP-Handshake text.
+//
+// HONEST SCOPE: this is a build-side toolchain, not a platform. There is no
+// DEX writer, no resources.arsc, no resource IDs beyond the seven manifest
+// attributes used here, no APK signature scheme, no zipalign, no bundletool
+// compatibility beyond the BundleConfig minimum, no Android runtime, no ART,
+// no NDK toolchain, no JNI library loader, no adb and no device I/O. The
+// manifest builder emits one fixed shape (manifest, uses-sdk, application,
+// up to three uses-permission) rather than a general XML tree, because Sayanox
+// has no list of strings to build a tree from.
+
+use "stdlib/canvas.sa"
+
+// ---------------------------------------------------------------------------
+// Limits and byte helpers
+// ---------------------------------------------------------------------------
+
+// Longest package name Android accepts.
+make ax_max_package() -> num {
+  give 155
+}
+
+// Lowest and highest SDK level this module writes.
+make ax_min_sdk() -> num {
+  give 21
+}
+
+// Highest SDK level this module writes.
+make ax_max_sdk() -> num {
+  give 35
+}
+
+// Decimal text for an integer of either sign.
+make ax_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// Largest integer <= x for x >= 0 (numeric modulo cannot be used: `%`
+// truncates both operands).
+make ax_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Two bytes of a 16-bit little-endian value, low first. A negative input is
+// taken as two's complement (the "no index" marker is 0xFFFFFFFF).
+make ax_le16(v: num) -> list {
+  hold raw = v
+  when v < 0 {
+    raw = 65536 + v
+  }
+  hold x = ax_floor_pos(raw)
+  hold lo = x % 256
+  hold hi = (x - lo) / 256
+  hi = hi % 256
+  give [lo, hi]
+}
+
+// Four bytes of a 32-bit little-endian value, low first. A negative input is
+// taken as two's complement, which is how -1 becomes the 0xFFFFFFFF marker.
+make ax_le32(v: num) -> list {
+  hold raw = v
+  when v < 0 {
+    raw = 4294967296 + v
+  }
+  hold x = ax_floor_pos(raw)
+  hold b0 = x % 256
+  hold r1 = (x - b0) / 256
+  hold b1 = r1 % 256
+  hold r2 = (r1 - b1) / 256
+  hold b2 = r2 % 256
+  hold r3 = (r2 - b2) / 256
+  hold b3 = r3 % 256
+  give [b0, b1, b2, b3]
+}
+
+// The two bytes 0xFF, 0xFF: the "no index" marker AXML uses for absent
+// strings and comments.
+make ax_none() -> list {
+  give [255, 255, 255, 255]
+}
+
+// Append every element of `xs` to `out`.
+make ax_put(out: list, xs: list) -> list {
+  hold i = 0
+  while i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// The bytes of a string.
+make ax_ascii(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// Bytes [a, b) of a string as a string.
+make ax_strslice(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b and i < len(s) {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// Bytes [a, b) of a byte list.
+make ax_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b and i < len(bs) {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// The text of a byte list (used to compare descriptors).
+make ax_str(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, chr(bs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when every element is an integer 0..255.
+make ax_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    when v < 0 or v > 255 {
+      give 0
+    }
+    when v != ax_floor_pos(v) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when the byte list starts with the bytes of `s`.
+make ax_starts(bs: list, s: str) -> num {
+  when len(s) > len(bs) {
+    give 0
+  }
+  hold i = 0
+  while i < len(s) {
+    when bs[i] != sx_index(s, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// ---------------------------------------------------------------------------
+// Package, version, SDK, permission validation
+// ---------------------------------------------------------------------------
+
+// 1 when `c` is a legal package-name character.
+make ax_name_char(c: num) -> num {
+  when c >= 97 and c <= 122 {
+    give 1
+  }
+  when c >= 65 and c <= 90 {
+    give 1
+  }
+  when c >= 48 and c <= 57 {
+    give 1
+  }
+  when c == 95 {
+    give 1
+  }
+  give 0
+}
+
+// 1 for a letter or underscore (a segment's first character).
+make ax_name_head(c: num) -> num {
+  when c >= 97 and c <= 122 {
+    give 1
+  }
+  when c >= 65 and c <= 90 {
+    give 1
+  }
+  when c == 95 {
+    give 1
+  }
+  give 0
+}
+
+// 1 when `s` is a legal Android package name: at least two dot-separated
+// segments, each starting with a letter or underscore, using only letters,
+// digits and underscores, and at most 155 bytes in total.
+make ax_package_ok(s: str) -> num {
+  hold n = len(s)
+  when n < 3 or n > ax_max_package() {
+    give 0
+  }
+  hold segments = 1
+  hold i = 0
+  hold fresh = 1
+  while i < n {
+    hold c = sx_index(s, i)
+    when c == 46 {
+      when fresh == 1 {
+        give 0
+      }
+      segments = segments + 1
+      fresh = 1
+      i = i + 1
+    }
+    when c != 46 {
+      when fresh == 1 {
+        when ax_name_head(c) == 0 {
+          give 0
+        }
+      }
+      when fresh == 0 {
+        when ax_name_char(c) == 0 {
+          give 0
+        }
+      }
+      fresh = 0
+      i = i + 1
+    }
+  }
+  when fresh == 1 {
+    give 0
+  }
+  when segments < 2 {
+    give 0
+  }
+  give 1
+}
+
+// 1 when `v` is a usable versionCode (0..2100000000).
+make ax_version_code_ok(v: num) -> num {
+  when v < 1 or v > 2100000000 {
+    give 0
+  }
+  when v != ax_floor_pos(v) {
+    give 0
+  }
+  give 1
+}
+
+// The numeric value of the dotted segment starting at `at`, or -1 when the
+// segment is empty or holds anything but digits.
+make ax_seg(s: str, at: num) -> num {
+  hold n = 0
+  hold digits = 0
+  hold i = at
+  while i < len(s) and sx_index(s, i) != 46 {
+    hold c = sx_index(s, i)
+    when c < 48 or c > 57 {
+      give 0 - 1
+    }
+    n = n * 10 + (c - 48)
+    digits = digits + 1
+    i = i + 1
+  }
+  when digits == 0 {
+    give 0 - 1
+  }
+  give n
+}
+
+// The index of the segment after the one that starts at `at`.
+make ax_seg_end(s: str, at: num) -> num {
+  hold i = at
+  while i < len(s) and sx_index(s, i) != 46 {
+    i = i + 1
+  }
+  when i < len(s) {
+    i = i + 1
+  }
+  give i
+}
+
+// 1 when `s` is a printable versionName of 1..64 bytes.
+make ax_version_name_ok(s: str) -> num {
+  hold n = len(s)
+  when n < 1 or n > 64 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when c < 32 or c > 126 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when the SDK level is inside this module's window (21..35).
+make ax_sdk_ok(v: num) -> num {
+  when v < ax_min_sdk() or v > ax_max_sdk() {
+    give 0
+  }
+  when v != ax_floor_pos(v) {
+    give 0
+  }
+  give 1
+}
+
+// 1 when a permission string is usable: at least one dot, 3..128 bytes, and
+// only letters, digits, dots and underscores.
+make ax_perm_ok(s: str) -> num {
+  hold n = len(s)
+  when n < 3 or n > 128 {
+    give 0
+  }
+  hold dots = 0
+  hold last = 0 - 1
+  hold i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when c == 46 {
+      dots = dots + 1
+      last = i
+    }
+    when c != 46 and c != 95 {
+      hold digit = 0
+      when c >= 48 and c <= 57 {
+        digit = 1
+      }
+      when digit == 0 and ax_name_head(c) == 0 {
+        give 0
+      }
+    }
+    i = i + 1
+  }
+  when dots < 1 {
+    give 0
+  }
+  // Android's own convention: the capability segment is upper case, as in
+  // "android.permission.INTERNET".
+  hold head = sx_index(s, last + 1)
+  when head < 65 {
+    give 0
+  }
+  when head > 90 {
+    give 0
+  }
+  give 1
+}
+
+// Compare two dotted version names numerically, segment by segment.
+// Answers 1 when a > b, -1 when a < b, 0 when equal, -2 when either side is
+// not a dotted numeric name.
+make ax_version_cmp(a: str, b: str) -> num {
+  when ax_version_name_ok(a) == 0 or ax_version_name_ok(b) == 0 {
+    give 0 - 2
+  }
+  hold ia = 0
+  hold ib = 0
+  while ia < len(a) or ib < len(b) {
+    // A segment missing on one side counts as 0, so "1.2" < "1.2.1".
+    hold na = 0
+    when ia < len(a) {
+      na = ax_seg(a, ia)
+      when na < 0 {
+        give 0 - 2
+      }
+      ia = ax_seg_end(a, ia)
+    }
+    hold nb = 0
+    when ib < len(b) {
+      nb = ax_seg(b, ib)
+      when nb < 0 {
+        give 0 - 2
+      }
+      ib = ax_seg_end(b, ib)
+    }
+    when na > nb {
+      give 1
+    }
+    when na < nb {
+      give 0 - 1
+    }
+  }
+  give 0
+}
+
+make ax_abi_ok(name: str) -> num {
+  when string_eq(name, "arm64-v8a") {
+    give 1
+  }
+  when string_eq(name, "armeabi-v7a") {
+    give 1
+  }
+  when string_eq(name, "x86_64") {
+    give 1
+  }
+  when string_eq(name, "x86") {
+    give 1
+  }
+  give 0
+}
+
+// The NDK target triple for an ABI, or "".
+make ax_abi_triple(name: str) -> str {
+  when string_eq(name, "arm64-v8a") {
+    give "aarch64-linux-android"
+  }
+  when string_eq(name, "armeabi-v7a") {
+    give "armv7a-linux-androideabi"
+  }
+  when string_eq(name, "x86_64") {
+    give "x86_64-linux-android"
+  }
+  when string_eq(name, "x86") {
+    give "i686-linux-android"
+  }
+  give ""
+}
+
+// The lowest API level the NDK still supports for an ABI (0 for unknown).
+make ax_abi_min_sdk(name: str) -> num {
+  when string_eq(name, "arm64-v8a") {
+    give 21
+  }
+  when string_eq(name, "armeabi-v7a") {
+    give 21
+  }
+  when string_eq(name, "x86_64") {
+    give 21
+  }
+  when string_eq(name, "x86") {
+    give 21
+  }
+  give 0
+}
+
+// The JNI library file name a packaged ABI expects, e.g.
+// "lib/arm64-v8a/libmain.so", or "".
+make ax_abi_lib(name: str, lib: str) -> str {
+  when ax_abi_ok(name) == 0 {
+    give ""
+  }
+  when len(lib) < 1 or len(lib) > 64 {
+    give ""
+  }
+  hold head = concat("lib/", name)
+  hold tail = concat(head, "/lib")
+  give concat(tail, concat(lib, ".so"))
+}
+
+// ---------------------------------------------------------------------------
+// JNI: symbol mangling and type descriptors
+// ---------------------------------------------------------------------------
+
+// One JNI symbol-name character: ASCII letters and digits pass through,
+// everything else in this module's alphabet is escaped.
+make ax_jni_char(c: num, kind: num) -> str {
+  when c >= 48 and c <= 57 {
+    give chr(c)
+  }
+  when c >= 65 and c <= 90 {
+    give chr(c)
+  }
+  when c >= 97 and c <= 122 {
+    give chr(c)
+  }
+  when c == 95 {
+    give "_1"
+  }
+  when c == 46 {
+    give "_"
+  }
+  when c == 47 {
+    give "_"
+  }
+  when c == 36 {
+    give "_00024"
+  }
+  when c == 59 {
+    give "_2"
+  }
+  when c == 91 {
+    give "_3"
+  }
+  give ""
+}
+
+// 1 when a string is plain ASCII (the only thing this mangler accepts).
+make ax_ascii_ok(s: str) -> num {
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 1 or c > 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Mangle one name component, or "" when it holds a character this module
+// refuses to guess at.
+make ax_mangle(s: str) -> str {
+  when len(s) == 0 {
+    give ""
+  }
+  when ax_ascii_ok(s) == 0 {
+    give ""
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold part = ax_jni_char(sx_index(s, i), 0)
+    when len(part) == 0 {
+      give ""
+    }
+    out = concat(out, part)
+    i = i + 1
+  }
+  give out
+}
+
+// The JNI symbol for a Java method: Java_<package>_<Class>_<method>.
+// "" when any part is empty or unmappable.
+make ax_jni_symbol(pkg: str, cls: str, method: str) -> str {
+  hold p = ax_mangle(pkg)
+  hold c = ax_mangle(cls)
+  hold m = ax_mangle(method)
+  when len(p) == 0 or len(c) == 0 or len(m) == 0 {
+    give ""
+  }
+  hold head = concat("Java_", p)
+  hold mid = concat(head, "_")
+  hold tail = concat(mid, c)
+  give concat(concat(tail, "_"), m)
+}
+
+// The descriptor fragment for one type code:
+// 1 Z, 2 B, 3 C, 4 S, 5 I, 6 J, 7 F, 8 D, 9 V, 10 String, 11 Object.
+make ax_type_desc(code: num) -> str {
+  when code == 1 {
+    give "Z"
+  }
+  when code == 2 {
+    give "B"
+  }
+  when code == 3 {
+    give "C"
+  }
+  when code == 4 {
+    give "S"
+  }
+  when code == 5 {
+    give "I"
+  }
+  when code == 6 {
+    give "J"
+  }
+  when code == 7 {
+    give "F"
+  }
+  when code == 8 {
+    give "D"
+  }
+  when code == 9 {
+    give "V"
+  }
+  when code == 10 {
+    give "Ljava/lang/String;"
+  }
+  when code == 11 {
+    give "Ljava/lang/Object;"
+  }
+  give ""
+}
+
+// A JNI method descriptor such as "(ILjava/lang/String;)V". `params` is a flat
+// list of type codes; an empty list means no arguments. "" when a code is
+// unknown or the return code is void-as-argument.
+make ax_jni_sig(params: list, ret: num) -> str {
+  hold out = "("
+  hold i = 0
+  while i < len(params) {
+    hold part = ax_type_desc(params[i])
+    when len(part) == 0 or params[i] == 9 {
+      give ""
+    }
+    out = concat(out, part)
+    i = i + 1
+  }
+  hold tail = ax_type_desc(ret)
+  when len(tail) == 0 {
+    give ""
+  }
+  give concat(concat(out, ")"), tail)
+}
+
+// Length in bytes of the JNI type descriptor at `at`, preferring the longest
+// match, or -1 when no known descriptor starts there.
+make ax_desc_len_at(s: str, at: num) -> num {
+  when at < 0 or at >= len(s) {
+    give 0 - 1
+  }
+  hold best = 0 - 1
+  hold r = 0
+  while r < 12 {
+    hold d = ax_type_desc(r)
+    hold n = len(d)
+    when n > 0 and at + n <= len(s) {
+      hold part = ax_strslice(s, at, at + n)
+      when string_eq(part, d) {
+        when n > best {
+          best = n
+        }
+      }
+    }
+    r = r + 1
+  }
+  give best
+}
+
+// 1 when a descriptor string is well formed: "(...)" with known parameter
+// types and exactly one known return type after the closing parenthesis.
+make ax_jni_sig_ok(sig: str) -> num {
+  hold n = len(sig)
+  when n < 3 {
+    give 0
+  }
+  when sx_index(sig, 0) != 40 {
+    give 0
+  }
+  hold close = 0 - 1
+  hold i = 1
+  while i < n and close < 0 {
+    when sx_index(sig, i) == 41 {
+      close = i
+    }
+    i = i + 1
+  }
+  when close < 0 {
+    give 0
+  }
+  hold at = 1
+  while at < close {
+    when sx_index(sig, at) == 86 {
+      give 0
+    }
+    hold step = ax_desc_len_at(sig, at)
+    when step < 1 {
+      give 0
+    }
+    at = at + step
+  }
+  hold ret = ax_desc_len_at(sig, close + 1)
+  when ret < 1 {
+    give 0
+  }
+  when close + 1 + ret != n {
+    give 0
+  }
+  give 1
+}
+
+// ---------------------------------------------------------------------------
+// Protobuf writer (only what BundleConfig.pb needs)
+// ---------------------------------------------------------------------------
+
+// Base-128 varint of a non-negative value.
+make ax_varint(v: num) -> list {
+  when v < 0 {
+    give []
+  }
+  hold x = ax_floor_pos(v)
+  hold out = []
+  hold more = 1
+  while more == 1 {
+    hold low = x % 128
+    x = (x - low) / 128
+    when x > 0 {
+      out = push(out, low + 128)
+    }
+    when x == 0 {
+      out = push(out, low)
+      more = 0
+    }
+  }
+  give out
+}
+
+// A length-delimited field: tag byte, length varint, payload.
+make ax_pb_bytes(field: num, payload: list) -> list {
+  hold tag = field * 8 + 2
+  hold out = ax_varint(tag)
+  out = ax_put(out, ax_varint(len(payload)))
+  out = ax_put(out, payload)
+  give out
+}
+
+// A varint field: tag byte, value varint.
+make ax_pb_varint(field: num, value: num) -> list {
+  hold tag = field * 8 + 0
+  hold out = ax_varint(tag)
+  out = ax_put(out, ax_varint(value))
+  give out
+}
+
+// bundleconfig.Version { major = 1; minor = 2; patch = 3 }
+make ax_bundle_version(major: num, minor: num, patch: num) -> list {
+  hold out = ax_pb_varint(1, major)
+  out = ax_put(out, ax_pb_varint(2, minor))
+  out = ax_put(out, ax_pb_varint(3, patch))
+  give out
+}
+
+// A minimal BundleConfig.pb: Bundletool { version { major 1 minor 15 patch 6 } },
+// which is what current bundletool writes into every bundle.
+make ax_bundle_config() -> list {
+  hold version = ax_bundle_version(1, 15, 6)
+  hold tool = ax_pb_bytes(1, version)
+  give ax_pb_bytes(1, tool)
+}
+
+// ---------------------------------------------------------------------------
+// JDWP framing
+// ---------------------------------------------------------------------------
+
+// The debugger handshake text.
+make ax_jdwp_handshake() -> str {
+  give "JDWP-Handshake"
+}
+
+// A JDWP packet: length, id, flags, command set, command, data.
+make ax_jdwp_packet(id: num, cmdset: num, cmd: num, data: list) -> list {
+  hold out = ax_le32(11 + len(data))
+  out = ax_put(out, ax_le32(id))
+  hold flags = 0
+  hold set_byte = cmdset % 256
+  hold cmd_byte = cmd % 256
+  out = ax_put(out, [flags])
+  out = ax_put(out, [set_byte])
+  out = ax_put(out, [cmd_byte])
+  out = ax_put(out, data)
+  give out
+}
+
+// A JDWP reply packet (flags 0x80).
+make ax_jdwp_reply(id: num, error: num, data: list) -> list {
+  hold out = ax_le32(11 + len(data))
+  out = ax_put(out, ax_le32(id))
+  hold reply_flag = 128
+  out = ax_put(out, [reply_flag])
+  out = ax_put(out, ax_le16(error))
+  out = ax_put(out, data)
+  give out
+}
+
+// 1 when a byte list is a well-formed JDWP packet: the length field agrees with
+// the buffer and the header is complete.
+make ax_jdwp_ok(bs: list) -> num {
+  when len(bs) < 11 {
+    give 0
+  }
+  hold declared = bs[0] + 256 * bs[1] + 65536 * bs[2] + 16777216 * bs[3]
+  when declared != len(bs) {
+    give 0
+  }
+  give 1
+}
+
+// ---------------------------------------------------------------------------
+// AXML: string pool, resource map, elements
+// ---------------------------------------------------------------------------
+
+// One string-pool entry in the UTF-8 layout: the char count, the byte count,
+// the bytes and a NUL. Both counts are one byte, so a string must be 1..126
+// bytes for this pool (every name and value here is ASCII and short).
+make ax_pool_entry(s: str) -> list {
+  hold n = len(s)
+  hold out = [n, n]
+  out = ax_put(out, ax_ascii(s))
+  hold nul = 0
+  out = push(out, nul)
+  give out
+}
+
+// Append one entry to the pool data and record its offset. The two lists are
+// shared with the caller on purpose; the new running offset is answered.
+make ax_pool_add(data: list, offs: list, s: str, at: num) -> num {
+  hold entry = ax_pool_entry(s)
+  offs = push(offs, at)
+  data = ax_put(data, entry)
+  give at + len(entry)
+}
+
+// The manifest string pool. Attribute-name strings come first (indices 0..6)
+// because the resource map is indexed by string index.
+make ax_pool(pkg: str, vname: str, label: str, p1: str, p2: str, p3: str) -> list {
+  hold data = []
+  hold offs = []
+  hold at = 0
+  at = ax_pool_add(data, offs, "versionCode", at)
+  at = ax_pool_add(data, offs, "versionName", at)
+  at = ax_pool_add(data, offs, "minSdkVersion", at)
+  at = ax_pool_add(data, offs, "targetSdkVersion", at)
+  at = ax_pool_add(data, offs, "name", at)
+  at = ax_pool_add(data, offs, "label", at)
+  at = ax_pool_add(data, offs, "hasCode", at)
+  at = ax_pool_add(data, offs, "package", at)
+  at = ax_pool_add(data, offs, "android", at)
+  at = ax_pool_add(data, offs, "http://schemas.android.com/apk/res/android", at)
+  at = ax_pool_add(data, offs, "manifest", at)
+  at = ax_pool_add(data, offs, "uses-sdk", at)
+  at = ax_pool_add(data, offs, "application", at)
+  at = ax_pool_add(data, offs, "uses-permission", at)
+  at = ax_pool_add(data, offs, pkg, at)
+  at = ax_pool_add(data, offs, vname, at)
+  at = ax_pool_add(data, offs, label, at)
+  at = ax_pool_add(data, offs, p1, at)
+  at = ax_pool_add(data, offs, p2, at)
+  at = ax_pool_add(data, offs, p3, at)
+  hold count = len(offs)
+  hold start = 28 + 4 * count
+  hold out = [1, 0]
+  hold header_size = 28
+  out = ax_put(out, ax_le16(header_size))
+  out = ax_put(out, ax_le32(start + len(data)))
+  out = ax_put(out, ax_le32(count))
+  out = ax_put(out, ax_le32(0))
+  hold utf8_flag = 256
+  out = ax_put(out, ax_le32(utf8_flag))
+  out = ax_put(out, ax_le32(start))
+  out = ax_put(out, ax_le32(0))
+  hold i = 0
+  while i < len(offs) {
+    out = ax_put(out, ax_le32(offs[i]))
+    i = i + 1
+  }
+  out = ax_put(out, data)
+  give out
+}
+
+// The resource map: the android: attribute IDs for string indices 0..6, in the
+// same order as the pool.
+make ax_resmap() -> list {
+  hold ids = [16843291, 16843292, 16843276, 16843376, 16842755, 16842753, 16842764]
+  hold body = []
+  hold i = 0
+  while i < len(ids) {
+    body = ax_put(body, ax_le32(ids[i]))
+    i = i + 1
+  }
+  hold out = [128, 1]
+  hold header_size = 8
+  out = ax_put(out, ax_le16(header_size))
+  out = ax_put(out, ax_le32(header_size + len(body)))
+  out = ax_put(out, body)
+  give out
+}
+
+// A generic AXML chunk: kind, header size, then body, with the size field set.
+make ax_chunk2(kind: num, header: num, body: list) -> list {
+  hold out = ax_le16(kind)
+  out = ax_put(out, ax_le16(header))
+  out = ax_put(out, ax_le32(header + len(body)))
+  out = ax_put(out, body)
+  give out
+}
+
+// One 20-byte attribute: namespace string index, name index, raw value index,
+// then the 8-byte typed value.
+make ax_attr(ns: num, name: num, raw: num, dtype: num, data: num) -> list {
+  hold out = ax_le32(ns)
+  out = ax_put(out, ax_le32(name))
+  out = ax_put(out, ax_le32(raw))
+  hold vsize = 8
+  out = ax_put(out, ax_le16(vsize))
+  hold res0 = 0
+  out = ax_put(out, [res0])
+  hold tb = dtype % 256
+  out = ax_put(out, [tb])
+  out = ax_put(out, ax_le32(data))
+  give out
+}
+
+// A string attribute: raw value and typed data are both the string index.
+make ax_attr_str(ns: num, name: num, idx: num) -> list {
+  hold type_string = 3
+  give ax_attr(ns, name, idx, type_string, idx)
+}
+
+// A decimal integer attribute.
+make ax_attr_int(ns: num, name: num, v: num) -> list {
+  hold none = 0 - 1
+  hold type_int_dec = 16
+  give ax_attr(ns, name, none, type_int_dec, v)
+}
+
+// A boolean attribute: true is 0xFFFFFFFF, false is 0.
+make ax_attr_bool(ns: num, name: num, v: num) -> list {
+  hold none = 0 - 1
+  hold data = 0
+  when v != 0 {
+    data = 0 - 1
+  }
+  hold type_int_boolean = 18
+  give ax_attr(ns, name, none, type_int_boolean, data)
+}
+
+// An AXML node chunk: a 16-byte header (chunk header, line number, comment)
+// followed by the node's own payload, so `size` is header plus payload.
+make ax_node_chunk(kind: num, payload: list) -> list {
+  hold out = ax_le16(kind)
+  hold header = 16
+  out = ax_put(out, ax_le16(header))
+  out = ax_put(out, ax_le32(header + len(payload)))
+  hold line = 1
+  out = ax_put(out, ax_le32(line))
+  out = ax_put(out, ax_none())
+  out = ax_put(out, payload)
+  give out
+}
+
+// A start element: ns, name, the four extension counts and the attributes.
+// Total size is 36 + 20 per attribute, which is the layout AOSP parses.
+make ax_start_tag(name: num, attrs: list) -> list {
+  hold count = len(attrs) / 20
+  hold payload = ax_put(ax_none(), ax_le32(name))
+  payload = ax_put(payload, ax_le16(20))
+  payload = ax_put(payload, ax_le16(20))
+  payload = ax_put(payload, ax_le16(count))
+  payload = ax_put(payload, ax_le16(0))
+  payload = ax_put(payload, ax_le16(0))
+  payload = ax_put(payload, ax_le16(0))
+  payload = ax_put(payload, attrs)
+  hold kind = 258
+  give ax_node_chunk(kind, payload)
+}
+
+// An end element: ns and name only.
+make ax_end_tag(name: num) -> list {
+  hold payload = ax_put(ax_none(), ax_le32(name))
+  hold kind = 259
+  give ax_node_chunk(kind, payload)
+}
+
+// A start or end namespace chunk: prefix and uri.
+make ax_ns_chunk(kind: num, prefix: num, uri: num) -> list {
+  hold payload = ax_le32(prefix)
+  payload = ax_put(payload, ax_le32(uri))
+  give ax_node_chunk(kind, payload)
+}
+
+// 1 when the byte list looks like an AXML document: RES_XML_TYPE, a matching
+// outer size, and a string pool as the first child chunk.
+make ax_axml_ok(bs: list) -> num {
+  when len(bs) < 8 {
+    give 0
+  }
+  when bs[0] != 3 or bs[1] != 0 {
+    give 0
+  }
+  hold header = bs[2] + 256 * bs[3]
+  when header != 8 {
+    give 0
+  }
+  hold size = bs[4] + 256 * bs[5] + 65536 * bs[6] + 16777216 * bs[7]
+  when size != len(bs) {
+    give 0
+  }
+  when len(bs) < 16 {
+    give 0
+  }
+  when bs[8] != 1 or bs[9] != 0 {
+    give 0
+  }
+  give 1
+}
+
+// The binary AndroidManifest.xml for one package: manifest with package,
+// android:versionCode and android:versionName; uses-sdk with min/target;
+// application with label and android:hasCode=false; then up to three
+// uses-permission elements, each skipped when its string is empty.
+make ax_manifest(pkg: str, code: num, vname: str, min_sdk: num, tgt_sdk: num, label: str, p1: str, p2: str, p3: str) -> list {
+  when ax_package_ok(pkg) == 0 {
+    give []
+  }
+  when ax_version_code_ok(code) == 0 {
+    give []
+  }
+  when ax_version_name_ok(vname) == 0 {
+    give []
+  }
+  when ax_sdk_ok(min_sdk) == 0 or ax_sdk_ok(tgt_sdk) == 0 {
+    give []
+  }
+  when min_sdk > tgt_sdk {
+    give []
+  }
+  when ax_version_name_ok(label) == 0 {
+    give []
+  }
+  when len(p1) > 0 and ax_perm_ok(p1) == 0 {
+    give []
+  }
+  when len(p2) > 0 and ax_perm_ok(p2) == 0 {
+    give []
+  }
+  when len(p3) > 0 and ax_perm_ok(p3) == 0 {
+    give []
+  }
+  // Indices into ax_pool: attribute names 0..6, elements and values after them.
+  hold android_ns = 9
+  hold no_ns = 0 - 1
+  hold pool = ax_pool(pkg, vname, label, p1, p2, p3)
+  hold body = ax_resmap()
+  body = ax_put(body, ax_ns_chunk(256, 8, 9))
+  hold attrs = ax_attr_str(no_ns, 7, 14)
+  attrs = ax_put(attrs, ax_attr_int(android_ns, 0, code))
+  attrs = ax_put(attrs, ax_attr_str(android_ns, 1, 15))
+  body = ax_put(body, ax_start_tag(10, attrs))
+  hold sdk = ax_attr_int(android_ns, 2, min_sdk)
+  sdk = ax_put(sdk, ax_attr_int(android_ns, 3, tgt_sdk))
+  body = ax_put(body, ax_start_tag(11, sdk))
+  body = ax_put(body, ax_end_tag(11))
+  hold app = ax_attr_str(android_ns, 5, 16)
+  app = ax_put(app, ax_attr_bool(android_ns, 6, 0))
+  body = ax_put(body, ax_start_tag(12, app))
+  body = ax_put(body, ax_end_tag(12))
+  when len(p1) > 0 {
+    hold perm = ax_attr_str(android_ns, 4, 17)
+    body = ax_put(body, ax_start_tag(13, perm))
+    body = ax_put(body, ax_end_tag(13))
+  }
+  when len(p2) > 0 {
+    hold perm2 = ax_attr_str(android_ns, 4, 18)
+    body = ax_put(body, ax_start_tag(13, perm2))
+    body = ax_put(body, ax_end_tag(13))
+  }
+  when len(p3) > 0 {
+    hold perm3 = ax_attr_str(android_ns, 4, 19)
+    body = ax_put(body, ax_start_tag(13, perm3))
+    body = ax_put(body, ax_end_tag(13))
+  }
+  body = ax_put(body, ax_end_tag(10))
+  body = ax_put(body, ax_ns_chunk(257, 8, 9))
+  hold out = ax_le16(3)
+  hold header_size = 8
+  out = ax_put(out, ax_le16(header_size))
+  out = ax_put(out, ax_le32(header_size + len(pool) + len(body)))
+  out = ax_put(out, pool)
+  out = ax_put(out, body)
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// ZIP, APK and AAB
+// ---------------------------------------------------------------------------
+
+// The fixed DOS date 1980-01-01, so two runs of the builder agree byte for byte.
+make ax_dos_date() -> num {
+  give 33
+}
+
+// The fixed DOS time 00:00:00.
+make ax_dos_time() -> num {
+  give 0
+}
+
+// A local file header plus the stored data for one entry.
+make ax_local(name: str, data: list, crc: num) -> list {
+  hold out = [80, 75, 3, 4]
+  out = ax_put(out, ax_le16(20))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(ax_dos_time()))
+  out = ax_put(out, ax_le16(ax_dos_date()))
+  out = ax_put(out, ax_le32(crc))
+  out = ax_put(out, ax_le32(len(data)))
+  out = ax_put(out, ax_le32(len(data)))
+  out = ax_put(out, ax_le16(len(name)))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_ascii(name))
+  out = ax_put(out, data)
+  give out
+}
+
+// A central-directory record for one stored entry.
+make ax_central(name: str, data: list, crc: num, offset: num) -> list {
+  hold out = [80, 75, 1, 2]
+  out = ax_put(out, ax_le16(20))
+  out = ax_put(out, ax_le16(20))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(ax_dos_time()))
+  out = ax_put(out, ax_le16(ax_dos_date()))
+  out = ax_put(out, ax_le32(crc))
+  out = ax_put(out, ax_le32(len(data)))
+  out = ax_put(out, ax_le32(len(data)))
+  out = ax_put(out, ax_le16(len(name)))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le32(0))
+  out = ax_put(out, ax_le32(offset))
+  out = ax_put(out, ax_ascii(name))
+  give out
+}
+
+// The end-of-central-directory record.
+make ax_eocd(count: num, cd_size: num, cd_offset: num) -> list {
+  hold out = [80, 75, 5, 6]
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(0))
+  out = ax_put(out, ax_le16(count))
+  out = ax_put(out, ax_le16(count))
+  out = ax_put(out, ax_le32(cd_size))
+  out = ax_put(out, ax_le32(cd_offset))
+  out = ax_put(out, ax_le16(0))
+  give out
+}
+
+// A ZIP archive holding one stored entry.
+make ax_zip1(name: str, data: list) -> list {
+  when len(name) == 0 or len(data) == 0 {
+    give []
+  }
+  when ax_bytes_ok(data) == 0 {
+    give []
+  }
+  hold crc = cv_crc32(data)
+  hold part = ax_local(name, data, crc)
+  // Lists alias: the lengths must be captured before the first append, or the
+  // central-directory offset would count the directory itself.
+  hold part_len = len(part)
+  hold dir = ax_central(name, data, crc, 0)
+  hold dir_len = len(dir)
+  hold out = part
+  out = ax_put(out, dir)
+  out = ax_put(out, ax_eocd(1, dir_len, part_len))
+  give out
+}
+
+// A ZIP archive holding two stored entries.
+make ax_zip2(n1: str, d1: list, n2: str, d2: list) -> list {
+  when len(n1) == 0 or len(n2) == 0 {
+    give []
+  }
+  when len(d1) == 0 or len(d2) == 0 {
+    give []
+  }
+  when ax_bytes_ok(d1) == 0 or ax_bytes_ok(d2) == 0 {
+    give []
+  }
+  hold c1 = cv_crc32(d1)
+  hold c2 = cv_crc32(d2)
+  hold p1 = ax_local(n1, d1, c1)
+  hold p2 = ax_local(n2, d2, c2)
+  hold p1_len = len(p1)
+  hold p2_len = len(p2)
+  hold dir1 = ax_central(n1, d1, c1, 0)
+  hold dir2 = ax_central(n2, d2, c2, p1_len)
+  hold dir = ax_put(dir1, dir2)
+  hold dir_len = len(dir)
+  hold out = p1
+  out = ax_put(out, p2)
+  out = ax_put(out, dir)
+  out = ax_put(out, ax_eocd(2, dir_len, p1_len + p2_len))
+  give out
+}
+
+// 1 when the bytes are a ZIP this module could have written: a local header at
+// offset 0 and an end-of-central-directory record at the end.
+make ax_zip_ok(bs: list) -> num {
+  when len(bs) < 22 {
+    give 0
+  }
+  when bs[0] != 80 or bs[1] != 75 or bs[2] != 3 or bs[3] != 4 {
+    give 0
+  }
+  hold at = len(bs) - 22
+  when bs[at] != 80 or bs[at + 1] != 75 or bs[at + 2] != 5 or bs[at + 3] != 6 {
+    give 0
+  }
+  hold count = bs[at + 10] + 256 * bs[at + 11]
+  hold cd_size = bs[at + 12] + 256 * bs[at + 13] + 65536 * bs[at + 14] + 16777216 * bs[at + 15]
+  hold cd_off = bs[at + 16] + 256 * bs[at + 17] + 65536 * bs[at + 18] + 16777216 * bs[at + 19]
+  when cd_off + cd_size != at {
+    give 0
+  }
+  when count < 1 {
+    give 0
+  }
+  give 1
+}
+
+// An APK: the manifest as the only entry. No resources.arsc, no classes.dex and
+// no signature, so this is a build input rather than an installable package.
+make ax_apk(manifest: list) -> list {
+  when ax_axml_ok(manifest) == 0 {
+    give []
+  }
+  give ax_zip1("AndroidManifest.xml", manifest)
+}
+
+// An AAB: BundleConfig.pb plus base/manifest/AndroidManifest.xml, which is the
+// minimum a bundletool-style reader needs to find the module manifest.
+make ax_aab(manifest: list) -> list {
+  when ax_axml_ok(manifest) == 0 {
+    give []
+  }
+  hold config = ax_bundle_config()
+  give ax_zip2("BundleConfig.pb", config, "base/manifest/AndroidManifest.xml", manifest)
+}

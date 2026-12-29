@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **146** Sayanox files directly under `stdlib/`:
-**105 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **147** Sayanox files directly under `stdlib/`:
+**106 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -18,6 +18,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | Module | Contract | One exact maintained reference |
 | --- | --- | --- |
 | `stdlib/ai.sa` | flat matrices, regression and one-hidden-layer training, dense inference, activations, metrics, normalization and nearest-neighbour primitives | `selfhost/stdlib_hash_test.sa` |
+| `stdlib/android.sa` | Android packaging and debug helpers (`ax_*`): package/version/SDK/permission validators (`ax_package_ok`, `ax_version_code_ok` 1..2100000000, `ax_version_name_ok` 1..64 printable bytes, `ax_sdk_ok` 21..35, `ax_perm_ok` with an upper-case capability segment, `ax_version_cmp`) and NDK naming for arm64-v8a/armeabi-v7a/x86_64/x86 (`ax_abi_ok`, `ax_abi_triple`, `ax_abi_min_sdk`, `ax_abi_lib`); JNI symbols with the `_1`/`_00024`/`_2`/`_3` escapes (`ax_mangle`, `ax_jni_symbol`), type codes 1-11 into descriptors (`ax_type_desc`, `ax_jni_sig`, `ax_jni_sig_ok`); base-128 varints and length-delimited fields (`ax_varint`, `ax_pb_bytes`, `ax_pb_varint`, `ax_bundle_version`, `ax_bundle_config` = `Bundletool{version 1.15.6}`); JDWP framing (`ax_jdwp_handshake`, `ax_jdwp_packet`, `ax_jdwp_reply`, `ax_jdwp_ok`); a binary AXML writer with the UTF-8 string pool and the seven `android:name`/`label`/`hasCode`/`package`/`minSdkVersion`/`targetSdkVersion`/`versionCode`-`versionName` resource IDs (`ax_pool`, `ax_resmap`, `ax_start_tag`, `ax_end_tag`, `ax_ns_chunk`, `ax_axml_ok`, `ax_manifest`: manifest + uses-sdk + application with `hasCode=false` + up to three uses-permission); and stored-DEFLATE ZIP writing (`ax_local`, `ax_central`, `ax_eocd`, `ax_zip1`, `ax_zip2`, `ax_zip_ok`, `ax_apk`, `ax_aab`, DOS date 1980-01-01); output byte-verified against an independent XML/ZIP reader, no signing, no DEX, no bundletool | `selfhost/stdlib_android_test.sa` |
 | `stdlib/ascii.sa` | ASCII classification, byte-wise case conversion and identifier validation | `selfhost/stdlib_text_test.sa` |
 | `stdlib/audio.sa` | RIFF/WAVE PCM codec and integer DSP (`au_*`): strict `fmt `/`data` walk for format tag 1, 8/16/24/32-bit, 1-2 channels, 8000-192000 Hz, `au_wav_info`/`au_wav_samples`/`au_wav_build`/`au_duration_ms`; sample ops `au_peak`, `au_rms`, `au_scale`, `au_clip`, `au_gain`, `au_normalize`, `au_mix`, `au_fade_in`/`au_fade_out`, `au_mono`/`au_to_stereo`, `au_reverse`, `au_concat`, `au_silence`, linear `au_resample`; byte-exact builder pinned against an independent RIFF writer, 1 MiB / 262144-frame caps | `selfhost/stdlib_audio_test.sa` |
 | `stdlib/base32.sa` | RFC 4648 base32 codec (`b32_*`) for byte lists and NUL-free strings; canonical padding/pad-bit validation, case-insensitive decode, `b32_valid` separates failure from empty text | `selfhost/stdlib_library_pack_base32_test.sa` |
