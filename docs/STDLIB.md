@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **141** Sayanox files directly under `stdlib/`:
-**100 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **142** Sayanox files directly under `stdlib/`:
+**101 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -21,6 +21,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/ascii.sa` | ASCII classification, byte-wise case conversion and identifier validation | `selfhost/stdlib_text_test.sa` |
 | `stdlib/audio.sa` | RIFF/WAVE PCM codec and integer DSP (`au_*`): strict `fmt `/`data` walk for format tag 1, 8/16/24/32-bit, 1-2 channels, 8000-192000 Hz, `au_wav_info`/`au_wav_samples`/`au_wav_build`/`au_duration_ms`; sample ops `au_peak`, `au_rms`, `au_scale`, `au_clip`, `au_gain`, `au_normalize`, `au_mix`, `au_fade_in`/`au_fade_out`, `au_mono`/`au_to_stereo`, `au_reverse`, `au_concat`, `au_silence`, linear `au_resample`; byte-exact builder pinned against an independent RIFF writer, 1 MiB / 262144-frame caps | `selfhost/stdlib_audio_test.sa` |
 | `stdlib/base32.sa` | RFC 4648 base32 codec (`b32_*`) for byte lists and NUL-free strings; canonical padding/pad-bit validation, case-insensitive decode, `b32_valid` separates failure from empty text | `selfhost/stdlib_library_pack_base32_test.sa` |
+| `stdlib/camera.sa` | capture pipeline over `stdlib/canvas.sa` (`cm_*`): RAW Bayer planes with the four colour-filter arrangements (`cm_plane_ok`, `cm_at`, `cm_cell_colours`, `cm_cell_avg`) and honest 2x2 binning demosaic (`cm_demosaic`, one output pixel per cell), 8.8 fixed-point `cm_log2_q8`, exposure `cm_ev100_tenths`/`cm_ev100_whole` (f-number in tenths, shutter in microseconds, ISO), pinned Kelvin white-balance table `cm_kelvin_r`/`cm_kelvin_b` with `cm_white_balance`/`cm_balance_kelvin`, metering and one-step auto exposure (`cm_luma_mean`, `cm_ae_gain`, `cm_ae_step`) with a 0.25x-4.00x gain window, and letterbox framing (`cm_aspect_ok`, `cm_fit`); 256x256 plane cap, odd planes refused; no device I/O, no V4L2/DirectShow/AVFoundation, no JPEG/HEIF/RAW demux, no autofocus or rolling-shutter model | `selfhost/stdlib_camera_test.sa` |
 | `stdlib/canvas.sa` | RGBA raster canvas, drawing and image output (`cv_*`): `cv_new`/`cv_ok`/`cv_get`/`cv_set`, `cv_fill`, `cv_hline`/`cv_vline`, `cv_rect`/`cv_rect_outline`, Bresenham `cv_line`, `cv_circle`/`cv_circle_outline`, `cv_blend`, `cv_blit`, `cv_gradient_v`, `cv_invert`/`cv_gray`, `cv_flip_h`, `cv_scale`, `cv_crc32`/`cv_adler32`, and `cv_png` (8-bit RGBA, stored-DEFLATE zlib) plus `cv_ppm` (P6); 256x256 cap, integer-only pixels, PNG bytes pinned against an independent encoder that decodes back to the same pixels | `selfhost/stdlib_canvas_test.sa` |
 | `stdlib/bytes.sa` | byte buffers, hex/Base64 codecs, endian integer packing and CRC-16/CCITT-FALSE (`sbytes_*`) | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/channel.sa` | spawn-framed byte channels (`chan_*`): `chan_create`/`chan_send`/`chan_recv`/`chan_close` over `/bin/cat` with `<n>\n` framing, size clamp and handle/zero-size refusals; no poll, timeout or partial reads | `selfhost/stdlib_channel_test.sa` |

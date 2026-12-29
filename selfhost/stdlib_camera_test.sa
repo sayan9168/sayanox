@@ -1,0 +1,191 @@
+// Self-host test: stdlib/camera.sa (Bayer demosaic, white balance, EV, AE).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/camera.sa"
+
+make cmt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make cmt_zero_list(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// The RGB triplet of one canvas pixel, joined for text comparison.
+make cmt_px(c: list, x: num, y: num) -> str {
+  hold px = cv_get(c, x, y)
+  hold a = concat(cm_istr(px[0]), ",")
+  hold b = concat(cm_istr(px[1]), ",")
+  give concat(concat(a, b), cm_istr(px[2]))
+}
+
+// A solid canvas of one colour.
+make cmt_solid(r: num, g: num, b: num) -> list {
+  give cv_new(2, 2, r, g, b, 255)
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), cm_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- limits ---------------------------------------------------------------
+fails = fails + rep("max.dim", cmt_eq(cm_max_dim(), 256))
+fails = fails + rep("q8.one", cmt_eq(cm_q8_one(), 256))
+fails = fails + rep("gain.min", cmt_eq(cm_gain_min(), 64))
+fails = fails + rep("gain.max", cmt_eq(cm_gain_max(), 1024))
+
+// --- integer helpers ------------------------------------------------------
+fails = fails + rep("floor.pos", cmt_eq(cm_floor(2.75), 2))
+fails = fails + rep("floor.neg", cmt_eq(cm_floor(0 - 2.25), 0 - 3))
+fails = fails + rep("half.odd", cmt_eq(cm_half(7), 3))
+fails = fails + rep("half.even", cmt_eq(cm_half(8), 4))
+fails = fails + rep("clamp.low", cmt_eq(cm_clamp255(0 - 5), 0))
+fails = fails + rep("clamp.high", cmt_eq(cm_clamp255(999), 255))
+fails = fails + rep("gain.clamp.low", cmt_eq(cm_clamp_gain(1), 64))
+fails = fails + rep("gain.clamp.high", cmt_eq(cm_clamp_gain(9999), 1024))
+
+// --- 8.8 logarithm --------------------------------------------------------
+fails = fails + rep("log2.one", cmt_eq(cm_log2_q8(1), 0))
+fails = fails + rep("log2.two", cmt_eq(cm_log2_q8(2), 256))
+fails = fails + rep("log2.eight", cmt_eq(cm_log2_q8(8), 768))
+fails = fails + rep("log2.1024", cmt_eq(cm_log2_q8(1024), 2560))
+fails = fails + rep("log2.three", cmt_eq(cm_log2_q8(3), 405))
+fails = fails + rep("log2.ten", cmt_eq(cm_log2_q8(10), 850))
+fails = fails + rep("log2.zero", cmt_eq(cm_log2_q8(0), 0 - 1))
+fails = fails + rep("log2.neg", cmt_eq(cm_log2_q8(0 - 4), 0 - 1))
+
+// --- exposure -------------------------------------------------------------
+fails = fails + rep("ev.one-second", cmt_eq(cm_ev100_whole(2, 1000000, 100), 20))
+fails = fails + rep("ev.f16", cmt_eq(cm_ev100_whole(16, 8000, 100), 149))
+fails = fails + rep("ev.iso400", cmt_eq(cm_ev100_whole(4, 1000, 400), 119))
+fails = fails + rep("ev.f28", cmt_eq(cm_ev100_tenths(28, 16667, 100), 88))
+fails = fails + rep("ev.iso200", cmt_eq(cm_ev100_tenths(28, 16667, 200), 78))
+fails = fails + rep("ev.refuse.f", cmt_eq(cm_ev100_tenths(0, 16667, 100), 0 - 9999))
+fails = fails + rep("ev.refuse.t", cmt_eq(cm_ev100_whole(2, 0, 100), 0 - 9999))
+fails = fails + rep("ev.refuse.iso", cmt_eq(cm_ev100_whole(2, 1000, 0), 0 - 9999))
+
+// --- colour-filter arrangements -------------------------------------------
+fails = fails + rep("pattern.rggb", cm_pattern_ok("RGGB"))
+fails = fails + rep("pattern.bggr", cm_pattern_ok("BGGR"))
+fails = fails + rep("pattern.grbg", cm_pattern_ok("GRBG"))
+fails = fails + rep("pattern.gbrg", cm_pattern_ok("GBRG"))
+fails = fails + rep("pattern.long", 1 - cm_pattern_ok("RGGBB"))
+fails = fails + rep("pattern.lower", 1 - cm_pattern_ok("rggb"))
+fails = fails + rep("colours.rggb", string_eq(cm_cell_colours("RGGB"), "RGGB"))
+fails = fails + rep("colours.grbg", string_eq(cm_cell_colours("GRBG"), "GRBG"))
+fails = fails + rep("colours.none", string_eq(cm_cell_colours("XYZW"), ""))
+
+// --- sensor planes --------------------------------------------------------
+hold cell = [2, 2, 10, 20, 30, 40]
+fails = fails + rep("plane.ok", cm_plane_ok(cell))
+fails = fails + rep("at.0.0", cmt_eq(cm_at(cell, 0, 0), 10))
+fails = fails + rep("at.1.1", cmt_eq(cm_at(cell, 1, 1), 40))
+fails = fails + rep("at.outside", cmt_eq(cm_at(cell, 2, 0), 0 - 1))
+hold odd = [3, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+fails = fails + rep("plane.odd", 1 - cm_plane_ok(odd))
+hold harsh = [2, 2, 300, 0, 0, 0]
+fails = fails + rep("plane.range", 1 - cm_plane_ok(harsh))
+hold thin = [2, 2, 1, 2, 3]
+fails = fails + rep("plane.short", 1 - cm_plane_ok(thin))
+
+// --- demosaic -------------------------------------------------------------
+hold rggb = cm_demosaic(cell, "RGGB")
+fails = fails + rep("dema.rggb", string_eq(cmt_px(rggb, 0, 0), "10,25,40"))
+hold bggr = cm_demosaic(cell, "BGGR")
+fails = fails + rep("dema.bggr", string_eq(cmt_px(bggr, 0, 0), "40,25,10"))
+hold grbg = cm_demosaic(cell, "GRBG")
+fails = fails + rep("dema.grbg", string_eq(cmt_px(grbg, 0, 0), "20,25,30"))
+hold gbrg = cm_demosaic(cell, "GBRG")
+fails = fails + rep("dema.gbrg", string_eq(cmt_px(gbrg, 0, 0), "30,25,20"))
+hold wide = [4, 2, 10, 10, 90, 90, 10, 10, 90, 90]
+hold wide_out = cm_demosaic(wide, "RGGB")
+fails = fails + rep("dema.width", cmt_eq(cv_width(wide_out), 2))
+fails = fails + rep("dema.height", cmt_eq(cv_height(wide_out), 1))
+fails = fails + rep("dema.cell0", string_eq(cmt_px(wide_out, 0, 0), "10,10,10"))
+fails = fails + rep("dema.cell1", string_eq(cmt_px(wide_out, 1, 0), "90,90,90"))
+fails = fails + rep("dema.refuse.plane", cmt_zero_list(cm_demosaic(odd, "RGGB")))
+fails = fails + rep("dema.refuse.pattern", cmt_zero_list(cm_demosaic(cell, "XYZW")))
+
+// --- white balance --------------------------------------------------------
+fails = fails + rep("kelvin.r.2700", cmt_eq(cm_kelvin_r(2700), 205))
+fails = fails + rep("kelvin.r.4000", cmt_eq(cm_kelvin_r(4000), 189))
+fails = fails + rep("kelvin.r.5500", cmt_eq(cm_kelvin_r(5500), 215))
+fails = fails + rep("kelvin.r.7000", cmt_eq(cm_kelvin_r(7000), 238))
+fails = fails + rep("kelvin.r.10000", cmt_eq(cm_kelvin_r(10000), 287))
+fails = fails + rep("kelvin.r.3300", cmt_eq(cm_kelvin_r(3300), 197))
+fails = fails + rep("kelvin.r.cold", cmt_eq(cm_kelvin_r(2000), 205))
+fails = fails + rep("kelvin.r.hot", cmt_eq(cm_kelvin_r(20000), 287))
+fails = fails + rep("kelvin.b.2700", cmt_eq(cm_kelvin_b(2700), 433))
+fails = fails + rep("kelvin.b.4000", cmt_eq(cm_kelvin_b(4000), 373))
+fails = fails + rep("kelvin.b.5500", cmt_eq(cm_kelvin_b(5500), 328))
+fails = fails + rep("kelvin.b.7000", cmt_eq(cm_kelvin_b(7000), 282))
+fails = fails + rep("kelvin.b.10000", cmt_eq(cm_kelvin_b(10000), 214))
+fails = fails + rep("kelvin.b.hot", cmt_eq(cm_kelvin_b(20000), 214))
+fails = fails + rep("kelvin.refuse", cmt_eq(cm_kelvin_r(0), 0 - 1))
+fails = fails + rep("gain.unity", cmt_eq(cm_apply_gain(100, 256), 100))
+fails = fails + rep("gain.double", cmt_eq(cm_apply_gain(100, 512), 200))
+fails = fails + rep("gain.clip", cmt_eq(cm_apply_gain(200, 512), 255))
+fails = fails + rep("gain.over", cmt_eq(cm_apply_gain(100, 5000), 255))
+fails = fails + rep("gain.under", cmt_eq(cm_apply_gain(100, 1), 25))
+hold grey = cmt_solid(100, 100, 100)
+hold warm = cm_white_balance(grey, 512, 256)
+fails = fails + rep("wb.red", string_eq(cmt_px(warm, 0, 0), "200,100,100"))
+fails = fails + rep("wb.blue", string_eq(cmt_px(cm_white_balance(grey, 256, 512), 0, 0), "100,100,200"))
+fails = fails + rep("wb.refuse", cmt_zero_list(cm_white_balance([1], 256, 256)))
+fails = fails + rep("wb.kelvin.refuse", cmt_zero_list(cm_balance_kelvin(grey, 0)))
+
+// --- metering and auto exposure -------------------------------------------
+fails = fails + rep("ae.target", cmt_eq(cm_ae_target(), 128))
+fails = fails + rep("luma.grey", cmt_eq(cm_luma_mean(grey), 100))
+fails = fails + rep("luma.black", cmt_eq(cm_luma_mean(cmt_solid(0, 0, 0)), 0))
+fails = fails + rep("luma.white", cmt_eq(cm_luma_mean(cmt_solid(255, 255, 255)), 255))
+fails = fails + rep("luma.refuse", cmt_eq(cm_luma_mean([1]), 0 - 1))
+fails = fails + rep("ae.double", cmt_eq(cm_ae_gain(64, 128), 512))
+fails = fails + rep("ae.unity", cmt_eq(cm_ae_gain(128, 128), 256))
+fails = fails + rep("ae.dark", cmt_eq(cm_ae_gain(0, 128), 1024))
+fails = fails + rep("ae.bright", cmt_eq(cm_ae_gain(255, 128), 128))
+fails = fails + rep("ae.refuse.mean", cmt_eq(cm_ae_gain(0 - 1, 128), 0 - 1))
+fails = fails + rep("ae.refuse.target", cmt_eq(cm_ae_gain(100, 0), 0 - 1))
+hold dark = cmt_solid(64, 64, 64)
+hold fixed = cm_apply_all(dark, 512)
+fails = fails + rep("ae.apply", cmt_eq(cm_luma_mean(fixed), 128))
+fails = fails + rep("ae.apply.refuse", cmt_zero_list(cm_apply_all([1], 512)))
+hold step = cm_ae_step(dark)
+fails = fails + rep("ae.step.before", cmt_eq(step[0], 64))
+fails = fails + rep("ae.step.gain", cmt_eq(step[1], 512))
+fails = fails + rep("ae.step.after", cmt_eq(step[2], 128))
+fails = fails + rep("ae.step.refuse", cmt_zero_list(cm_ae_step([1])))
+
+// --- aspect and viewfinder ------------------------------------------------
+fails = fails + rep("aspect.4x3", cm_aspect_ok(8, 6))
+fails = fails + rep("aspect.3x2", cm_aspect_ok(6, 4))
+fails = fails + rep("aspect.16x9", cm_aspect_ok(160, 90))
+fails = fails + rep("aspect.square", cm_aspect_ok(8, 8))
+fails = fails + rep("aspect.odd", 1 - cm_aspect_ok(5, 7))
+fails = fails + rep("aspect.thin", 1 - cm_aspect_ok(4, 1))
+fails = fails + rep("side.down", cmt_eq(cm_scale_side(100, 50, 100), 50))
+fails = fails + rep("side.up", cmt_eq(cm_scale_side(100, 100, 50), 200))
+fails = fails + rep("side.zero", cmt_eq(cm_scale_side(100, 50, 0), 0))
+hold frame = cv_new(4, 2, 10, 20, 30, 255)
+hold box = cm_fit(frame, 8, 8)
+fails = fails + rep("fit.width", cmt_eq(cv_width(box), 8))
+fails = fails + rep("fit.height", cmt_eq(cv_height(box), 8))
+fails = fails + rep("fit.bar", string_eq(cmt_px(box, 0, 0), "0,0,0"))
+fails = fails + rep("fit.picture", string_eq(cmt_px(box, 4, 4), "10,20,30"))
+fails = fails + rep("fit.refuse.canvas", cmt_zero_list(cm_fit([1], 8, 8)))
+fails = fails + rep("fit.refuse.box", cmt_zero_list(cm_fit(frame, 0, 8)))
+
+when fails == 0 {
+  show "camera-done"
+}
