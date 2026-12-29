@@ -1,0 +1,39 @@
+// Nested and grouped call sites, call elements and value-position logic
+// chains: a widened make's result may sit inside a group, another call's
+// arguments, a list literal's elements (named, in a body, or as a literal
+// argument), a struct initializer, or a `&&`/`||` chain in value position,
+// under the same fn_reaches re-entrancy guard as the depth-0 forms. Index
+// consumption (`xs[big(n)]`) keeps the integer kind (fp_int_width_scope.sa
+// pins it), as do recursive and mutually recursive sites.
+make big(n: num) -> num {
+  give n * n
+}
+make plus1(k: num) -> num {
+  give k + 1
+}
+make total(vs: list) -> num {
+  give vs[0] + vs[1]
+}
+struct Q { v }
+struct P { q }
+make probe_body(n: num) -> num {
+  show (big(n) + 1) * 2
+  show plus1(big(n) + 1)
+  hold ys = [big(n) + 1]
+  show ys[0]
+  give 0
+}
+show big(2)
+show (big(46341) + 1) * 2
+show (big(46341))
+show plus1(big(46341) + 1)
+show probe_body(46341)
+hold xs = [big(46341), 2]
+show xs[0]
+show xs[1]
+show total([big(46341) + 1, 2])
+hold ok = big(46341) > 0 && big(2) > 0
+show ok
+show big(46341) > 0 && big(2) > 0
+hold p = P { Q { big(46341) + 1 } }
+show p.q.v

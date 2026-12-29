@@ -704,10 +704,11 @@ the earlier single-token restriction.
 Cross-type assignment and using a string as a numeric value are rejected. `/`
 and fractional literals are floating-point: literal-only expressions fold on
 all targets, and the gated scalar runtime-FP contexts use the target paths
-above. Call-mixed arithmetic, bare-name/literal/call/comparison list
-elements and other ineligible call shapes retain their documented 32-bit
-behavior, while a guarded run-time arithmetic element widens the whole list
-to a double list (see *Target and runtime
+above. Call-mixed arithmetic, bare-name/literal/comparison list
+elements, index consumption and other ineligible call shapes retain their
+documented 32-bit behavior, while a guarded run-time arithmetic element
+or a widened call element widens the whole list to a double list (see
+*Target and runtime
 limits*). Broader double lists and uncovered composite expressions remain
 bounded by the refusals above.
 
@@ -845,9 +846,12 @@ compiler slice, not a claim of complete language or ABI coverage.
   widen the whole literal to a double list (`fp_int_width_list.sa`); since
   2026-12-28 in-body FP-operand sites, several calls on one line and
   logic-chain conditions widen too, under the `fn_reaches` re-entrancy
-  guard (`fp_int_width_body_calls.sa`), and `fp_int_width_scope.sa` pins
+  guard (`fp_int_width_body_calls.sa`); nested/grouped sites, call
+  elements in list literals and value-position logic chains widen too
+  (`fp_int_width_nested_calls.sa`), and `fp_int_width_scope.sa` pins
   the remaining 32-bit boundary: bare-name and literal elements,
-  recursive/mutually recursive sites and ineligible shapes. Other call-site shapes and
+  recursive/mutually recursive sites, index consumption and ineligible
+  shapes. Other call-site shapes and
   broader expression contexts remain outside the widening. This is not
   whole-scope integer retyping; existing double slots retain their established
   target-specific behavior. See [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
@@ -1389,10 +1393,12 @@ widen the whole list to a double list on all three targets
 calls that cannot re-enter the body) also preserve the double result
 (`fp_int_width_call_give.sa`); in-body FP-operand sites, multi-call lines
 and logic-chain conditions widen under the same re-entrancy guard
-(`fp_int_width_body_calls.sa`), while nested/recursive mixed gives,
-recursive/mutually recursive call sites, bare-name/literal/call/comparison
-list elements, struct-field lists and mixed gives reading a struct field
-stay 32-bit. Other
+(`fp_int_width_body_calls.sa`); nested/grouped sites, call elements in
+list literals and value-position logic chains widen too
+(`fp_int_width_nested_calls.sa`), while nested/recursive mixed gives,
+recursive/mutually recursive call sites, index consumption,
+bare-name/literal/comparison list elements, struct-field lists and mixed
+gives reading a struct field stay 32-bit. Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
 131072-element list-heap bound,

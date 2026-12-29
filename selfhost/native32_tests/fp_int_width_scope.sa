@@ -2,11 +2,13 @@
 // bare-name and literal list elements store one 32-bit word, and a list
 // whose elements only name variables never widens. Run-time arithmetic
 // elements widen (fp_int_width_list.sa), guarded call-mixed arithmetic
-// returns widen (fp_int_width_call_give.sa), and in-body/multi-call
-// FP-operand sites widen (fp_int_width_body_calls.sa); this fixture pins
-// the remaining boundaries: bare-name/literal elements, a recursive
-// arithmetic give, and an in-body site whose callee chain reaches back
-// into the containing body.
+// returns widen (fp_int_width_call_give.sa), in-body/multi-call
+// FP-operand sites widen (fp_int_width_body_calls.sa), and nested/grouped
+// sites, call elements and value chains widen
+// (fp_int_width_nested_calls.sa); this fixture pins the remaining
+// boundaries: bare-name/literal elements, a recursive arithmetic give,
+// an in-body site whose callee chain reaches back into the containing
+// body, and index consumption of a call result.
 hold a = 46341
 hold b = 46341
 hold xs = [a, b]
@@ -33,3 +35,9 @@ make callee(n: num) -> num {
   give host(n - 1) + 1
 }
 show host(2)
+make idxbig(n: num) -> num {
+  give n * n
+}
+hold keys3 = [10, 20, 30]
+show keys3[idxbig(1)]
+show idxbig(46341)
