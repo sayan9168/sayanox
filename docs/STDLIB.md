@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **152** Sayanox files directly under `stdlib/`:
-**111 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **153** Sayanox files directly under `stdlib/`:
+**112 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -97,6 +97,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/sxcli.sa` | bounded real-argv helpers (`sxcli_*`) excluding argv0: exact flags, separate/`=value` options, missing/empty status, option-aware positionals, `--`, whole-command diagnostics and usage; ≤4,096 args / ≤16,384 bytes each | `selfhost/stdlib_sxcli_test.sa` |
 | `stdlib/sxlog.sa` | explicit persistent single-line logger (`SxLogger`, `SxLogEvent`) with no mutable global; levels 0–4, reversible control/backslash escaping, saturating counters; ≤16,384 message bytes / ≤65,544 record bytes | `selfhost/stdlib_sxlog_test.sa` |
 | `stdlib/sxretry.sa` | caller-driven exact-integer retry arithmetic (`sxretry_*`): linear/exponential delays, complete plans/totals, 1–50 attempts and ordinals 0–49, saturation and malformed refusal; no sleeping scheduler | `selfhost/stdlib_sxretry_test.sa` |
+| `stdlib/tar.sa` | POSIX ustar archives (`tar_*`) as plain byte lists, both directions: 512-byte headers (`tar_header`, `tar_header_ok`, `tar_checksum`), octal fields (`tar_octal`/`tar_unoctal`), the ustar `prefix` + `name` split (`tar_split_name`, 256 bytes), padded members and the two zero blocks (`tar_finish`), writing (`tar_add`, `tar_add_dir`) and reading (`tar_ok`, `tar_entry_count`, `tar_entry_name`/`_size`/`_data`/`_is_dir`, `tar_offset`, `tar_extract`, `tar_list`); archives written here are read by GNU `tar` and Python `tarfile` and vice versa, fixture pins both directions; no compression, no GNU long names, no file system access, no I/O | `selfhost/stdlib_tar_test.sa` |
 | `stdlib/task_pool.sa` | bounded child-process fan-out over `spawn`/`child_*`; process concurrency, not threads | `selfhost/stdlib_vnext_io_test.sa` |
 | `stdlib/template.sa` | safe `{name}` templates (`tpl_*`) over `stdlib/map.sa`: one-pass substitution, doubled-brace escapes, strict render, fallback render, syntax validation and escaping | `selfhost/stdlib_library_pack_template_test.sa` |
 | `stdlib/text_metric.sa` | byte-string similarity (`tm_*`): Hamming, Levenshtein, LCS length, common prefix/suffix, subsequence, integer similarity percent; edit/LCS inputs bounded at 256 bytes | `selfhost/stdlib_library_pack_text_test.sa` |
@@ -1976,6 +1977,40 @@ Scope: no GCM/CCM or any AEAD, no key derivation, no randomness, no key
 storage, no constant-time claim (the S-box lookups are data dependent), no
 hardware acceleration and no I/O. Keys and plaintexts are byte lists supplied
 by the host.
+
+## tar archives (2026-12-30)
+
+`stdlib/tar.sa` (`tar_*`) writes and reads POSIX ustar archives as byte lists.
+The container is the whole feature: 512-byte headers with octal fields, a
+header checksum, members padded to 512 bytes, and two zero blocks that end the
+archive.
+
+```sayanox
+use "stdlib/tar.sa"
+
+hold a = tar_add([], "notes/readme.txt", tar_bytes("hello\n"))
+a = tar_finish(a)
+show tar_istr(tar_ok(a))                     // 1: headers and checksums check out
+show tar_istr(tar_entry_count(a))            // 1
+show tar_text(tar_entry_name(a, 0))          // notes/readme.txt
+show tar_text(tar_extract(a, "notes/readme.txt"))   // hello
+
+hold b = tar_add_dir([], "empty")
+show tar_istr(tar_entry_is_dir(tar_finish(b), 0))   // 1: `typeflag` 5
+```
+
+Names use the ustar `prefix` + `name` pair, so the longest name is 256 bytes
+(155 + `/` + 100); a longer path, or a member larger than 8 GiB, is refused
+instead of being silently truncated. `tar_ok` walks the member chain, requires
+the terminator, and returns 0 on a short archive, a bad checksum, a bad magic
+or a size that runs past the end, so a reader never indexes outside the byte
+list.
+
+Scope: this is uncompressed ustar only. There is no gzip/bzip2/xz wrapping (the
+compressor is a separate concern), no GNU long-name `L`/`K` entries, no
+PAX extended headers, no sparse files, no hard/symbolic links, no ownership or
+permission policy, and no file system access or I/O: the host supplies and
+receives byte lists, and decides where they land.
 
 ## Developer tooling (2026-12-29)
 

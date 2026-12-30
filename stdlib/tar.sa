@@ -1,0 +1,698 @@
+// stdlib/tar.sa -- POSIX ustar archives (prefix `tar_`): 512-byte headers,
+// octal fields, header checksums, padded members and the two zero blocks that
+// end an archive. Reading and writing are both here, so a host can build an
+// archive, hand it to `tar xf`, and read back what `tar cf` produced.
+//
+// An archive is a byte list; there is no file system access, no compression
+// and no I/O. Gzip/bzip2/xz wrapping is deliberately absent (that needs a
+// compressor; see stdlib/zlib.sa for zlib framing), as are GNU long names:
+// names use the ustar `prefix` + `name` pair, so a path that does not fit or a
+// member larger than 8 GiB is refused instead of being truncated.
+
+// ---------------------------------------------------------------------------
+// Bytes, text and numbers
+// ---------------------------------------------------------------------------
+
+// Decimal text for a non-negative number.
+make tar_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Bytes of a string.
+make tar_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// String of a byte list, stopping at the first NUL.
+make tar_text(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    when bs[i] == 0 {
+      give out
+    }
+    out = concat(out, chr(bs[i] % 256))
+    i = i + 1
+  }
+  give out
+}
+
+// One byte of a string as a number, or 0 past the end.
+make tar_at(s: str, i: num) -> num {
+  when i < 0 {
+    give 0
+  }
+  when i >= len(s) {
+    give 0
+  }
+  give sx_index(s, i)
+}
+
+// Two lowercase hex digits for one byte.
+make tar_hex2(v: num) -> str {
+  hold digits = "0123456789abcdef"
+  hold n = v % 256
+  hold hi = n / 16
+  hold lo = n % 16
+  give concat(chr(sx_index(digits, hi)), chr(sx_index(digits, lo)))
+}
+
+// Value of one hex digit, or -1.
+make tar_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  give 0 - 1
+}
+
+// Bytes for hex text; an odd length or a bad digit yields [].
+make tar_unhex(h: str) -> list {
+  hold out = []
+  when len(h) % 2 != 0 {
+    give out
+  }
+  hold i = 0
+  while i < len(h) {
+    hold hi = tar_hexval(sx_index(h, i))
+    hold lo = tar_hexval(sx_index(h, i + 1))
+    when hi < 0 {
+      give []
+    }
+    when lo < 0 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+// Lowercase hex text for bytes.
+make tar_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, tar_hex2(bs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// `bs` appended to `out`.
+make tar_cat(out: list, bs: list) -> list {
+  hold res = out
+  hold i = 0
+  while i < len(bs) {
+    res = push(res, bs[i])
+    i = i + 1
+  }
+  give res
+}
+
+// Bytes `a`..`b` of a list, clamped.
+make tar_slice(xs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b {
+    when i >= 0 {
+      when i < len(xs) {
+        out = push(out, xs[i])
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// `n` zero bytes.
+make tar_zeros(n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, 0)
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when every element is a byte.
+make tar_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    when bs[i] < 0 {
+      give 0
+    }
+    when bs[i] > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when two byte lists are equal.
+make tar_eq(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// `value` in octal, zero padded to `width - 1` digits and NUL terminated, or
+// [] when it does not fit.
+make tar_octal(value: num, width: num) -> list {
+  when value < 0 {
+    give []
+  }
+  hold digits = width - 1
+  hold out = tar_zeros(digits)
+  hold v = value
+  hold i = digits - 1
+  while i >= 0 {
+    hold d = v % 8
+    out[i] = 48 + d
+    v = (v - d) / 8
+    i = i - 1
+  }
+  when v > 0 {
+    give []
+  }
+  out = push(out, 0)
+  give out
+}
+
+// Parse an octal field: leading spaces and NULs are skipped, the value ends at
+// the first NUL or at a space that follows digits; -1 for a malformed field.
+make tar_unoctal(bs: list, from: num, width: num) -> num {
+  hold i = from
+  hold end = from + width
+  when end > len(bs) {
+    give 0 - 1
+  }
+  hold saw = 0
+  hold stop = 0
+  hold v = 0
+  while i < end {
+    when stop == 0 {
+      hold c = bs[i]
+      when c == 0 {
+        stop = 1
+      } else {
+        when c == 32 {
+          when saw == 1 {
+            stop = 1
+          }
+        } else {
+          when c >= 48 {
+            when c <= 55 {
+              v = v * 8 + (c - 48)
+              saw = 1
+            } else {
+              give 0 - 1
+            }
+          } else {
+            give 0 - 1
+          }
+        }
+      }
+    }
+    i = i + 1
+  }
+  give v
+}
+
+// Header checksum: the sum of the 512 bytes with the checksum field counted as
+// eight spaces.
+make tar_checksum(h: list) -> num {
+  hold sum = 0
+  hold i = 0
+  while i < 512 {
+    hold b = h[i]
+    when i >= 148 {
+      when i < 156 {
+        b = 32
+      }
+    }
+    sum = sum + b
+    i = i + 1
+  }
+  give sum
+}
+
+// 1 when the 512 bytes at `off` are a ustar header with a matching checksum.
+make tar_header_ok(archive: list, off: num) -> num {
+  when off + 512 > len(archive) {
+    give 0
+  }
+  hold h = tar_slice(archive, off, off + 512)
+  hold magic = tar_slice(h, 257, 262)
+  when tar_text(magic) != "ustar" {
+    give 0
+  }
+  when h[262] != 0 {
+    give 0
+  }
+  hold stored = tar_unoctal(h, 148, 8)
+  when stored < 0 {
+    give 0
+  }
+  when stored != tar_checksum(h) {
+    give 0
+  }
+  give 1
+}
+
+// 1 when the archive holds one file name that fits ustar.
+make tar_name_ok(name: str) -> num {
+  when len(name) == 0 {
+    give 0
+  }
+  when len(name) > 256 {
+    give 0
+  }
+  when tar_at(name, 0) == 47 {
+    give 0
+  }
+  hold i = 0
+  while i < len(name) {
+    hold c = tar_at(name, i)
+    when c == 0 {
+      give 0
+    }
+    when c > 126 {
+      give 0
+    }
+    when c < 32 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Split a long name into `prefix` (<= 155) and `base` (<= 100) at the last
+// usable slash; a flat two-number list `[ok, cut]` where `cut` is the slash
+// index (-1 when there is no prefix).
+make tar_split_name(name: str) -> list {
+  when len(name) > 256 {
+    give [0, 0 - 1]
+  }
+  when len(name) <= 100 {
+    give [1, 0 - 1]
+  }
+  hold i = len(name) - 1
+  hold cut = 0 - 1
+  while i > 0 {
+    when cut < 0 {
+      when tar_at(name, i) == 47 {
+        hold base_len = len(name) - i - 1
+        when base_len >= 1 {
+          when base_len <= 100 {
+            when i <= 155 {
+              cut = i
+            }
+          }
+        }
+      }
+    }
+    i = i - 1
+  }
+  when cut < 0 {
+    give [0, 0 - 1]
+  }
+  give [1, cut]
+}
+
+// A ustar header for one member, or [] when a field does not fit.
+make tar_header(name: str, size: num, mode: num, mtime: num) -> list {
+  when tar_name_ok(name) != 1 {
+    give []
+  }
+  hold split = tar_split_name(name)
+  when split[0] != 1 {
+    give []
+  }
+  hold cut = split[1]
+  hold base = name
+  hold prefix = ""
+  when cut >= 0 {
+    base = tar_at_text(name, cut + 1)
+    prefix = tar_slice_text(name, 0, cut)
+  }
+  hold nb = tar_bytes(base)
+  when len(nb) > 100 {
+    give []
+  }
+  hold sel = tar_octal(size, 12)
+  when len(sel) == 0 {
+    give []
+  }
+  hold mt = tar_octal(mtime, 12)
+  when len(mt) == 0 {
+    give []
+  }
+  hold h = []
+  h = tar_cat(h, nb)
+  h = tar_cat(h, tar_zeros(100 - len(nb)))
+  h = tar_cat(h, tar_octal(mode, 8))
+  h = tar_cat(h, tar_octal(0, 8))
+  h = tar_cat(h, tar_octal(0, 8))
+  h = tar_cat(h, sel)
+  h = tar_cat(h, mt)
+  h = tar_cat(h, tar_bytes("        "))
+  h = tar_cat(h, tar_bytes("0"))
+  h = tar_cat(h, tar_zeros(100))
+  h = tar_cat(h, tar_bytes("ustar"))
+  h = tar_cat(h, tar_zeros(1))
+  h = tar_cat(h, tar_bytes("00"))
+  h = tar_cat(h, tar_cat(tar_bytes("root"), tar_zeros(28)))
+  h = tar_cat(h, tar_cat(tar_bytes("root"), tar_zeros(28)))
+  h = tar_cat(h, tar_octal(0, 8))
+  h = tar_cat(h, tar_octal(0, 8))
+  hold pb = tar_bytes(prefix)
+  when len(pb) > 155 {
+    give []
+  }
+  h = tar_cat(h, pb)
+  h = tar_cat(h, tar_zeros(155 - len(pb)))
+  h = tar_cat(h, tar_zeros(12))
+  when len(h) != 512 {
+    give []
+  }
+  hold sum = tar_checksum(h)
+  hold field = tar_octal(sum, 7)
+  when len(field) != 7 {
+    give []
+  }
+  hold i = 0
+  while i < 7 {
+    h[148 + i] = field[i]
+    i = i + 1
+  }
+  h[155] = 32
+  give h
+}
+
+// Text from byte offset `a` of a string to its end.
+make tar_at_text(s: str, a: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < len(s) {
+    out = concat(out, chr(tar_at(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// Text bytes `a`..`b` of a string.
+make tar_slice_text(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b {
+    out = concat(out, chr(tar_at(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+// Archive with one regular file appended (data padded to 512), or `archive`
+// unchanged when a field does not fit.
+make tar_add(archive: list, name: str, data: list) -> list {
+  when tar_bytes_ok(data) != 1 {
+    give archive
+  }
+  hold h = tar_header(name, len(data), 420, 0)
+  when len(h) == 0 {
+    give archive
+  }
+  hold out = tar_cat(archive, h)
+  out = tar_cat(out, data)
+  hold pad = (512 - (len(data) % 512)) % 512
+  out = tar_cat(out, tar_zeros(pad))
+  give out
+}
+
+// Archive with one empty directory appended (typeflag `5`).
+make tar_add_dir(archive: list, name: str) -> list {
+  hold h = tar_header(name, 0, 493, 0)
+  when len(h) == 0 {
+    give archive
+  }
+  h[156] = 53
+  hold sum = tar_checksum(h)
+  hold field = tar_octal(sum, 7)
+  hold i = 0
+  while i < 7 {
+    h[148 + i] = field[i]
+    i = i + 1
+  }
+  h[155] = 32
+  give tar_cat(archive, h)
+}
+
+// Append the two zero blocks that terminate an archive.
+make tar_finish(archive: list) -> list {
+  hold out = tar_cat(archive, tar_zeros(512))
+  give tar_cat(out, tar_zeros(512))
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+// Number of members before the terminator (0 for a malformed archive).
+make tar_entry_count(archive: list) -> num {
+  when tar_ok(archive) != 1 {
+    give 0
+  }
+  hold off = 0
+  hold n = 0
+  while off + 512 <= len(archive) {
+    hold h = tar_slice(archive, off, off + 512)
+    hold allzero = 1
+    hold i = 0
+    while i < 512 {
+      when h[i] != 0 {
+        allzero = 0
+        i = 512
+      } else {
+        i = i + 1
+      }
+    }
+    when allzero == 1 {
+      give n
+    }
+    hold size = tar_unoctal(h, 124, 12)
+    hold skip = size + 511
+    skip = skip - (skip % 512)
+    off = off + 512 + skip
+    n = n + 1
+  }
+  give n
+}
+
+// 1 when the archive is a well-formed ustar archive ending in two zero blocks.
+make tar_ok(archive: list) -> num {
+  when tar_bytes_ok(archive) != 1 {
+    give 0
+  }
+  when len(archive) < 1024 {
+    give 0
+  }
+  hold off = 0
+  hold members = 0
+  hold done = 0
+  while done == 0 {
+    when off + 1024 > len(archive) {
+      give 0
+    }
+    hold h = tar_slice(archive, off, off + 512)
+    hold allzero = 1
+    hold i = 0
+    while i < 512 {
+      when h[i] != 0 {
+        allzero = 0
+        i = 512
+      } else {
+        i = i + 1
+      }
+    }
+    when allzero == 1 {
+      done = 1
+    } else {
+      when tar_header_ok(archive, off) != 1 {
+        give 0
+      }
+      hold size = tar_unoctal(h, 124, 12)
+      when size < 0 {
+        give 0
+      }
+      hold skip = size + 511
+      skip = skip - (skip % 512)
+      off = off + 512 + skip
+      members = members + 1
+      when off + 512 > len(archive) {
+        give 0
+      }
+    }
+  }
+  hold tail = tar_slice(archive, off, off + 512)
+  hold j = 0
+  while j < 512 {
+    when tail[j] != 0 {
+      give 0
+    }
+    j = j + 1
+  }
+  when members == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Byte offset of member `i`'s header, or -1.
+make tar_offset(archive: list, i: num) -> num {
+  when tar_ok(archive) != 1 {
+    give 0 - 1
+  }
+  hold off = 0
+  hold n = 0
+  while off + 512 <= len(archive) {
+    when n == i {
+      give off
+    }
+    hold h = tar_slice(archive, off, off + 512)
+    hold allzero = 1
+    hold k = 0
+    while k < 512 {
+      when h[k] != 0 {
+        allzero = 0
+        k = 512
+      } else {
+        k = k + 1
+      }
+    }
+    when allzero == 1 {
+      give 0 - 1
+    }
+    hold size = tar_unoctal(h, 124, 12)
+    hold skip = size + 511
+    skip = skip - (skip % 512)
+    off = off + 512 + skip
+    n = n + 1
+  }
+  give 0 - 1
+}
+
+// Name of member `i` (prefix and name joined), or "".
+make tar_entry_name(archive: list, i: num) -> str {
+  hold off = tar_offset(archive, i)
+  when off < 0 {
+    give ""
+  }
+  hold base = tar_text(tar_slice(archive, off, off + 100))
+  hold prefix = tar_text(tar_slice(archive, off + 345, off + 500))
+  when len(prefix) == 0 {
+    give base
+  }
+  give concat(concat(prefix, "/"), base)
+}
+
+// Size in bytes of member `i`, or -1.
+make tar_entry_size(archive: list, i: num) -> num {
+  hold off = tar_offset(archive, i)
+  when off < 0 {
+    give 0 - 1
+  }
+  give tar_unoctal(archive, off + 124, 12)
+}
+
+// Data of member `i`, or [] when out of range.
+make tar_entry_data(archive: list, i: num) -> list {
+  hold off = tar_offset(archive, i)
+  when off < 0 {
+    give []
+  }
+  hold size = tar_unoctal(archive, off + 124, 12)
+  when size < 0 {
+    give []
+  }
+  give tar_slice(archive, off + 512, off + 512 + size)
+}
+
+// Data of the member called `name`, or [] when absent.
+make tar_extract(archive: list, name: str) -> list {
+  hold n = tar_entry_count(archive)
+  hold i = 0
+  while i < n {
+    when tar_entry_name(archive, i) == name {
+      give tar_entry_data(archive, i)
+    }
+    i = i + 1
+  }
+  give []
+}
+
+// Member names, one per line, each terminated by a newline.
+make tar_list(archive: list) -> str {
+  hold n = tar_entry_count(archive)
+  hold out = ""
+  hold i = 0
+  while i < n {
+    out = concat(out, tar_entry_name(archive, i))
+    out = concat(out, chr(10))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when the member at index `i` is a directory (typeflag `5`).
+make tar_entry_is_dir(archive: list, i: num) -> num {
+  hold off = tar_offset(archive, i)
+  when off < 0 {
+    give 0
+  }
+  when archive[off + 156] == 53 {
+    give 1
+  }
+  give 0
+}
