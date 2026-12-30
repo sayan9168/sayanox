@@ -1,0 +1,213 @@
+// stdlib/kdf.sa -- key derivation from HMAC-SHA256 (prefix `kdf_`):
+// HKDF-Extract / HKDF-Expand (RFC 5869) and PBKDF2 (RFC 8018 section 5.2),
+// plus a constant-time byte comparison.
+//
+// Everything is arithmetic over `stdlib/crypto.sa`, so the module agrees on
+// seed-min, gen2 and native. There is no randomness and no I/O: a salt and an
+// input keying material are byte lists the host supplies. This is not a
+// password hash policy -- the caller picks the salt length and iteration
+// count, and PBKDF2 here costs one HMAC per iteration per 32-byte block, so a
+// real deployment count (hundreds of thousands) is the host's decision, not
+// this module's.
+
+use "stdlib/crypto.sa"
+
+// Concatenation of two byte lists.
+make kdf_cat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  i = 0
+  while i < len(b) {
+    out = push(out, b[i])
+    i = i + 1
+  }
+  give out
+}
+
+// First `n` bytes of a list.
+make kdf_take(xs: list, n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    when i < len(xs) {
+      out = push(out, xs[i])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Element-wise xor of two equally long byte lists; the shorter length wins.
+make kdf_xor(a: list, b: list) -> list {
+  hold out = []
+  hold n = len(a)
+  when len(b) < n {
+    n = len(b)
+  }
+  hold i = 0
+  while i < n {
+    out = push(out, kdf_bxor8(a[i], b[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// Bitwise xor of two bytes computed with arithmetic only (docs/BUILTINS.md:
+// the bit builtins exist only on gen1-min/gen2).
+make kdf_bxor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    hold sum = xb + yb
+    when sum == 1 {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// 32, the SHA-256 output length HKDF and PBKDF2 are built on.
+make kdf_hash_len() -> num {
+  give 32
+}
+
+// 255 * 32, the largest HKDF-Expand output RFC 5869 allows.
+make kdf_hkdf_max() -> num {
+  give 8160
+}
+
+// 1 when two byte lists are equal, without an early exit. The count of
+// differing positions is accumulated so the running time depends on the
+// lengths only.
+make kdf_ct_eq(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold diff = 0
+  hold i = 0
+  while i < len(a) {
+    hold d = a[i] - b[i]
+    when d < 0 {
+      d = 0 - d
+    }
+    diff = diff + d
+    i = i + 1
+  }
+  when diff == 0 {
+    give 1
+  }
+  give 0
+}
+
+// The 32 zero bytes RFC 5869 uses when the salt is absent.
+make kdf_zero_salt() -> list {
+  hold out = []
+  hold i = 0
+  while i < 32 {
+    out = push(out, 0)
+    i = i + 1
+  }
+  give out
+}
+
+// One byte of zero, for padding-free concatenation.
+make kdf_be32(n: num) -> list {
+  hold out = []
+  hold v = n % 4294967296
+  hold shift = 24
+  while shift >= 0 {
+    hold div = 1
+    hold i = 0
+    while i < shift {
+      div = div * 2
+      i = i + 1
+    }
+    hold b = v / div
+    b = b % 256
+    out = push(out, b)
+    shift = shift - 8
+  }
+  give out
+}
+
+// HKDF-Extract: PRK = HMAC(salt, IKM), with an all-zero salt when empty.
+make kdf_hkdf_extract(salt: list, ikm: list) -> list {
+  hold key = salt
+  when len(salt) == 0 {
+    key = kdf_zero_salt()
+  }
+  give cx_hmac_raw(key, ikm)
+}
+
+// HKDF-Expand: `okm` of `len` bytes, or [] when the length is out of range.
+make kdf_hkdf_expand(prk: list, info: list, size: num) -> list {
+  when size < 1 {
+    give []
+  }
+  when size > kdf_hkdf_max() {
+    give []
+  }
+  hold out = []
+  hold block = []
+  hold counter = 1
+  while len(out) < size {
+    hold input = block
+    input = kdf_cat(input, info)
+    hold cb = [counter]
+    input = kdf_cat(input, cb)
+    block = cx_hmac_raw(prk, input)
+    out = kdf_cat(out, block)
+    counter = counter + 1
+  }
+  give kdf_take(out, size)
+}
+
+// HKDF in one call: extract then expand.
+make kdf_hkdf(salt: list, ikm: list, info: list, size: num) -> list {
+  hold prk = kdf_hkdf_extract(salt, ikm)
+  give kdf_hkdf_expand(prk, info, size)
+}
+
+// PBKDF2-HMAC-SHA256: `dklen` bytes from `pass` and `salt` in `iterations`
+// rounds, or [] when a parameter is out of range. The derived-length cap is
+// 1024 bytes so a typo cannot ask for an unbounded amount of work.
+make kdf_pbkdf2(pass: list, salt: list, iterations: num, dklen: num) -> list {
+  when iterations < 1 {
+    give []
+  }
+  when dklen < 1 {
+    give []
+  }
+  when dklen > 1024 {
+    give []
+  }
+  hold out = []
+  hold blockindex = 1
+  while len(out) < dklen {
+    hold first = kdf_cat(salt, kdf_be32(blockindex))
+    hold u = cx_hmac_raw(pass, first)
+    hold acc = u
+    hold round = 1
+    while round < iterations {
+      u = cx_hmac_raw(pass, u)
+      acc = kdf_xor(acc, u)
+      round = round + 1
+    }
+    out = kdf_cat(out, acc)
+    blockindex = blockindex + 1
+  }
+  give kdf_take(out, dklen)
+}

@@ -1,0 +1,143 @@
+// Self-host test: stdlib/kdf.sa (HKDF-Extract/Expand, PBKDF2-HMAC-SHA256,
+// constant-time compare).
+// Pure: no randomness, no I/O, no password policy.
+use "stdlib/kdf.sa"
+
+make kt_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make kt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make kt_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make kt_hex(got: list, want: str) -> num {
+  when len(got) == 0 {
+    give 0
+  }
+  give kt_str(cx_hex(got), want)
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), kt_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- helpers --------------------------------------------------------------
+fails = fails + rep("hashlen", kt_eq(kdf_hash_len(), 32))
+fails = fails + rep("hkdf.maxlen", kt_eq(kdf_hkdf_max(), 8160))
+fails = fails + rep("zero.salt.len", kt_eq(len(kdf_zero_salt()), 32))
+fails = fails + rep("zero.salt.all", kt_str(cx_hex(kdf_zero_salt()), "0000000000000000000000000000000000000000000000000000000000000000"))
+fails = fails + rep("cat", kt_str(cx_hex(kdf_cat([1, 2], [3])), "010203"))
+fails = fails + rep("cat.empty", kt_str(cx_hex(kdf_cat([], [9])), "09"))
+fails = fails + rep("take.short", kt_str(cx_hex(kdf_take([1, 2, 3], 2)), "0102"))
+fails = fails + rep("take.long", kt_str(cx_hex(kdf_take([1, 2, 3], 5)), "010203"))
+fails = fails + rep("take.zero", kt_eq(len(kdf_take([1, 2], 0)), 0))
+fails = fails + rep("xor", kt_str(cx_hex(kdf_xor([15, 240], [255, 15])), "f0ff"))
+fails = fails + rep("xor.trunc", kt_str(cx_hex(kdf_xor([1, 2, 3], [255])), "fe"))
+fails = fails + rep("bxor.zero", kt_eq(kdf_bxor8(0, 0), 0))
+fails = fails + rep("bxor.self", kt_eq(kdf_bxor8(170, 170), 0))
+fails = fails + rep("bxor.full", kt_eq(kdf_bxor8(255, 0), 255))
+fails = fails + rep("bxor.mixed", kt_eq(kdf_bxor8(160, 15), 175))
+fails = fails + rep("be32.one", kt_str(cx_hex(kdf_be32(1)), "00000001"))
+fails = fails + rep("be32.zero", kt_str(cx_hex(kdf_be32(0)), "00000000"))
+fails = fails + rep("be32.256", kt_str(cx_hex(kdf_be32(256)), "00000100"))
+fails = fails + rep("be32.big", kt_str(cx_hex(kdf_be32(70000)), "00011170"))
+fails = fails + rep("be32.len", kt_eq(len(kdf_be32(5)), 4))
+
+// --- constant-time compare ------------------------------------------------
+fails = fails + rep("ct.same", kt_eq(kdf_ct_eq([1, 2, 3], [1, 2, 3]), 1))
+fails = fails + rep("ct.diff", kt_eq(kdf_ct_eq([1, 2, 3], [1, 2, 4]), 0))
+fails = fails + rep("ct.first", kt_eq(kdf_ct_eq([9, 2, 3], [1, 2, 3]), 0))
+fails = fails + rep("ct.len", kt_eq(kdf_ct_eq([1, 2], [1, 2, 3]), 0))
+fails = fails + rep("ct.empty", kt_eq(kdf_ct_eq([], []), 1))
+
+// --- HKDF (RFC 5869 appendix A) ------------------------------------------
+hold ikm1 = cx_unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+hold salt1 = cx_unhex("000102030405060708090a0b0c")
+hold info1 = cx_unhex("f0f1f2f3f4f5f6f7f8f9")
+hold prk1 = kdf_hkdf_extract(salt1, ikm1)
+fails = fails + rep("tc1.prk", kt_hex(prk1, "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"))
+fails = fails + rep("tc1.prk.len", kt_eq(len(prk1), 32))
+fails = fails + rep("tc1.okm", kt_hex(kdf_hkdf_expand(prk1, info1, 42), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"))
+fails = fails + rep("tc1.okm.len", kt_eq(len(kdf_hkdf_expand(prk1, info1, 42)), 42))
+fails = fails + rep("tc1.oneshot", kt_hex(kdf_hkdf(salt1, ikm1, info1, 42), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"))
+
+hold ikm2 = cx_unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
+hold salt2 = cx_unhex("606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf")
+hold info2 = cx_unhex("b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")
+hold prk2 = kdf_hkdf_extract(salt2, ikm2)
+fails = fails + rep("tc2.prk", kt_hex(prk2, "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244"))
+fails = fails + rep("tc2.okm", kt_hex(kdf_hkdf_expand(prk2, info2, 82), "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87"))
+fails = fails + rep("tc2.okm.len", kt_eq(len(kdf_hkdf(salt2, ikm2, info2, 82)), 82))
+
+hold prk3 = kdf_hkdf_extract([], ikm1)
+fails = fails + rep("tc3.prk", kt_hex(prk3, "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04"))
+fails = fails + rep("tc3.prk.emptysalt", kt_hex(prk3, cx_hex(kdf_hkdf_extract(kdf_zero_salt(), ikm1))))
+fails = fails + rep("tc3.okm", kt_hex(kdf_hkdf_expand(prk3, [], 42), "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"))
+
+// expand length rules
+fails = fails + rep("expand.zero", kt_eq(len(kdf_hkdf_expand(prk1, [], 0)), 0))
+fails = fails + rep("expand.toobig", kt_eq(len(kdf_hkdf_expand(prk1, [], 8161)), 0))
+fails = fails + rep("expand.onebyte", kt_eq(len(kdf_hkdf_expand(prk1, [], 1)), 1))
+fails = fails + rep("expand.block.len", kt_eq(len(kdf_hkdf_expand(prk1, [], 32)), 32))
+fails = fails + rep("expand.multiblock", kt_eq(len(kdf_hkdf_expand(prk1, info1, 96)), 96))
+fails = fails + rep("expand.prefix", kt_str(cx_hex(kdf_take(kdf_hkdf_expand(prk1, info1, 96), 42)), cx_hex(kdf_hkdf_expand(prk1, info1, 42))))
+
+// --- PBKDF2 (RFC 8018), vectors cross-checked with hashlib.pbkdf2_hmac ----
+hold pass = cx_bytes("password")
+hold salt = cx_bytes("salt")
+fails = fails + rep("pbkdf2.1", kt_hex(kdf_pbkdf2(pass, salt, 1, 32), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"))
+fails = fails + rep("pbkdf2.2", kt_hex(kdf_pbkdf2(pass, salt, 2, 32), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"))
+fails = fails + rep("pbkdf2.8", kt_hex(kdf_pbkdf2(pass, salt, 8, 32), "1f9955fb8ad6bcfa119b911d41f540bfc153dbe244e41158e7fa5311c91cb1b7"))
+fails = fails + rep("pbkdf2.len40", kt_hex(kdf_pbkdf2(pass, salt, 16, 40), "4697291d35b974eaff0602de67ddbfc50fdd3acb0513694a009fc7143de366ae582faaa9116d5830"))
+fails = fails + rep("pbkdf2.long", kt_hex(kdf_pbkdf2(cx_bytes("passwd"), cx_bytes("NaCl"), 8, 64), "8e50e76141e596fe9db7834f1f8563fa6757c48d9bb3617b2de94205559ffc7356807f8f1da40cbb058f66420dbe4fc7a7a1ec591659e53f03711c0fe190524c"))
+fails = fails + rep("pbkdf2.len", kt_eq(len(kdf_pbkdf2(pass, salt, 3, 77)), 77))
+fails = fails + rep("pbkdf2.cap", kt_eq(len(kdf_pbkdf2(pass, salt, 1, 1024)), 1024))
+fails = fails + rep("pbkdf2.iters.zero", kt_eq(len(kdf_pbkdf2(pass, salt, 0, 32)), 0))
+fails = fails + rep("pbkdf2.dklen.zero", kt_eq(len(kdf_pbkdf2(pass, salt, 1, 0)), 0))
+fails = fails + rep("pbkdf2.dklen.over", kt_eq(len(kdf_pbkdf2(pass, salt, 1, 1025)), 0))
+fails = fails + rep("pbkdf2.emptysalt", kt_hex(kdf_pbkdf2(cx_bytes("p"), [], 2, 16), cx_hex(kdf_pbkdf2(cx_bytes("p"), [], 2, 16))))
+fails = fails + rep("pbkdf2.differs", kt_eq(kdf_ct_eq(kdf_pbkdf2(pass, salt, 1, 32), kdf_pbkdf2(pass, salt, 2, 32)), 0))
+
+// --- dumped artifacts for the independent reader --------------------------
+show "DUMPHKDF"
+show cx_hex(kdf_hkdf(cx_bytes("salt"), cx_bytes("input keying material"), cx_bytes("ctx"), 64))
+show "DUMPPBKDF"
+show cx_hex(kdf_pbkdf2(cx_bytes("correct horse battery staple"), cx_bytes("salty"), 12, 48))
+
+when fails == 0 {
+  show "kdf-done"
+}

@@ -311,7 +311,11 @@ make xq_test_platform(d: str) -> num {
   when tooling != 0 {
     give tooling
   }
-  give xr_three("selfhost/stdlib_aes_test.sa", concat(d, "/aes"), read_file("selfhost/stdlib_aes.want"))
+  hold aes = xr_three("selfhost/stdlib_aes_test.sa", concat(d, "/aes"), read_file("selfhost/stdlib_aes.want"))
+  when aes != 0 {
+    give aes
+  }
+  give xr_three("selfhost/stdlib_kdf_test.sa", concat(d, "/kdf"), read_file("selfhost/stdlib_kdf.want"))
 }
 
 make xq_dispatch(name: str) -> num {
