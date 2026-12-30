@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **156** Sayanox files directly under `stdlib/`:
-**115 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **157** Sayanox files directly under `stdlib/`:
+**116 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -50,6 +50,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/hash.sa` | non-cryptographic checksums: `sh_sum_bytes`, `sh_is_digits`, `sh_poly`, `sh_djb2`, `sh_poly131`, `sh_sdbm`, `sh_adler32`, `sh_luhn_sum`, `sh_luhn_check_digit`, `sh_luhn_valid`, `sh_istr` | `selfhost/stdlib_hash_test.sa` |
 | `stdlib/heap.sa` | persistent binary min-heap (`heap_*`, `HeapPop`): push/peek/pop, heapify, heap sort, k-smallest/k-largest; cap 4096, pop refusal keeps the input heap | `selfhost/stdlib_library_pack_heap_test.sa` |
 | `stdlib/hex_text.sa` | hexadecimal codec for NUL-free byte strings, with explicit validation | `selfhost/stdlib_text_test.sa` |
+| `stdlib/hmac_sha3.sa` | HMAC (RFC 2104) over SHA-3 (`hmac_*`) built on `stdlib/sha3.sa`: `hmac_sha3_256`/`hmac_sha3_512` with the SHA-3 block sizes (`hmac_block` = sponge rate, 136/72), hex forms, the padded-key/ipad/opad helpers and an accumulating `hmac_ct_eq`; the key is hashed first when it exceeds the block, and a non-byte key returns `[]`; pinned against Python `hmac` over `hashlib.sha3_256`/`sha3_512` including empty and over-block keys; no KMAC, no cSHAKE, no HKDF-over-SHA-3, no key storage, no streaming, no I/O | `selfhost/stdlib_hmac_sha3_test.sa` |
 | `stdlib/http_client.sa` | HTTP/1.0 client over `stdlib/net` sockets (`http_get_response`, `http_post_response`, `http_request`): URL parse (scheme/host/port/path), default port 80, `https` refused, header/body caps and status-line parse; no TLS | `selfhost/stdlib_http_test.sa` |
 | `stdlib/image_png.sa` | PNG reader (`png_read_header`, `png_read_pixels`, `png_free_pixels`): signature/IHDR parse, 8-bit RGB/RGBA non-interlaced IDAT decode with `stdlib/zlib` inflate and scanline unfilter (None/Sub/Up/Average/Paeth) | `selfhost/stdlib_image_png_test.sa` |
 | `stdlib/ini.sa` | INI and TOML-lite configuration text, read into a packed `csv_table.sa` table of (section, key, value) and written back canonical: `ini_parse`/`ini_valid`/`ini_get_text`, `ini_count`/`ini_has`/`ini_value`/`ini_find`/`ini_find_section`, `ini_section_count`/`ini_section_at`/`ini_key_count`/`ini_key_at`, `ini_new`/`ini_header_row`/`ini_default_section`/`ini_max_bytes`, functional `ini_set`/`ini_unset`/`ini_drop_section`/`ini_empty`, and `ini_write`/`ini_round_trips`; LF and CRLF alike, whole-line `;`/`#` comments and no inline comment, quoted values with the five escape pairs of rule 5, a repeated key or section refused instead of resolved, a 65536-byte input cap and the `csv_table.sa` caps on top, malformed text answered with chr(33) rather than a partly-parsed table; 53 `make` definitions (22 documented entry points and 31 additional helpers) | `selfhost/stdlib_ini_test.sa` |
@@ -1951,6 +1952,31 @@ this module.
 
 Scope: no randomness, no salt or iteration policy, no scrypt/argon2/bcrypt, no
 password verification format, no I/O.
+
+## HMAC-SHA3 (2026-12-30)
+
+`stdlib/hmac_sha3.sa` (`hmac_*`) is RFC 2104 HMAC instantiated with the SHA-3
+from `stdlib/sha3.sa`.
+
+```sayanox
+use "stdlib/hmac_sha3.sa"
+
+hold tag = hmac_sha3_256(sha3_bytes("key"), sha3_bytes("The quick brown fox"))
+show sha3_hex(tag)
+// f7005cd351f68062dae84960737be699fae731135019ae6455f44ad4b874fe67
+show hmac_istr(hmac_ct_eq(tag, tag))            // 1
+show hmac_istr(hmac_block(256))                // 136 (the SHA3-256 sponge rate)
+```
+
+The block size is the sponge rate, not SHA-2's 64 bytes: 136 for SHA3-256 and
+72 for SHA3-512. A key longer than the block is replaced by its hash and then
+zero-padded, exactly as RFC 2104 says; `hmac_ct_eq` compares two tags by
+accumulating every difference instead of returning at the first mismatch.
+
+Scope: HMAC only. No KMAC (the SHA-3-native MAC of NIST SP 800-185), no
+cSHAKE, no HKDF-over-SHA-3, no key storage or key policy, no randomness, no
+streaming or incremental API, no I/O. A key that is not a list of 0..255
+values returns `[]`.
 
 ## SHA-3 and SHAKE (2026-12-30)
 

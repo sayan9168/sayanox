@@ -1,0 +1,142 @@
+// stdlib/hmac_sha3.sa -- HMAC (RFC 2104) instantiated with FIPS 202 SHA-3,
+// prefix `hmac_`. Built on `stdlib/sha3.sa`, byte lists in and out.
+//
+// HMAC(K, m) = H((K' ^ opad) || H((K' ^ ipad) || m)), where K' is the key
+// padded with zeros to the hash block size, or H(K) padded to that size when
+// the key is longer. For SHA-3 the block size is the sponge rate: 136 bytes
+// for SHA3-256 and 72 bytes for SHA3-512 (NIST SP 800-185 section 2 uses the
+// same convention, unlike SHA-2's 64/128).
+//
+// Scope, honestly: this is HMAC only. No KMAC (NIST SP 800-185's SHA-3-native
+// MAC), no cSHAKE, no HKDF-over-SHA-3, no key storage and no key policy, no
+// randomness, no streaming API (each call takes the whole message) and no I/O.
+// `hmac_ct_eq` compares tags by accumulating every difference instead of
+// returning at the first mismatch, but no constant-time claim is made beyond
+// that control-flow property.
+
+use "stdlib/sha3.sa"
+
+// 1 when `key` is a byte list of 0..255 values, else 0.
+make hmac_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    when v < 0 {
+      give 0
+    }
+    when v > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The padded key block for a `block`-byte hash.
+make hmac_key_block(key: list, block: num) -> list {
+  hold out = []
+  when len(key) > block {
+    hold hashed = sha3_256(key)
+    when block != 136 {
+      hashed = sha3_512(key)
+    }
+    hold i = 0
+    while i < len(hashed) {
+      out = push(out, hashed[i])
+      i = i + 1
+    }
+  } otherwise {
+    hold i = 0
+    while i < len(key) {
+      out = push(out, key[i])
+      i = i + 1
+    }
+  }
+  while len(out) < block {
+    out = push(out, 0)
+  }
+  give out
+}
+
+// `block` bytes of `padded` XOR one constant byte.
+make hmac_mask(padded: list, byte: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(padded) {
+    out = push(out, sha3_xor8(padded[i], byte))
+    i = i + 1
+  }
+  give out
+}
+
+// Bytes of `a` followed by `b`.
+make hmac_cat(a: list, b: list) -> list {
+  hold out = a
+  hold i = 0
+  while i < len(b) {
+    out = push(out, b[i])
+    i = i + 1
+  }
+  give out
+}
+
+// HMAC-SHA3-256 of `msg` under `key` (32 bytes).
+make hmac_sha3_256(key: list, msg: list) -> list {
+  when hmac_bytes_ok(key) == 0 {
+    give []
+  }
+  hold padded = hmac_key_block(key, 136)
+  hold inner = hmac_cat(hmac_mask(padded, 54), msg)
+  hold inner_hash = sha3_256(inner)
+  hold outer = hmac_cat(hmac_mask(padded, 92), inner_hash)
+  give sha3_256(outer)
+}
+
+// HMAC-SHA3-512 of `msg` under `key` (64 bytes).
+make hmac_sha3_512(key: list, msg: list) -> list {
+  when hmac_bytes_ok(key) == 0 {
+    give []
+  }
+  hold padded = hmac_key_block(key, 72)
+  hold inner = hmac_cat(hmac_mask(padded, 54), msg)
+  hold inner_hash = sha3_512(inner)
+  hold outer = hmac_cat(hmac_mask(padded, 92), inner_hash)
+  give sha3_512(outer)
+}
+
+// HMAC-SHA3-256 as lowercase hex text.
+make hmac_sha3_256_hex(key: list, msg: list) -> str {
+  give sha3_hex(hmac_sha3_256(key, msg))
+}
+
+// HMAC-SHA3-512 as lowercase hex text.
+make hmac_sha3_512_hex(key: list, msg: list) -> str {
+  give sha3_hex(hmac_sha3_512(key, msg))
+}
+
+// 1 when two byte lists are equal, accumulating every difference.
+make hmac_ct_eq(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold diff = 0
+  hold i = 0
+  while i < len(a) {
+    diff = diff + sha3_xor8(a[i], b[i])
+    i = i + 1
+  }
+  when diff == 0 {
+    give 1
+  }
+  give 0
+}
+
+// Block size in bytes for a SHA-3 capacity: 256 -> 136, 512 -> 72.
+make hmac_block(bits: num) -> num {
+  give sha3_rate(bits)
+}
+
+// Decimal text for a non-negative number.
+make hmac_istr(n: num) -> str {
+  give sha3_istr(n)
+}
