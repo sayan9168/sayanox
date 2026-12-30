@@ -1,0 +1,277 @@
+// Self-host test: stdlib/ui.sa (layout, widgets, easing, text, colour,
+// display list).
+// Pure: no window, no event loop, no font rasteriser, no I/O.
+use "stdlib/ui.sa"
+
+make ut_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+// Element `i` of a list, or -1 when out of range.
+make ut_at(xs: list, i: num) -> num {
+  when i < 0 or i >= len(xs) {
+    give 0 - 1
+  }
+  give xs[i]
+}
+
+// 1 when two number lists hold the same elements.
+make ut_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when two strings are equal.
+make ut_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), ui_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- helpers --------------------------------------------------------------
+fails = fails + rep("istr.zero", ut_str(ui_istr(0), "0"))
+fails = fails + rep("istr.neg", ut_str(ui_istr(0 - 12), "-12"))
+fails = fails + rep("floor.neg", ut_eq(ui_floor_pos(0 - 7), 0))
+fails = fails + rep("idiv.pos", ut_eq(ui_idiv(7, 2), 3))
+fails = fails + rep("idiv.neg", ut_eq(ui_idiv(0 - 7, 2), 0 - 3))
+fails = fails + rep("idiv.zero", ut_eq(ui_idiv(7, 0), 0))
+fails = fails + rep("le16.low", ut_same(ui_le16(258), [2, 1]))
+fails = fails + rep("le16.clamp.neg", ut_same(ui_le16(0 - 5), [0, 0]))
+fails = fails + rep("le16.clamp.high", ut_same(ui_le16(70000), [255, 255]))
+fails = fails + rep("le32.one", ut_same(ui_le32(1), [1, 0, 0, 0]))
+fails = fails + rep("le32.neg", ut_same(ui_le32(0 - 1), [0, 0, 0, 0]))
+fails = fails + rep("put.bytes", ut_same(ui_put([1], [2, 3]), [1, 2, 3]))
+fails = fails + rep("ascii.round", ut_str(ui_str(ui_ascii("Panel")), "Panel"))
+fails = fails + rep("strslice", ut_str(ui_strslice("abcdef", 1, 4), "bcd"))
+fails = fails + rep("bytes.ok", ut_eq(ui_bytes_ok([0, 255]), 1))
+fails = fails + rep("bytes.over", ut_eq(ui_bytes_ok([256]), 0))
+fails = fails + rep("clamp.low", ut_eq(ui_clamp(0 - 5, 0, 100), 0))
+fails = fails + rep("clamp.high", ut_eq(ui_clamp(150, 0, 100), 100))
+fails = fails + rep("hex2.max", ut_str(ui_hex2(255), "FF"))
+fails = fails + rep("hex2.low", ut_str(ui_hex2(10), "0A"))
+fails = fails + rep("hexval.upper", ut_eq(ui_hexval(70), 15))
+fails = fails + rep("hexval.lower", ut_eq(ui_hexval(97), 10))
+fails = fails + rep("hexval.bad", ut_eq(ui_hexval(122), 0 - 1))
+
+// --- rectangles -----------------------------------------------------------
+hold r = ui_rect(10, 20, 300, 200)
+fails = fails + rep("rect.ok", ut_eq(ui_rect_ok(r), 1))
+fails = fails + rep("rect.short.len", ut_eq(ui_rect_ok([1, 2, 3]), 0))
+fails = fails + rep("rect.negative", ut_eq(ui_rect_ok(ui_rect(0, 0, 0 - 1, 5)), 0))
+fails = fails + rep("at.oob", ut_eq(ui_at(r, 9), 0))
+fails = fails + rep("right", ut_eq(ui_right(r), 310))
+fails = fails + rep("bottom", ut_eq(ui_bottom(r), 220))
+hold in1 = ui_inset(r, 10)
+fails = fails + rep("inset.x", ut_eq(ui_at(in1, 0), 20))
+fails = fails + rep("inset.w", ut_eq(ui_at(in1, 2), 280))
+fails = fails + rep("inset.clamp", ut_eq(ui_at(ui_inset(ui_rect(0, 0, 10, 10), 20), 2), 0))
+hold in4 = ui_inset4(r, 1, 2, 3, 4)
+fails = fails + rep("inset4.w", ut_eq(ui_at(in4, 2), 296))
+fails = fails + rep("inset4.h", ut_eq(ui_at(in4, 3), 194))
+hold cen = ui_center(ui_rect(0, 0, 100, 100), 30, 40)
+fails = fails + rep("center.x", ut_eq(ui_at(cen, 0), 35))
+fails = fails + rep("center.y", ut_eq(ui_at(cen, 1), 30))
+fails = fails + rep("contains.inside", ut_eq(ui_contains(r, 10, 20), 1))
+fails = fails + rep("contains.edge", ut_eq(ui_contains(r, 310, 100), 0))
+fails = fails + rep("contains.out", ut_eq(ui_contains(r, 5, 5), 0))
+hold over = ui_intersect(ui_rect(0, 0, 100, 100), ui_rect(50, 50, 100, 100))
+fails = fails + rep("inter.x", ut_eq(ui_at(over, 0), 50))
+fails = fails + rep("inter.w", ut_eq(ui_at(over, 2), 50))
+hold apart = ui_intersect(ui_rect(0, 0, 10, 10), ui_rect(50, 50, 10, 10))
+fails = fails + rep("inter.empty", ut_eq(ui_is_empty(apart), 1))
+fails = fails + rep("empty.no", ut_eq(ui_is_empty(r), 0))
+fails = fails + rep("empty.zero", ut_eq(ui_is_empty(ui_rect(0, 0, 0, 5)), 1))
+
+// --- splits and hit testing ----------------------------------------------
+hold cols = ui_split_cols(r, [1, 2, 1], 10)
+fails = fails + rep("cols.count", ut_eq(len(cols), 12))
+fails = fails + rep("cols.first", ut_eq(cols[2], 70))
+fails = fails + rep("cols.middle", ut_eq(cols[6], 140))
+fails = fails + rep("cols.last", ut_eq(cols[10], 70))
+fails = fails + rep("cols.sum", ut_eq(cols[2] + cols[6] + cols[10], 280))
+fails = fails + rep("cols.x0", ut_eq(cols[0], 10))
+fails = fails + rep("cols.x1", ut_eq(cols[4], 90))
+hold thirds = ui_split_cols(ui_rect(0, 0, 100, 10), [1, 1, 1], 0)
+fails = fails + rep("cols.remainder.first", ut_eq(thirds[2], 33))
+fails = fails + rep("cols.remainder.last", ut_eq(thirds[10], 34))
+fails = fails + rep("cols.remainder.sum", ut_eq(thirds[2] + thirds[6] + thirds[10], 100))
+hold rows = ui_split_rows(r, [1, 1], 0)
+fails = fails + rep("rows.count", ut_eq(len(rows), 8))
+fails = fails + rep("rows.first", ut_eq(rows[3], 100))
+fails = fails + rep("rows.second.y", ut_eq(rows[5], 120))
+fails = fails + rep("cols.neg", ut_eq(len(ui_split_cols(r, [1, 0 - 1], 0)), 0))
+fails = fails + rep("cols.zero", ut_eq(len(ui_split_cols(r, [0, 0], 0)), 0))
+fails = fails + rep("cols.none", ut_eq(len(ui_split_cols(r, [], 0)), 0))
+fails = fails + rep("cols.tiny", ut_eq(len(ui_split_cols(ui_rect(0, 0, 100, 10), [1, 1, 1], 60)), 12))
+fails = fails + rep("cols.tiny.size", ut_eq(ui_split_cols(ui_rect(0, 0, 100, 10), [1, 1, 1], 60)[2], 0))
+fails = fails + rep("hit.first", ut_eq(ui_hit(cols, 15, 100), 0))
+fails = fails + rep("hit.second", ut_eq(ui_hit(cols, 200, 100), 1))
+fails = fails + rep("hit.none", ut_eq(ui_hit(cols, 500, 100), 0 - 1))
+fails = fails + rep("hit.ragged", ut_eq(ui_hit([0, 0, 1], 0, 0), 0 - 1))
+
+// --- focus and widgets ----------------------------------------------------
+hold flags = [1, 0, 1, 1]
+fails = fails + rep("focus.forward", ut_eq(ui_focus_next(flags, 0, 1), 2))
+fails = fails + rep("focus.next", ut_eq(ui_focus_next(flags, 2, 1), 3))
+fails = fails + rep("focus.wrap", ut_eq(ui_focus_next(flags, 3, 1), 0))
+fails = fails + rep("focus.back", ut_eq(ui_focus_next(flags, 0, 0 - 1), 3))
+fails = fails + rep("focus.none", ut_eq(ui_focus_next([0, 0], 0, 1), 0 - 1))
+fails = fails + rep("focus.empty", ut_eq(ui_focus_next([], 0, 1), 0 - 1))
+fails = fails + rep("focus.baddir", ut_eq(ui_focus_next(flags, 0, 2), 0 - 1))
+fails = fails + rep("state.idle", ut_eq(ui_idle(), 0))
+fails = fails + rep("state.pressed", ut_eq(ui_pressed(), 2))
+fails = fails + rep("state.disabled", ut_eq(ui_disabled(), 3))
+fails = fails + rep("button.press", ut_eq(ui_button_step(1, 1, 1), 2))
+fails = fails + rep("button.release", ut_eq(ui_button_step(2, 1, 0), 1))
+fails = fails + rep("button.slip", ut_eq(ui_button_step(2, 0, 1), 0))
+fails = fails + rep("button.hover", ut_eq(ui_button_step(0, 1, 0), 1))
+fails = fails + rep("button.idle", ut_eq(ui_button_step(1, 0, 0), 0))
+fails = fails + rep("button.sticky", ut_eq(ui_button_step(3, 1, 1), 3))
+fails = fails + rep("click.yes", ut_eq(ui_button_clicked(2, 1), 1))
+fails = fails + rep("click.outside", ut_eq(ui_button_clicked(2, 0), 0))
+fails = fails + rep("click.hover", ut_eq(ui_button_clicked(1, 1), 0))
+hold track = ui_rect(0, 0, 101, 20)
+fails = fails + rep("slider.mid", ut_eq(ui_slider_value(track, 50, 0, 100), 50))
+fails = fails + rep("slider.left", ut_eq(ui_slider_value(track, 0 - 10, 0, 100), 0))
+fails = fails + rep("slider.right", ut_eq(ui_slider_value(track, 500, 0, 100), 100))
+fails = fails + rep("slider.zero", ut_eq(ui_slider_value(ui_rect(0, 0, 0, 20), 5, 7, 9), 7))
+fails = fails + rep("slider.range", ut_eq(ui_slider_value(track, 50, 10, 20), 15))
+fails = fails + rep("target.min", ut_eq(ui_min_target(), 44))
+fails = fails + rep("target.ring", ut_eq(ui_ring(), 2))
+fails = fails + rep("target.ok", ut_eq(ui_target_ok(ui_rect(0, 0, 44, 44)), 1))
+fails = fails + rep("target.small", ut_eq(ui_target_ok(ui_rect(0, 0, 43, 44)), 0))
+fails = fails + rep("scale.value", ut_eq(ui_scale(300, 1500), 450))
+fails = fails + rep("scale.clamp", ut_eq(ui_text_scale(9999), 2000))
+fails = fails + rep("scale.low", ut_eq(ui_text_scale(1), 500))
+fails = fails + rep("scale.ok", ut_eq(ui_text_scale_ok(1000), 1))
+fails = fails + rep("scale.notok", ut_eq(ui_text_scale_ok(499), 0))
+
+// --- easing and time ------------------------------------------------------
+fails = fails + rep("ease.linear", ut_eq(ui_ease_linear(400), 400))
+fails = fails + rep("ease.linear.clamp", ut_eq(ui_ease_linear(0 - 5), 0))
+fails = fails + rep("ease.in.half", ut_eq(ui_ease_in_quad(500), 250))
+fails = fails + rep("ease.in.end", ut_eq(ui_ease_in_quad(1000), 1000))
+fails = fails + rep("ease.out.half", ut_eq(ui_ease_out_quad(500), 750))
+fails = fails + rep("ease.out.start", ut_eq(ui_ease_out_quad(0), 0))
+fails = fails + rep("ease.cubic.start", ut_eq(ui_ease_in_out_cubic(0), 0))
+fails = fails + rep("ease.cubic.quarter", ut_eq(ui_ease_in_out_cubic(250), 62))
+fails = fails + rep("ease.cubic.half", ut_eq(ui_ease_in_out_cubic(500), 500))
+fails = fails + rep("ease.cubic.three", ut_eq(ui_ease_in_out_cubic(750), 938))
+fails = fails + rep("ease.cubic.end", ut_eq(ui_ease_in_out_cubic(1000), 1000))
+fails = fails + rep("lerp.mid", ut_eq(ui_lerp(10, 20, 500), 15))
+fails = fails + rep("lerp.neg", ut_eq(ui_lerp(0, 0 - 100, 500), 0 - 50))
+fails = fails + rep("lerp.clamp", ut_eq(ui_lerp(10, 20, 5000), 20))
+fails = fails + rep("progress.mid", ut_eq(ui_progress(250, 0, 1000), 250))
+fails = fails + rep("progress.before", ut_eq(ui_progress(0 - 5, 0, 100), 0))
+fails = fails + rep("progress.after", ut_eq(ui_progress(500, 0, 100), 1000))
+fails = fails + rep("progress.zero", ut_eq(ui_progress(5, 0, 0), 1000))
+
+// --- monospace text -------------------------------------------------------
+fails = fails + rep("text.advance", ut_eq(ui_advance(), 6))
+fails = fails + rep("text.line", ut_eq(ui_line_height(), 14))
+fails = fails + rep("text.width", ut_eq(ui_text_w("abc"), 18))
+fails = fails + rep("text.cols", ut_eq(ui_cols(36), 6))
+fails = fails + rep("text.cols.zero", ut_eq(ui_cols(5), 0))
+fails = fails + rep("text.lines", ut_eq(ui_line_count("a\nb\nc"), 3))
+fails = fails + rep("text.height", ut_eq(ui_text_h("a\nb"), 28))
+fails = fails + rep("wrap.words", ut_str(ui_text_wrap("hello world", 36), "hello\nworld"))
+fails = fails + rep("wrap.long", ut_str(ui_text_wrap("abcdefgh", 36), "abcdef\ngh"))
+fails = fails + rep("wrap.three", ut_str(ui_text_wrap("abc def ghi", 36), "abc\ndef\nghi"))
+fails = fails + rep("wrap.fit", ut_str(ui_text_wrap("abc def", 42), "abc def"))
+fails = fails + rep("wrap.empty", ut_str(ui_text_wrap("", 36), ""))
+fails = fails + rep("wrap.zero", ut_eq(len(ui_text_wrap("abc", 2)), 0))
+fails = fails + rep("wrap.newline", ut_str(ui_text_wrap("ab cd\nef", 36), "ab cd\nef"))
+fails = fails + rep("ellipsis.cut", ut_str(ui_text_ellipsis("abcdefghij", 36), "abc..."))
+fails = fails + rep("ellipsis.fits", ut_str(ui_text_ellipsis("abcdef", 36), "abcdef"))
+fails = fails + rep("ellipsis.tiny", ut_eq(len(ui_text_ellipsis("abcdef", 18)), 0))
+fails = fails + rep("ellipsis.same", ut_eq(len(ui_text_ellipsis("ab", 100)), 2))
+
+// --- colour ---------------------------------------------------------------
+fails = fails + rep("colour.hex", ut_str(ui_colour_hex(ui_colour("#1E90FF")), "#1E90FF"))
+fails = fails + rep("colour.bare", ut_str(ui_colour_hex(ui_colour("11223344")), "#11223344"))
+fails = fails + rep("colour.alpha", ut_eq(ui_alpha(ui_colour("#10203040")), 64))
+fails = fails + rep("colour.opaque", ut_str(ui_colour_hex(ui_opaque(ui_colour("#10203040"))), "#102030"))
+fails = fails + rep("colour.short", ut_eq(len(ui_colour("#12345")), 0))
+fails = fails + rep("colour.bad", ut_eq(len(ui_colour("zzzzzz")), 0))
+fails = fails + rep("colour.empty", ut_eq(len(ui_colour("")), 0))
+fails = fails + rep("colour.ok", ut_eq(ui_colour_ok(ui_black()), 1))
+fails = fails + rep("colour.black", ut_str(ui_colour_hex(ui_black()), "#000000"))
+fails = fails + rep("colour.blend.half", ut_str(ui_colour_hex(ui_blend(ui_colour("#000000"), ui_colour("#FFFFFF80"))), "#808080"))
+fails = fails + rep("colour.blend.zero", ut_str(ui_colour_hex(ui_blend(ui_colour("#000000"), ui_colour("#FFFFFF00"))), "#000000"))
+fails = fails + rep("colour.luma.white", ut_eq(ui_luma(ui_colour("#FFFFFF")), 255))
+fails = fails + rep("colour.luma.red", ut_eq(ui_luma(ui_colour("#FF0000")), 76))
+fails = fails + rep("colour.luma.green", ut_eq(ui_luma(ui_colour("#00FF00")), 149))
+fails = fails + rep("colour.luma.blue", ut_eq(ui_luma(ui_colour("#0000FF")), 29))
+fails = fails + rep("colour.delta", ut_eq(ui_delta(ui_colour("#000000"), ui_colour("#FFFFFF")), 255))
+fails = fails + rep("colour.delta.none", ut_eq(ui_delta(ui_colour("#123456"), ui_colour("#123456")), 0))
+fails = fails + rep("colour.readable", ut_eq(ui_readable(ui_colour("#000000"), ui_colour("#FFFFFF"), 100), 1))
+fails = fails + rep("colour.readable.no", ut_eq(ui_readable(ui_colour("#777777"), ui_colour("#777778"), 10), 0))
+
+// --- display list ---------------------------------------------------------
+hold dl = []
+dl = ui_dl_fill(dl, ui_colour("#20406080"), ui_rect(4, 8, 100, 20))
+fails = fails + rep("dl.fill.len", ut_eq(len(dl), 13))
+fails = fails + rep("dl.fill.op", ut_eq(dl[0], 1))
+fails = fails + rep("dl.fill.r", ut_eq(dl[1], 32))
+fails = fails + rep("dl.fill.a", ut_eq(dl[4], 128))
+fails = fails + rep("dl.fill.x", ut_eq(dl[5], 4))
+fails = fails + rep("dl.fill.h", ut_eq(dl[11], 20))
+dl = ui_dl_text(dl, ui_colour("#FFFFFF"), 8, 12, "hi")
+fails = fails + rep("dl.text.len", ut_eq(len(dl), 26))
+fails = fails + rep("dl.text.op", ut_eq(dl[13], 2))
+fails = fails + rep("dl.text.x", ut_eq(dl[18], 8))
+fails = fails + rep("dl.text.n", ut_eq(dl[22], 2))
+fails = fails + rep("dl.text.first", ut_eq(dl[24], 104))
+dl = ui_dl_line(dl, ui_colour("#FF0000"), 0, 0, 1000, 65535)
+fails = fails + rep("dl.line.len", ut_eq(len(dl), 39))
+fails = fails + rep("dl.line.op", ut_eq(dl[26], 3))
+dl = ui_dl_clip(dl, ui_rect(0, 0, 200, 100))
+dl = ui_dl_pop(dl)
+fails = fails + rep("dl.total", ut_eq(len(dl), 49))
+fails = fails + rep("dl.ok", ut_eq(ui_dl_ok(dl), 1))
+fails = fails + rep("dl.ops", ut_eq(ui_dl_ops(dl), 5))
+fails = fails + rep("dl.pop.last", ut_eq(dl[48], 5))
+fails = fails + rep("dl.reject.badcolour", ut_eq(len(ui_dl_fill([], ui_colour("zz"), ui_rect(1, 2, 3, 4))), 0))
+fails = fails + rep("dl.reject.badrect", ut_eq(len(ui_dl_fill([], ui_colour("#FFFFFF"), [1, 2])), 0))
+fails = fails + rep("dl.badop", ut_eq(ui_dl_ok([9]), 0))
+fails = fails + rep("dl.truncated", ut_eq(ui_dl_ok([1, 0, 0, 0, 0]), 0))
+fails = fails + rep("dl.badops", ut_eq(ui_dl_ops([9]), 0 - 1))
+fails = fails + rep("dl.empty.ok", ut_eq(ui_dl_ok([]), 1))
+fails = fails + rep("dl.empty.ops", ut_eq(ui_dl_ops([]), 0))
+fails = fails + rep("dl.clip.len", ut_eq(len(ui_dl_clip([], ui_rect(0, 0, 5, 5))), 9))
+fails = fails + rep("dl.pop.len", ut_eq(len(ui_dl_pop([])), 1))
+fails = fails + rep("dl.text.slice", ut_eq(ui_dl_text([], ui_colour("#FFFFFF"), 1, 2, "abcd")[9], 4))
+
+when fails == 0 {
+  show "ui-done"
+}

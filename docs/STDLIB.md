@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **148** Sayanox files directly under `stdlib/`:
-**107 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **149** Sayanox files directly under `stdlib/`:
+**108 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -113,6 +113,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/url.sa` | percent-encoding/decoding (`surl_encode`, `surl_decode`, `surl_decode_ok`) and packed query strings (`surl_query_parse`, `surl_query_write`, `surl_query_push`, `surl_query_count`, `surl_query_key`, `surl_query_value`, `surl_query_get`, `surl_query_has`, `surl_query_empty`) | `selfhost/stdlib_url_test.sa` |
 | `stdlib/usentence.sa` | Unicode 17.0.0 sentence segmentation (`usb_*`) after `stdlib/utf8.sa`: UAX #29 rev 47 default SB1–SB11/SB998 state machine, 15 classes and 2,495 merged property ranges, scalar/UTF-8 boundary lists, count, ordinal start/end, at/slice/take/drop; up to 4,096 scalars, NUL only in scalar lists; no CLDR abbreviations or locale tailoring | `selfhost/stdlib_usentence_test.sa` |
 | `stdlib/utext.sa` | code-point-aware text (`ut_*`) over `stdlib/utf8.sa`: length, at/slice/take/drop, reverse, ASCII-only case mapping, exact Unicode `White_Space` trimming, non-splitting truncation, search/count/prefix/suffix; code points not graphemes, no normalization or display width | `selfhost/stdlib_utext_test.sa` |
+| `stdlib/ui.sa` | the sxui core (`ui_*`): integer UI maths with no window, event loop, font rasteriser or I/O. Rectangles (`ui_rect`, `ui_rect_ok`, `ui_inset`, `ui_inset4`, `ui_center`, `ui_contains`, `ui_intersect`, `ui_is_empty`), weighted splits that always add back up because the last slice takes the remainder (`ui_split_cols`, `ui_split_rows`) and hit testing over a flattened list (`ui_hit`); focus traversal with wrap (`ui_focus_next`) and the button state machine (`ui_button_step`, `ui_button_clicked`, `ui_slider_value`) plus a 44 px pointer target (`ui_target_ok`, `ui_min_target`); integer easing in thousandths (`ui_ease_linear`, `ui_ease_in_quad`, `ui_ease_out_quad`, `ui_ease_in_out_cubic`, `ui_lerp`, `ui_progress`); a monospace metric model with greedy word wrap and ellipsis (`ui_advance`, `ui_line_height`, `ui_text_w`, `ui_cols`, `ui_text_h`, `ui_text_wrap`, `ui_text_ellipsis`); colour parse/format/blend/luma (`ui_colour`, `ui_colour_hex`, `ui_blend`, `ui_luma`, `ui_delta`, `ui_readable` — a channel heuristic, not WCAG maths); and a byte-exact display list of fill/text/line/clip/pop ops (`ui_dl_fill`, `ui_dl_text`, `ui_dl_line`, `ui_dl_clip`, `ui_dl_pop`, `ui_dl_ok`, `ui_dl_ops`) parsed back by an independent reader; drawing itself belongs to `stdlib/canvas.sa` | `selfhost/stdlib_ui_test.sa` |
 | `stdlib/utf8.sa` | strict RFC 3629 UTF-8 codec (`u8_*`): validation, scalar encode/decode, byte-offset ↔ code-point-index navigation, slicing, list/byte round trips, BOM strip, and maximal-subpart repair; refuses overlong forms, surrogates and > U+10FFFF; NUL-free strings, cap 65536 bytes | `selfhost/stdlib_utf8_test.sa` |
 | `stdlib/uwidth.sa` | terminal display width (`uw_*`) over `stdlib/utf8.sa`: 0/1/2 columns per code point from Unicode 17.0.0 `EastAsianWidth` and `General_Category`, string width, monospace test, column padding and non-splitting column truncation; Ambiguous is 1, controls are 0; sums code points, so use `ug_width` for ZWJ sequences | `selfhost/stdlib_uwidth_test.sa` |
 | `stdlib/uword.sa` | UAX #29 word boundaries (`uwb_*`) over `stdlib/utf8.sa` + `stdlib/uwidth.sa`: 19 `Word_Break` classes and `Extended_Pictographic` from the Unicode 17.0.0 data files (1,432 property entries merged to 1,100 class triples, 451 emoji entries to 156 pairs, bisection), WB1-WB999 including WB3c `ZWJ` x pictograph, WB4 skipping of `Extend`/`Format`/`ZWJ` on both sides, WB7a/b/c Hebrew quotes, WB11/WB12 decimals, WB13a/b `ExtendNumLet` and WB15/16 regional-indicator pairing; `uwb_class`/`uwb_is_extpict` for one code point, `uwb_breaks_cp`/`uwb_count_cp` over a code-point list, `uwb_breaks`/`uwb_count` over a string in byte offsets, and `uwb_word_start`/`uwb_word_end`/`uwb_slice`/`uwb_take`/`uwb_drop`; refuses malformed UTF-8 and text over 4,096 code points | `selfhost/stdlib_uword_test.sa` |
@@ -1914,6 +1915,40 @@ Executable oracles: `selfhost/stdlib_vnext_test.sa`,
 (portable subset), plus `selfhost/stdlib_vnext_io_test.sa` +
 `selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
+
+## The sxui core (2026-12-29)
+
+`stdlib/ui.sa` (`ui_*`) is the part of a UI that can be decided without a
+window: layout maths, widget state, text metrics, colour and a display list.
+A host feeds pointer and key state in and gets numbers and bytes back; the
+raster side belongs to `stdlib/canvas.sa`.
+
+```sayanox
+use "stdlib/ui.sa"
+
+hold cols = ui_split_cols(ui_rect(10, 20, 300, 200), [1, 2, 1], 10)
+show ui_istr(ui_hit(cols, 200, 100))          // 1: the middle column
+show ui_istr(ui_button_clicked(2, ui_button_step(2, 1, 0)))   // 1: released inside
+
+hold dl = ui_dl_fill([], ui_colour("#20406080"), ui_rect(4, 8, 100, 20))
+dl = ui_dl_text(dl, ui_colour("#FFFFFF"), 8, 12, "hi")
+show ui_istr(len(dl))                          // 26: 13-byte fill + 11-byte header + 2 bytes
+```
+
+Layout splits are integer: shares are floored and the last slice takes the
+remainder, so slices always add back up to the inner width. Easing works in
+thousandths, text is one fixed 6x14 monospace metric (wrap moves a word to the
+next line unless it is longer than a whole line), and colours are 8-bit
+channels with `ui_blend` compositing by source alpha. `ui_readable` is a
+per-channel difference heuristic and is **not** WCAG contrast maths.
+
+The display list is a byte format: `1` fill (13 bytes), `2` text (11 + n
+bytes), `3` line (13), `4` clip push (9), `5` clip pop (1). `ui_dl_ok` walks it
+and refuses unknown opcodes and truncated records; tests parse the bytes back
+with an independent reader.
+
+Scope: no window creation, no event queue, no font rasteriser, no image I/O, no
+accessibility API and no platform widgets.
 
 ## Windows wire formats (2026-12-29)
 
