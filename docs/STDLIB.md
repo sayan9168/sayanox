@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **153** Sayanox files directly under `stdlib/`:
-**112 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **154** Sayanox files directly under `stdlib/`:
+**113 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -27,6 +27,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/canvas.sa` | RGBA raster canvas, drawing and image output (`cv_*`): `cv_new`/`cv_ok`/`cv_get`/`cv_set`, `cv_fill`, `cv_hline`/`cv_vline`, `cv_rect`/`cv_rect_outline`, Bresenham `cv_line`, `cv_circle`/`cv_circle_outline`, `cv_blend`, `cv_blit`, `cv_gradient_v`, `cv_invert`/`cv_gray`, `cv_flip_h`, `cv_scale`, `cv_crc32`/`cv_adler32`, and `cv_png` (8-bit RGBA, stored-DEFLATE zlib) plus `cv_ppm` (P6); 256x256 cap, integer-only pixels, PNG bytes pinned against an independent encoder that decodes back to the same pixels | `selfhost/stdlib_canvas_test.sa` |
 | `stdlib/bluetooth.sa` | BLE wire helpers (`ble_*`): six-octet device addresses (`ble_addr_ok`, `ble_addr_str`/`ble_addr_of` in either case), canonical 128-bit text for 16-bit SIG UUIDs, the link-layer CRC-24 (init 0x555555, poly 0x00065B, pinned vectors), legacy advertising payloads as AD structures (`ble_ad_flags`/`ble_ad_name`/`ble_ad_service`/`ble_ad_tx`, `ble_adv_build`, strict `ble_adv_ok` with padding only at the end, `ble_ad_find`/`ble_ad_count`), ATT MTU fragmentation (`ble_mtu_ok`, `ble_chunk_size`, `ble_chunk_count`, `ble_chunk`), connection-parameter validation including the 2x(1+latency) supervision rule (`ble_params_ok`), an integer RSSI path-loss distance in centimetres with a pinned Q8 fractional table, a six-digit passkey derivation and flat GATT handle tables (`ble_gatt_lookup`, `ble_gatt_table_ok`); no HCI transport, no GAP/GATT state machine, no pairing protocol, no L2CAP or extended advertising | `selfhost/stdlib_bluetooth_test.sa` |
 | `stdlib/bytes.sa` | byte buffers, hex/Base64 codecs, endian integer packing and CRC-16/CCITT-FALSE (`sbytes_*`) | `selfhost/stdlib_extended_test.sa` |
+| `stdlib/chacha.sa` | RFC 8439 ChaCha20 + Poly1305 + the AEAD built from them (`chacha_*`) over `stdlib/bytes.sa`: the 32-bit word helpers (`chacha_add32`/`chacha_xor32`/`chacha_rotl32`, all arithmetic, no `bit_*`), `chacha_state`/`chacha_rounds`/`chacha_block`/`chacha_xor`, Poly1305 with 13-bit limbs (`chacha_clamp`, `chacha_poly1305`, `chacha_poly_tag`), and `chacha_aead_seal`/`chacha_aead_open`/`chacha_aead_tag` with the RFC mac data; RFC 8439 sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 pinned and re-derived by Python `cryptography`; no nonce generation or reuse protection, no XChaCha20, no key derivation or storage, no side-channel timing claim, no I/O | `selfhost/stdlib_chacha_test.sa` |
 | `stdlib/channel.sa` | spawn-framed byte channels (`chan_*`): `chan_create`/`chan_send`/`chan_recv`/`chan_close` over `/bin/cat` with `<n>\n` framing, size clamp and handle/zero-size refusals; no poll, timeout or partial reads | `selfhost/stdlib_channel_test.sa` |
 | `stdlib/cli.sa` | packed command-line flag, option and positional-argument parsing (`scli_*`) | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/crypto.sa` | SHA-256 and HMAC-SHA256 (`cx_sha256`, `cx_sha256_list`, `cx_sha256_raw`, `cx_hmac`, `cx_hmac_list`, `cx_hmac_raw`, `cx_hex`, `cx_hex_byte`, `cx_unhex`, `cx_bytes`, `cx_eq_hex`); FIPS 180-4 and RFC 4231 vectors, cross-checked against `sha256sum` when it is installed | `selfhost/stdlib_crypto_test.sa` |
@@ -1948,6 +1949,41 @@ this module.
 
 Scope: no randomness, no salt or iteration policy, no scrypt/argon2/bcrypt, no
 password verification format, no I/O.
+
+## ChaCha20-Poly1305 (2026-12-30)
+
+`stdlib/chacha.sa` (`chacha_*`) is RFC 8439: the ChaCha20 stream cipher, the
+Poly1305 one-time authenticator, and the AEAD construction that combines them.
+
+```sayanox
+use "stdlib/chacha.sa"
+
+hold key = sbytes_hex_decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+hold nonce = sbytes_hex_decode("000000090000004a00000000")
+
+show sbytes_hex_encode(sbytes_slice(chacha_block(key, 1, nonce), 0, 8))
+// 10f1e7e4d13b5915  (RFC 8439 section 2.3.2)
+
+hold pt = sbytes_from_str("attack at dawn")
+hold sealed = chacha_aead_seal(key, nonce, [], pt)          // ciphertext || tag
+show sbytes_hex_encode(chacha_aead_open(key, nonce, [], sealed))   // 61747461...
+show sbytes_hex_encode(chacha_aead_open(key, nonce, [], chacha_copy(sealed)))  // same
+```
+
+32-bit state words are ordinary numbers below 2^32 (`chacha_add32`,
+`chacha_xor32`, `chacha_rotl32`), and Poly1305 works on ten 13-bit limbs so
+every product stays below 2^53 and the module agrees byte for byte on seed-min,
+gen2 and native. `chacha_aead_open` accumulates every tag-byte difference
+instead of returning at the first mismatch, so it does not leak which byte
+failed; the lengths it operates on are still visible to an observer.
+
+Scope, and it matters for this one: there is **no nonce generation and no
+replay protection**. Reusing a (key, nonce) pair with ChaCha20-Poly1305
+reveals the XOR of the two plaintexts and lets an attacker forge tags, so the
+caller must supply a fresh 12-byte nonce for every message and keep the counter
+space unused. There is no XChaCha20 (24-byte nonces), no key derivation, no key
+storage, no cross-lane timing claim, and no I/O: keys, nonces and messages are
+byte lists.
 
 ## AES (2026-12-30)
 

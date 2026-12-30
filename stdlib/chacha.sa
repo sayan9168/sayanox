@@ -1,0 +1,541 @@
+// stdlib/chacha.sa -- ChaCha20 (RFC 8439 section 2.4) and Poly1305 (section
+// 2.5) plus the AEAD construction built from them (section 2.8), prefix
+// `chacha_`. Byte lists in, byte lists out.
+//
+// Everything is exact integer arithmetic on IEEE-754 doubles: 32-bit state
+// words are ordinary numbers (< 2^32), and Poly1305 keeps 13-bit limbs so a
+// product stays below 2^53 on every lane including seed-min. No `bit_*`
+// builtins are used, so seed-min, gen2 and native_aot agree byte for byte.
+//
+// Scope, honestly: no side-channel claim (the quarter round is branch-free
+// arithmetic but the loop bounds and Poly1305 accumulation are data length
+// dependent, not data value dependent -- that part is fine -- while comparing
+// tags is done by accumulating every byte), no randomness, no nonce
+// generation or reuse protection (a repeated (key, nonce) pair destroys
+// ChaCha20-Poly1305 secrecy and authenticity -- the host must supply a fresh
+// nonce), no XChaCha20 (24-byte nonces), no key derivation, no key storage
+// and no I/O.
+
+use "stdlib/bytes.sa"
+
+// 2^n for 0 <= n <= 32.
+make chacha_pow2(n: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < n {
+    out = out * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Little-endian 32-bit word at `off`.
+make chacha_le32(bs: list, off: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold i = 0
+  while i < 4 {
+    when off + i < len(bs) {
+      hold v = bs[off + i]
+      out = out + v * place
+    }
+    place = place * 256
+    i = i + 1
+  }
+  give out
+}
+
+// Append a 32-bit word little-endian.
+make chacha_put32(bs: list, v: num) -> list {
+  hold out = bs
+  hold rest = v
+  hold i = 0
+  while i < 4 {
+    hold b = rest % 256
+    out = push(out, b)
+    rest = (rest - b) / 256
+    i = i + 1
+  }
+  give out
+}
+
+// Append one 64-bit length little-endian (AEAD mac data).
+make chacha_put64(bs: list, v: num) -> list {
+  hold out = bs
+  hold rest = v
+  hold i = 0
+  while i < 8 {
+    hold b = rest % 256
+    out = push(out, b)
+    rest = (rest - b) / 256
+    i = i + 1
+  }
+  give out
+}
+
+// Arithmetic XOR of two 8-bit values.
+make chacha_xor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// XOR of two 32-bit words.
+make chacha_xor32(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Sum of two 32-bit words modulo 2^32.
+make chacha_add32(a: num, b: num) -> num {
+  give (a + b) % 4294967296
+}
+
+// Rotate a 32-bit word left by 1 <= n <= 31.
+make chacha_rotl32(v: num, n: num) -> num {
+  hold split = chacha_pow2(32 - n)
+  hold low = v % split
+  hold high = (v - low) / split
+  give low * chacha_pow2(n) + high
+}
+
+// One 16-word state: constants, eight key words, counter, three nonce words.
+make chacha_state(key: list, counter: num, nonce: list) -> list {
+  hold w = [1634760805, 857760878, 2036477234, 1797285236]
+  hold i = 0
+  while i < 32 {
+    w = push(w, chacha_le32(key, i))
+    i = i + 4
+  }
+  w = push(w, counter % 4294967296)
+  hold j = 0
+  while j < 12 {
+    w = push(w, chacha_le32(nonce, j))
+    j = j + 4
+  }
+  give w
+}
+
+// The four-word quarter round over the state positions a, b, c, d.
+make chacha_quarter(s: list, a: num, b: num, c: num, d: num) -> list {
+  hold w = s
+  hold t1 = chacha_add32(w[a], w[b])
+  w[a] = t1
+  hold t2 = chacha_xor32(w[d], w[a])
+  w[d] = chacha_rotl32(t2, 16)
+  hold t3 = chacha_add32(w[c], w[d])
+  w[c] = t3
+  hold t4 = chacha_xor32(w[b], w[c])
+  w[b] = chacha_rotl32(t4, 12)
+  hold t5 = chacha_add32(w[a], w[b])
+  w[a] = t5
+  hold t6 = chacha_xor32(w[d], w[a])
+  w[d] = chacha_rotl32(t6, 8)
+  hold t7 = chacha_add32(w[c], w[d])
+  w[c] = t7
+  hold t8 = chacha_xor32(w[b], w[c])
+  w[b] = chacha_rotl32(t8, 7)
+  give w
+}
+
+// One column round followed by one diagonal round.
+make chacha_double(s: list) -> list {
+  hold w = s
+  w = chacha_quarter(w, 0, 4, 8, 12)
+  w = chacha_quarter(w, 1, 5, 9, 13)
+  w = chacha_quarter(w, 2, 6, 10, 14)
+  w = chacha_quarter(w, 3, 7, 11, 15)
+  w = chacha_quarter(w, 0, 5, 10, 15)
+  w = chacha_quarter(w, 1, 6, 11, 12)
+  w = chacha_quarter(w, 2, 7, 8, 13)
+  w = chacha_quarter(w, 3, 4, 9, 14)
+  give w
+}
+
+// Twenty rounds: ten double rounds (RFC 8439 section 2.3).
+make chacha_rounds(s: list) -> list {
+  hold w = s
+  hold r = 0
+  while r < 10 {
+    w = chacha_double(w)
+    r = r + 1
+  }
+  give w
+}
+
+// The 64-byte ChaCha20 block for (key, counter, nonce).
+make chacha_block(key: list, counter: num, nonce: list) -> list {
+  hold input = chacha_state(key, counter, nonce)
+  hold mixed = chacha_rounds(chacha_state(key, counter, nonce))
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    hold v = chacha_add32(mixed[i], input[i])
+    out = chacha_put32(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// XOR `data` with the ChaCha20 keystream starting at `counter`.
+make chacha_xor(key: list, counter: num, nonce: list, data: list) -> list {
+  hold out = []
+  hold off = 0
+  hold ctr = counter
+  while off < len(data) {
+    hold ks = chacha_block(key, ctr, nonce)
+    hold i = 0
+    while i < 64 {
+      when off + i < len(data) {
+        hold b = chacha_xor8(data[off + i], ks[i])
+        out = push(out, b)
+      }
+      i = i + 1
+    }
+    off = off + 64
+    ctr = ctr + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Poly1305
+// ---------------------------------------------------------------------------
+
+// RFC 8439 section 2.5 clamping of the 16-byte `r`.
+make chacha_clamp(r: list) -> list {
+  hold out = sbytes_slice(r, 0, 16)
+  out[3] = out[3] % 16
+  out[7] = out[7] % 16
+  out[11] = out[11] % 16
+  out[15] = out[15] % 16
+  out[4] = out[4] - out[4] % 4
+  out[8] = out[8] - out[8] % 4
+  out[12] = out[12] - out[12] % 4
+  give out
+}
+
+// Bit `k` of a little-endian byte list (0 past the end).
+make chacha_bit_at(bs: list, k: num) -> num {
+  hold byte_index = (k - k % 8) / 8
+  when byte_index >= len(bs) {
+    give 0
+  }
+  hold v = bs[byte_index]
+  hold sub = k % 8
+  hold moved = chacha_pow2(sub)
+  hold high = (v - v % moved) / moved
+  give high % 2
+}
+
+// Ten 13-bit limbs (bits 0..129) of a little-endian byte list.
+make chacha_limbs(bs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 10 {
+    hold v = 0
+    hold b = 0
+    while b < 13 {
+      hold bit = chacha_bit_at(bs, i * 13 + b)
+      when bit == 1 {
+        v = v + chacha_pow2(b)
+      }
+      b = b + 1
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Limbs of a message block with the Poly1305 high bit appended at bit 8*n.
+make chacha_msg_limbs(block: list, n: num) -> list {
+  hold out = chacha_limbs(block)
+  hold bit = n * 8
+  hold limb = (bit - bit % 13) / 13
+  hold off = bit % 13
+  when limb < 10 {
+    out[limb] = out[limb] + chacha_pow2(off)
+  }
+  give out
+}
+
+// Carry every limb back below 2^13, wrapping the top into limb 0 times 5.
+make chacha_poly_carry(d: list) -> list {
+  hold out = d
+  hold pass = 0
+  while pass < 3 {
+    hold i = 0
+    while i < 10 {
+      hold v = out[i]
+      hold carry = (v - v % 8192) / 8192
+      out[i] = v - carry * 8192
+      hold next = i + 1
+      when next < 10 {
+        out[next] = out[next] + carry
+      }
+      when next == 10 {
+        out[0] = out[0] + carry * 5
+      }
+      i = i + 1
+    }
+    pass = pass + 1
+  }
+  give out
+}
+
+// h = (h + m) * r mod 2^130 - 5.
+make chacha_poly_acc(h: list, r: list, m: list) -> list {
+  hold sum = []
+  hold i = 0
+  while i < 10 {
+    sum = push(sum, h[i] + m[i])
+    i = i + 1
+  }
+  hold d = []
+  hold j = 0
+  while j < 10 {
+    d = push(d, 0)
+    j = j + 1
+  }
+  hold a = 0
+  while a < 10 {
+    hold b = 0
+    while b < 10 {
+      hold prod = sum[a] * r[b]
+      hold target = a + b
+      when target >= 10 {
+        prod = prod * 5
+        target = target - 10
+      }
+      hold cur = d[target]
+      d[target] = cur + prod
+      b = b + 1
+    }
+    a = a + 1
+  }
+  give chacha_poly_carry(d)
+}
+
+// Bit `k` of the limb form.
+make chacha_limb_bit(h: list, k: num) -> num {
+  hold limb = (k - k % 13) / 13
+  when limb >= 10 {
+    give 0
+  }
+  hold sub = k % 13
+  hold v = h[limb]
+  hold moved = chacha_pow2(sub)
+  hold high = (v - v % moved) / moved
+  give high % 2
+}
+
+// Byte `j` (bits 8j..8j+7) of the limb form.
+make chacha_limb_byte(h: list, j: num) -> num {
+  hold out = 0
+  hold t = 0
+  while t < 8 {
+    hold bit = chacha_limb_bit(h, j * 8 + t)
+    when bit == 1 {
+      out = out + chacha_pow2(t)
+    }
+    t = t + 1
+  }
+  give out
+}
+
+// Final reduction and the 16-byte tag: ((h mod p) + s) mod 2^128.
+make chacha_poly_tag(h: list, s: list) -> list {
+  hold g = chacha_poly_carry(h)
+  hold t = []
+  hold carry = 5
+  hold i = 0
+  while i < 10 {
+    hold v = g[i] + carry
+    carry = (v - v % 8192) / 8192
+    t = push(t, v - carry * 8192)
+    i = i + 1
+  }
+  when carry == 1 {
+    g = t
+  }
+  hold out = []
+  hold add = 0
+  hold j = 0
+  while j < 16 {
+    hold byte = chacha_limb_byte(g, j)
+    hold v2 = byte + add
+    when j < len(s) {
+      v2 = v2 + s[j]
+    }
+    hold b = v2 % 256
+    add = (v2 - b) / 256
+    out = push(out, b)
+    j = j + 1
+  }
+  give out
+}
+
+// Poly1305 tag of `msg` under the 32-byte one-time `key`.
+make chacha_poly1305(key: list, msg: list) -> list {
+  hold r = chacha_limbs(chacha_clamp(key))
+  hold s = sbytes_slice(key, 16, len(key))
+  hold h = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  hold off = 0
+  while off < len(msg) {
+    hold n = len(msg) - off
+    when n > 16 {
+      n = 16
+    }
+    hold block = sbytes_slice(msg, off, off + n)
+    h = chacha_poly_acc(h, r, chacha_msg_limbs(block, n))
+    off = off + 16
+  }
+  give chacha_poly_tag(h, s)
+}
+
+// ---------------------------------------------------------------------------
+// AEAD_CHACHA20_POLY1305 (RFC 8439 section 2.8)
+// ---------------------------------------------------------------------------
+
+// A fresh copy of a byte list (list values alias, so callers must copy).
+make chacha_copy(bs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(bs) {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// A fresh list of `out` followed by `bs`.
+make chacha_cat(out: list, bs: list) -> list {
+  hold res = chacha_copy(out)
+  hold i = 0
+  while i < len(bs) {
+    res = push(res, bs[i])
+    i = i + 1
+  }
+  give res
+}
+
+// A fresh list of `bs` plus zero bytes up to the next 16-byte boundary.
+make chacha_pad16(bs: list) -> list {
+  hold out = chacha_copy(bs)
+  while len(out) % 16 != 0 {
+    out = push(out, 0)
+  }
+  give out
+}
+
+// aad || pad || ciphertext || pad || len(aad) || len(ct), each length 64-bit.
+make chacha_mac_data(aad: list, ct: list) -> list {
+  hold n_aad = len(aad)
+  hold n_ct = len(ct)
+  hold out = chacha_pad16(aad)
+  out = chacha_pad16(chacha_cat(out, ct))
+  out = chacha_put64(out, n_aad)
+  give chacha_put64(out, n_ct)
+}
+
+// 1 when `key` is 32 bytes, else 0.
+make chacha_key_ok(key: list) -> num {
+  when len(key) != 32 {
+    give 0
+  }
+  give 1
+}
+
+// 1 when `nonce` is 12 bytes, else 0.
+make chacha_nonce_ok(nonce: list) -> num {
+  when len(nonce) != 12 {
+    give 0
+  }
+  give 1
+}
+
+// Refusal helper: an AEAD call returns [] when the shapes are wrong.
+make chacha_shapes_ok(key: list, nonce: list) -> num {
+  when chacha_key_ok(key) == 0 {
+    give 0
+  }
+  give chacha_nonce_ok(nonce)
+}
+
+// The one-time Poly1305 key: the first 32 bytes of block 0.
+make chacha_otk(key: list, nonce: list) -> list {
+  give sbytes_slice(chacha_block(key, 0, nonce), 0, 32)
+}
+
+// ciphertext || tag. Returns [] on a wrong key/nonce length.
+make chacha_aead_seal(key: list, nonce: list, aad: list, plaintext: list) -> list {
+  when chacha_shapes_ok(key, nonce) == 0 {
+    give []
+  }
+  hold otk = chacha_otk(key, nonce)
+  hold ct = chacha_xor(key, 1, nonce, plaintext)
+  hold tag = chacha_poly1305(otk, chacha_mac_data(aad, ct))
+  give chacha_cat(ct, tag)
+}
+
+// The 16-byte tag for a ciphertext, as produced by `chacha_aead_seal`.
+make chacha_aead_tag(key: list, nonce: list, aad: list, ct: list) -> list {
+  when chacha_shapes_ok(key, nonce) == 0 {
+    give []
+  }
+  give chacha_poly1305(chacha_otk(key, nonce), chacha_mac_data(aad, ct))
+}
+
+// Plaintext, or [] when the tag does not match (or the shapes are wrong).
+make chacha_aead_open(key: list, nonce: list, aad: list, sealed: list) -> list {
+  when chacha_shapes_ok(key, nonce) == 0 {
+    give []
+  }
+  when len(sealed) < 16 {
+    give []
+  }
+  hold cut = len(sealed) - 16
+  hold ct = sbytes_slice(sealed, 0, cut)
+  hold got = sbytes_slice(sealed, cut, len(sealed))
+  hold want = chacha_aead_tag(key, nonce, aad, ct)
+  hold diff = 0
+  hold i = 0
+  while i < 16 {
+    diff = diff + chacha_xor8(got[i], want[i])
+    i = i + 1
+  }
+  when diff != 0 {
+    give []
+  }
+  give chacha_xor(key, 1, nonce, ct)
+}
