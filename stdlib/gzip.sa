@@ -1,0 +1,296 @@
+// stdlib/gzip.sa -- gzip (RFC 1952) member reader over `stdlib/zlib.sa`
+// (prefix `gz_`). One gzip member in, the raw bytes out.
+//
+// The DEFLATE payload is inflated by `zlib_inflate_stream`, and the 8-byte
+// gzip trailer is checked here: CRC-32 of the output and the length modulo
+// 2^32 (ISIZE). A header CRC16 (FHCRC) is verified against the low 16 bits of
+// the CRC-32 of the header bytes. Every refusal returns [] (or -1 for the
+// offset helpers), never a partial result.
+//
+// Scope, honestly: decompression only -- there is no gzip writer, because
+// `stdlib/zlib.sa` does not compress either. There is no multi-member
+// concatenation (a `.tar.gz` made by `gzip -c a b` has several members and only
+// the first is read), no zlib/raw-deflate auto-detection, no streaming: the
+// whole member must be in memory, the output is capped by
+// `zlib_max_out()` (65536 bytes) and the caller supplies the bytes. No I/O,
+// no clocks, no MTIME/XFL/OS interpretation beyond skipping them.
+
+use "stdlib/zlib.sa"
+
+// A fresh slice of `bs` between `a` and `b`.
+make gz_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b {
+    when i >= 0 {
+      when i < len(bs) {
+        out = push(out, bs[i])
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Decimal text for a non-negative number.
+make gz_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Bytes of a string.
+make gz_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// Text of a NUL-free byte list.
+make gz_text(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    when b > 0 {
+      when b < 256 {
+        out = concat(out, chr(b))
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Offset just past the next NUL byte, or -1 when there is none.
+// The loop keeps a plain numeric stop flag: seed-min evaluates a compound
+// `while a < b and xs[a] != 0` differently from a hoisted flag.
+make gz_skip_nul(data: list, at: num) -> num {
+  hold i = at
+  hold stop = 0
+  while stop == 0 {
+    when i >= len(data) {
+      give 0 - 1
+    }
+    when data[i] == 0 {
+      stop = 1
+    }
+    when stop == 0 {
+      i = i + 1
+    }
+  }
+  give i + 1
+}
+
+// 1 for the gzip magic and CM=8, else 0.
+make gz_is_gzip(data: list) -> num {
+  when len(data) < 18 {
+    give 0
+  }
+  when data[0] != 31 {
+    give 0
+  }
+  when data[1] != 139 {
+    give 0
+  }
+  when data[2] != 8 {
+    give 0
+  }
+  give 1
+}
+
+// Flag bit `n` (0 = FTEXT .. 4 = FCOMMENT) of the FLG byte.
+make gz_flag(data: list, n: num) -> num {
+  hold div = 1
+  hold i = 0
+  while i < n {
+    div = div * 2
+    i = i + 1
+  }
+  hold flg = data[3]
+  hold low = flg % (div * 2)
+  give (low - low % div) / div
+}
+
+// Offset of the DEFLATE payload, or -1 when the header is malformed.
+make gz_header_len(data: list) -> num {
+  when gz_is_gzip(data) == 0 {
+    give 0 - 1
+  }
+  hold flg = data[3]
+  when (flg - flg % 32) / 32 != 0 {
+    give 0 - 1
+  }
+  hold at = 10
+  when gz_flag(data, 2) == 1 {
+    when at + 2 > len(data) {
+      give 0 - 1
+    }
+    hold xlen = data[at] + data[at + 1] * 256
+    at = at + 2 + xlen
+    when at > len(data) {
+      give 0 - 1
+    }
+  }
+  when gz_flag(data, 3) == 1 {
+    hold stop = gz_skip_nul(data, at)
+    when stop < 0 {
+      give 0 - 1
+    }
+    at = stop
+  }
+  when gz_flag(data, 4) == 1 {
+    hold stop = gz_skip_nul(data, at)
+    when stop < 0 {
+      give 0 - 1
+    }
+    at = stop
+  }
+  when gz_flag(data, 1) == 1 {
+    when at + 2 > len(data) {
+      give 0 - 1
+    }
+    hold want = data[at] + data[at + 1] * 256
+    hold got = zlib_crc32(gz_slice(data, 0, at)) % 65536
+    when want != got {
+      give 0 - 1
+    }
+    at = at + 2
+  }
+  give at
+}
+
+// The FNAME member name, or "" when the header carries none.
+make gz_name(data: list) -> str {
+  hold start = gz_header_len(data)
+  when start < 0 {
+    give ""
+  }
+  when gz_flag(data, 3) == 0 {
+    give ""
+  }
+  // Re-walk the optional FEXTRA bytes to reach the name.
+  hold at = 10
+  when gz_flag(data, 2) == 1 {
+    hold xlen = data[at] + data[at + 1] * 256
+    at = at + 2 + xlen
+  }
+  hold begin = at
+  hold end = gz_skip_nul(data, at)
+  when end < 0 {
+    give ""
+  }
+  give gz_text(gz_slice(data, begin, end - 1))
+}
+
+// 1 when the FHCRC field matches the header, or when there is none.
+make gz_header_ok(data: list) -> num {
+  when gz_header_len(data) < 0 {
+    give 0
+  }
+  give 1
+}
+
+// Bytes of the whole first member (header + payload + trailer), or -1.
+make gz_member_len(data: list) -> num {
+  hold start = gz_header_len(data)
+  when start < 0 {
+    give 0 - 1
+  }
+  hold st = zlib_inflate_stream(data, start * 8)
+  when st.ok == 0 {
+    give 0 - 1
+  }
+  hold bits = st.bp + 7
+  hold at = (bits - bits % 8) / 8
+  when at + 8 > len(data) {
+    give 0 - 1
+  }
+  give at + 8
+}
+
+// The decompressed bytes of the first member, or [] on any refusal.
+make gz_inflate(data: list) -> list {
+  hold empty = []
+  hold start = gz_header_len(data)
+  when start < 0 {
+    give empty
+  }
+  hold st = zlib_inflate_stream(data, start * 8)
+  when st.ok == 0 {
+    give empty
+  }
+  hold bits = st.bp + 7
+  hold at = (bits - bits % 8) / 8
+  when at + 8 > len(data) {
+    give empty
+  }
+  hold crc = data[at] + data[at + 1] * 256 + data[at + 2] * 65536 + data[at + 3] * 16777216
+  when crc != zlib_crc32(st.out) {
+    give empty
+  }
+  hold size = data[at + 4] + data[at + 5] * 256 + data[at + 6] * 65536 + data[at + 7] * 16777216
+  when size != len(st.out) % 4294967296 {
+    give empty
+  }
+  give st.out
+}
+
+// Human-readable one-line summary: name, size or a refusal word.
+make gz_summary(data: list) -> str {
+  when gz_is_gzip(data) == 0 {
+    give "not gzip"
+  }
+  hold start = gz_header_len(data)
+  when start < 0 {
+    give "bad header"
+  }
+  hold out = gz_inflate(data)
+  hold name = gz_name(data)
+  when len(name) == 0 {
+    name = "(unnamed)"
+  }
+  when len(out) == 0 {
+    hold bad = gz_crc_text(data)
+    give concat(name, concat(" refused: ", bad))
+  }
+  give concat(name, concat(" ", gz_istr(len(out))))
+}
+
+// Why `gz_inflate` refused: "crc", "size", "payload" or "header".
+make gz_crc_text(data: list) -> str {
+  hold start = gz_header_len(data)
+  when start < 0 {
+    give "header"
+  }
+  hold st = zlib_inflate_stream(data, start * 8)
+  when st.ok == 0 {
+    give "payload"
+  }
+  hold bits = st.bp + 7
+  hold at = (bits - bits % 8) / 8
+  when at + 8 > len(data) {
+    give "truncated"
+  }
+  hold crc = data[at] + data[at + 1] * 256 + data[at + 2] * 65536 + data[at + 3] * 16777216
+  when crc != zlib_crc32(st.out) {
+    give "crc"
+  }
+  hold size = data[at + 4] + data[at + 5] * 256 + data[at + 6] * 65536 + data[at + 7] * 16777216
+  when size != len(st.out) % 4294967296 {
+    give "size"
+  }
+  give "none"
+}

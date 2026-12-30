@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **154** Sayanox files directly under `stdlib/`:
-**113 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **155** Sayanox files directly under `stdlib/`:
+**114 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -45,6 +45,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/file_util.sa` | 5 `make` definitions: file helpers (`f_read`, `f_write`, `f_size`, `f_exists`, `f_lines`) | `tools/sxstdlib_remaining_fixtures_lib.sa` |
 | `stdlib/fs_safe.sa` | checked read/write/copy/ensure-dir and relative child join over the published filesystem builtins; no atomic replace | `selfhost/stdlib_vnext_io_test.sa` |
 | `stdlib/geometry.sa` | 2D squared distance, cross product, rectangle area/containment and interval overlap | `selfhost/stdlib_text_test.sa` |
+| `stdlib/gzip.sa` | gzip (RFC 1952) member reader (`gz_*`) over `stdlib/zlib.sa`: `gz_is_gzip`, `gz_flag`, `gz_header_len` (FEXTRA/FNAME/FCOMMENT/FHCRC walk with the header CRC16 checked), `gz_name`, `gz_inflate` (CRC-32 and ISIZE trailer verified, output capped by `zlib_max_out()`), `gz_member_len`, `gz_header_ok`, `gz_summary`/`gz_crc_text`; Python `gzip`/`zlib`/`tarfile` fixtures pin valid members, six refusal classes and a `.tar.gz` -> `stdlib/tar.sa` chain; decompression only, first member only, no streaming, no I/O | `selfhost/stdlib_gzip_test.sa` |
 | `stdlib/graph.sa` | bounded weighted graph algorithms (`gr_*`): BFS, Dijkstra distances/path, undirected components, DAG toposort; flat numeric graph, ≤64 nodes / ≤4096 edges, nonnegative integer weights | `selfhost/stdlib_library_pack_graph_test.sa` |
 | `stdlib/hash.sa` | non-cryptographic checksums: `sh_sum_bytes`, `sh_is_digits`, `sh_poly`, `sh_djb2`, `sh_poly131`, `sh_sdbm`, `sh_adler32`, `sh_luhn_sum`, `sh_luhn_check_digit`, `sh_luhn_valid`, `sh_istr` | `selfhost/stdlib_hash_test.sa` |
 | `stdlib/heap.sa` | persistent binary min-heap (`heap_*`, `HeapPop`): push/peek/pop, heapify, heap sort, k-smallest/k-largest; cap 4096, pop refusal keeps the input heap | `selfhost/stdlib_library_pack_heap_test.sa` |
@@ -1949,6 +1950,36 @@ this module.
 
 Scope: no randomness, no salt or iteration policy, no scrypt/argon2/bcrypt, no
 password verification format, no I/O.
+
+## gzip (2026-12-30)
+
+`stdlib/gzip.sa` (`gz_*`) reads RFC 1952 members on top of `stdlib/zlib.sa`,
+which now also exposes the shared block loop as `zlib_inflate_stream(data,
+start_bit)` so a container reader can own the header and trailer.
+
+```sayanox
+use "stdlib/gzip.sa"
+use "stdlib/tar.sa"
+
+hold member = read_bytes("site.tar.gz")     // host-supplied bytes
+hold tarball = gz_inflate(member)           // [] on any refusal
+show tar_list(tarball)                      // a.txt / dir/b.txt
+show tar_istr(tar_ok(tarball))              // 1
+```
+
+The header walk skips FEXTRA, FNAME and FCOMMENT and verifies FHCRC against
+the low 16 bits of the CRC-32 of the header bytes; the trailer's CRC-32 and
+ISIZE are both checked, so a truncated or damaged member returns `[]`
+(`gz_crc_text` says which check refused). A `.tar.gz` is therefore two honest
+layers: `gz_inflate` then `tar_ok` / `tar_entry_*`.
+
+Scope, honestly: decompression only — there is no gzip writer because
+`stdlib/zlib.sa` does not compress. Only the first member of a concatenated
+stream is read (`gzip -c a b` output loses the second member), there is no
+streaming and no zlib/raw-deflate sniffing, output is capped at
+`zlib_max_out()` (65536 bytes), and an empty member is indistinguishable from a
+refusal because both return `[]` (`gz_crc_text` tells them apart). No I/O, no
+clocks: MTIME, XFL and OS are skipped, never interpreted.
 
 ## ChaCha20-Poly1305 (2026-12-30)
 

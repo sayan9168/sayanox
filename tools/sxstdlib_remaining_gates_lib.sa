@@ -323,7 +323,11 @@ make xq_test_platform(d: str) -> num {
   when tar != 0 {
     give tar
   }
-  give xr_three("selfhost/stdlib_chacha_test.sa", concat(d, "/chacha"), read_file("selfhost/stdlib_chacha.want"))
+  hold chacha = xr_three("selfhost/stdlib_chacha_test.sa", concat(d, "/chacha"), read_file("selfhost/stdlib_chacha.want"))
+  when chacha != 0 {
+    give chacha
+  }
+  give xr_three("selfhost/stdlib_gzip_test.sa", concat(d, "/gzip"), read_file("selfhost/stdlib_gzip.want"))
 }
 
 make xq_dispatch(name: str) -> num {

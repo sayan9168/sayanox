@@ -1,0 +1,223 @@
+// Self-host test: stdlib/gzip.sa (RFC 1952 member reader over stdlib/zlib.sa)
+// and the tar + gzip chain. Every container below was produced by Python
+// `gzip`/`zlib`/`tarfile`, so no pin comes from this module.
+use "stdlib/gzip.sa"
+use "stdlib/tar.sa"
+
+make gt_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make gt_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make gt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make gt_nib(v: num) -> str {
+  when v < 10 {
+    give chr(48 + v)
+  }
+  give chr(87 + v)
+}
+
+make gt_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  give 0 - 1
+}
+
+make gt_unhex(h: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(h) {
+    hold hi = gt_hexval(sx_index(h, i))
+    hold lo = gt_hexval(sx_index(h, i + 1))
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+make gt_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    hold hi = (b - b % 16) / 16
+    out = concat(out, gt_nib(hi))
+    out = concat(out, gt_nib(b % 16))
+    i = i + 1
+  }
+  give out
+}
+
+make gt_hexeq(bs: list, want: str) -> num {
+  give gt_str(gt_hex(bs), want)
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), gt_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- valid members --------------------------------------------------------
+hold small = gt_unhex("1f8b0800000000000003cb48cdc9c95748afca2ce00200397c63560b000000")
+fails = fails + rep("small.len", gt_eq(len(small), 31))
+fails = fails + rep("small.gzip", gt_eq(gz_is_gzip(small), 1))
+fails = fails + rep("small.hdr", gt_eq(gz_header_ok(small), 1))
+fails = fails + rep("small.inflate", gt_hexeq(gz_inflate(small), "68656c6c6f20677a69700a"))
+fails = fails + rep("small.size", gt_eq(len(gz_inflate(small)), 11))
+fails = fails + rep("small.member", gt_eq(gz_member_len(small), len(small)))
+hold named = gt_unhex("1f8b08080000000000036e6f7465732e74787400cb4bcc4d4d51c84dcd4d4a2d522848acccc94f4c01004e5eca2a14000000")
+fails = fails + rep("named.len", gt_eq(len(named), 50))
+fails = fails + rep("named.gzip", gt_eq(gz_is_gzip(named), 1))
+fails = fails + rep("named.hdr", gt_eq(gz_header_ok(named), 1))
+fails = fails + rep("named.inflate", gt_hexeq(gz_inflate(named), "6e616d6564206d656d626572207061796c6f6164"))
+fails = fails + rep("named.size", gt_eq(len(gz_inflate(named)), 20))
+fails = fails + rep("named.member", gt_eq(gz_member_len(named), len(named)))
+hold big = gt_unhex("1f8b08000000000000032bc94855282ccd4cce56482aca2fcf5348cbaf50c82acd2d2856c82f4b2d5228014ae72456552aa4e4a7eb8179a38a47158f2aa6aa62001eae05ca84030000")
+fails = fails + rep("big.len", gt_eq(len(big), 73))
+fails = fails + rep("big.gzip", gt_eq(gz_is_gzip(big), 1))
+fails = fails + rep("big.hdr", gt_eq(gz_header_ok(big), 1))
+fails = fails + rep("big.inflate", gt_hexeq(gz_inflate(big), "74686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e2074686520717569636b2062726f776e20666f78206a756d7073206f76657220746865206c617a7920646f672e20"))
+fails = fails + rep("big.size", gt_eq(len(gz_inflate(big)), 900))
+fails = fails + rep("big.member", gt_eq(gz_member_len(big), len(big)))
+hold stored = gt_unhex("1f8b0800000000000003015400abff73746f72656420626c6f636b207061796c6f61642073746f72656420626c6f636b207061796c6f61642073746f72656420626c6f636b207061796c6f61642073746f72656420626c6f636b207061796c6f61642059e614de54000000")
+fails = fails + rep("stored.len", gt_eq(len(stored), 107))
+fails = fails + rep("stored.gzip", gt_eq(gz_is_gzip(stored), 1))
+fails = fails + rep("stored.hdr", gt_eq(gz_header_ok(stored), 1))
+fails = fails + rep("stored.inflate", gt_hexeq(gz_inflate(stored), "73746f72656420626c6f636b207061796c6f61642073746f72656420626c6f636b207061796c6f61642073746f72656420626c6f636b207061796c6f61642073746f72656420626c6f636b207061796c6f616420"))
+fails = fails + rep("stored.size", gt_eq(len(gz_inflate(stored)), 84))
+fails = fails + rep("stored.member", gt_eq(gz_member_len(stored), len(stored)))
+hold extra = gt_unhex("1f8b080600000000000306004142020078793db62bcf2cc95048ad28294a5448cb4ccd49010020b7f77510000000")
+fails = fails + rep("extra.len", gt_eq(len(extra), 46))
+fails = fails + rep("extra.gzip", gt_eq(gz_is_gzip(extra), 1))
+fails = fails + rep("extra.hdr", gt_eq(gz_header_ok(extra), 1))
+fails = fails + rep("extra.inflate", gt_hexeq(gz_inflate(extra), "77697468206578747261206669656c64"))
+fails = fails + rep("extra.size", gt_eq(len(gz_inflate(extra)), 16))
+fails = fails + rep("extra.member", gt_eq(gz_member_len(extra), len(extra)))
+hold comment = gt_unhex("1f8b08100000000000036120636f6d6d656e74002bcf2cc95048cecfcd4dcd2b0100b3efe9e80c000000")
+fails = fails + rep("comment.len", gt_eq(len(comment), 42))
+fails = fails + rep("comment.gzip", gt_eq(gz_is_gzip(comment), 1))
+fails = fails + rep("comment.hdr", gt_eq(gz_header_ok(comment), 1))
+fails = fails + rep("comment.inflate", gt_hexeq(gz_inflate(comment), "7769746820636f6d6d656e74"))
+fails = fails + rep("comment.size", gt_eq(len(gz_inflate(comment)), 12))
+fails = fails + rep("comment.member", gt_eq(gz_member_len(comment), len(comment)))
+fails = fails + rep("named.name", gt_str(gz_name(named), "notes.txt"))
+fails = fails + rep("small.name", gt_str(gz_name(small), ""))
+fails = fails + rep("hdr.small", gt_eq(gz_header_len(small), 10))
+fails = fails + rep("hdr.named", gt_eq(gz_header_len(named), 20))
+fails = fails + rep("hdr.extra", gt_eq(gz_header_len(extra), 20))
+fails = fails + rep("flag.fname", gt_eq(gz_flag(named, 3), 1))
+fails = fails + rep("flag.fextra", gt_eq(gz_flag(extra, 2), 1))
+fails = fails + rep("flag.fhcrc", gt_eq(gz_flag(extra, 1), 1))
+fails = fails + rep("flag.fcomment", gt_eq(gz_flag(comment, 4), 1))
+fails = fails + rep("flag.none", gt_eq(gz_flag(small, 0), 0))
+fails = fails + rep("summary.named", gt_str(gz_summary(named), "notes.txt 20"))
+fails = fails + rep("summary.small", gt_str(gz_summary(small), "(unnamed) 11"))
+fails = fails + rep("crc.text.small", gt_str(gz_crc_text(small), "none"))
+fails = fails + rep("crc.text.named", gt_str(gz_crc_text(named), "none"))
+
+// --- refusals -------------------------------------------------------------
+hold empty_gz = gt_unhex("1f8b080000000000000303000000000000000000")
+fails = fails + rep("empty.member", gt_eq(gz_member_len(empty_gz), len(empty_gz)))
+fails = fails + rep("empty.inflate", gt_eq(len(gz_inflate(empty_gz)), 0))
+fails = fails + rep("empty.why", gt_str(gz_crc_text(empty_gz), "none"))
+fails = fails + rep("empty.summary", gt_str(gz_summary(empty_gz), "(unnamed) refused: none"))
+hold bad_crc = gt_unhex("1f8b0800000000000003cb48cdc9c95748afca2ce00200387c63560b000000")
+fails = fails + rep("bad_crc.inflate", gt_eq(len(gz_inflate(bad_crc)), 0))
+fails = fails + rep("bad_crc.why", gt_str(gz_crc_text(bad_crc), "crc"))
+hold bad_size = gt_unhex("1f8b0800000000000003cb48cdc9c95748afca2ce00200397c63560b000001")
+fails = fails + rep("bad_size.inflate", gt_eq(len(gz_inflate(bad_size)), 0))
+fails = fails + rep("bad_size.why", gt_str(gz_crc_text(bad_size), "size"))
+hold bad_magic = gt_unhex("008b0800000000000003cb48cdc9c95748afca2ce00200397c63560b000000")
+fails = fails + rep("bad_magic.inflate", gt_eq(len(gz_inflate(bad_magic)), 0))
+fails = fails + rep("bad_magic.why", gt_str(gz_crc_text(bad_magic), "header"))
+hold trunc = gt_unhex("1f8b0800000000000003cb48cdc9c95748afca2ce00200397c63560b")
+fails = fails + rep("trunc.inflate", gt_eq(len(gz_inflate(trunc)), 0))
+fails = fails + rep("trunc.why", gt_str(gz_crc_text(trunc), "truncated"))
+hold bad_hcrc = gt_unhex("1f8b080600000000000306004142020078793db72bcf2cc95048ad28294a5448cb4ccd49010020b7f77510000000")
+fails = fails + rep("bad_hcrc.inflate", gt_eq(len(gz_inflate(bad_hcrc)), 0))
+fails = fails + rep("bad_hcrc.why", gt_str(gz_crc_text(bad_hcrc), "header"))
+hold no_nul = gt_unhex("1f8b08080000000000036e6f7465732e747874")
+fails = fails + rep("no_nul.inflate", gt_eq(len(gz_inflate(no_nul)), 0))
+fails = fails + rep("no_nul.why", gt_str(gz_crc_text(no_nul), "header"))
+hold bad_body = gt_unhex("1f8b08000000000000032bc94855282ccd4cce56b72aca2fcf5348cbaf50c82acd2d2856c82f4b2d5228014ae72456552aa4e4a7eb8179a38a47158f2aa6aa62001eae05ca84030000")
+fails = fails + rep("bad_body.inflate", gt_eq(len(gz_inflate(bad_body)), 0))
+fails = fails + rep("bad_magic.gzip", gt_eq(gz_is_gzip(bad_magic), 0))
+fails = fails + rep("bad_magic.hdrlen", gt_eq(gz_header_len(bad_magic), 0 - 1))
+fails = fails + rep("bad_magic.summary", gt_str(gz_summary(bad_magic), "not gzip"))
+fails = fails + rep("trunc.member", gt_eq(gz_member_len(trunc), 0 - 1))
+fails = fails + rep("bad_hcrc.hdrlen", gt_eq(gz_header_len(bad_hcrc), 0 - 1))
+fails = fails + rep("no_nul.hdrlen", gt_eq(gz_header_len(no_nul), 0 - 1))
+fails = fails + rep("short.header", gt_eq(gz_header_len(gt_unhex("1f8b")), 0 - 1))
+fails = fails + rep("short.gzip", gt_eq(gz_is_gzip(gt_unhex("1f8b")), 0))
+fails = fails + rep("empty.input", gt_eq(len(gz_inflate([])), 0))
+
+// --- multi-member containers: the first member only ----------------------
+hold multi = gt_unhex("1f8b08000000000000034bcb2c2a2e010057ee7192050000001f8b08000000000000032b4e4dcecf4b010069111fb606000000")
+hold first = gt_unhex("1f8b08000000000000034bcb2c2a2e010057ee719205000000")
+fails = fails + rep("multi.first", gt_str(gt_hex(gz_inflate(multi)), gt_hex(gz_inflate(first))))
+fails = fails + rep("multi.member", gt_eq(gz_member_len(multi), len(first)))
+fails = fails + rep("multi.smaller", gt_eq(len(multi) > len(first), 1))
+
+// --- .tar.gz: gzip then tar ----------------------------------------------
+hold targz = gt_unhex("1f8b0800000000000203edd4410a8020108561d79da2139496751fa3a02030cca0e367adc245ad0aa2ffdb8ccc2c06843726f3ab17cf9241adf55183b8eed3d33bf495acca42a452bc6099bd7161bdb3f6f21feee61f65c6a93789c04fb583cb9b876fc07dfeab28ffaa5492fcbfa1e93cf1070000000000000000000000f8b00d53df4ff100280000")
+hold tarball = gz_inflate(targz)
+fails = fails + rep("targz.inflate", gt_eq(len(tarball) > 1024, 1))
+fails = fails + rep("targz.tar.ok", gt_eq(tar_ok(tarball), 1))
+fails = fails + rep("targz.count", gt_eq(tar_entry_count(tarball), 2))
+fails = fails + rep("targz.list", gt_str(tar_list(tarball), "a.txt\ndir/b.txt\n"))
+fails = fails + rep("targz.extract", gt_hexeq(tar_extract(tarball, "a.txt"), "616c7068610a"))
+fails = fails + rep("targz.extract2", gt_hexeq(tar_extract(tarball, "dir/b.txt"), "626574610a"))
+fails = fails + rep("targz.crc", gt_str(gz_crc_text(targz), "none"))
+
+// --- dump for the independent reader -------------------------------------
+show "DUMPBIG"
+show gt_hex(gz_inflate(big))
+show "DUMPTARBALL"
+show gt_hex(tarball)
+
+when fails == 0 {
+  show "gzip-done"
+}
+

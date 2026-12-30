@@ -15,6 +15,11 @@
 //   * zlib_adler32(data) -> num, zlib_crc32(data) -> num (RFC 1950 / IEEE
 //     CRC-32, both computed with pure integer arithmetic -- no bit_* builtins,
 //     so every lane including seed-min computes them identically).
+//   * zlib_inflate_stream(data, start_bit) -> ZlState. The shared block loop:
+//     inflates RFC 1951 blocks from any bit offset and returns the raw bytes
+//     with the bit position where the stream ended. It checks no wrapper, so
+//     a container reader (stdlib/gzip.sa) can own the header and trailer.
+//     `zlib_inflate` is this loop plus the RFC 1950 header/Adler-32 checks.
 //   * zlib_max_out() -> 65536. The documented output cap, sized to keep the
 //     emitted programs inside the managed heap on every backend.
 // DEFLATE coverage: stored (type 0), fixed-Huffman (type 1) and
@@ -428,27 +433,8 @@ make zl_block(data: list, bp0: num, out0: list, lit: ZlTree, dst: ZlTree) -> ZlS
 
 // --- entry ---------------------------------------------------------------
 
-make zlib_inflate(data: list) -> list {
-  hold empty = []
-  when len(data) < 8 {
-    give empty
-  }
-  hold cmf = data[0]
-  hold flg = data[1]
-  when cmf % 16 != 8 {
-    give empty
-  }
-  when (cmf * 256 + flg) % 31 != 0 {
-    give empty
-  }
-  when zl_div(flg, 32) % 2 == 1 {
-    // Preset dictionary refused.
-    give empty
-  }
-  hold bp = 16
-  // Fresh list, deliberately NOT aliasing `empty`: push appends in place, so
-  // `hold out = empty` would grow `empty` too and the refusal `give empty`
-  // below would hand back the partial output (reproduced during bring-up).
+make zlib_inflate_stream(data: list, start: num) -> ZlState {
+  hold bp = start
   hold out = []
   hold ok = 1
   hold final = 0
@@ -666,9 +652,33 @@ make zlib_inflate(data: list) -> list {
       ok = 0
     }
   }
-  when ok == 0 {
+  hold res = ZlState { ok: ok, bp: bp, out: out }
+  give res
+}
+
+make zlib_inflate(data: list) -> list {
+  hold empty = []
+  when len(data) < 8 {
     give empty
   }
+  hold cmf = data[0]
+  hold flg = data[1]
+  when cmf % 16 != 8 {
+    give empty
+  }
+  when (cmf * 256 + flg) % 31 != 0 {
+    give empty
+  }
+  when zl_div(flg, 32) % 2 == 1 {
+    // Preset dictionary refused.
+    give empty
+  }
+  hold st = zlib_inflate_stream(data, 16)
+  when st.ok == 0 {
+    give empty
+  }
+  hold out = st.out
+  hold bp = st.bp
   // zlib trailer: Adler-32 of the raw output, big-endian. The DEFLATE stream
   // may end mid-byte (fixed/dynamic blocks do), and the final byte carries
   // the padding bits, so the trailer starts at the NEXT byte: round up.
