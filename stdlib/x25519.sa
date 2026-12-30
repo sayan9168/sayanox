@@ -1,0 +1,346 @@
+// stdlib/x25519.sa -- X25519 (RFC 7748) Diffie-Hellman over Curve25519,
+// prefix `x25519_`. Built on the GF(2^255 - 19) limb arithmetic that
+// `stdlib/pubkey.sa` already provides (16 limbs of 16 bits, all products below
+// 2^53 so every lane including seed-min is exact).
+//
+// API:
+//   * x25519(scalar, u) -> 32 bytes: the RFC 7748 function. The scalar is
+//     clamped (k[0] &= 248, k[31] &= 127, k[31] |= 64) and the high bit of the
+//     u-coordinate is masked before the ladder, exactly as the RFC requires.
+//   * x25519_base(scalar) / x25519_public(scalar): the same call with u = 9,
+//     i.e. the public key for a private scalar.
+//   * x25519_shared(priv, peer) -> the shared secret; x25519_shared_ok returns
+//     0 when the peer's public key is the all-zero/low-order result, which
+//     RFC 7748 section 6.1 tells callers to reject.
+//   * x25519_clamp, x25519_decode/x25519_encode, x25519_bit, x25519_small,
+//     x25519_cswap, x25519_ladder, x25519_hex/x25519_unhex, x25519_len_ok.
+//
+// The ladder is the RFC's Montgomery ladder with a limb-wise constant-flow
+// conditional swap: `x25519_sel` blends limb by limb with `a + bit * (b - a)`
+// so no branch depends on a scalar bit. That is control-flow only: no
+// timing claim is made for any backend (limb arithmetic itself is data
+// dependent).
+//
+// Scope, honestly: no key generation (there is no randomness here -- the
+// caller supplies the scalar), no key storage, no X448, no Ed25519 signing or
+// verification (see stdlib/pubkey.sa for a Schnorr scheme), no HKDF and no
+// I/O. A scalar or u-coordinate that is not exactly 32 bytes returns [].
+
+use "stdlib/crypto.sa"
+use "stdlib/pubkey.sa"
+
+// Decimal text for a non-negative number.
+make x25519_istr(n: num) -> str {
+  hold out = ""
+  hold v = n
+  when v == 0 {
+    give "0"
+  }
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Bytes of a string.
+make x25519_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// Decimal value of one hex digit, or -1.
+make x25519_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  give 0 - 1
+}
+
+// Bytes for even-length hex text.
+make x25519_unhex(h: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(h) {
+    hold hi = x25519_hexval(sx_index(h, i))
+    hold lo = x25519_hexval(sx_index(h, i + 1))
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+// One lowercase hex digit.
+make x25519_nib(v: num) -> str {
+  when v < 10 {
+    give chr(48 + v)
+  }
+  give chr(87 + v)
+}
+
+// Lowercase hex text for bytes.
+make x25519_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    hold hi = (b - b % 16) / 16
+    out = concat(out, x25519_nib(hi))
+    out = concat(out, x25519_nib(b % 16))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when the byte string can be a scalar or u-coordinate (32 bytes).
+make x25519_len_ok(bs: list) -> num {
+  when len(bs) != 32 {
+    give 0
+  }
+  give 1
+}
+
+// RFC 7748 scalar clamping: clear the low three bits of k[0], clear the top
+// bit of k[31] and set the second-highest bit.
+make x25519_clamp(k: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(k) {
+    out = push(out, k[i])
+    i = i + 1
+  }
+  when len(out) == 32 {
+    out[0] = out[0] - out[0] % 8
+    // k[31] = (k[31] & 127) | 64. Bit 7 is cleared by `% 128`; bits above 6
+    // are now zero, so `| 64` is exactly `% 64 + 64`. A plain `+ 64` would
+    // carry into bit 7 whenever bit 6 was already set (0xc4 -> 0x84 instead
+    // of the correct 0x44).
+    out[31] = out[31] % 128
+    out[31] = out[31] % 64 + 64
+  }
+  give out
+}
+
+// Bit `i` (0 = least significant) of a little-endian byte string.
+make x25519_bit(bs: list, i: num) -> num {
+  hold byte_index = (i - i % 8) / 8
+  when byte_index >= len(bs) {
+    give 0
+  }
+  hold v = bs[byte_index]
+  hold moved = 1
+  hold t = 0
+  while t < i % 8 {
+    moved = moved * 2
+    t = t + 1
+  }
+  hold high = (v - v % moved) / moved
+  give high % 2
+}
+
+// 32 little-endian bytes -> 16 limbs of 16 bits, high bit masked (RFC 7748).
+make x25519_decode(bs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    hold lo = 0
+    hold hi = 0
+    when i * 2 < len(bs) {
+      lo = bs[i * 2]
+    }
+    when i * 2 + 1 < len(bs) {
+      hi = bs[i * 2 + 1]
+    }
+    when i == 15 {
+      hi = hi % 128
+    }
+    out = push(out, lo + hi * 256)
+    i = i + 1
+  }
+  give out
+}
+
+// Canonical 16-limb field element -> 32 little-endian bytes.
+make x25519_encode(a: list) -> list {
+  hold canon = pk_fe_canon(a)
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    hold v = canon[i]
+    out = push(out, v % 256)
+    out = push(out, (v - v % 256) / 256)
+    i = i + 1
+  }
+  give out
+}
+
+// Limb-wise conditional select: `bit` 1 gives `b`, 0 gives `a` (no branch on
+// the bit, only arithmetic).
+make x25519_sel(bit: num, a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    out = push(out, a[i] + bit * (b[i] - a[i]))
+    i = i + 1
+  }
+  give pk_fe_carry1(out)
+}
+
+// a * n mod p for a small n, by double and add.
+make x25519_small(a: list, n: num) -> list {
+  hold out = pk_fe_zero()
+  hold acc = a
+  hold rest = n
+  while rest > 0 {
+    hold bit = rest % 2
+    when bit == 1 {
+      out = pk_fe_add(out, acc)
+    }
+    acc = pk_fe_add(acc, acc)
+    rest = (rest - bit) / 2
+  }
+  give out
+}
+
+// The RFC 7748 Montgomery ladder over the scalar bits 254..0.
+make x25519_ladder(u: list, k: list) -> list {
+  hold x2 = pk_fe_one()
+  hold z2 = pk_fe_zero()
+  hold x3 = u
+  hold z3 = pk_fe_one()
+  hold swap = 0
+  hold t = 254
+  while t >= 0 {
+    hold kt = x25519_bit(k, t)
+    // Limb-wise conditional swap first: no branch depends on the scalar bit.
+    hold both = swap + kt
+    hold sw = both % 2
+    hold s_x2 = x25519_sel(sw, x2, x3)
+    hold s_x3 = x25519_sel(sw, x3, x2)
+    hold s_z2 = x25519_sel(sw, z2, z3)
+    hold s_z3 = x25519_sel(sw, z3, z2)
+    x2 = s_x2
+    x3 = s_x3
+    z2 = s_z2
+    z3 = s_z3
+    swap = kt
+    // One ladder step (RFC 7748 section 5, a24 = 121665).
+    hold a = pk_fe_add(x2, z2)
+    hold aa = pk_fe_sq(a)
+    hold b = pk_fe_sub(x2, z2)
+    hold bb = pk_fe_sq(b)
+    hold e = pk_fe_sub(aa, bb)
+    hold c = pk_fe_add(x3, z3)
+    hold d = pk_fe_sub(x3, z3)
+    hold da = pk_fe_mul(d, a)
+    hold cb = pk_fe_mul(c, b)
+    hold sum = pk_fe_add(da, cb)
+    hold diff = pk_fe_sub(da, cb)
+    hold n_x3 = pk_fe_sq(sum)
+    hold n_z3 = pk_fe_mul(u, pk_fe_sq(diff))
+    hold n_x2 = pk_fe_mul(aa, bb)
+    hold a24 = x25519_small(e, 121665)
+    hold n_z2 = pk_fe_mul(e, pk_fe_add(aa, a24))
+    x2 = n_x2
+    z2 = n_z2
+    x3 = n_x3
+    z3 = n_z3
+    t = t - 1
+  }
+  // Final swap, then x2 / z2: the affine u-coordinate.
+  hold f_x2 = x25519_sel(swap, x2, x3)
+  hold f_z2 = x25519_sel(swap, z2, z3)
+  hold inv = pk_fe_inv(f_z2)
+  give pk_fe_mul(f_x2, inv)
+}
+
+// 1 when the 32-byte string is all zero (a low-order peer point).
+make x25519_all_zero(bs: list) -> num {
+  hold acc = 0
+  hold i = 0
+  while i < len(bs) {
+    acc = acc + bs[i]
+    i = i + 1
+  }
+  when acc == 0 {
+    give 1
+  }
+  give 0
+}
+
+// RFC 7748: X25519(scalar, u). Refuses anything that is not 32 + 32 bytes.
+make x25519(scalar: list, u: list) -> list {
+  when x25519_len_ok(scalar) == 0 {
+    give []
+  }
+  when x25519_len_ok(u) == 0 {
+    give []
+  }
+  hold k = x25519_clamp(scalar)
+  hold point = x25519_decode(u)
+  give x25519_encode(x25519_ladder(point, k))
+}
+
+// The public key for a private scalar: X25519(scalar, 9).
+make x25519_base(scalar: list) -> list {
+  hold nine = []
+  hold i = 0
+  while i < 32 {
+    when i == 0 {
+      nine = push(nine, 9)
+    } otherwise {
+      nine = push(nine, 0)
+    }
+    i = i + 1
+  }
+  give x25519(scalar, nine)
+}
+
+// Alias of x25519_base for callers that think in key pairs.
+make x25519_public(scalar: list) -> list {
+  give x25519_base(scalar)
+}
+
+// The shared secret for our private scalar and the peer's public key.
+make x25519_shared(secret: list, peer: list) -> list {
+  give x25519(secret, peer)
+}
+
+// 1 when a shared secret is usable: not all zero (contributory behaviour).
+make x25519_shared_ok(shared: list) -> num {
+  when len(shared) != 32 {
+    give 0
+  }
+  when x25519_all_zero(shared) == 1 {
+    give 0
+  }
+  give 1
+}
+
+// Hex form of x25519_base(scalar).
+make x25519_public_hex(scalar: list) -> str {
+  give x25519_hex(x25519_base(scalar))
+}
+
+// Hex form of x25519_shared(secret, peer).
+make x25519_shared_hex(secret: list, peer: list) -> str {
+  give x25519_hex(x25519_shared(secret, peer))
+}
