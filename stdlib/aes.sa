@@ -1,0 +1,776 @@
+// stdlib/aes.sa -- the AES block cipher (FIPS-197) and the three modes that
+// can be built from it without a platform: ECB, CBC with PKCS#7 padding, and
+// CTR. Keys are 128/192/256 bits and everything is a flat byte list.
+//
+// This is not a security boundary by itself. There is no randomness, no key
+// storage, no constant-time guarantee (table lookups are data dependent), no
+// GCM/CCM, no hardware acceleration and no I/O. A host that needs those must
+// provide them; this module only computes the documented standard bytes so
+// vectors can be checked, files can be encrypted at rest with a host-supplied
+// key, and protocol implementations have a correct block primitive.
+
+// ---------------------------------------------------------------------------
+// Bytes and hex text
+// ---------------------------------------------------------------------------
+
+// Decimal text for a number.
+make aes_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Value of one lowercase hex digit, or -1.
+make aes_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  give 0 - 1
+}
+
+// Two lowercase hex digits for one byte.
+make aes_hex2(v: num) -> str {
+  hold n = v % 256
+  hold digits = "0123456789abcdef"
+  hold hi = n / 16
+  hold lo = n % 16
+  give concat(chr(sx_index(digits, hi)), chr(sx_index(digits, lo)))
+}
+
+// Bytes for hex text; an odd length or a non-hex digit yields [].
+make aes_unhex(h: str) -> list {
+  hold out = []
+  when len(h) % 2 != 0 {
+    give out
+  }
+  hold i = 0
+  while i < len(h) {
+    hold hi = aes_hexval(sx_index(h, i))
+    hold lo = aes_hexval(sx_index(h, i + 1))
+    when hi < 0 {
+      give []
+    }
+    when lo < 0 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+// Lowercase hex text for bytes.
+make aes_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, aes_hex2(bs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when every element is a byte.
+make aes_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    when bs[i] < 0 {
+      give 0
+    }
+    when bs[i] > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when two byte lists are equal.
+make aes_eq(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Bytes `from`..`from+n` of a list, clamped.
+make aes_slice(xs: list, from: num, n: num) -> list {
+  hold out = []
+  hold i = from
+  hold stop = from + n
+  when stop > len(xs) {
+    stop = len(xs)
+  }
+  while i < stop {
+    when i >= 0 {
+      out = push(out, xs[i])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Concatenation of two byte lists.
+make aes_cat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  i = 0
+  while i < len(b) {
+    out = push(out, b[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Element-wise xor of two byte lists; the shorter length wins.
+make aes_xor_list(a: list, b: list) -> list {
+  hold out = []
+  hold n = len(a)
+  when len(b) < n {
+    n = len(b)
+  }
+  hold i = 0
+  while i < n {
+    out = push(out, aes_bxor(a[i], b[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Field arithmetic and tables
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Bit-level arithmetic
+//
+// docs/BUILTINS.md: bit_and/bit_or/bit_xor/shl/shr exist only on the
+// gen1-min/gen2 runtime, and seed-min and native refuse them. Every value here
+// stays far below 2^53, so the eight-bit operations are computed exactly with
+// `%`, `/` and `*` on all three backends, at the cost of an eight-iteration
+// loop per call.
+// ---------------------------------------------------------------------------
+
+// Bitwise and of two bytes.
+make aes_band(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb == 1 {
+      when yb == 1 {
+        out = out + place
+      }
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Bitwise or of two bytes.
+make aes_bor(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    hold sum = xb + yb
+    when sum > 0 {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Bitwise xor of two bytes.
+make aes_bxor(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    hold sum = xb + yb
+    when sum == 1 {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Multiply by x in GF(2^8) modulo x^8 + x^4 + x^3 + x + 1.
+make aes_xtime(b: num) -> num {
+  hold hi = b * 2
+  when b >= 128 {
+    hi = aes_bxor(hi, 283)
+  }
+  give hi % 256
+}
+
+// Multiply two field elements.
+make aes_mul(a: num, b: num) -> num {
+  hold out = 0
+  hold x = a
+  hold y = b
+  while y > 0 {
+    hold yb = y % 2
+    when yb == 1 {
+      out = aes_bxor(out, x)
+    }
+    x = aes_xtime(x)
+    y = (y - yb) / 2
+  }
+  give out % 256
+}
+
+// The AES substitution table.
+make aes_sbox() -> list {
+  give [99, 124, 119, 123, 242, 107, 111, 197, 48, 1, 103, 43, 254, 215, 171, 118, 202, 130, 201, 125, 250, 89, 71, 240, 173, 212, 162, 175, 156, 164, 114, 192, 183, 253, 147, 38, 54, 63, 247, 204, 52, 165, 229, 241, 113, 216, 49, 21, 4, 199, 35, 195, 24, 150, 5, 154, 7, 18, 128, 226, 235, 39, 178, 117, 9, 131, 44, 26, 27, 110, 90, 160, 82, 59, 214, 179, 41, 227, 47, 132, 83, 209, 0, 237, 32, 252, 177, 91, 106, 203, 190, 57, 74, 76, 88, 207, 208, 239, 170, 251, 67, 77, 51, 133, 69, 249, 2, 127, 80, 60, 159, 168, 81, 163, 64, 143, 146, 157, 56, 245, 188, 182, 218, 33, 16, 255, 243, 210, 205, 12, 19, 236, 95, 151, 68, 23, 196, 167, 126, 61, 100, 93, 25, 115, 96, 129, 79, 220, 34, 42, 144, 136, 70, 238, 184, 20, 222, 94, 11, 219, 224, 50, 58, 10, 73, 6, 36, 92, 194, 211, 172, 98, 145, 149, 228, 121, 231, 200, 55, 109, 141, 213, 78, 169, 108, 86, 244, 234, 101, 122, 174, 8, 186, 120, 37, 46, 28, 166, 180, 198, 232, 221, 116, 31, 75, 189, 139, 138, 112, 62, 181, 102, 72, 3, 246, 14, 97, 53, 87, 185, 134, 193, 29, 158, 225, 248, 152, 17, 105, 217, 142, 148, 155, 30, 135, 233, 206, 85, 40, 223, 140, 161, 137, 13, 191, 230, 66, 104, 65, 153, 45, 15, 176, 84, 187, 22]
+}
+
+make aes_inv_sbox() -> list {
+  give [82, 9, 106, 213, 48, 54, 165, 56, 191, 64, 163, 158, 129, 243, 215, 251, 124, 227, 57, 130, 155, 47, 255, 135, 52, 142, 67, 68, 196, 222, 233, 203, 84, 123, 148, 50, 166, 194, 35, 61, 238, 76, 149, 11, 66, 250, 195, 78, 8, 46, 161, 102, 40, 217, 36, 178, 118, 91, 162, 73, 109, 139, 209, 37, 114, 248, 246, 100, 134, 104, 152, 22, 212, 164, 92, 204, 93, 101, 182, 146, 108, 112, 72, 80, 253, 237, 185, 218, 94, 21, 70, 87, 167, 141, 157, 132, 144, 216, 171, 0, 140, 188, 211, 10, 247, 228, 88, 5, 184, 179, 69, 6, 208, 44, 30, 143, 202, 63, 15, 2, 193, 175, 189, 3, 1, 19, 138, 107, 58, 145, 17, 65, 79, 103, 220, 234, 151, 242, 207, 206, 240, 180, 230, 115, 150, 172, 116, 34, 231, 173, 53, 133, 226, 249, 55, 232, 28, 117, 223, 110, 71, 241, 26, 113, 29, 41, 197, 137, 111, 183, 98, 14, 170, 24, 190, 27, 252, 86, 62, 75, 198, 210, 121, 32, 154, 219, 192, 254, 120, 205, 90, 244, 31, 221, 168, 51, 136, 7, 199, 49, 177, 18, 16, 89, 39, 128, 236, 95, 96, 81, 127, 169, 25, 181, 74, 13, 45, 229, 122, 159, 147, 201, 156, 239, 160, 224, 59, 77, 174, 42, 245, 176, 200, 235, 187, 60, 131, 83, 153, 97, 23, 43, 4, 126, 186, 119, 214, 38, 225, 105, 20, 99, 85, 33, 12, 125]
+}
+
+// ---------------------------------------------------------------------------
+// Key schedule (FIPS-197 section 5.2)
+// ---------------------------------------------------------------------------
+
+// Round count for a key length in bytes, or 0 when the length is not a key.
+make aes_rounds(keylen: num) -> num {
+  when keylen == 16 {
+    give 10
+  }
+  when keylen == 24 {
+    give 12
+  }
+  when keylen == 32 {
+    give 14
+  }
+  give 0
+}
+
+// 1 when the list is a valid AES key.
+make aes_key_ok(key: list) -> num {
+  when aes_bytes_ok(key) != 1 {
+    give 0
+  }
+  when aes_rounds(len(key)) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Expanded key: `16 * (rounds + 1)` bytes, or [] for an invalid key.
+make aes_expand(key: list) -> list {
+  when aes_key_ok(key) != 1 {
+    give []
+  }
+  hold nk = len(key) / 4
+  hold nr = aes_rounds(len(key))
+  hold words = 4 * (nr + 1)
+  hold sb = aes_sbox()
+  hold w = []
+  hold i = 0
+  while i < len(key) {
+    w = push(w, key[i])
+    i = i + 1
+  }
+  hold rcon = 1
+  hold wi = nk
+  while wi < words {
+    hold p = (wi - 1) * 4
+    hold t0 = w[p]
+    hold t1 = w[p + 1]
+    hold t2 = w[p + 2]
+    hold t3 = w[p + 3]
+    when wi % nk == 0 {
+      hold u0 = sb[t1]
+      hold u1 = sb[t2]
+      hold u2 = sb[t3]
+      hold u3 = sb[t0]
+      t0 = aes_bxor(u0, rcon)
+      t1 = u1
+      t2 = u2
+      t3 = u3
+      rcon = aes_xtime(rcon)
+    }
+    when nk > 6 {
+      when wi % nk == 4 {
+        t0 = sb[t0]
+        t1 = sb[t1]
+        t2 = sb[t2]
+        t3 = sb[t3]
+      }
+    }
+    hold q = (wi - nk) * 4
+    w = push(w, aes_bxor(w[q], t0))
+    w = push(w, aes_bxor(w[q + 1], t1))
+    w = push(w, aes_bxor(w[q + 2], t2))
+    w = push(w, aes_bxor(w[q + 3], t3))
+    wi = wi + 1
+  }
+  give w
+}
+
+// ---------------------------------------------------------------------------
+// Round transforms, state index `i = r + 4c`
+// ---------------------------------------------------------------------------
+
+// Add one 16-byte round key to the state.
+make aes_add_rk(st: list, rk: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    out = push(out, aes_bxor(st[i], rk[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// SubBytes.
+make aes_sub_bytes(st: list, sb: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    out = push(out, sb[st[i]])
+    i = i + 1
+  }
+  give out
+}
+
+// InvSubBytes.
+make aes_inv_sub_bytes(st: list, sb: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    out = push(out, sb[st[i]])
+    i = i + 1
+  }
+  give out
+}
+
+// ShiftRows: row `r` rotates left by `r`.
+make aes_shift_rows(st: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    hold r = i % 4
+    hold c = i / 4
+    hold src = (c + r) % 4
+    out = push(out, st[r + 4 * src])
+    i = i + 1
+  }
+  give out
+}
+
+// InvShiftRows: row `r` rotates right by `r`.
+make aes_inv_shift_rows(st: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    hold r = i % 4
+    hold c = i / 4
+    hold src = (c + 4 - r) % 4
+    out = push(out, st[r + 4 * src])
+    i = i + 1
+  }
+  give out
+}
+
+// MixColumns with the 2/3 matrix.
+make aes_mix_cols(st: list) -> list {
+  hold out = []
+  hold c = 0
+  while c < 4 {
+    hold i = 4 * c
+    hold a0 = st[i]
+    hold a1 = st[i + 1]
+    hold a2 = st[i + 2]
+    hold a3 = st[i + 3]
+    hold x0 = aes_xtime(a0)
+    hold x1 = aes_xtime(a1)
+    hold x2 = aes_xtime(a2)
+    hold x3 = aes_xtime(a3)
+    out = push(out, aes_bxor(aes_bxor(aes_bxor(x0, aes_bxor(x1, a1)), a2), a3))
+    out = push(out, aes_bxor(aes_bxor(aes_bxor(a0, x1), aes_bxor(x2, a2)), a3))
+    out = push(out, aes_bxor(aes_bxor(a0, a1), aes_bxor(x2, aes_bxor(x3, a3))))
+    out = push(out, aes_bxor(aes_bxor(aes_bxor(x0, a0), a1), aes_bxor(a2, x3)))
+    c = c + 1
+  }
+  give out
+}
+
+// InvMixColumns with the 14/11/13/9 matrix.
+make aes_inv_mix_cols(st: list) -> list {
+  hold out = []
+  hold c = 0
+  while c < 4 {
+    hold i = 4 * c
+    hold a0 = st[i]
+    hold a1 = st[i + 1]
+    hold a2 = st[i + 2]
+    hold a3 = st[i + 3]
+    hold b0 = aes_bxor(aes_bxor(aes_mul(a0, 14), aes_mul(a1, 11)), aes_bxor(aes_mul(a2, 13), aes_mul(a3, 9)))
+    hold b1 = aes_bxor(aes_bxor(aes_mul(a0, 9), aes_mul(a1, 14)), aes_bxor(aes_mul(a2, 11), aes_mul(a3, 13)))
+    hold b2 = aes_bxor(aes_bxor(aes_mul(a0, 13), aes_mul(a1, 9)), aes_bxor(aes_mul(a2, 14), aes_mul(a3, 11)))
+    hold b3 = aes_bxor(aes_bxor(aes_mul(a0, 11), aes_mul(a1, 13)), aes_bxor(aes_mul(a2, 9), aes_mul(a3, 14)))
+    out = push(out, b0)
+    out = push(out, b1)
+    out = push(out, b2)
+    out = push(out, b3)
+    c = c + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Block cipher
+// ---------------------------------------------------------------------------
+
+// Rounds implied by an expanded key.
+make aes_rk_rounds(rk: list) -> num {
+  when len(rk) < 176 {
+    give 0
+  }
+  hold w = len(rk) / 16
+  give w - 1
+}
+
+// Encrypt one 16-byte block with an expanded key.
+make aes_enc_block(rk: list, block: list) -> list {
+  when len(block) != 16 {
+    give []
+  }
+  when aes_bytes_ok(block) != 1 {
+    give []
+  }
+  hold nr = aes_rk_rounds(rk)
+  when nr == 0 {
+    give []
+  }
+  hold sb = aes_sbox()
+  hold st = aes_add_rk(block, aes_slice(rk, 0, 16))
+  hold r = 1
+  while r < nr {
+    st = aes_sub_bytes(st, sb)
+    st = aes_shift_rows(st)
+    st = aes_mix_cols(st)
+    st = aes_add_rk(st, aes_slice(rk, 16 * r, 16))
+    r = r + 1
+  }
+  st = aes_sub_bytes(st, sb)
+  st = aes_shift_rows(st)
+  give aes_add_rk(st, aes_slice(rk, 16 * nr, 16))
+}
+
+// Decrypt one 16-byte block with an expanded key.
+make aes_dec_block(rk: list, block: list) -> list {
+  when len(block) != 16 {
+    give []
+  }
+  when aes_bytes_ok(block) != 1 {
+    give []
+  }
+  hold nr = aes_rk_rounds(rk)
+  when nr == 0 {
+    give []
+  }
+  hold sb = aes_inv_sbox()
+  hold st = aes_add_rk(block, aes_slice(rk, 16 * nr, 16))
+  hold r = nr - 1
+  while r > 0 {
+    st = aes_inv_shift_rows(st)
+    st = aes_inv_sub_bytes(st, sb)
+    st = aes_add_rk(st, aes_slice(rk, 16 * r, 16))
+    st = aes_inv_mix_cols(st)
+    r = r - 1
+  }
+  st = aes_inv_shift_rows(st)
+  st = aes_inv_sub_bytes(st, sb)
+  give aes_add_rk(st, aes_slice(rk, 0, 16))
+}
+
+// ---------------------------------------------------------------------------
+// PKCS#7 padding (RFC 5652 section 6.3)
+// ---------------------------------------------------------------------------
+
+// Whole-block padded copy: 1..16 bytes of value `n`.
+make aes_pad(data: list) -> list {
+  hold n = 16 - (len(data) % 16)
+  hold out = data
+  hold i = 0
+  while i < n {
+    out = push(out, n)
+    i = i + 1
+  }
+  give out
+}
+
+// Strip PKCS#7 padding, or [] when the padding byte, its count or its body is
+// wrong.
+make aes_unpad(data: list) -> list {
+  hold n = len(data)
+  when n == 0 {
+    give []
+  }
+  when n % 16 != 0 {
+    give []
+  }
+  hold k = data[n - 1]
+  when k < 1 {
+    give []
+  }
+  when k > 16 {
+    give []
+  }
+  when k > n {
+    give []
+  }
+  hold i = n - k
+  while i < n {
+    when data[i] != k {
+      give []
+    }
+    i = i + 1
+  }
+  give aes_slice(data, 0, n - k)
+}
+
+// ---------------------------------------------------------------------------
+// Modes
+// ---------------------------------------------------------------------------
+
+// ECB over a whole-block message; [] when the length or key is wrong.
+make aes_ecb_encrypt(key: list, data: list) -> list {
+  hold rk = aes_expand(key)
+  when len(rk) == 0 {
+    give []
+  }
+  when len(data) % 16 != 0 {
+    give []
+  }
+  when aes_bytes_ok(data) != 1 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(data) {
+    hold blk = aes_enc_block(rk, aes_slice(data, i, 16))
+    out = aes_cat(out, blk)
+    i = i + 16
+  }
+  give out
+}
+
+// Inverse of aes_ecb_encrypt.
+make aes_ecb_decrypt(key: list, data: list) -> list {
+  hold rk = aes_expand(key)
+  when len(rk) == 0 {
+    give []
+  }
+  when len(data) % 16 != 0 {
+    give []
+  }
+  when aes_bytes_ok(data) != 1 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(data) {
+    hold blk = aes_dec_block(rk, aes_slice(data, i, 16))
+    out = aes_cat(out, blk)
+    i = i + 16
+  }
+  give out
+}
+
+// CBC over a whole-block message, no padding; [] when the length is wrong.
+make aes_cbc_encrypt_raw(key: list, iv: list, data: list) -> list {
+  hold rk = aes_expand(key)
+  when len(rk) == 0 {
+    give []
+  }
+  when len(iv) != 16 {
+    give []
+  }
+  when aes_bytes_ok(iv) != 1 {
+    give []
+  }
+  when aes_bytes_ok(data) != 1 {
+    give []
+  }
+  when len(data) % 16 != 0 {
+    give []
+  }
+  hold out = []
+  hold prev = iv
+  hold i = 0
+  while i < len(data) {
+    hold x = aes_xor_list(aes_slice(data, i, 16), prev)
+    prev = aes_enc_block(rk, x)
+    out = aes_cat(out, prev)
+    i = i + 16
+  }
+  give out
+}
+
+// CBC decryption without padding removal; [] when the length is wrong.
+make aes_cbc_decrypt_raw(key: list, iv: list, data: list) -> list {
+  hold rk = aes_expand(key)
+  when len(rk) == 0 {
+    give []
+  }
+  when len(iv) != 16 {
+    give []
+  }
+  when aes_bytes_ok(iv) != 1 {
+    give []
+  }
+  when aes_bytes_ok(data) != 1 {
+    give []
+  }
+  when len(data) == 0 {
+    give []
+  }
+  when len(data) % 16 != 0 {
+    give []
+  }
+  hold out = []
+  hold prev = iv
+  hold i = 0
+  while i < len(data) {
+    hold blk = aes_slice(data, i, 16)
+    hold plain = aes_xor_list(aes_dec_block(rk, blk), prev)
+    out = aes_cat(out, plain)
+    prev = blk
+    i = i + 16
+  }
+  give out
+}
+
+// CBC with PKCS#7 padding; always a whole number of blocks.
+make aes_cbc_encrypt(key: list, iv: list, data: list) -> list {
+  when aes_bytes_ok(data) != 1 {
+    give []
+  }
+  give aes_cbc_encrypt_raw(key, iv, aes_pad(data))
+}
+
+// CBC decryption with padding removal; [] when the padding is invalid.
+make aes_cbc_decrypt(key: list, iv: list, data: list) -> list {
+  give aes_unpad(aes_cbc_decrypt_raw(key, iv, data))
+}
+
+// Add one to a 16-byte big-endian counter block.
+make aes_ctr_next(ctr: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    out = push(out, ctr[i])
+    i = i + 1
+  }
+  hold carry = 1
+  hold j = 15
+  while j >= 0 {
+    when carry == 1 {
+      hold v = out[j] + 1
+      when v > 255 {
+        out[j] = 0
+      } else {
+        out[j] = v
+        carry = 0
+      }
+    }
+    j = j - 1
+  }
+  give out
+}
+
+// CTR keystream xor; the counter block is incremented as a 128-bit integer.
+make aes_ctr_xor(key: list, ctr: list, data: list) -> list {
+  hold rk = aes_expand(key)
+  when len(rk) == 0 {
+    give []
+  }
+  when len(ctr) != 16 {
+    give []
+  }
+  when aes_bytes_ok(ctr) != 1 {
+    give []
+  }
+  when aes_bytes_ok(data) != 1 {
+    give []
+  }
+  hold block = ctr
+  hold out = []
+  hold i = 0
+  while i < len(data) {
+    hold ks = aes_enc_block(rk, block)
+    hold take = len(data) - i
+    when take > 16 {
+      take = 16
+    }
+    hold chunk = aes_xor_list(aes_slice(data, i, take), aes_slice(ks, 0, take))
+    out = aes_cat(out, chunk)
+    block = aes_ctr_next(block)
+    i = i + 16
+  }
+  give out
+}
+
+// Self-inverse: aes_ctr_xor with the same key, counter and length decrypts.
+make aes_ctr_decrypt(key: list, ctr: list, data: list) -> list {
+  give aes_ctr_xor(key, ctr, data)
+}

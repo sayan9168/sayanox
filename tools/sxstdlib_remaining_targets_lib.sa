@@ -21,9 +21,10 @@ make xq_name(index: num) -> str {
   when index == 18 { give "test-stdlib-http-client" }
   when index == 19 { give "test-stdlib-platform" }
   when index == 20 { give "test-stdlib-tooling" }
+  when index == 21 { give "test-stdlib-aes" }
   give ""
 }
-make xq_count() -> num { give 21 }
+make xq_count() -> num { give 22 }
 make xq_known(name: str) -> num {
   hold i = 0
   while i < xq_count() {

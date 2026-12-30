@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **150** Sayanox files directly under `stdlib/`:
-**109 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **151** Sayanox files directly under `stdlib/`:
+**110 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -17,6 +17,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 
 | Module | Contract | One exact maintained reference |
 | --- | --- | --- |
+| `stdlib/aes.sa` | the AES block cipher and its three platform-free modes (`aes_*`, FIPS-197): byte/hex helpers, arithmetic `aes_band`/`aes_bor`/`aes_bxor` because seed-min and native refuse the bit builtins, GF(2^8) `aes_xtime`/`aes_mul`, derived S-box and inverse S-box tables, `aes_rounds`/`aes_key_ok`/`aes_expand` for 128/192/256-bit keys, `aes_enc_block`/`aes_dec_block`, PKCS#7 `aes_pad`/`aes_unpad` (refusing bad padding), ECB `aes_ecb_encrypt`/`aes_ecb_decrypt`, CBC `aes_cbc_encrypt_raw`/`aes_cbc_decrypt_raw` plus the padded `aes_cbc_encrypt`/`aes_cbc_decrypt`, and `aes_ctr_xor`/`aes_ctr_decrypt`/`aes_ctr_next` with a 128-bit big-endian counter block; FIPS-197 appendix C and SP 800-38A ECB/CBC/CTR vectors pinned, and the fixture's dumped CBC/ECB/CTR/key-schedule bytes re-derived by an independent Python AES; no GCM/CCM, no randomness, no key storage, no constant-time claim, no hardware acceleration | `selfhost/stdlib_aes_test.sa` |
 | `stdlib/ai.sa` | flat matrices, regression and one-hidden-layer training, dense inference, activations, metrics, normalization and nearest-neighbour primitives | `selfhost/stdlib_hash_test.sa` |
 | `stdlib/android.sa` | Android packaging and debug helpers (`ax_*`): package/version/SDK/permission validators (`ax_package_ok`, `ax_version_code_ok` 1..2100000000, `ax_version_name_ok` 1..64 printable bytes, `ax_sdk_ok` 21..35, `ax_perm_ok` with an upper-case capability segment, `ax_version_cmp`) and NDK naming for arm64-v8a/armeabi-v7a/x86_64/x86 (`ax_abi_ok`, `ax_abi_triple`, `ax_abi_min_sdk`, `ax_abi_lib`); JNI symbols with the `_1`/`_00024`/`_2`/`_3` escapes (`ax_mangle`, `ax_jni_symbol`), type codes 1-11 into descriptors (`ax_type_desc`, `ax_jni_sig`, `ax_jni_sig_ok`); base-128 varints and length-delimited fields (`ax_varint`, `ax_pb_bytes`, `ax_pb_varint`, `ax_bundle_version`, `ax_bundle_config` = `Bundletool{version 1.15.6}`); JDWP framing (`ax_jdwp_handshake`, `ax_jdwp_packet`, `ax_jdwp_reply`, `ax_jdwp_ok`); a binary AXML writer with the UTF-8 string pool and the seven `android:name`/`label`/`hasCode`/`package`/`minSdkVersion`/`targetSdkVersion`/`versionCode`-`versionName` resource IDs (`ax_pool`, `ax_resmap`, `ax_start_tag`, `ax_end_tag`, `ax_ns_chunk`, `ax_axml_ok`, `ax_manifest`: manifest + uses-sdk + application with `hasCode=false` + up to three uses-permission); and stored-DEFLATE ZIP writing (`ax_local`, `ax_central`, `ax_eocd`, `ax_zip1`, `ax_zip2`, `ax_zip_ok`, `ax_apk`, `ax_aab`, DOS date 1980-01-01); output byte-verified against an independent XML/ZIP reader, no signing, no DEX, no bundletool | `selfhost/stdlib_android_test.sa` |
 | `stdlib/ascii.sa` | ASCII classification, byte-wise case conversion and identifier validation | `selfhost/stdlib_text_test.sa` |
@@ -1916,6 +1917,35 @@ Executable oracles: `selfhost/stdlib_vnext_test.sa`,
 (portable subset), plus `selfhost/stdlib_vnext_io_test.sa` +
 `selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
+
+## AES (2026-12-30)
+
+`stdlib/aes.sa` (`aes_*`) is FIPS-197 plus the three modes that need no
+platform: ECB, CBC with PKCS#7 padding, and CTR.
+
+```sayanox
+use "stdlib/aes.sa"
+
+hold key = aes_unhex("000102030405060708090a0b0c0d0e0f")
+hold block = aes_unhex("00112233445566778899aabbccddeeff")
+show aes_hex(aes_enc_block(aes_expand(key), block))
+// 69c4e0d86a7b0430d8cdb78070b4c55a  (FIPS-197 appendix C.1)
+
+hold ct = aes_cbc_encrypt(key, aes_unhex("101112131415161718191a1b1c1d1e1f"), aes_unhex("00ff"))
+show aes_hex(aes_cbc_decrypt(key, aes_unhex("101112131415161718191a1b1c1d1e1f"), ct))   // 00ff
+```
+
+`bit_and`/`bit_or`/`bit_xor`/`shl`/`shr` exist only on gen1-min/gen2, so every
+eight-bit operation here is arithmetic (`aes_band`, `aes_bor`, `aes_bxor`,
+eight iterations per call) and the module compiles and agrees byte for byte on
+seed-min, gen2 and native. The S-boxes are generated from the field inverse and
+the affine map rather than transcribed, and the fixture pins FIPS-197 appendix
+C, SP 800-38A ECB/CBC/CTR vectors and CBC round-trips over 0..100 bytes.
+
+Scope: no GCM/CCM or any AEAD, no key derivation, no randomness, no key
+storage, no constant-time claim (the S-box lookups are data dependent), no
+hardware acceleration and no I/O. Keys and plaintexts are byte lists supplied
+by the host.
 
 ## Developer tooling (2026-12-29)
 
