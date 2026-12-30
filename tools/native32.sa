@@ -11582,7 +11582,16 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
         hold bad_lf_close = fail(1, concat(concat("line ", numstr(lineno)), ": a list literal must end with ']'"))
       }
       hold lf_body = sub(expr, 1, len(expr) - 1)
-      when list_has_decimal(lf_body) == 1 {
+      // A field whose elements carry a double trigger (decimal, guarded
+      // arithmetic, a widened call) is a double list, marked by the scan
+      // under `name.field`: 8-byte elements, stored through the pair path
+      // exactly like a named double literal. An unmarked field keeps the
+      // one-word elements (and the decimal refusal) it always had.
+      hold lf_full_pre = concat(concat(name, "."), struct_field_name(row, field_index))
+      hold lf_dbl = dbl_list_marked(lf_full_pre)
+      hold lf_esize = 4
+      when lf_dbl == 1 { lf_esize = 8 }
+      when list_has_decimal(lf_body) == 1 && lf_dbl == 0 {
         hold bad_lf_dbl = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported, because a list element is one 32-bit word"))
       }
       hold lf_n = len(lf_body)
@@ -11603,13 +11612,13 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
       hold lf_slot = 0
       when fn_active >= 0 {
         lf_slot = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
-        fn_frame_words[fn_active] = fn_frame_words[fn_active] + lf_count
+        fn_frame_words[fn_active] = fn_frame_words[fn_active] + lf_count * lf_esize / 4
         when fn_frame_words[fn_active] > 60 {
           hold bad_lf_frame = fail(1, "a make body keeps at most 60 words of locals in a frame")
         }
       } otherwise {
         lf_slot = len(data)
-        data = put_zeros(data, 4 * lf_count)
+        data = put_zeros(data, lf_esize * lf_count)
       }
       hold lf_k = 0
       lf_i = 0
@@ -11622,9 +11631,34 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
           lf_neg = 1
           lf_mag = trim(sub(lf_el, 1, len(lf_el)))
         }
-        hold lf_es = lf_slot + 4 * lf_k
-        when fn_active >= 0 { lf_es = lf_slot - 4 * lf_k }
-        when all_digits(lf_mag) == 1 {
+        hold lf_es = lf_slot + lf_esize * lf_k
+        when fn_active >= 0 { lf_es = lf_slot - lf_esize * lf_k }
+        when lf_dbl == 1 {
+          when is_decimal_literal(lf_mag) == 1 || all_digits(lf_mag) == 1 {
+            hold lf_dw0 = fp_literal(lf_el, 4)
+            hold lf_dw1 = fp_literal(lf_el, 5)
+            when fn_active >= 0 || bdepth > 0 {
+              code = emit_push_dword(code, arch, lf_dw0)
+              code = emit_pop_acc(code, arch)
+              code = emit_store_var(code, arch, lf_es)
+              code = emit_push_dword(code, arch, lf_dw1)
+              code = emit_pop_acc(code, arch)
+              code = emit_store_var(code, arch, lf_es + 4)
+            } otherwise {
+              data = set_u32(data, lf_es, lf_dw0)
+              data = set_u32(data, lf_es + 4, lf_dw1)
+            }
+          } otherwise {
+            hold lf_pair = 0
+            when expr_fp_walk(lf_el) == 1 || dbl_elem_fp_ok(lf_el) == 1 || dbl_call_value(lf_el) == 1 {
+              lf_pair = emit_fp_expression(lf_el, 0)
+            } otherwise {
+              hold lf_edone = emit_expression(lf_el)
+              lf_pair = emit_int_to_dbl_pair()
+            }
+            hold lf_copy = abs_pair_to_frame(lf_pair, lf_es)
+          }
+        } otherwise when all_digits(lf_mag) == 1 {
           hold lf_v = tok_num(concat("n", lf_mag))
           when lf_neg == 1 { lf_v = 4294967296 - lf_v }
           when fn_active >= 0 || bdepth > 0 {
@@ -19953,6 +19987,22 @@ make text_has_dbl_name(text: str, dv: str) -> num {
             while q < n && sx_index(text, q) == 32 { q = q + 1 }
             when q < n && sx_index(text, q) == 91 { give 1 }
           }
+          // A double list FIELD read `p.xs[i]`: the full dotted name
+          // carries the double-list kind in dv, under the struct
+          // variable's own name token.
+          when j < n && sx_index(text, j) == 46 {
+            hold nm2 = ""
+            hold j2 = j + 1
+            while j2 < n && is_name_char(sx_index(text, j2)) == 1 {
+              nm2 = concat(nm2, chr(sx_index(text, j2)))
+              j2 = j2 + 1
+            }
+            when len(nm2) > 0 && slot_of(dv, concat(concat(nm, "."), nm2)) == 2 {
+              hold q2 = j2
+              while q2 < n && sx_index(text, q2) == 32 { q2 = q2 + 1 }
+              when q2 < n && sx_index(text, q2) == 91 { give 1 }
+            }
+          }
           // A call of a make that already returns a double, so `f() + 1` is a
           // double expression once the fixpoint has marked f.
           hold p = j
@@ -20163,6 +20213,83 @@ make dbl_scan_holdlist(line: str, dv: str, sidx: num) -> num {
     }
   }
   give 0
+}
+
+// `hold p = P { [a * a] }` (or a bare assignment of a struct literal):
+// when a list field's elements carry a double trigger -- a double
+// expression, or guarded run-time arithmetic, exactly the shapes that
+// widen a named list literal -- the field is a double list under its
+// `name.field` key, so the struct initializer stores 8-byte elements
+// and every `p.xs[i]` read takes the pair path. Positional fields map
+// by position, named fields (`xs: [...]`) by name. Nested struct
+// fields keep the integer path, like the field kinds they already had.
+make dbl_scan_structlist(line: str, dv: str, sidx: num) -> num {
+  hold changed = 0
+  hold nm = ""
+  hold rhs = ""
+  when starts(line, "hold ") == 1 {
+    hold eq = find_byte(line, 61)
+    when eq < 0 { give 0 }
+    nm = trim(sub(line, 5, eq))
+    rhs = trim(sub(line, eq + 1, len(line)))
+  } otherwise {
+    nm = first_word(line)
+    hold rest = trim(sub(line, len(nm), len(line)))
+    when starts(rest, "=") == 0 || starts(rest, "==") == 1 { give 0 }
+    rhs = trim(sub(rest, 1, len(rest)))
+  }
+  when is_bare_name(nm) == 0 { give 0 }
+  hold ti = struct_type_index(first_word(rhs))
+  when ti < 0 { give 0 }
+  when len(rhs) < 2 || sx_index(rhs, len(rhs) - 1) != 125 { give 0 }
+  hold brace = 0
+  while brace < len(rhs) && sx_index(rhs, brace) != 123 { brace = brace + 1 }
+  when brace >= len(rhs) { give 0 }
+  hold body = sub(rhs, brace + 1, len(rhs) - 1)
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold pos = 0
+  hold supplied = 0
+  hold bn = len(body)
+  while pos < bn {
+    hold end = list_element_end(body, pos)
+    hold part = trim(sub(body, pos, end))
+    when len(part) > 0 {
+      hold fnm = first_word(part)
+      hold prest = trim(sub(part, len(fnm), len(part)))
+      hold fidx = supplied
+      hold expr = part
+      when starts(prest, ":") == 1 {
+        fidx = slot_of(row, fnm)
+        when fidx >= 0 { fidx = fidx % 32 }
+        expr = trim(sub(prest, 1, len(prest)))
+      }
+      when fidx >= 0 && fidx < count {
+        when len(expr) > 1 && sx_index(expr, 0) == 91 && sx_index(expr, len(expr) - 1) == 93 {
+          hold fname = struct_field_name(row, fidx)
+          hold full = concat(concat(nm, "."), fname)
+          when slot_of(dv, full) < 0 {
+            hold lb = sub(expr, 1, len(expr) - 1)
+            hold ln = len(lb)
+            hold li = 0
+            while li < ln {
+              hold lj = list_element_end(lb, li)
+              hold el = trim(sub(lb, li, lj))
+              when len(el) > 0 && (dbl_expr_is_double(el, dv) == 1 || dbl_elem_wide(el) == 1) {
+                dv = concat(dv, concat(concat("|", full), "=2|"))
+                hold smark = dbl_scope_mark(sidx, full, 2)
+                changed = 1
+              }
+              li = lj + 1
+            }
+          }
+        }
+      }
+      supplied = supplied + 1
+    }
+    pos = end + 1
+  }
+  give changed
 }
 
 // Mark every parameter that receives a double-valued argument at a call site
@@ -20763,14 +20890,21 @@ make fn_reaches(from_fi: num, to_fi: num) -> num {
 // token: nothing is pending while it runs (its result is copied out
 // of the shared return pair only after it returns), and no later token
 // re-enters. Groups and prefix operators before it materialize
-// nothing. Anything else -- a reaching call later in the expression,
-// or two reaching calls -- keeps the integer kind.
+// nothing. It also cannot happen when every operand before the
+// reaching call is a number literal (`give 2 * rec(n - 1)`): a
+// re-entrant evaluation rewrites those slots with the identical bits,
+// so the pending values the outer evaluation resumes with are
+// unchanged. A name, a string or another call before it materializes
+// a value the nested evaluation may change, so anything else -- a
+// reaching call behind a non-literal operand, or two reaching calls
+// -- keeps the integer kind.
 make dbl_reach_first_ok(text: str, host: num) -> num {
   when host < 0 { give 1 }
   hold toks = tokenize(text)
   when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
   hold tn = tok_count(toks)
   hold firstfree = 1
+  hold cleanlit = 1
   hold k = 0
   while k < tn {
     hold tk = tok_at(toks, k)
@@ -20779,10 +20913,14 @@ make dbl_reach_first_ok(text: str, host: num) -> num {
       hold nm = sub(tk, 1, len(tk))
       hold cfi = slot_of(fn_names, nm)
       when cfi >= 0 && fn_reaches(cfi, host) == 1 {
-        when firstfree == 0 { give 0 }
+        when firstfree == 0 && cleanlit == 0 { give 0 }
       }
       firstfree = 0
-    } otherwise when t0 == 118 || t0 == 100 || t0 == 110 || t0 == 108 {
+      cleanlit = 0
+    } otherwise when t0 == 118 || t0 == 108 {
+      firstfree = 0
+      cleanlit = 0
+    } otherwise when t0 == 100 || t0 == 110 {
       firstfree = 0
     }
     k = k + 1
@@ -21268,6 +21406,7 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
       }
       when dbl_scan_calls(line, dv) == 1 { changed = 1 }
       when dbl_scan_holdlist(line, dv, sidx) == 1 { changed = 1 }
+      when dbl_scan_structlist(line, dv, sidx) == 1 { changed = 1 }
     }
   }
   give changed

@@ -930,8 +930,10 @@ compiler slice, not a claim of complete language or ABI coverage.
   and prefix operators before it materialize nothing. First-operand
   recursive and mutually recursive gives therefore publish double
   (`give rec(n - 1) * 2` computes the C lane's 2^40 at depth 40),
-  while the same call behind a pending operand (`give 2 * rec(n - 1)`)
-  stays integer, pinned in `fp_int_width_scope.sa`. An `exit(...)`
+  while the same call behind a pending non-literal operand (a name,
+  string or call before it) stays integer, pinned in
+  `fp_int_width_scope.sa`; a literal-only prefix widens too (next
+  bullet). An `exit(...)`
   argument consumes the call through the existing FP-truncation exit
   path, with no `home_bad` guard (the value never reaches a give).
   `fp_int_width_index_calls.sa` checks the index, nested-give and
@@ -939,6 +941,33 @@ compiler slice, not a claim of complete language or ABI coverage.
   9035); `fp_int_width_exit.sa` pins an exit-only make through its
   status oracle (status 25). See
   [the gate log](gate-logs/2026-12-28-r02-int-width-index-calls.md).
+- **Run-time integer width, literal-prefix recursive sites and
+  struct-field lists (2026-12-28, all three targets).** The
+  re-entrancy guard also accepts a reaching call whose only preceding
+  operands are number literals (`give 2 * rec(n - 1)`, a
+  literal-prefixed mutually recursive give): operands materialize
+  left to right into static pair slots, and a re-entrant evaluation
+  rewrites a literal's slot with the identical bits, so the pending
+  values the outer activation resumes with are unchanged. A name,
+  string or another call before the reaching call still materializes
+  a value the nested evaluation may change, so those shapes (pinned
+  in `fp_int_width_scope.sa` with a held-variable prefix) stay
+  integer. A struct's direct list field widens the same way a named
+  list does: the scan marks `name.field` double when an element
+  carries a double trigger (decimal, guarded run-time arithmetic, a
+  widened call -- the named-literal shapes), positionally or by name,
+  and the initializer stores 8-byte elements through the pair path at
+  top level and in a frame (frame pairs descend exactly like a named
+  double literal's); `text_has_dbl_name` recognizes the dotted
+  `p.xs[i]` read, so gives over a widened field publish double
+  instead of refusing. Decimal struct lists therefore compile, and a
+  widened call as a field element no longer refuses. A nested
+  struct's list field keeps the one-word elements (pinned in
+  `fp_int_width_scope.sa`). `fp_int_width_struct_list.sa` checks the
+  field forms against the C oracle on all three targets (i386 8712;
+  the seed_min frontend refuses arithmetic over a struct-field read,
+  so the fixture shows elements one by one). See
+  [the gate log](gate-logs/2026-12-28-r02-int-width-struct-lists.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -1451,9 +1480,11 @@ sites keep the double result kind, and a call-mixed `give` inside a plain
 group publishes double (`fp_int_width_push.sa`); index consumption,
 call-mixed gives nested in call arguments or indices, recursive/mutually
 recursive first-operand sites and `exit(...)` contexts widen too
-(`fp_int_width_index_calls.sa`, `fp_int_width_exit.sa`), while
-bare-name/literal/comparison list elements, struct-field lists and
-recursive sites behind a pending operand stay 32-bit. Other
+(`fp_int_width_index_calls.sa`, `fp_int_width_exit.sa`); a literal
+prefix before a recursive call and a struct's direct list field widen
+too (`fp_int_width_struct_list.sa`), while
+bare-name/literal/comparison list elements, nested struct-field lists and
+recursive sites behind a pending non-literal operand stay 32-bit. Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
 131072-element list-heap bound,
