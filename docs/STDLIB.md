@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **155** Sayanox files directly under `stdlib/`:
-**114 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **156** Sayanox files directly under `stdlib/`:
+**115 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -83,6 +83,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/security.sa` | secret-handling decisions (`sec_*`) over `stdlib/crypto.sa`: `sec_ct_eq_list`/`sec_ct_eq_hex` (no early exit), PBKDF2-HMAC-SHA256 `sec_pbkdf2_raw`/`sec_pbkdf2_hex` (1-100000 iterations, 1-64 byte output, RFC 7914 vector), `sec_token_raw`/`sec_token_hex` (HMAC-SHA256 label chain over caller entropy, >=16 bytes), `sec_redact_line`/`sec_redact_hex`, and the structural guards `sec_path_safe`/`sec_path_join`, `sec_header_safe`, `sec_url_host`/`sec_host_allowed`, `sec_password_score`/`sec_password_ok`; no TLS, no signature scheme, no randomness source | `selfhost/stdlib_security_test.sa` |
 | `stdlib/semver.sa` | Semantic Versioning 2.0.0 (`sv_valid`, `sv_major`, `sv_minor`, `sv_patch`, `sv_prerelease`, `sv_build`, `sv_cmp`, `sv_eq`, `sv_lt`, `sv_gt`, `sv_lte`, `sv_gte`, `sv_to_str`; prerelease precedence, numeric identifiers without leading zeros, build metadata ignored, 128-byte cap, 2147483647 field cap) | `selfhost/stdlib_semver_test.sa` |
 | `stdlib/set.sa` | persistent strictly-ascending numeric set (`set_*`): membership by binary search, add/remove, union/intersect/difference/symmetric difference, subset/equality, min/max; cap 4096, invalid input returns `[]` | `selfhost/stdlib_library_pack_set_test.sa` |
+| `stdlib/sha3.sa` | Keccak-f[1600] sponge (`sha3_*`), FIPS 202: `sha3_256`/`sha3_512`, `shake128`/`shake256`, hex forms (`sha3_256_hex`, `sha3_512_hex`, `shake128_hex`), the 200-byte flat state with 8-byte lanes, `sha3_permute` (theta/rho/pi/chi/iota) and `sha3_sponge`; round constants generated from the FIPS 202 LFSR, rho/pi tables from the spec walk, all byte/bit arithmetic with no `bit_*` builtins, SHAKE output capped by `sha3_max_out()` (1024); pinned against `hashlib.sha3_256`/`sha3_512`/`shake_128`/`shake_256` across rate boundaries; no HMAC-SHA3, no pre-standard Keccak-256 padding, no cSHAKE/KMAC, no incremental API, no I/O | `selfhost/stdlib_sha3_test.sa` |
 | `stdlib/signal.sa` | trap-backed signal registration (`signal_set`, `signal_ignore`) for signals 1..64 (SIGKILL/SIGSTOP refused): shell trap markers with fractional-signal refusal; handlers run via the shell, not in-process C | `selfhost/stdlib_signal_test.sa` |
 | `stdlib/sqlite.sa` | SQLite CLI bridge (`sqlite_open`, `sqlite_exec`, `sqlite_query`, `sqlite_close`): `command -v sqlite3` capability gate, single-quoted SQL shell escaping, `-csv` query output; requires the sqlite3 CLI, absent-branch stubbed | `selfhost/stdlib_sqlite_test.sa` |
 | `stdlib/sort.sa` | stable bottom-up mergesort, binary search, lower/upper bounds, deduplication and order statistics (`sort_*`) | `selfhost/stdlib_extended_test.sa` |
@@ -1950,6 +1951,41 @@ this module.
 
 Scope: no randomness, no salt or iteration policy, no scrypt/argon2/bcrypt, no
 password verification format, no I/O.
+
+## SHA-3 and SHAKE (2026-12-30)
+
+`stdlib/sha3.sa` (`sha3_*`) is the FIPS 202 Keccak sponge: SHA3-256, SHA3-512,
+SHAKE128 and SHAKE256.
+
+```sayanox
+use "stdlib/sha3.sa"
+
+show sha3_256_hex(sha3_bytes("abc"))
+// 3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532
+show sha3_512_hex([])
+// a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a6...
+
+hold stream = shake256(sha3_bytes("abc"), 64)      // 64 bytes of XOF output
+show sha3_hex(stream)
+```
+
+A 64-bit lane is not exact in an IEEE-754 double, so the 1600-bit state is a
+flat 200-byte list and lane `i` lives at bytes `8i..8i+7`: lanes are XORed byte
+by byte, rotated by permuting bit positions, and `~a & b` is computed bit by
+bit. The round constants are generated from the LFSR of FIPS 202 section 3.2.5
+and decoded from hex text at run time (the min lanes reject hex literals), and
+the rho/pi tables come from the spec's own walk. `sha3_permute` copies the
+state before writing, so a caller's state is never mutated.
+
+Cost is honest: one permutation is ~24 rounds of bit-level arithmetic, so a
+call costs roughly 0.05-0.15 ms per 136-byte block on native and the fixture
+keeps to a few dozen permutations.
+
+Scope: hashing only. There is no HMAC-SHA3, no pre-standard Keccak-256 padding
+(the `0x01` variant used by some Ethereum tooling), no cSHAKE/KMAC/TupleHash,
+no incremental or streaming API — each call takes the whole message — and no
+I/O. SHAKE output is capped at `sha3_max_out()` (1024 bytes) and a request for
+0 or more than the cap returns `[]`. No constant-time claim is made.
 
 ## gzip (2026-12-30)
 
