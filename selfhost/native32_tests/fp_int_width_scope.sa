@@ -3,12 +3,16 @@
 // whose elements only name variables never widens. Run-time arithmetic
 // elements widen (fp_int_width_list.sa), guarded call-mixed arithmetic
 // returns widen (fp_int_width_call_give.sa), in-body/multi-call
-// FP-operand sites widen (fp_int_width_body_calls.sa), and nested/grouped
+// FP-operand sites widen (fp_int_width_body_calls.sa), nested/grouped
 // sites, call elements and value chains widen
-// (fp_int_width_nested_calls.sa); this fixture pins the remaining
-// boundaries: bare-name/literal elements, a recursive arithmetic give,
-// an in-body site whose callee chain reaches back into the containing
-// body, and index consumption of a call result.
+// (fp_int_width_nested_calls.sa), push-grown lists and push/set sites
+// widen (fp_int_width_push.sa), and index consumption, argument-nested
+// mixed gives and first-operand recursive sites widen
+// (fp_int_width_index_calls.sa); this fixture pins the remaining
+// boundaries: bare-name/literal elements, a recursive give whose
+// reaching call follows a pending operand, and an in-body site whose
+// callee chain reaches back into the containing body behind a pending
+// operand.
 hold a = 46341
 hold b = 46341
 hold xs = [a, b]
@@ -18,14 +22,14 @@ make grow(n: num) -> num {
   when n <= 0 {
     give 46341
   }
-  give grow(n - 1) * 46341
+  give 46341 * grow(n - 1)
 }
 show grow(1)
 make host(n: num) -> num {
   when n <= 0 {
     give 0
   }
-  hold y = callee(n) * 46341
+  hold y = 46341 * callee(n)
   give y
 }
 make callee(n: num) -> num {
@@ -35,9 +39,3 @@ make callee(n: num) -> num {
   give host(n - 1) + 1
 }
 show host(2)
-make idxbig(n: num) -> num {
-  give n * n
-}
-hold keys3 = [10, 20, 30]
-show keys3[idxbig(1)]
-show idxbig(46341)

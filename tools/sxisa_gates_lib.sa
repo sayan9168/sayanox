@@ -580,7 +580,9 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "list_neg") == 1 { expected = 8800 }
       when string_eq(name, "list_expr") == 1 { expected = 8876 }
       when string_eq(name, "list_call") == 1 { expected = 8524 }
-      when string_eq(name, "list_index") == 1 { expected = 8596 }
+      // 8596 -> 8652: `idxfn` widens through its index-consumption site
+      // (`xs[idxfn(0)]`), so the index evaluates through the FP trunc path.
+      when string_eq(name, "list_index") == 1 { expected = 8652 }
       when string_eq(name, "struct_num") == 1 { expected = 8559 }
       when string_eq(name, "struct_string") == 1 { expected = 8323 }
       when string_eq(name, "struct_nested") == 1 { expected = 8555 }
@@ -883,7 +885,7 @@ make xc_containers(d: str, arch: str) -> num {
   // (fp_int_width_call_give, wired through the store checker below), as do
   // the scalar/direct and eligible make-return cases above.
   hold iw_scope_size = 22868
-  when string_eq(arch, "i386") == 1 { iw_scope_size = 8512 }
+  when string_eq(arch, "i386") == 1 { iw_scope_size = 8500 }
   when string_eq(arch, "riscv64") == 1 { iw_scope_size = 25256 }
   hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
   hold iw_cg_size = 22868
@@ -921,6 +923,14 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { iw_push_size = 9160 }
   when string_eq(arch, "riscv64") == 1 { iw_push_size = 25256 }
   hold iw_push = xc_native_width_store("fp_int_width_push", "fp-int-width-push", iw_push_size, d, arch, can_run)
+  // Index consumption, argument-nested mixed gives, recursive
+  // first-operand sites and exit contexts widen the same way
+  // (fp_int_width_index_calls); the non-first recursive shape stays
+  // pinned in fp_int_width_scope above.
+  hold iw_index_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_index_size = 9035 }
+  when string_eq(arch, "riscv64") == 1 { iw_index_size = 25256 }
+  hold iw_index = xc_native_width_store("fp_int_width_index_calls", "fp-int-width-index-calls", iw_index_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")
@@ -1228,6 +1238,9 @@ make xc_containers(d: str, arch: str) -> num {
   // and exits with status 4 on i386, AArch64 and RV64IM. The helper checks the
   // status and empty output against the gen2 C lane on each target.
   hold er_runtime = xc_runtime_fp_oracle("selfhost/native32_tests/exit_double_runtime.sa", "selfhost/native32_tests/exit_double_runtime.want", "exit-double-runtime", d, arch, can_run, 4)
+  // An exit-only widened make: the exit site alone takes the double result
+  // kind, the status truncates the FP walk (2147488281 -> 25).
+  hold ew_runtime = xc_runtime_fp_oracle("selfhost/native32_tests/fp_int_width_exit.sa", "selfhost/native32_tests/fp_int_width_exit.want", "fp-int-width-exit", d, arch, can_run, 25)
   // R02: a variable path for read_file / write_file. The span is copied into a
   // 1024-byte scratch in the image and NUL-terminated there at run time, so the
   // oracle is the C lane's own answer for the same program.

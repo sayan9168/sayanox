@@ -1,0 +1,48 @@
+// Index consumption, argument-nested mixed gives and recursive
+// first-operand sites: a widened make's result used as an index
+// (`xs[big(n) % 4]`, in a condition, a string index, an arithmetic
+// operand) keeps the double kind, because every index emission
+// truncates the FP walk; a call-mixed give may nest the call in
+// another call's arguments or an index; a recursive or mutually
+// recursive call as the single first operand publishes double
+// (nothing is pending while it runs). The same call behind a pending
+// operand stays 32-bit (fp_int_width_scope.sa), and `exit(...)`
+// contexts widen the same way (fp_int_width_exit.sa).
+make big(n: num) -> num {
+  give n * n
+}
+make wrap(n: num) -> num {
+  give n * 2
+}
+make use(n: num) -> num {
+  give wrap(big(n)) + 1
+}
+make rec(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give rec(n - 1) * 2
+}
+make evenish(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give oddish(n - 1) * 2
+}
+make oddish(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give evenish(n - 1) * 2
+}
+show big(2)
+hold xs = [10, 20, 30]
+hold s = "abcdef"
+show xs[big(46341) % 4]
+when xs[big(46341) % 4] == 20 {
+  show s[big(2) % 3]
+}
+show xs[big(46341) % 4] + 1
+show use(46341)
+show rec(40)
+show evenish(40)

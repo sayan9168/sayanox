@@ -20575,15 +20575,16 @@ make dbl_fp_arith_operand_all(text: str, fi: num) -> num {
   give 0
 }
 
-// The nested form of the FP-operand shape: every call of fi in text sits
-// outside an index bracket (`xs[fi()]` keeps the integer kind -- the result
-// is consumed as an index, not a double operand), but may sit inside a
-// group or another call's arguments (`(fi() + 1) * 2`, `g(fi() + 1)`, a
-// list-literal element `[fi() + 1]`). A `[` only opens an index bracket
-// when the previous significant character ends an operand (a name, `)` or
-// `]`); after an operator, `(` or `,` it opens a literal. The evaluator
-// materializes the call's pair before the surrounding expression reads it,
-// so nesting changes nothing about the pending-slot hazard the
+// The nested form of the FP-operand shape: every call of fi in text may
+// sit inside a group, another call's arguments, a list-literal element
+// `[fi() + 1]`, or an index bracket (`xs[fi()]`). Index consumption is
+// safe because every index emission route evaluates the index text
+// through `emit_index_expression`, which FP-evaluates a double index
+// text (a widened call walks double once fi is marked, and every site
+// of fi must accept for the marking) and truncates it to the bound
+// check, exactly like a double variable used as an index. The evaluator
+// materializes the call's pair before the surrounding expression reads
+// it, so nesting changes nothing about the pending-slot hazard the
 // `fn_reaches` guard covers.
 make dbl_fp_arith_operand_inner(text: str, fi: num) -> num {
   when text_has_logic(text) == 1 { give 0 }
@@ -20616,7 +20617,7 @@ make dbl_fp_arith_operand_inner(text: str, fi: num) -> num {
         when c == 93 {
           when brack > 0 { brack = brack - 1 }
         }
-        when brack == 0 && is_name_char(c) == 1 && (i == 0 || is_name_char(sx_index(text, i - 1)) == 0) && (i == 0 || sx_index(text, i - 1) != 46) {
+        when is_name_char(c) == 1 && (i == 0 || is_name_char(sx_index(text, i - 1)) == 0) && (i == 0 || sx_index(text, i - 1) != 46) {
           hold j = i
           while j < n && is_name_char(sx_index(text, j)) == 1 { j = j + 1 }
           when j - i == fnlen && string_eq(sub(text, i, j), fname) == 1 {
@@ -20753,6 +20754,42 @@ make fn_reaches(from_fi: num, to_fi: num) -> num {
 // `string_eq` -- exactly the calls the FP evaluator materializes) whose call
 // chain cannot reach back into this body. Calls hidden in arguments, groups
 // or indexes keep the integer result kind, as do recursive shapes.
+// May `text` be consumed (as an FP operand) in a body that a callee
+// chain re-enters? The hazard is a pending operand pair: the evaluator
+// materializes operands left to right into static pair slots, and a
+// re-entrant evaluation of the same expression would overwrite a slot
+// the outer evaluation still needs. That cannot happen when the only
+// call whose chain reaches the containing body is the first operand
+// token: nothing is pending while it runs (its result is copied out
+// of the shared return pair only after it returns), and no later token
+// re-enters. Groups and prefix operators before it materialize
+// nothing. Anything else -- a reaching call later in the expression,
+// or two reaching calls -- keeps the integer kind.
+make dbl_reach_first_ok(text: str, host: num) -> num {
+  when host < 0 { give 1 }
+  hold toks = tokenize(text)
+  when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
+  hold tn = tok_count(toks)
+  hold firstfree = 1
+  hold k = 0
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    hold t0 = sx_index(tk, 0)
+    when t0 == 118 && k + 1 < tn && string_eq(tok_at(toks, k + 1), "(") == 1 {
+      hold nm = sub(tk, 1, len(tk))
+      hold cfi = slot_of(fn_names, nm)
+      when cfi >= 0 && fn_reaches(cfi, host) == 1 {
+        when firstfree == 0 { give 0 }
+      }
+      firstfree = 0
+    } otherwise when t0 == 118 || t0 == 100 || t0 == 110 || t0 == 108 {
+      firstfree = 0
+    }
+    k = k + 1
+  }
+  give 1
+}
+
 make dbl_mixed_give_ok(t: str, fi: num) -> num {
   when fi < 0 { give 0 }
   when text_has_call(t) == 0 { give 0 }
@@ -20764,43 +20801,32 @@ make dbl_mixed_give_ok(t: str, fi: num) -> num {
   hold toks = tokenize(t)
   when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
   hold tn = tok_count(toks)
-  // A call inside a plain group `(f(x) + 1) * 2` evaluates like a call at
-  // the outer level: the group adds no pending operand of its own. A call
-  // inside another call's arguments or inside an index keeps the integer
-  // path, because those consumers read a 32-bit slot. `bkind` stacks one
-  // kind per open bracket: g = group, c = call arguments, i = index.
-  hold bkind = ""
+  // A call may sit at any bracketing: inside a plain group
+  // `(f(x) + 1) * 2` it evaluates like a depth-0 call, inside another
+  // call's arguments `g(f(x)) + 1` the argument converts through the
+  // same fixed-point parameter kinds the show/hold sites use, and
+  // inside an index `xs[f(x) % 4] + 1` the index emission truncates
+  // the FP walk. A callee chain that re-enters this body is guarded
+  // separately below (`dbl_reach_first_ok`): a pending operand pair
+  // would be overwritten by the nested evaluation.
   hold k = 0
   while k < tn {
     hold tk = tok_at(toks, k)
-    when string_eq(tk, "(") == 1 {
-      hold prevk = ""
-      when k > 0 { prevk = tok_at(toks, k - 1) }
-      when len(prevk) > 0 && sx_index(prevk, 0) == 118 { bkind = concat(bkind, "c") }
-      otherwise { bkind = concat(bkind, "g") }
-    }
-    when string_eq(tk, "[") == 1 { bkind = concat(bkind, "i") }
-    when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 {
-      when len(bkind) > 0 { bkind = sub(bkind, 0, len(bkind) - 1) }
-    }
     when sx_index(tk, 0) == 118 && k + 1 < tn && string_eq(tok_at(toks, k + 1), "(") == 1 {
-      hold bk = 0
-      while bk < len(bkind) {
-        when sx_index(bkind, bk) == 99 || sx_index(bkind, bk) == 105 { give 0 }
-        bk = bk + 1
-      }
       hold nm = sub(tk, 1, len(tk))
       hold okc = 0
       when string_eq(nm, "len") == 1 || string_eq(nm, "string_eq") == 1 { okc = 1 }
       hold cfi = slot_of(fn_names, nm)
       when cfi >= 0 && okc == 0 {
         when fn_builtin[cfi] == 0 && fn_retstr[cfi] != 1 && fn_retstr[cfi] != 3 { okc = 1 }
-        when fn_reaches(cfi, fi) == 1 { give 0 }
       }
       when okc == 0 { give 0 }
     }
     k = k + 1
   }
+  // A callee chain that re-enters this body is safe only as the single
+  // first operand (nothing pending while it runs); see the helper.
+  when dbl_reach_first_ok(t, fi) == 0 { give 0 }
   give 1
 }
 
@@ -20866,9 +20892,11 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
         hold accepted = 0
         // In-body FP-operand sites hold a pending static operand pair while
         // the callee runs; they are safe only when the callee chain cannot
-        // re-enter this body and re-evaluate the same site. Top-level sites
-        // have no body to re-enter. Whole-call sites copy the result out
-        // first and need no guard.
+        // re-enter this body and re-evaluate the same site, or when the
+        // reaching call is the single first operand (`dbl_reach_first_ok`:
+        // nothing is pending while it runs). Top-level sites have no body
+        // to re-enter. Whole-call sites copy the result out first and
+        // need no guard.
         hold reach_bad = 0
         when scope > 0 && fn_reaches(fi, scope - 1) == 1 { reach_bad = 1 }
         // A body with an unguarded call-mixed give publishes integer
@@ -20882,7 +20910,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
         when starts(line, "show ") == 1 {
           hold show_value = trim(sub(line, 5, len(line)))
           when dbl_whole_call(show_value) == fi { accepted = 1 }
-          when accepted == 0 && reach_bad == 0 && dbl_value_operand_ok(show_value, fi) == 1 { accepted = 1 }
+          when accepted == 0 && (reach_bad == 0 || dbl_reach_first_ok(show_value, scope - 1) == 1) && dbl_value_operand_ok(show_value, fi) == 1 { accepted = 1 }
         }
         when starts(line, "hold ") == 1 {
           hold rest = trim(sub(line, 5, len(line)))
@@ -20901,7 +20929,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
             when struct_type_index(first_word(assigned)) >= 0 { dest_ok = 1 }
             when dest_ok == 1 {
               when dbl_whole_call(assigned) == fi && home_bad == 0 { accepted = 1 }
-              when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(assigned, fi) == 1 { accepted = 1 }
+              when accepted == 0 && (reach_bad == 0 || dbl_reach_first_ok(assigned, scope - 1) == 1) && home_bad == 0 && dbl_value_operand_ok(assigned, fi) == 1 { accepted = 1 }
             }
           }
         }
@@ -20917,7 +20945,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
             when struct_type_index(first_word(assigned)) >= 0 { dest_ok2 = 1 }
             when dest_ok2 == 1 {
               when dbl_whole_call(assigned) == fi && home_bad == 0 { accepted = 1 }
-              when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(assigned, fi) == 1 { accepted = 1 }
+              when accepted == 0 && (reach_bad == 0 || dbl_reach_first_ok(assigned, scope - 1) == 1) && home_bad == 0 && dbl_value_operand_ok(assigned, fi) == 1 { accepted = 1 }
             }
           }
         }
@@ -20933,7 +20961,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
             ctext = trim(sub(ctext, 0, len(ctext) - 1))
           }
           ctext = trim(ctext)
-          when reach_bad == 0 && dbl_cond_operand_ok(ctext, fi) == 1 { accepted = 1 }
+          when (reach_bad == 0 || dbl_reach_first_ok(ctext, scope - 1) == 1) && dbl_cond_operand_ok(ctext, fi) == 1 { accepted = 1 }
         }
         // A `give` that hands this call (beside arithmetic) to the caller
         // consumes it the same way, under the same re-entrancy guard the
@@ -20941,7 +20969,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
         when accepted == 0 && scope > 0 && starts(line, "give ") == 1 {
           hold gvtext = trim(sub(line, 5, len(line)))
           when dbl_whole_call(gvtext) == fi && home_bad == 0 { accepted = 1 }
-          when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(gvtext, fi) == 1 { accepted = 1 }
+          when accepted == 0 && (reach_bad == 0 || dbl_reach_first_ok(gvtext, scope - 1) == 1) && home_bad == 0 && dbl_value_operand_ok(gvtext, fi) == 1 { accepted = 1 }
         }
         // A push into a list, or an assignment to a list element, stores
         // the call's value the same way a held destination does: the scan
@@ -20957,7 +20985,7 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
             hold pvalue = trim(sub(pargs, pcomma + 1, len(pargs)))
             when is_bare_name(pname) == 1 {
               when dbl_whole_call(pvalue) == fi && home_bad == 0 { accepted = 1 }
-              when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(pvalue, fi) == 1 { accepted = 1 }
+              when accepted == 0 && (reach_bad == 0 || dbl_reach_first_ok(pvalue, scope - 1) == 1) && home_bad == 0 && dbl_value_operand_ok(pvalue, fi) == 1 { accepted = 1 }
             }
           }
         }
@@ -20971,10 +20999,19 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
               when starts(arest, "=") == 1 && starts(arest, "==") == 0 {
                 hold aval = trim(sub(arest, 1, len(arest)))
                 when dbl_whole_call(aval) == fi && home_bad == 0 { accepted = 1 }
-                when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(aval, fi) == 1 { accepted = 1 }
+                when accepted == 0 && (reach_bad == 0 || dbl_reach_first_ok(aval, scope - 1) == 1) && home_bad == 0 && dbl_value_operand_ok(aval, fi) == 1 { accepted = 1 }
               }
             }
           }
+        }
+        // An `exit(...)` argument truncates the FP walk toward zero, the
+        // same consumption a double index gets; the value never reaches a
+        // give, so no `home_bad` guard applies, and operand shapes keep
+        // the re-entrancy guard (with its first-operand exemption).
+        when accepted == 0 && starts(line, "exit(") == 1 && len(line) > 6 && sx_index(line, len(line) - 1) == 41 {
+          hold etext = trim(sub(line, 5, len(line) - 1))
+          when dbl_whole_call(etext) == fi { accepted = 1 }
+          when accepted == 0 && (reach_bad == 0 || dbl_reach_first_ok(etext, scope - 1) == 1) && dbl_value_operand_ok(etext, fi) == 1 { accepted = 1 }
         }
         when accepted == 0 { give 0 }
       }
