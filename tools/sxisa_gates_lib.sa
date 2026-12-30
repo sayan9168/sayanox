@@ -22,8 +22,12 @@ make xc_hex(file: str, offset: num, want: str) -> num {
   }
   give 0
 }
+// Fixtures whose widened makes take the runtime-FP path (target-specific
+// helper data, so no raw cross-ISA data compare; goldens + output oracle
+// instead). concat_call_chr joined when `step` widened through its
+// chr-nested call sites.
 make xc_runtime_fp_fixture(name: str) -> num {
-  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 { give 1 }
+  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 || string_eq(name, "concat_call_chr") == 1 { give 1 }
   give 0
 }
 make xc_data_off(bs: list) -> num {
@@ -161,10 +165,14 @@ make xc_text_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable:
   when string_eq(arch, "i386") == 0 {
     hold alt = kp_join(d, concat(tag, "-i386.elf"))
     hold altbuild = pg_command(xc_command(source, alt, "i386"), concat(tag, " alternate encoder"))
-    when string_eq(name, "list_literal_grow") == 1 {
+    when string_eq(name, "list_literal_grow") == 1 || string_eq(name, "list_fixed_alias") == 1 || string_eq(name, "list_literal_grow_reset") == 1 || string_eq(name, "list_grow_local") == 1 {
       // Runtime numeric arithmetic gives this fixture target-specific data:
       // i386 keeps x87 pairs, while the no-x87 images use the helper ABI. Its
       // deterministic image and shared output oracle are checked below.
+      // list_fixed_alias and list_literal_grow_reset joined this set when
+      // run-time arithmetic list elements widened to the double kind;
+      // list_grow_local when `collect` widened through its recursive
+      // whole-call hold site.
     } otherwise {
       hold data = xc_data(image, alt)
     }
@@ -563,11 +571,11 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "streq_expr") == 1 { expected = 8664 }
       when string_eq(name, "streq_body") == 1 { expected = 8361 }
       when string_eq(name, "list_num") == 1 { expected = 8612 }
-      when string_eq(name, "list_body") == 1 { expected = 8500 }
+      when string_eq(name, "list_body") == 1 { expected = 8544 }
       when string_eq(name, "list_neg") == 1 { expected = 8800 }
-      when string_eq(name, "list_expr") == 1 { expected = 8612 }
+      when string_eq(name, "list_expr") == 1 { expected = 8876 }
       when string_eq(name, "list_call") == 1 { expected = 8524 }
-      when string_eq(name, "list_index") == 1 { expected = 8564 }
+      when string_eq(name, "list_index") == 1 { expected = 8596 }
       when string_eq(name, "struct_num") == 1 { expected = 8559 }
       when string_eq(name, "struct_string") == 1 { expected = 8323 }
       when string_eq(name, "struct_nested") == 1 { expected = 8555 }
@@ -580,10 +588,10 @@ make xc_containers(d: str, arch: str) -> num {
       when string_eq(name, "concat_expr") == 1 { expected = 8590 }
       when string_eq(name, "concat_general") == 1 { expected = 8617 }
       when string_eq(name, "concat_call") == 1 { expected = 8613 }
-      when string_eq(name, "concat_call_chr") == 1 { expected = 8464 }
+      when string_eq(name, "concat_call_chr") == 1 { expected = 8660 }
       when string_eq(name, "http_get") == 1 { expected = 16582 }
       when string_eq(name, "chr_expr") == 1 { expected = 8515 }
-      when string_eq(name, "fn") == 1 { expected = 8597 }
+      when string_eq(name, "fn") == 1 { expected = 9169 }
       when string_eq(name, "recursion") == 1 { expected = 8511 }
       when string_eq(name, "strfn") == 1 { expected = 8608 }
       when string_eq(name, "strrec") == 1 { expected = 8433 }
@@ -632,6 +640,12 @@ make xc_containers(d: str, arch: str) -> num {
         // target image and execute it against the shared fixture oracle below.
         hold lgx_run = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(image)), kp_join(d, "list-grow-extra.out"))
         hold lgx_value = gl_assert_files_eq(kp_join(d, "list-grow-extra.out"), "selfhost/native32_tests/list_grow_extra.want", "growing list runtime output oracle")
+      } otherwise when string_eq(name, "list_set") == 1 {
+        // `change` widened through its recursive whole-call hold site, so
+        // this fixture now takes the runtime-FP path on every target and
+        // its data layout differs across ISAs like list_grow_extra above.
+        // The deterministic image, golden and shared output oracle below
+        // still pin it per target.
       } otherwise {
         hold data = xc_data(image, kp_join(d, "write-i386.elf"))
       }
@@ -640,7 +654,7 @@ make xc_containers(d: str, arch: str) -> num {
         equal = gl_assert_files_eq(image, golden, "list write machine-code golden")
       }
     } otherwise {
-      when string_eq(name, "list_set") == 1 { hold size = gl_assert_eq_num(path_size(image), 8268, "list write i386 image size") }
+      when string_eq(name, "list_set") == 1 { hold size = gl_assert_eq_num(path_size(image), 8540, "list write i386 image size") }
       // 8296 -> 8300: the fixture filled the shared allocation to the
       // 16-element cap through both names, which cost one more print site and
       // the loop that drives it. Aliasing itself emits no code.
@@ -851,16 +865,44 @@ make xc_containers(d: str, arch: str) -> num {
     hold iw_run = pg_capture(concat("./tools/sxisaexec ", gl_sh_quote(iw_image)), kp_join(d, "fp_int_width.out"))
     hold iw_value = gl_assert_files_eq(kp_join(d, "fp_int_width.out"), "selfhost/native32_tests/fp_int_width.want", "run-time integer-width output matches the C oracle")
   }
-  // Integer-list elements, call-mixed make results and arithmetic mixed with
-  // calls remain pinned to their existing 32-bit path; the scalar/direct and
-  // eligible make-return cases above now match the C lane on all three targets.
-  hold iw_scope_size = 8252
-  when string_eq(arch, "i386") == 0 { iw_scope_size = 16444 }
+  // Integer-list elements remain pinned to their existing 32-bit path
+  // (fp_int_width_scope); call-mixed arithmetic returns in the guarded
+  // depth-0/acyclic shape now match the C lane on all three targets
+  // (fp_int_width_call_give, wired through the store checker below), as do
+  // the scalar/direct and eligible make-return cases above.
+  hold iw_scope_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_scope_size = 8512 }
+  when string_eq(arch, "riscv64") == 1 { iw_scope_size = 25256 }
   hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
+  hold iw_cg_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_cg_size = 8572 }
+  when string_eq(arch, "riscv64") == 1 { iw_cg_size = 25256 }
+  hold iw_cg = xc_native_width_store("fp_int_width_call_give", "fp-int-width-call-give", iw_cg_size, d, arch, can_run)
   hold iw_store_size = 22868
   when string_eq(arch, "i386") == 1 { iw_store_size = 8668 }
   when string_eq(arch, "riscv64") == 1 { iw_store_size = 25256 }
   hold iw_store = xc_native_width_store("fp_int_width_store", "fp-int-width-store", iw_store_size, d, arch, can_run)
+  // Run-time arithmetic list elements widen the whole literal to a double
+  // list on every target (fp_int_width_list), beside the bare-name integer
+  // boundary pinned just above (fp_int_width_scope).
+  hold iw_list_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_list_size = 9104 }
+  when string_eq(arch, "riscv64") == 1 { iw_list_size = 25256 }
+  hold iw_list = xc_native_width_store("fp_int_width_list", "fp-int-width-list", iw_list_size, d, arch, can_run)
+  // In-body FP-operand call sites, multi-call lines and logic-chain
+  // conditions widen the same way (fp_int_width_body_calls); recursive and
+  // mutually recursive shapes stay pinned in fp_int_width_scope above.
+  hold iw_body_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_body_size = 8892 }
+  when string_eq(arch, "riscv64") == 1 { iw_body_size = 25256 }
+  hold iw_body = xc_native_width_store("fp_int_width_body_calls", "fp-int-width-body-calls", iw_body_size, d, arch, can_run)
+  // Nested/grouped sites, call elements and value-position chains widen
+  // the same way (fp_int_width_nested_calls); index consumption stays
+  // pinned in fp_int_width_scope above.
+  hold iw_nested_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_nested_size = 9040 }
+  when string_eq(arch, "riscv64") == 1 { iw_nested_size = 25256 }
+  hold iw_nested = xc_native_width_store("fp_int_width_nested_calls", "fp-int-width-nested-calls", iw_nested_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")
@@ -1429,18 +1471,18 @@ make xc_containers(d: str, arch: str) -> num {
   // Whole string comparisons and a zero-argument string_eq call; AOT is
   // the oracle because this fixture includes parenthesised strings.
   // Fixed aliases share slots, including in recursive frames.
-  hold fixed_alias = xc_text_oracle("list_fixed_alias", "list-fixed-alias", 8272, d, arch, can_run)
+  hold fixed_alias = xc_text_oracle("list_fixed_alias", "list-fixed-alias", 8652, d, arch, can_run)
   // 8566 -> 8258: use loop indices directly so this stress fixture stays inside
   // RV64IM's two-page budget while still testing local growth, alias writes,
   // recursive frames and two growable lists alongside the runtime-FP helper.
-  hold local_grow = xc_text_oracle("list_grow_local", "list-grow-local", 8258, d, arch, can_run)
+  hold local_grow = xc_text_oracle("list_grow_local", "list-grow-local", 8530, d, arch, can_run)
   // The four `literal_grow` fixtures each grow a literal-origin list, so they
   // pay the same +8 as `list_grow`: the allocator no longer carries the
   // raise/retry path, because the list heap is one `brk` grant.
   hold literal_grow = xc_text_oracle("list_literal_grow", "list-literal-grow", 8644, d, arch, can_run)
   hold literal_grow_long = xc_text_oracle("list_literal_grow_long", "list-literal-grow-long", 8328, d, arch, can_run)
   hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8342, d, arch, can_run)
-  hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8333, d, arch, can_run)
+  hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8713, d, arch, can_run)
   // Whole-list rebinding: `b = a` shares a's descriptor and `b = [..]`
   // re-points b at a fresh growable literal, in a body too; the gen2 C lane
   // is the oracle for every form. The double-list form joins the runtime-FP

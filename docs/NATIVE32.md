@@ -704,8 +704,11 @@ the earlier single-token restriction.
 Cross-type assignment and using a string as a numeric value are rejected. `/`
 and fractional literals are floating-point: literal-only expressions fold on
 all targets, and the gated scalar runtime-FP contexts use the target paths
-above. Integer-list elements, call-mixed arithmetic and other ineligible call
-shapes retain their documented 32-bit behavior (see *Target and runtime
+above. Call-mixed arithmetic, bare-name/literal/comparison list
+elements, index consumption and other ineligible call shapes retain their
+documented 32-bit behavior, while a guarded run-time arithmetic element
+or a widened call element widens the whole list to a double list (see
+*Target and runtime
 limits*). Broader double lists and uncovered composite expressions remain
 bounded by the refusals above.
 
@@ -837,9 +840,18 @@ compiler slice, not a claim of complete language or ABI coverage.
   in `show` or stores/assigns it directly to a top-level scalar slot, and no
   return path mixes arithmetic with a call. `fp_int_width.sa` and
   `fp_int_width_store.sa` check the supported contexts against the C-lane
-  oracle on all three targets; `fp_int_width_scope.sa` pins the intentionally
-  unchanged 32-bit behavior for integer-list elements, call-mixed arithmetic
-  and results from call-mixed/ineligible makes. Other call-site shapes and
+  oracle on all three targets; since 2026-12-28 a guarded call-mixed `give`
+  (depth-0 numeric calls that cannot re-enter the body) is widened too
+  (`fp_int_width_call_give.sa`); guarded run-time arithmetic list elements
+  widen the whole literal to a double list (`fp_int_width_list.sa`); since
+  2026-12-28 in-body FP-operand sites, several calls on one line and
+  logic-chain conditions widen too, under the `fn_reaches` re-entrancy
+  guard (`fp_int_width_body_calls.sa`); nested/grouped sites, call
+  elements in list literals and value-position logic chains widen too
+  (`fp_int_width_nested_calls.sa`), and `fp_int_width_scope.sa` pins
+  the remaining 32-bit boundary: bare-name and literal elements,
+  recursive/mutually recursive sites, index consumption and ineligible
+  shapes. Other call-site shapes and
   broader expression contexts remain outside the widening. This is not
   whole-scope integer retyping; existing double slots retain their established
   target-specific behavior. See [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
@@ -851,13 +863,32 @@ compiler slice, not a claim of complete language or ABI coverage.
   whole-call `show` or top-level store, `f` returns the double ABI and the site
   lowers through the target's runtime-FP evaluator, so the C lanes' double
   result survives past 32 bits (`fp_call_width.sa`, C-lane oracle, runtime-FP
-  family). A call nested in another call's arguments or a parenthesised group,
-  a logic chain, an in-body arithmetic call site, a second call of the same
-  make on one line, and `exit(...)` / `push(...)` contexts keep the integer
-  result kind, as does a call-mixed `give`. The `twice` block moved out of
+  family). A call nested in another call's arguments or a parenthesised group
+  and `exit(...)` / `push(...)` contexts keep the integer result kind.
+  (Logic chains, in-body arithmetic call sites and further calls of the
+  same make on one line joined the widened shapes on 2026-12-28; see the
+  next bullet.) The `twice` block moved out of
   `fp_expr.sa` into `fp_call_width.sa` when its sites widened and pushed that
   composite past the i386 two-page code budget. See
   [the gate log](gate-logs/2026-12-22-r02-int-width-call-sites.md).
+- **Run-time integer width, in-body and multi-call sites (2026-12-28, all
+  three targets).** The guarded rule also accepts FP-operand consumption
+  inside a body -- `show`, `hold`, assignment and `when`/`while`
+  conditions, the last also inside a logic chain -- several calls of the
+  same make on one line (`big(n) + big(n)`, at top level, in a body and in
+  a guarded `give`), and a `give` that hands the call on. Every call must
+  sit at bracket depth 0 joined by an arithmetic/comparison operator, and
+  an in-body FP-operand site additionally requires that the callee chain
+  cannot re-enter the containing body (`fn_reaches`): the pending operand
+  pair is a static slot a re-entrant evaluation would overwrite.
+  Whole-call in-body stores copy the result out before anything else runs
+  and need no guard, which also lets recursive helpers widen
+  (`list_set`'s `change`, `list_grow_local`'s `collect`,
+  `list_grow_extra`'s `visit`). `fp_int_width_body_calls.sa` checks the
+  forms against the C oracle on all three targets (runtime-FP family);
+  recursive and mutually recursive sites stay pinned in
+  `fp_int_width_scope.sa`. See
+  [the gate log](gate-logs/2026-12-28-r02-int-width-body-calls.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -1080,7 +1111,10 @@ bytes on i386 (its run-time subtractions now use the x87 workspace) and 8308 on
 AArch64/RV64IM; the oracle is the C lane, asserted in the gate. The `fp_int_width.sa` and `fp_int_width_store.sa` regressions pin the direct,
 condition, scalar-hold/reassignment and eligible make-return/store cases against
 the C oracle on all three targets. `fp_int_width_scope.sa` verifies that
-integer-list elements and call-mixed arithmetic/results remain 32-bit. The
+bare-name/literal elements remain 32-bit, `fp_int_width_list.sa` checks the
+guarded arithmetic-element widening, and `fp_int_width_call_give.sa` checks
+the guarded call-mixed give widening against the C oracle on all three
+targets. The
 ELF64 images use the runtime-FP helper paths and run under `sxisaexec`. See
 [the gate log](gate-logs/2026-12-08-r02-runtime-int-width.md).
 
@@ -1352,8 +1386,19 @@ double result on all three targets for no-call scalar arithmetic used by direct
 `show`/numeric conditions, scalar holds/reassignment, and eligible arithmetic-
 only make results consumed by whole-call `show` or a top-level scalar store.
 `fp_int_width.sa` and `fp_int_width_store.sa` check that subset against the C
-oracle; `fp_int_width_scope.sa` pins integer-list elements, call-mixed
-arithmetic and ineligible make results to the existing 32-bit path. Other
+oracle; `fp_int_width_scope.sa` pins bare-name/literal elements to the
+existing 32-bit path; since 2026-12-28 guarded run-time arithmetic elements
+widen the whole list to a double list on all three targets
+(`fp_int_width_list.sa`), and guarded call-mixed gives (depth-0 numeric
+calls that cannot re-enter the body) also preserve the double result
+(`fp_int_width_call_give.sa`); in-body FP-operand sites, multi-call lines
+and logic-chain conditions widen under the same re-entrancy guard
+(`fp_int_width_body_calls.sa`); nested/grouped sites, call elements in
+list literals and value-position logic chains widen too
+(`fp_int_width_nested_calls.sa`), while nested/recursive mixed gives,
+recursive/mutually recursive call sites, index consumption,
+bare-name/literal/comparison list elements, struct-field lists and mixed
+gives reading a struct field stay 32-bit. Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
 131072-element list-heap bound,

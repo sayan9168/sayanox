@@ -330,13 +330,16 @@ make bg_ir_erasure(d: str) -> num {
 // ---- the gate -------------------------------------------------------------
 
 // The scalar runtime-width feature gives eligible no-call arithmetic returns
-// a double result when the whole call is consumed by `show`. Four budget
-// fixtures exercise that rule. Their i386 x87 workspace and AArch64/RV64IM
-// runtime-FP helper/data layouts are target-specific, so validate both ELF64
-// helper-load headers instead of comparing unlike data tails. The dedicated
-// Native32 runtime-width oracles check output semantics on all three targets.
+// a double result when the whole call is consumed by `show`, and since
+// 2026-12-28 the guarded call-mixed give widens acyclic call chains the same
+// way. Seven budget fixtures exercise those rules (the four no-call returns
+// plus chain2/chain3/chain8, whose `give c() + 1` chains widened). Their i386
+// x87 workspace and AArch64/RV64IM runtime-FP helper/data layouts are
+// target-specific, so validate both ELF64 helper-load headers instead of
+// comparing unlike data tails. The dedicated Native32 runtime-width oracles
+// check output semantics on all three targets.
 make bg_cross_isa_data(name: str, i386: str, arm64: str, riscv64: str) -> num {
-  when string_eq(name, "list_sixteen") == 1 || string_eq(name, "locals_exact") == 1 || string_eq(name, "plain") == 1 || string_eq(name, "plain_twin") == 1 {
+  when string_eq(name, "list_sixteen") == 1 || string_eq(name, "locals_exact") == 1 || string_eq(name, "plain") == 1 || string_eq(name, "plain_twin") == 1 || string_eq(name, "chain2") == 1 || string_eq(name, "chain3") == 1 || string_eq(name, "chain8") == 1 {
     hold arm_header = xc_runtime_fp_header(arm64, "arm64")
     hold rv_header = xc_runtime_fp_header(riscv64, "riscv64")
     give 0
@@ -368,10 +371,10 @@ make bg_accept(d: str) -> num {
       // Determinism: a second build must be byte-identical.
       hold again = bg_must_compile(source, kp_join(d, concat(name, ".again.elf")), "i386", d)
       hold det = gl_assert_files_eq(file, kp_join(d, concat(name, ".again.elf")), concat("deterministic image: ", name))
-      // Architecture-neutral fixtures retain byte-identical data. The four
-      // scalar runtime-width returns have target-specific FP work areas, so
-      // their ELF64 helper-load headers are validated instead of comparing
-      // unlike raw data layouts.
+      // Architecture-neutral fixtures retain byte-identical data. The seven
+      // runtime-width returns (no-call and guarded call-mixed) have
+      // target-specific FP work areas, so their ELF64 helper-load headers are
+      // validated instead of comparing unlike raw data layouts.
       hold arm_image = kp_join(d, concat(name, ".arm64.elf"))
       hold rv_image = kp_join(d, concat(name, ".riscv64.elf"))
       hold xd = bg_cross_isa_data(name, file, arm_image, rv_image)
@@ -508,7 +511,7 @@ make bg_erasure(d: str) -> num {
 // budget checker or emitter.
 make bg_preexisting(d: str) -> num {
   hold names = "fn\nrecursion\nlist_expr\nstrfn\nchr\nstrrec\n"
-  hold want = "8597\n8511\n8612\n8608\n8358\n8433\n"
+  hold want = "9169\n8511\n8876\n8608\n8358\n8433\n"
   hold pos = 0
   hold wpos = 0
   while pos < len(names) {

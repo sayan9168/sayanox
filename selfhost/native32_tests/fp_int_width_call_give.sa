@@ -1,0 +1,19 @@
+// Call-mixed arithmetic returns: a `give` that joins run-time arithmetic to
+// a depth-0 call of an acyclic numeric make preserves the C lanes' double
+// result on every target, whether the call is stored at a top-level scalar
+// slot first or shown directly. Recursive/mutually recursive shapes and
+// calls hidden in arguments or groups keep the integer result kind; the
+// pinned boundary for integer-list elements is fp_int_width_scope.sa.
+make identity(n: num) -> num {
+  give n
+}
+make mixed_square(n: num) -> num {
+  give n * n + identity(n)
+}
+make mixed_first(n: num) -> num {
+  give identity(n) + n * n
+}
+hold saved_mixed = mixed_square(46341)
+show saved_mixed
+show mixed_square(46341)
+show mixed_first(46341)

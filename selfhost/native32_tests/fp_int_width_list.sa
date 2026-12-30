@@ -1,0 +1,35 @@
+// Run-time arithmetic list elements: one guarded arithmetic element makes
+// the whole literal a double list on every target, the same widening the
+// scalar `hold` rule applies. A product that leaves the 32-bit range keeps
+// the C lanes' double value instead of wrapping to a negative word, at top
+// level, in a body, beside a decimal element in either order, and through
+// a literal argument to a list parameter. Bare-name, literal, call and
+// comparison elements keep the integer path (fp_int_width_scope.sa).
+hold a = 46341
+hold b = 46341
+hold xs = [a * b, 2]
+show xs[0]
+show xs[1]
+show len(xs)
+make build(n: num, m: num) -> num {
+  hold ys = [n * m, n + m]
+  give ys[0] + ys[1]
+}
+show build(46341, 46341)
+hold zs = [1.5, a * b]
+show zs[0]
+show zs[1]
+hold ws = [a * b, 1.5]
+show ws[0]
+show ws[1]
+make total(vs: list) -> num {
+  give vs[0] + vs[1]
+}
+show total([a * b, 3])
+hold ps = [1.5, 2.5]
+ps[1] = a * b
+show ps[1]
+hold gs = [a * b]
+push(gs, a * b)
+show gs[0]
+show gs[1]
