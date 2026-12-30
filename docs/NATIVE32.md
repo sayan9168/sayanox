@@ -889,6 +889,25 @@ compiler slice, not a claim of complete language or ABI coverage.
   recursive and mutually recursive sites stay pinned in
   `fp_int_width_scope.sa`. See
   [the gate log](gate-logs/2026-12-28-r02-int-width-body-calls.md).
+- **Run-time integer width, push contexts and grouped mixed gives
+  (2026-12-28, all three targets).** A push of a guarded run-time
+  arithmetic value -- the same trigger shapes a literal element uses --
+  into an otherwise-plain list marks the whole list double at scan time
+  (`dbl_push_value_ok`), and the growth initializer reserves 8-byte
+  elements for it, so `[]` followed by `push(xs, a * a)` keeps the C
+  lane's double value. The eligibility rule accepts a widened make
+  consumed by `push(xs, ...)` or by `xs[i] = ...`: whole-call stores need
+  no re-entrancy guard, operand shapes keep `fn_reaches`, and storing
+  sites in a body with an unguarded mixed give keep the integer kind
+  (`home_bad`); both store sites evaluate a whole double call through
+  the pair path (`dbl_call_value`). `dbl_mixed_give_ok` stacks bracket
+  kinds (group / call arguments / index) instead of demanding depth 0:
+  `give (big(n) + 1) * 2` publishes double, and a mixed give reading a
+  struct field does too, while a call inside another call's arguments
+  or an index keeps the integer kind. `fp_int_width_push.sa` checks the
+  forms against the C oracle on all three targets (runtime-FP family,
+  i386 9160). See
+  [the gate log](gate-logs/2026-12-28-r02-int-width-push.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -1395,10 +1414,14 @@ calls that cannot re-enter the body) also preserve the double result
 and logic-chain conditions widen under the same re-entrancy guard
 (`fp_int_width_body_calls.sa`); nested/grouped sites, call elements in
 list literals and value-position logic chains widen too
-(`fp_int_width_nested_calls.sa`), while nested/recursive mixed gives,
-recursive/mutually recursive call sites, index consumption,
-bare-name/literal/comparison list elements, struct-field lists and mixed
-gives reading a struct field stay 32-bit. Other
+(`fp_int_width_nested_calls.sa`); push-grown lists widen on a guarded
+arithmetic or widened-call push, `push(...)` and element-assignment call
+sites keep the double result kind, and a call-mixed `give` inside a plain
+group publishes double (`fp_int_width_push.sa`), while recursive mixed
+gives, mixed gives nested in call arguments or indices, recursive/mutually
+recursive call sites, index consumption,
+bare-name/literal/comparison list elements and struct-field lists stay
+32-bit. Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
 131072-element list-heap bound,
