@@ -1,0 +1,225 @@
+// Self-host test: stdlib/tar.sa (ustar write and read, checksums, padding).
+// Pure: no file system, no compression, no I/O.
+use "stdlib/tar.sa"
+
+make tt_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make tt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make tt_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make tt_hex(got: list, want: str) -> num {
+  give tt_str(tar_hex(got), want)
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), tt_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+
+// A name of `n` ASCII letters.
+make tar_long(n: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < n {
+    out = concat(out, "a")
+    i = i + 1
+  }
+  give out
+}
+
+// A path of `a` letters, a slash and `b` letters.
+make tar_path(a: num, b: num) -> str {
+  hold out = tar_long(a)
+  out = concat(out, "/")
+  give concat(out, tar_long(b))
+}
+
+// `n` copies of one byte.
+make tar_same_byte(n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, 90)
+    i = i + 1
+  }
+  give out
+}
+
+// A fresh copy of a byte list.
+make tar_copy(a: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  give out
+}
+
+// The archive with one checksum byte corrupted.
+make tar_corrupt(a: list) -> list {
+  hold out = tar_copy(a)
+  out[150] = 48
+  give out
+}
+
+// The archive with the magic of member 0 corrupted.
+make tar_corrupt_magic(a: list) -> list {
+  hold out = tar_copy(a)
+  out[258] = 88
+  give out
+}
+
+hold fails = 0
+
+// --- bytes and octal ------------------------------------------------------
+fails = fails + rep("bytes.hex", tt_str(tar_hex([0, 255, 16]), "00ff10"))
+fails = fails + rep("unhex.round", tt_str(tar_hex(tar_unhex("00ff10")), "00ff10"))
+fails = fails + rep("unhex.odd", tt_eq(len(tar_unhex("abc")), 0))
+fails = fails + rep("unhex.bad", tt_eq(len(tar_unhex("zz")), 0))
+fails = fails + rep("hex2.zero", tt_str(tar_hex2(0), "00"))
+fails = fails + rep("octal.zero", tt_str(tar_hex(tar_octal(0, 8)), "3030303030303000"))
+fails = fails + rep("octal.mode", tt_str(tar_hex(tar_octal(493, 8)), "3030303037353500"))
+fails = fails + rep("octal.parse", tt_eq(tar_unoctal(tar_octal(493, 8), 0, 8), 493))
+fails = fails + rep("octal.parse.big", tt_eq(tar_unoctal(tar_octal(123456, 12), 0, 12), 123456))
+fails = fails + rep("octal.toobig", tt_eq(len(tar_octal(999999999, 8)), 0))
+fails = fails + rep("octal.neg", tt_eq(len(tar_octal(0 - 1, 8)), 0))
+fails = fails + rep("octal.width", tt_eq(len(tar_octal(7, 12)), 12))
+fails = fails + rep("zeros", tt_eq(len(tar_zeros(5)), 5))
+fails = fails + rep("cat", tt_str(tar_hex(tar_cat([1], [2, 3])), "010203"))
+fails = fails + rep("slice", tt_str(tar_hex(tar_slice([1, 2, 3, 4], 1, 3)), "0203"))
+fails = fails + rep("text.nul", tt_str(tar_text([65, 66, 0, 67]), "AB"))
+fails = fails + rep("bytes.ok", tt_eq(tar_bytes_ok([0, 255]), 1))
+fails = fails + rep("bytes.over", tt_eq(tar_bytes_ok([256]), 0))
+
+// --- headers --------------------------------------------------------------
+hold h = tar_header("x.txt", 3, 420, 0)
+fails = fails + rep("header.len", tt_eq(len(h), 512))
+fails = fails + rep("header.name", tt_str(tar_text(tar_slice(h, 0, 100)), "x.txt"))
+fails = fails + rep("header.mode", tt_eq(tar_unoctal(h, 100, 8), 420))
+fails = fails + rep("header.size", tt_eq(tar_unoctal(h, 124, 12), 3))
+fails = fails + rep("header.mtime", tt_eq(tar_unoctal(h, 136, 12), 0))
+fails = fails + rep("header.magic", tt_str(tar_text(tar_slice(h, 257, 262)), "ustar"))
+fails = fails + rep("header.version", tt_str(tar_text(tar_slice(h, 263, 265)), "00"))
+fails = fails + rep("header.uname", tt_str(tar_text(tar_slice(h, 265, 297)), "root"))
+fails = fails + rep("header.type", tt_eq(h[156], 48))
+fails = fails + rep("header.checksum", tt_eq(tar_unoctal(h, 148, 8), tar_checksum(tar_slice(h, 0, 512))))
+fails = fails + rep("header.checksum.space", tt_eq(h[155], 32))
+fails = fails + rep("header.ok", tt_eq(tar_header_ok(tar_cat(h, tar_zeros(0)), 0), 1))
+fails = fails + rep("header.bad.name", tt_eq(len(tar_header("", 1, 420, 0)), 0))
+fails = fails + rep("header.abs.name", tt_eq(len(tar_header("/etc/passwd", 1, 420, 0)), 0))
+fails = fails + rep("header.name.too.long", tt_eq(len(tar_header(tar_long(256), 1, 420, 0)), 0))
+fails = fails + rep("header.name.flat255", tt_eq(len(tar_header(tar_long(255), 1, 420, 0)), 0))
+fails = fails + rep("header.name.path256", tt_eq(len(tar_header(tar_path(155, 100), 1, 420, 0)), 512))
+fails = fails + rep("header.name.path257", tt_eq(len(tar_header(tar_path(156, 101), 1, 420, 0)), 0))
+
+// --- writing and reading --------------------------------------------------
+hold a = []
+a = tar_add(a, "x.txt", tar_bytes("hi\n"))
+a = tar_add(a, "dir/y.bin", tar_unhex("000306090c0f1215181b1e2124272a2d30333639"))
+a = tar_finish(a)
+fails = fails + rep("write.len", tt_eq(len(a), 1024 + 1024 + 1024))
+fails = fails + rep("write.ok", tt_eq(tar_ok(a), 1))
+fails = fails + rep("write.count", tt_eq(tar_entry_count(a), 2))
+fails = fails + rep("write.name0", tt_str(tar_entry_name(a, 0), "x.txt"))
+fails = fails + rep("write.name1", tt_str(tar_entry_name(a, 1), "dir/y.bin"))
+fails = fails + rep("write.size0", tt_eq(tar_entry_size(a, 0), 3))
+fails = fails + rep("write.size1", tt_eq(tar_entry_size(a, 1), 20))
+fails = fails + rep("write.data0", tt_str(tar_hex(tar_entry_data(a, 0)), "68690a"))
+fails = fails + rep("write.data1", tt_str(tar_hex(tar_entry_data(a, 1)), "000306090c0f1215181b1e2124272a2d30333639"))
+fails = fails + rep("write.extract", tt_str(tar_hex(tar_extract(a, "x.txt")), "68690a"))
+fails = fails + rep("write.extract.miss", tt_eq(len(tar_extract(a, "nope")), 0))
+fails = fails + rep("write.list", tt_str(tar_list(a), "x.txt\ndir/y.bin\n"))
+fails = fails + rep("write.isdir", tt_eq(tar_entry_is_dir(a, 0), 0))
+fails = fails + rep("write.name.oob", tt_str(tar_entry_name(a, 5), ""))
+fails = fails + rep("write.size.oob", tt_eq(tar_entry_size(a, 5), 0 - 1))
+fails = fails + rep("write.data.oob", tt_eq(len(tar_entry_data(a, 5)), 0))
+
+hold d = tar_add_dir([], "empty")
+hold d2 = tar_finish(d)
+fails = fails + rep("dir.ok", tt_eq(tar_ok(d2), 1))
+fails = fails + rep("dir.count", tt_eq(tar_entry_count(d2), 1))
+fails = fails + rep("dir.isdir", tt_eq(tar_entry_is_dir(d2, 0), 1))
+fails = fails + rep("dir.name", tt_str(tar_entry_name(d2, 0), "empty"))
+
+hold big = tar_finish(tar_add([], "b.bin", tar_unhex("00ff")))
+fails = fails + rep("pad.one.block", tt_eq(len(big), 512 + 512 + 1024))
+hold full = tar_finish(tar_add([], "c.bin", tar_same_byte(512)))
+fails = fails + rep("pad.exact", tt_eq(len(full), 512 + 512 + 1024))
+hold over = tar_finish(tar_add([], "d.bin", tar_same_byte(513)))
+fails = fails + rep("pad.over", tt_eq(len(over), 512 + 1024 + 1024))
+fails = fails + rep("pad.roundtrip", tt_eq(tar_entry_size(over, 0), 513))
+
+// --- long names -----------------------------------------------------------
+hold deep = "aaaa/bbbb/cccc/dddd/eeee/ffff/gggg/hhhh/iiii/jjjj/kkkk/llll/mmmm/nnnn/oooo/pppp/qqqq/rrrr/ssss/tttt/n.txt"
+hold dl = tar_add([], deep, tar_bytes("z"))
+fails = fails + rep("longname.len", tt_eq(len(dl), 512 + 512))
+fails = fails + rep("longname.name", tt_str(tar_entry_name(tar_finish(dl), 0), deep))
+
+// --- malformed input ------------------------------------------------------
+hold bad = tar_corrupt(a)
+fails = fails + rep("bad.checksum", tt_eq(tar_ok(bad), 0))
+fails = fails + rep("bad.checksum.header", tt_eq(tar_header_ok(bad, 0), 0))
+fails = fails + rep("bad.short", tt_eq(tar_ok(tar_slice(a, 0, 600)), 0))
+fails = fails + rep("bad.empty", tt_eq(tar_ok([]), 0))
+fails = fails + rep("bad.term", tt_eq(tar_ok(tar_slice(a, 0, len(a) - 1024)), 0))
+fails = fails + rep("bad.magic", tt_eq(tar_ok(tar_corrupt_magic(a)), 0))
+fails = fails + rep("bad.count", tt_eq(tar_entry_count([]), 0))
+
+// --- archive written by Python tarfile ------------------------------------
+hold pytar = tar_unhex("782e7478740000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303634340030303030303030003030303030303000303030303030303030303300303030303030303030303000303130353536002030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007573746172003030726f6f7400000000000000000000000000000000000000000000000000000000726f6f740000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000068690a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006469722f792e62696e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000303030303634340030303030303030003030303030303000303030303030303030323400303030303030303030303000303131323731002030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007573746172003030726f6f7400000000000000000000000000000000000000000000000000000000726f6f7400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000306090c0f1215181b1e2124272a2d3033363900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+fails = fails + rep("py.len", tt_eq(len(pytar), 3072))
+fails = fails + rep("py.ok", tt_eq(tar_ok(pytar), 1))
+fails = fails + rep("py.count", tt_eq(tar_entry_count(pytar), 2))
+fails = fails + rep("py.name0", tt_str(tar_entry_name(pytar, 0), "x.txt"))
+fails = fails + rep("py.name1", tt_str(tar_entry_name(pytar, 1), "dir/y.bin"))
+fails = fails + rep("py.size0", tt_eq(tar_entry_size(pytar, 0), 3))
+fails = fails + rep("py.size1", tt_eq(tar_entry_size(pytar, 1), 20))
+fails = fails + rep("py.data0", tt_str(tar_hex(tar_entry_data(pytar, 0)), "68690a"))
+fails = fails + rep("py.data1", tt_str(tar_hex(tar_extract(pytar, "dir/y.bin")), "000306090c0f1215181b1e2124272a2d30333639"))
+fails = fails + rep("py.header.ok", tt_eq(tar_header_ok(pytar, 0), 1))
+fails = fails + rep("py.header.ok2", tt_eq(tar_header_ok(pytar, 1024), 1))
+
+// --- dump for the independent reader --------------------------------------
+show "DUMPTAR"
+show tar_hex(a)
+show "DUMPHEADER"
+show tar_hex(h)
+
+when fails == 0 {
+  show "tar-done"
+}
