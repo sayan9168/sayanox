@@ -1,0 +1,475 @@
+// stdlib/sha3.sa -- Keccak-f[1600] sponge: SHA3-256, SHA3-512, SHAKE128 and
+// SHAKE256 (FIPS 202), prefix `sha3_`.
+//
+// Sayanox lists are flat, so the 1600-bit state is a 200-byte list and lane i
+// lives at bytes 8i..8i+7 (little-endian). A 64-bit lane is not exact in an
+// IEEE-754 double, so the whole permutation is byte and bit arithmetic:
+// lanes are XORed byte by byte, rotated by permuting bit positions, and
+// `~a & b` is computed bit by bit. No `bit_*` builtins, so seed-min, gen2 and
+// native_aot agree byte for byte.
+//
+// The round constants are generated from the FIPS 202 section 3.2.5 LFSR and
+// embedded as hex text that is decoded at run time (the min lanes reject hex
+// literals); the rho/pi tables come from the spec's walk, not a transcription.
+//
+// Scope, honestly: hashing only. No HMAC-SHA3, no pre-standard Keccak-256
+// padding, no cSHAKE/KMAC/TupleHash, no incremental API (each call takes the
+// whole message) and no I/O. No constant-time claim is made for any backend.
+// SHAKE output is capped by `sha3_max_out()` (1024 bytes).
+
+// 2^n for 0 <= n <= 32.
+make sha3_pow2(n: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < n {
+    out = out * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Decimal text for a non-negative number.
+make sha3_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Bytes of a string.
+make sha3_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// Decimal value of one hex digit, or -1.
+make sha3_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  give 0 - 1
+}
+
+// Bytes for even-length hex text.
+make sha3_unhex(h: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(h) {
+    hold hi = sha3_hexval(sx_index(h, i))
+    hold lo = sha3_hexval(sx_index(h, i + 1))
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+// One lowercase hex digit.
+make sha3_nib(v: num) -> str {
+  when v < 10 {
+    give chr(48 + v)
+  }
+  give chr(87 + v)
+}
+
+// Lowercase hex text for bytes.
+make sha3_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    hold hi = (b - b % 16) / 16
+    out = concat(out, sha3_nib(hi))
+    out = concat(out, sha3_nib(b % 16))
+    i = i + 1
+  }
+  give out
+}
+
+// A fresh list of `bs` between `a` and `b`.
+make sha3_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b {
+    when i >= 0 {
+      when i < len(bs) {
+        out = push(out, bs[i])
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// A fresh list of `out` followed by `bs`.
+make sha3_cat(out: list, bs: list) -> list {
+  hold res = out
+  hold i = 0
+  while i < len(bs) {
+    res = push(res, bs[i])
+    i = i + 1
+  }
+  give res
+}
+
+// Arithmetic XOR of two 8-bit values.
+make sha3_xor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Arithmetic `~a & b` of two 8-bit values.
+make sha3_andnot8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb == 0 {
+      when yb == 1 {
+        out = out + place
+      }
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// The 25-lane all-zero state (200 bytes).
+make sha3_state() -> list {
+  hold out = []
+  hold i = 0
+  while i < 200 {
+    out = push(out, 0)
+    i = i + 1
+  }
+  give out
+}
+
+// Lane `i` (8 bytes) of a flat lane sequence.
+make sha3_lane(bs: list, i: num) -> list {
+  give sha3_slice(bs, i * 8, i * 8 + 8)
+}
+
+// Overwrite lane `i` of `bs` with `lane` in place and return `bs`. List values
+// alias in Sayanox, so the caller must own `bs` (sha3_permute copies first);
+// writing in place keeps a permute at O(8) per lane instead of O(200).
+make sha3_put_lane(bs: list, i: num, lane: list) -> list {
+  hold base = i * 8
+  hold k = 0
+  while k < 8 {
+    bs[base + k] = lane[k]
+    k = k + 1
+  }
+  give bs
+}
+
+// Byte-wise XOR of two lanes.
+make sha3_lane_xor(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 8 {
+    out = push(out, sha3_xor8(a[i], b[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// Byte-wise `~a & b` of two lanes.
+make sha3_lane_andnot(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 8 {
+    out = push(out, sha3_andnot8(a[i], b[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// Bit `k` (0 = least significant) of a lane.
+make sha3_lane_bit(lane: list, k: num) -> num {
+  hold byte_index = (k - k % 8) / 8
+  hold v = lane[byte_index]
+  hold moved = sha3_pow2(k % 8)
+  hold high = (v - v % moved) / moved
+  give high % 2
+}
+
+// Rotate a lane left by 0 <= n <= 63.
+make sha3_lane_rot(lane: list, n: num) -> list {
+  hold out = []
+  hold b = 0
+  while b < 8 {
+    hold v = 0
+    hold t = 0
+    while t < 8 {
+      hold src = b * 8 + t - n
+      while src < 0 {
+        src = src + 64
+      }
+      hold bit = sha3_lane_bit(lane, src)
+      when bit == 1 {
+        v = v + sha3_pow2(t)
+      }
+      t = t + 1
+    }
+    out = push(out, v)
+    b = b + 1
+  }
+  give out
+}
+
+// The 24 round constants as a flat 192-byte sequence (FIPS 202 LFSR).
+make sha3_rc() -> list {
+  hold hex = "010000000000000082800000000000008a8000000000008000800080000000808b800000000000000100008000000000818000800000008009800000000000808a00000000000000880000000000000009800080000000000a000080000000008b800080000000008b0000000000008089800000000000800380000000000080028000000000008080000000000000800a800000000000000a000080000000808180008000000080808000000000008001000080000000000880008000000080"
+  give sha3_unhex(hex)
+}
+
+// The 24 rho rotation amounts in pi order.
+make sha3_rotc() -> list {
+  give [1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44]
+}
+
+// The 24 pi destination lanes.
+make sha3_piln() -> list {
+  give [10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1]
+}
+
+// One Keccak-f[1600] permutation: 24 rounds of theta, rho, pi, chi, iota.
+make sha3_permute(state: list) -> list {
+  hold a = sha3_slice(state, 0, len(state))
+  hold rc = sha3_rc()
+  hold rotc = sha3_rotc()
+  hold piln = sha3_piln()
+  hold round = 0
+  while round < 24 {
+    // theta: C[x] = A[x] ^ A[x+5] ^ A[x+10] ^ A[x+15] ^ A[x+20]
+    hold bc = []
+    hold x = 0
+    while x < 5 {
+      hold c = sha3_lane(a, x)
+      c = sha3_lane_xor(c, sha3_lane(a, x + 5))
+      c = sha3_lane_xor(c, sha3_lane(a, x + 10))
+      c = sha3_lane_xor(c, sha3_lane(a, x + 15))
+      c = sha3_lane_xor(c, sha3_lane(a, x + 20))
+      bc = sha3_cat(bc, c)
+      x = x + 1
+    }
+    // D[x] = C[x-1] ^ rot(C[x+1], 1); A[x+5y] ^= D[x]
+    hold x2 = 0
+    while x2 < 5 {
+      hold left = (x2 + 4) % 5
+      hold right = (x2 + 1) % 5
+      hold spun = sha3_lane_rot(sha3_lane(bc, right), 1)
+      hold d = sha3_lane_xor(sha3_lane(bc, left), spun)
+      hold row = 0
+      while row < 5 {
+        hold at = x2 + 5 * row
+        hold v = sha3_lane_xor(sha3_lane(a, at), d)
+        a = sha3_put_lane(a, at, v)
+        row = row + 1
+      }
+      x2 = x2 + 1
+    }
+    // rho + pi: B[y, 2x+3y] = rot(A[x, y], r)
+    hold carry = sha3_lane(a, 1)
+    hold t = 0
+    while t < 24 {
+      hold j = piln[t]
+      hold save = sha3_lane(a, j)
+      a = sha3_put_lane(a, j, sha3_lane_rot(carry, rotc[t]))
+      carry = save
+      t = t + 1
+    }
+    // chi: A[x, y] ^= (~A[x+1, y]) & A[x+2, y]
+    hold row2 = 0
+    while row2 < 5 {
+      hold base = row2 * 5
+      hold five = []
+      hold i = 0
+      while i < 5 {
+        five = sha3_cat(five, sha3_lane(a, base + i))
+        i = i + 1
+      }
+      hold i2 = 0
+      while i2 < 5 {
+        hold n1 = (i2 + 1) % 5
+        hold n2 = (i2 + 2) % 5
+        hold mixed = sha3_lane_andnot(sha3_lane(five, n1), sha3_lane(five, n2))
+        hold v = sha3_lane_xor(sha3_lane(five, i2), mixed)
+        a = sha3_put_lane(a, base + i2, v)
+        i2 = i2 + 1
+      }
+      row2 = row2 + 1
+    }
+    // iota
+    a = sha3_put_lane(a, 0, sha3_lane_xor(sha3_lane(a, 0), sha3_lane(rc, round)))
+    round = round + 1
+  }
+  give a
+}
+
+// XOR `rate` bytes of `data` (from `off`) into the first `rate` state bytes.
+make sha3_absorb(state: list, data: list, off: num, rate: num) -> list {
+  hold out = state
+  hold i = 0
+  while i < rate {
+    hold idx = off + i
+    hold v = 0
+    when idx < len(data) {
+      v = data[idx]
+    }
+    out[i] = sha3_xor8(out[i], v)
+    i = i + 1
+  }
+  give out
+}
+
+// Largest output any SHAKE call may ask for.
+make sha3_max_out() -> num {
+  give 1024
+}
+
+// Rate in bytes for a capacity of `bits` bits.
+make sha3_rate(bits: num) -> num {
+  give 200 - (bits / 4)
+}
+
+// The sponge: `rate` bytes per permutation, `pad` domain byte, `out_len` bytes.
+make sha3_sponge(rate: num, pad: num, data: list, out_len: num) -> list {
+  hold empty = []
+  when out_len < 1 {
+    give empty
+  }
+  when out_len > sha3_max_out() {
+    give empty
+  }
+  hold state = sha3_state()
+  hold n = len(data)
+  hold off = 0
+  hold full = 1
+  while full == 1 {
+    hold left = n - off
+    when left < rate {
+      full = 0
+    }
+    when full == 1 {
+      state = sha3_absorb(state, data, off, rate)
+      state = sha3_permute(state)
+      off = off + rate
+    }
+  }
+  // Final block: the remainder, the domain byte, zeros, then 0x80 at rate-1.
+  hold rem = n - off
+  hold block = []
+  hold k = 0
+  while k < rate {
+    hold v = 0
+    when k < rem {
+      v = data[off + k]
+    }
+    block = push(block, v)
+    k = k + 1
+  }
+  block[rem] = sha3_xor8(block[rem], pad)
+  block[rate - 1] = sha3_xor8(block[rate - 1], 128)
+  state = sha3_absorb(state, block, 0, rate)
+  state = sha3_permute(state)
+  // Squeeze: the first `rate` state bytes are the block.
+  hold out = []
+  hold squeezed = 1
+  while squeezed == 1 {
+    hold b = 0
+    while b < rate {
+      when len(out) < out_len {
+        out = push(out, state[b])
+      }
+      b = b + 1
+    }
+    when len(out) < out_len {
+      state = sha3_permute(state)
+    } otherwise {
+      squeezed = 0
+    }
+  }
+  give out
+}
+
+// SHA3-256 of `data` (32 bytes).
+make sha3_256(data: list) -> list {
+  give sha3_sponge(136, 6, data, 32)
+}
+
+// SHA3-512 of `data` (64 bytes).
+make sha3_512(data: list) -> list {
+  give sha3_sponge(72, 6, data, 64)
+}
+
+// SHAKE128 with `out_len` output bytes (1..sha3_max_out()).
+make shake128(data: list, out_len: num) -> list {
+  give sha3_sponge(168, 31, data, out_len)
+}
+
+// SHAKE256 with `out_len` output bytes (1..sha3_max_out()).
+make shake256(data: list, out_len: num) -> list {
+  give sha3_sponge(136, 31, data, out_len)
+}
+
+// SHA3-256 as lowercase hex text.
+make sha3_256_hex(data: list) -> str {
+  give sha3_hex(sha3_256(data))
+}
+
+// SHA3-512 as lowercase hex text.
+make sha3_512_hex(data: list) -> str {
+  give sha3_hex(sha3_512(data))
+}
+
+// SHAKE128 as lowercase hex text.
+make shake128_hex(data: list, out_len: num) -> str {
+  give sha3_hex(shake128(data, out_len))
+}

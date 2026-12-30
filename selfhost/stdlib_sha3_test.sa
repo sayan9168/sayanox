@@ -1,0 +1,183 @@
+// Self-host test: stdlib/sha3.sa (Keccak-f[1600]: SHA3-256, SHA3-512,
+// SHAKE128, SHAKE256). Every pin below comes from Python hashlib, not from
+// this module.
+use "stdlib/sha3.sa"
+
+make st_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make st_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make st_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), st_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+// The pattern message of length n used by every pin below.
+make st_msg(n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, (i * 7 + 1) % 256)
+    i = i + 1
+  }
+  give out
+}
+
+hold fails = 0
+
+fails = fails + rep("empty.256", st_str(sha3_256_hex([]), "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"))
+fails = fails + rep("abc.256", st_str(sha3_256_hex(sha3_bytes("abc")), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"))
+fails = fails + rep("empty.512", st_str(sha3_512_hex([]), "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26"))
+fails = fails + rep("abc.512", st_str(sha3_512_hex(sha3_bytes("abc")), "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0"))
+fails = fails + rep("empty.256.len", st_eq(len(sha3_256([])), 32))
+fails = fails + rep("empty.512.len", st_eq(len(sha3_512([])), 64))
+fails = fails + rep("empty.shake128", st_str(shake128_hex([], 32), "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"))
+fails = fails + rep("empty.shake256", st_str(sha3_hex(shake256([], 32)), "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"))
+
+// --- rate boundaries for SHA3-256 ----------------------------------------
+fails = fails + rep("m1.256", st_str(sha3_256_hex(st_msg(1)), "2767f15c8af2f2c7225d5273fdd683edc714110a987d1054697c348aed4e6cc7"))
+fails = fails + rep("m3.256", st_str(sha3_256_hex(st_msg(3)), "87006fc41b38735b9f02c804367b5db7528b5a28004fe212cbc92fa817b2d2b1"))
+fails = fails + rep("m71.256", st_str(sha3_256_hex(st_msg(71)), "011bceddb2f6891d5d155f631ed9683708c9279af96ca3fff2919982c600fc77"))
+fails = fails + rep("m72.256", st_str(sha3_256_hex(st_msg(72)), "2339b942c2cc2d0692692225dab7d21d9e4ece5a8d494fbfa29284703b46ba8b"))
+fails = fails + rep("m73.256", st_str(sha3_256_hex(st_msg(73)), "6948bd84d8af02e3344df5b36f037adf79c706f5de5c15fde9930b138e95e2e3"))
+fails = fails + rep("m135.256", st_str(sha3_256_hex(st_msg(135)), "64ccd300c1cf3d3846046bd588a1613e5ba619c09d45d4b7cc9afa093af29e19"))
+fails = fails + rep("m136.256", st_str(sha3_256_hex(st_msg(136)), "f106d1024a855c6a20d300bb53ec5472a1bae126fa630fee78219b51add7d768"))
+fails = fails + rep("m137.256", st_str(sha3_256_hex(st_msg(137)), "fa4d0b0141ec2c69a5dc314ed611a0819b920e95d13d586df89f370809e9465a"))
+fails = fails + rep("m168.256", st_str(sha3_256_hex(st_msg(168)), "540e671ba7be531582a34cc35331c4c18ff0d51e6320c1099f627b086e580780"))
+fails = fails + rep("m169.256", st_str(sha3_256_hex(st_msg(169)), "db61a982e1918f1069ed6cef8fc28f0592d042d032cb7fd7c333411fb7ceda1a"))
+fails = fails + rep("m1000.256", st_str(sha3_256_hex(st_msg(1000)), "f52bb9a061de5033072addecb5d5087c4025b22d80f64829998ac8254f59fa81"))
+
+// --- SHA3-512 on short and boundary messages -----------------------------
+fails = fails + rep("m1.512", st_str(sha3_512_hex(st_msg(1)), "c46af35fa4594a247543c33e52e17572f94c48d2bdc42e0a2e861b805a28820e762a493b9d2660247198bae31ac510903c282ee224f15003cfdfaf402a19cb91"))
+fails = fails + rep("m3.512", st_str(sha3_512_hex(st_msg(3)), "533604b5c4c88ede41184e036389d2cb322d4165bc75adc0f9abd83610fbb39054326bbb506c50b74f5f814fca55bbd3d61eef6943ef52de9fc182b93bebf1d2"))
+fails = fails + rep("m71.512", st_str(sha3_512_hex(st_msg(71)), "9e4dee6367de5a2369552f7bc5984aa66c4ddec980d907592834fc194af9cc9965bcb79292faeedcc93471ecc5b3d33983beb5549e29126074ffccc59af809b8"))
+fails = fails + rep("m72.512", st_str(sha3_512_hex(st_msg(72)), "574f819c848e9d6f492f03847055180317740ce2f8473374e9c59255d9e2f5fc456eef18ed169f36b74e82a03e4164694c102389c0781483838c8840890c429e"))
+fails = fails + rep("m73.512", st_str(sha3_512_hex(st_msg(73)), "96836c50a2d824ff0eb228e5060e0b88efd30e10b366347e95ace6909bda65b23fa8d268ecf88ad5e53cc3492280389200015556d8c2ee3e3fbaa5bce3db678b"))
+fails = fails + rep("m135.512", st_str(sha3_512_hex(st_msg(135)), "3c1ac541af927d906b5b722ecac3ad4fc8b398ac833e8e040c5a217f041b8ef72036dfed2eda0d7cc3f1b7b97083a18c2d8c9cdb9c6581b893dcc036a5e99235"))
+
+// --- SHAKE ---------------------------------------------------------------
+fails = fails + rep("m0.shake128", st_str(shake128_hex(st_msg(0), 32), "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"))
+fails = fails + rep("m3.shake128", st_str(shake128_hex(st_msg(3), 32), "75497d4083b48f80e48945499c9a203d3d5db1e73c5bee3a86a50738de1ac3d2"))
+fails = fails + rep("m167.shake128", st_str(shake128_hex(st_msg(167), 32), "f556a4f5ec6d8c971f1d0ca3c0dc1a33f4c2878b8c54d313560a66be26b6266f"))
+fails = fails + rep("m168.shake128", st_str(shake128_hex(st_msg(168), 32), "0a0378144caa796f9bc4af37b5329eefbf846dd0f089d87ce1f0665e033f7d26"))
+fails = fails + rep("m169.shake128", st_str(shake128_hex(st_msg(169), 32), "66469aa3d4eee62f2073f88dedd39e88c41bda26cd5989d02d74de48c57910a7"))
+fails = fails + rep("m0.shake256", st_str(sha3_hex(shake256(st_msg(0), 64)), "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be"))
+fails = fails + rep("m3.shake256", st_str(sha3_hex(shake256(st_msg(3), 64)), "3409c8a9824031dd65dc94d5dd752018aab6accd4294e49b29515f005a66a380d18d04b012c826627b8b3a6967c9eb5e8e869b67f03adf44e25ebc99fbc67ae0"))
+fails = fails + rep("m200.shake256", st_str(sha3_hex(shake256(st_msg(200), 64)), "2b693042fe67a83d2e039504933abd2044f4c863397be89bd1d6a60185b021947bdfa165aabbe10ec9aa174dc8f4f19237103652fdfade36214c4cdaa5ae7607"))
+fails = fails + rep("xof1", st_str(sha3_hex(shake256(sha3_bytes("abc"), 1)), "48"))
+fails = fails + rep("xof32", st_str(sha3_hex(shake256(sha3_bytes("abc"), 32)), "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739"))
+fails = fails + rep("xof136", st_str(sha3_hex(shake256(sha3_bytes("abc"), 136)), "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e41385141204f329979fd3047a13c5657724ada64d2470157b3cdc288620944d78dbcddbd912993f0913f164fb2ce95131a2d09a3e6d51cbfc622720d7a75c6334e8a2d7ec71a7cc29"))
+fails = fails + rep("xof137", st_str(sha3_hex(shake256(sha3_bytes("abc"), 137)), "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e41385141204f329979fd3047a13c5657724ada64d2470157b3cdc288620944d78dbcddbd912993f0913f164fb2ce95131a2d09a3e6d51cbfc622720d7a75c6334e8a2d7ec71a7cc29cf"))
+fails = fails + rep("xof1024", st_str(sha3_hex(shake256(sha3_bytes("abc"), 1024)), "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e41385141204f329979fd3047a13c5657724ada64d2470157b3cdc288620944d78dbcddbd912993f0913f164fb2ce95131a2d09a3e6d51cbfc622720d7a75c6334e8a2d7ec71a7cc29cf0ea610eeff1a588290a53000faa79932becec0bd3cd0b33a7e5d397fed1ada9442b99903f4dcfd8559ed3950faf40fe6f3b5d710ed3b677513771af6bfe11934817e8762d9896ba579d88d84ba7aa3cdc7055f6796f195bd9ae788f2f5bb96100d6bbaff7fbc6eea24d4449a2477d172a5507dcc931412fc346b1bb39b878330e026b12ddf384af3334560ea1d363966caa7d8ddcbec7da52b42215c11d5f8ee57f341e399343ce63a752fc5edec99124a0eb314403e5f358b8b83d05be2d2970099284b00dcc33d7c753d1f752ab743325bc53d91aa671e50f9c3f93abf6e9662f90145c61954f2abbd26edad1553ea3a626f359e8f79ade16384e151755c47e822fc74c5d7100fd31f667564c6debc7d20d99e109f22abcbb8c86c0c1146333903422252a5d34a896770b6cb99a1f33935bf87a8e47b0549dc2539de9e6a9d1e596111b660cb6b3e0040b4d4916f886dd0b6f1a702849440b99d6088e20203aebafa8e9dffa94ed35ef1f41f5fdf549fbcc5a0f68298fa009a54d3a659c3c66542b1e3ecaa0d63e7bcf08d5381f245b2ad6f3f204b965b75df1f86700afeb4406dd95d6b13eff9a7dda552c13ea8a5fe635d3ed1f8d61a91fa78e680d7effa2cfc73a676520e97795e45b66bb624664c7b5522dfd8a1099f147d1f5e2c20477668719ebf073058161d5e7d54fc4fab73dd72881a37b8541c9c0c6b3283209c44e10cf0ff604234422a9ccef506c0e83a6111a9712d1701e9ec896b58dd3ff4c8329aa4842f1fef0f45c46cce35954ef16ff9284991ffcc53c7ef9103c134a75262258f10198a94961704ed9ef1a6cfd62458f8cbde86d3be057d4650f8401b284f2860f346c3cc765bcdae8deda5aa0e9c81cc78af4f51ebbdf16b97ef6ea29f0b62af81dbb5a419630bbdfecc424e4011e535e7db4da1035a9b8dfe2db8d9fd22b31501e1b2c0ac0278de5d9eabaec73bf2242d92b29040d9e53512c1c24e808a017727ff3ca540c99f8061d7cff99f9e3d640aab73761b52aafbed6ef71e7cd59c9b904e12063d253caa7dc2b8cb626e521a57351916d020073c599b40577f99c2877888ccd65242ce81b475d3ad7eeff1d3e3414bbe199c59745dc5a924f4c96c6816827aa747072406bc575751b641cfffa908c4f9560a036e3b43409a0703bba438f0aef297b75a033d0c5a6bfbb24e7edfd1e666a4b37f64d405bb6b040d9640ba423e8a7a7fc2a13c75e3b842a4713b49c008"))
+fails = fails + rep("x128.1", st_str(sha3_hex(shake128(sha3_bytes("abc"), 1)), "58"))
+fails = fails + rep("x128.5", st_str(sha3_hex(shake128(sha3_bytes("abc"), 5)), "5881092dd8"))
+fails = fails + rep("x128.200", st_str(sha3_hex(shake128(sha3_bytes("abc"), 200)), "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc844c50af32acd3f2cdd066568706f509bc1bdde58295dae3f891a9a0fca5783789a41f8611214ce612394df286a62d1a2252aa94db9c538956c717dc2bed4f232a0294c857c730aa16067ac1062f1201fb0d377cfb9cde4c63599b27f3462bba4a0ed296c801f9ff7f57302bb3076ee145f97a32ae68e76ab66c48d51675bd49acc29082f5647584e6aa01b3f5af057805f973ff8ecb8b226ac32ada6f01c1fcd4818cb006aa5b4cd"))
+
+// --- refusals and helpers ------------------------------------------------
+fails = fails + rep("xof.zero", st_eq(len(shake256(sha3_bytes("abc"), 0)), 0))
+fails = fails + rep("xof.negative", st_eq(len(shake128([], 0 - 1)), 0))
+fails = fails + rep("xof.cap", st_eq(len(shake256([], 1025)), 0))
+fails = fails + rep("xof.cap.ok", st_eq(len(shake256([], 1024)), 1024))
+fails = fails + rep("max_out", st_eq(sha3_max_out(), 1024))
+fails = fails + rep("rate.256", st_eq(sha3_rate(256), 136))
+fails = fails + rep("rate.512", st_eq(sha3_rate(512), 72))
+fails = fails + rep("rate.128", st_eq(sha3_rate(128), 168))
+fails = fails + rep("hex.roundtrip", st_str(sha3_hex(sha3_unhex("00ff10")), "00ff10"))
+fails = fails + rep("hex.nib", st_str(sha3_hex([0, 9, 10, 15, 255]), "00090a0fff"))
+fails = fails + rep("bytes.text", st_str(sha3_hex(sha3_bytes("Az")), "417a"))
+fails = fails + rep("istr", st_str(sha3_istr(1234), "1234"))
+fails = fails + rep("pow2", st_eq(sha3_pow2(16), 65536))
+fails = fails + rep("xor8", st_eq(sha3_xor8(240, 15), 255))
+fails = fails + rep("andnot8", st_eq(sha3_andnot8(240, 15), 15))
+fails = fails + rep("andnot8.zero", st_eq(sha3_andnot8(255, 255), 0))
+fails = fails + rep("lane.rot0", st_str(sha3_hex(sha3_lane_rot([1, 2, 3, 4, 5, 6, 7, 8], 0)), "0102030405060708"))
+fails = fails + rep("lane.rot8", st_str(sha3_hex(sha3_lane_rot([1, 2, 3, 4, 5, 6, 7, 8], 8)), "0801020304050607"))
+fails = fails + rep("lane.rot63", st_str(sha3_hex(sha3_lane_rot([1, 0, 0, 0, 0, 0, 0, 128], 63)), "00000000000000c0"))
+fails = fails + rep("lane.xor", st_str(sha3_hex(sha3_lane_xor([1, 2, 3, 4, 5, 6, 7, 8], [8, 7, 6, 5, 4, 3, 2, 1])), "0905050101050509"))
+fails = fails + rep("state.len", st_eq(len(sha3_state()), 200))
+fails = fails + rep("rc.len", st_eq(len(sha3_rc()), 192))
+fails = fails + rep("rotc.len", st_eq(len(sha3_rotc()), 24))
+fails = fails + rep("piln.len", st_eq(len(sha3_piln()), 24))
+fails = fails + rep("scatter.unique", st_eq(st_unique(sha3_piln()), 24))
+fails = fails + rep("scatter.range", st_eq(st_max(sha3_piln()), 24))
+fails = fails + rep("distinct.msg", st_eq(st_str(sha3_256_hex(st_msg(3)), sha3_256_hex(st_msg(4))), 0))
+
+// --- dump for the independent reader -------------------------------------
+show "DUMP256"
+show sha3_256_hex(st_msg(1000))
+show "DUMPXOF"
+show sha3_hex(shake128(sha3_bytes("abc"), 200))
+
+when fails == 0 {
+  show "sha3-done"
+}
+
+
+// Number of distinct entries in a small list.
+make st_unique(xs: list) -> num {
+  hold out = 0
+  hold i = 0
+  while i < len(xs) {
+    hold seen = 0
+    hold j = 0
+    while j < i {
+      when xs[j] == xs[i] {
+        seen = 1
+      }
+      j = j + 1
+    }
+    when seen == 0 {
+      out = out + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Largest entry of a non-empty list.
+make st_max(xs: list) -> num {
+  hold out = xs[0]
+  hold i = 1
+  while i < len(xs) {
+    when xs[i] > out {
+      out = xs[i]
+    }
+    i = i + 1
+  }
+  give out
+}
+
