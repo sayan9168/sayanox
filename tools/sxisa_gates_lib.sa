@@ -27,7 +27,7 @@ make xc_hex(file: str, offset: num, want: str) -> num {
 // instead). concat_call_chr joined when `step` widened through its
 // chr-nested call sites.
 make xc_runtime_fp_fixture(name: str) -> num {
-  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 || string_eq(name, "concat_call_chr") == 1 { give 1 }
+  when string_eq(name, "expr") == 1 || string_eq(name, "flow") == 1 || string_eq(name, "list_num") == 1 || string_eq(name, "list_body") == 1 || string_eq(name, "list_neg") == 1 || string_eq(name, "list_expr") == 1 || string_eq(name, "list_call") == 1 || string_eq(name, "list_index") == 1 || string_eq(name, "struct_num") == 1 || string_eq(name, "struct_nested") == 1 || string_eq(name, "struct_list_field") == 1 || string_eq(name, "struct_call") == 1 || string_eq(name, "fn") == 1 || string_eq(name, "recursion") == 1 || string_eq(name, "concat_call_chr") == 1 || string_eq(name, "list_grow") == 1 || string_eq(name, "list_literal_grow_order") == 1 { give 1 }
   give 0
 }
 make xc_data_off(bs: list) -> num {
@@ -394,8 +394,10 @@ make xc_aot_oracle(name: str, tag: str, size: num, d: str, arch: str, runnable: 
     hold alt = pg_command(xc_command(source, kp_join(d, concat(tag, "-i386.elf")), "i386"), concat(tag, " alternate encoder"))
     // The nested string-comparison fixture also checks its shared,
     // architecture-neutral data payload; all fixtures still compare emitted
-    // output with the independent oracle below.
-    when string_eq(name, "string_compare_nested") == 0 {
+    // output with the independent oracle below. The literal-grow-order
+    // fixture widened through its push site, so its data layout is the
+    // runtime-FP one and differs across ISAs like the exempt fixtures.
+    when string_eq(name, "string_compare_nested") == 0 && string_eq(name, "list_literal_grow_order") == 0 {
       hold data = xc_data(image, kp_join(d, concat(tag, "-i386.elf")))
     }
   } otherwise {
@@ -564,7 +566,10 @@ make xc_containers(d: str, arch: str) -> num {
       // of taking it from the 60 KiB concat heap, which costs the allocator's
       // raise/retry code. The same +8 lands on all three targets because the
       // routine is the same size in each instruction set here.
-      when string_eq(name, "list_grow") == 1 { expected = 8316 }
+      // 8316 -> 8848: a push of run-time arithmetic (`k + 100`) widens a
+      // push-grown list to the double kind, like a literal element does, so
+      // the growth and element paths carry the pair evaluator. Same output.
+      when string_eq(name, "list_grow") == 1 { expected = 8848 }
       when string_eq(name, "text") == 1 { expected = 8285 }
       when string_eq(name, "strcopy") == 1 { expected = 8309 }
       when string_eq(name, "streq") == 1 { expected = 8370 }
@@ -646,6 +651,12 @@ make xc_containers(d: str, arch: str) -> num {
         // its data layout differs across ISAs like list_grow_extra above.
         // The deterministic image, golden and shared output oracle below
         // still pin it per target.
+      } otherwise when string_eq(name, "list_grow") == 1 {
+        // Arithmetic pushes widen the lists to the double kind, so this
+        // fixture now takes the runtime-FP path on every target and its
+        // data layout differs across ISAs like list_set above. The
+        // deterministic image, golden and shared output oracle below still
+        // pin it per target.
       } otherwise {
         hold data = xc_data(image, kp_join(d, "write-i386.elf"))
       }
@@ -668,7 +679,8 @@ make xc_containers(d: str, arch: str) -> num {
       // move. Two more data words; the growth code is inside the two pages.
       // 8308 -> 8316: growth comes from the `brk` heap now, not the concat
       // heap, which costs the allocator's raise/retry code.
-      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8316, "growing list i386 image size") }
+      // 8316 -> 8848: arithmetic pushes widen the list to the double kind.
+      when string_eq(name, "list_grow") == 1 { hold size = gl_assert_eq_num(path_size(image), 8848, "growing list i386 image size") }
       // 14399 + 14399 + 2 bytes of concat pad, then a 4096-element block that
       // ends on the heap's last byte: the exact fit, pinned on all three ISAs.
       // The first build of this slice refused it on RV64IM alone (`bgeu`
@@ -903,6 +915,12 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { iw_nested_size = 9040 }
   when string_eq(arch, "riscv64") == 1 { iw_nested_size = 25256 }
   hold iw_nested = xc_native_width_store("fp_int_width_nested_calls", "fp-int-width-nested-calls", iw_nested_size, d, arch, can_run)
+  // Push-grown lists, push / element-assignment call sites and grouped
+  // call-mixed gives widen the same way (fp_int_width_push).
+  hold iw_push_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_push_size = 9160 }
+  when string_eq(arch, "riscv64") == 1 { iw_push_size = 25256 }
+  hold iw_push = xc_native_width_store("fp_int_width_push", "fp-int-width-push", iw_push_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")
@@ -1481,7 +1499,9 @@ make xc_containers(d: str, arch: str) -> num {
   // raise/retry path, because the list heap is one `brk` grant.
   hold literal_grow = xc_text_oracle("list_literal_grow", "list-literal-grow", 8644, d, arch, can_run)
   hold literal_grow_long = xc_text_oracle("list_literal_grow_long", "list-literal-grow-long", 8328, d, arch, can_run)
-  hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8342, d, arch, can_run)
+  // 8342 -> 8714: a push site makes `value` eligible for the double result
+  // kind, so the literal and the push both store through the pair evaluator.
+  hold literal_grow_order = xc_aot_oracle("list_literal_grow_order", "list-literal-grow-order", 8714, d, arch, can_run)
   hold literal_grow_reset = xc_text_oracle("list_literal_grow_reset", "list-literal-grow-reset", 8713, d, arch, can_run)
   // Whole-list rebinding: `b = a` shares a's descriptor and `b = [..]`
   // re-points b at a fresh growable literal, in a body too; the gen2 C lane
