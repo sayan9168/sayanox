@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **151** Sayanox files directly under `stdlib/`:
-**110 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **152** Sayanox files directly under `stdlib/`:
+**111 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -62,6 +62,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/llm.sa` | byte tokens, bounded embedding lookup, multi-head attention, transformer-block inference and toy autoregressive generation | `selfhost/stdlib_datetime_test.sa` |
 | `stdlib/llm_model_io.sa` | bounded versioned JSON model interchange for the one-block CPU model | `selfhost/stdlib_json_boundary_test.sa` |
 | `stdlib/llm_safetensors.sa` | bounded SafeTensors F32 reader for the custom one-block model | `selfhost/stdlib_json_boundary_test.sa` |
+| `stdlib/kdf.sa` | HMAC-SHA256 key derivation (`kdf_*`) built on `stdlib/crypto.sa`: `kdf_hash_len` 32 and `kdf_hkdf_max` 8160 (255 blocks), the arithmetic `kdf_bxor8`/`kdf_cat`/`kdf_take`/`kdf_xor` helpers and `kdf_be32`, an accumulating (non-early-exit) `kdf_ct_eq`, HKDF-Extract (`kdf_hkdf_extract`, all-zero salt when absent), HKDF-Expand (`kdf_hkdf_expand`, one-byte counter, refuses 0 and >8160) and the one-shot `kdf_hkdf`, plus PBKDF2-HMAC-SHA256 (`kdf_pbkdf2`, refuses iterations < 1, derived length 0 or >1024); RFC 5869 appendix A cases 1-3 and `hashlib.pbkdf2_hmac` vectors pinned, fixture dumps re-derived by Python `hmac`; no randomness, no salt policy, no iteration policy, no scrypt/argon2, no I/O | `selfhost/stdlib_kdf_test.sa` |
 | `stdlib/lru.sa` | persistent bounded numeric LRU cache (`lc_*`): exact one-entry LRU eviction, promotion on `lc_fetch`, hit/miss counters, non-mutating `peek`, removal, reset/clear and malformed-cache refusal; capacity 1–256 | `selfhost/stdlib_lru_test.sa` |
 | `stdlib/map.sa` | open-addressed numeric hash maps (`nmap_*`) and length-prefixed string maps (`smap_*`) with explicit layouts and caps | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/math_adv.sa` | complex (`ma_cadd`/`ma_cmul`), matrix (`ma_mmul`, `ma_transpose`, `ma_mdet2`, `ma_mat_inv2`) and statistics (`ma_mean`, `ma_median`, `ma_stddev`); integers in, division truncates toward zero, stddev integer-scaled | `selfhost/stdlib_math_adv_test.sa` |
@@ -1917,6 +1918,35 @@ Executable oracles: `selfhost/stdlib_vnext_test.sa`,
 (portable subset), plus `selfhost/stdlib_vnext_io_test.sa` +
 `selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
+
+## Key derivation (2026-12-30)
+
+`stdlib/kdf.sa` (`kdf_*`) is RFC 5869 HKDF and RFC 8018 PBKDF2 over the
+SHA-256 in `stdlib/crypto.sa`.
+
+```sayanox
+use "stdlib/kdf.sa"
+
+hold prk = kdf_hkdf_extract(cx_bytes("salt"), cx_bytes("input keying material"))
+show cx_hex(kdf_hkdf_expand(prk, cx_bytes("ctx"), 42))    // 42 bytes of OKM
+
+show cx_hex(kdf_pbkdf2(cx_bytes("password"), cx_bytes("salt"), 8, 32))
+```
+
+`kdf_ct_eq` compares two secret byte lists by accumulating every difference
+instead of exiting on the first one, so its running time depends on the lengths
+only. HKDF-Expand uses the RFC's one-byte block counter and refuses zero or
+more than 255 blocks; PBKDF2 refuses a zero iteration count and caps the
+derived length at 1024 bytes so a typo cannot ask for unbounded work.
+
+Cost is honest: PBKDF2 spends one HMAC per iteration per 32-byte block, and a
+Sayanox HMAC-SHA256 runs on doubles with arithmetic bit operations, so the
+fixture uses small counts and a deployment that wants 100k iterations pays for
+them in wall time. Pick the salt, the iteration count and the policy outside
+this module.
+
+Scope: no randomness, no salt or iteration policy, no scrypt/argon2/bcrypt, no
+password verification format, no I/O.
 
 ## AES (2026-12-30)
 
