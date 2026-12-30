@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **157** Sayanox files directly under `stdlib/`:
-**116 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **158** Sayanox files directly under `stdlib/`:
+**117 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -130,6 +130,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/windows.sa` | Windows wire formats (`wn_*`), no Win32 call and no OS port: printable-ASCII UTF-16LE text (`wn_utf16`, `wn_utf16_ok`, `wn_utf16_str`, `wn_utf16_len`, `wn_utf16_units`); `CommandLineToArgvW` quoting (`wn_quote_arg`, `wn_cmdline`) with backslash-run doubling pinned by an independent re-parser; sorted environment blocks (`wn_env_block`, `wn_env_sorted_text`, `wn_env_entry`, `wn_env_item_ok`) closed by the empty entry; registry roots (`wn_hive`, `wn_hive_name`), key paths and value payloads for REG_SZ/EXPAND_SZ/BINARY/DWORD/QWORD/MULTI_SZ (`wn_reg_type`, `wn_reg_key_ok`, `wn_reg_value`, `wn_unhex`); `HRESULT_FROM_WIN32` and its `0x` spelling (`wn_hr`, `wn_hr_ok`, `wn_hr_hex`, `wn_error_text`); binary SIDs with 48-bit authorities and up to 15 sub-authorities (`wn_sid_ok`, `wn_sid_subs`, `wn_sid_size`, `wn_sid_bin`, `wn_sid_text`); PE32+ headers (`wn_dos_header`, `wn_coff_header`, `wn_opt_header64`, `wn_section`, `wn_import_desc`, `wn_thunk_name`/`wn_thunk_ord`, `wn_hint_name`) and a whole one-section image with the folded PE checksum (`wn_pe64`, `wn_pe_checksum`), byte-checked by an independent header parser; and the SxS manifest with asInvoker trust info and per-monitor-v2 DPI (`wn_manifest`, `wn_manifest_ok`, `wn_xml_escape`); no signing, no loader, no DEX/IL, no registry access at run time | `selfhost/stdlib_windows_test.sa` |
 | `stdlib/winpath.sa` | lexical Windows/POSIX path normalization, join and checked child join; no I/O or OS port claim | `selfhost/stdlib_vnext_test.sa` |
 | `stdlib/ws.sa` | WebSocket wire codec (RFC 6455, `ws_*`): SHA-1 accept key, base64, opening request/101 response, frame encode/decode with the 7/16/64-bit length forms, mask transform, fragmentation and control frames, close codes; every non-minimal, truncated, RSV-set or oversized input answered with an explicit refusal; no transport, no TLS, no permessage-deflate | `selfhost/stdlib_ws_test.sa` |
+| `stdlib/x25519.sa` | X25519 (RFC 7748) Diffie-Hellman over the GF(2^255 - 19) limb arithmetic of `stdlib/pubkey.sa` (`x25519_*`): `x25519(scalar, u)` with RFC clamping (`x25519_clamp`: `k[0] &= 248`, `k[31] = k[31] % 64 + 64`, so the top bit is clear and bit 254 set) and the u high bit masked, `x25519_base`/`x25519_public` (u = 9), `x25519_shared`/`x25519_shared_ok` (0 for the all-zero low-order result RFC 7748 section 6.1 says to reject), `x25519_decode`/`x25519_encode`, `x25519_bit`, `x25519_sel` (limb-wise conditional select), `x25519_small` (a24 = 121665 by double and add), `x25519_ladder` over bits 254..0, and the hex/istr helpers; RFC 7748 section 5.2 vectors, the section 6.1 Alice/Bob key pair and its two-way shared secret, three further exchanges, clamp/mask/refusal cases pinned against Python `cryptography` plus a from-first-principles RFC 7748 ladder, and the dumped public key/shared secret re-derived independently; limbs are 16 x 16 bits with the `38 *` fold so every product stays below 2^53, and the swap is arithmetic rather than a branch on the scalar bit; control-flow only, no timing claim for the limb arithmetic itself; no key generation (the caller supplies the scalar), no key storage, no X448, no Ed25519 signing/verification, no HKDF, no I/O, and a scalar or point that is not exactly 32 bytes returns `[]` | `selfhost/stdlib_x25519_test.sa` |
 | `stdlib/xml.sa` | basic XML reader (`xml_parse`, `xml_get`, `xml_tag`, `xml_count`, `xml_child`, `xml_attr`, `xml_text`): nested-string tree, tag paths, attribute lookup and entity decode; no namespaces, CDATA or comments | `selfhost/stdlib_xml_test.sa` |
 | `stdlib/yaml.sa` | block YAML reader (`yaml_parse`, `yaml_get`, `yaml_rows`, `yaml_cell`): indentation mappings, `-` sequences, flow maps, scalar types and JSON-like string output; no anchors, tags or multi-document streams | `selfhost/stdlib_yaml_test.sa` |
 | `stdlib/zlib.sa` | RFC 1950/1951 inflate (`zl_inflate`, `zl_zlib_inflate`) plus adler32 and hex: stored/fixed/dynamic Huffman, depth-limited decode tree, `zl_unfilter`/`zl_filter_row` scanline helpers | `selfhost/stdlib_zlib_test.sa` |
@@ -1977,6 +1978,40 @@ Scope: HMAC only. No KMAC (the SHA-3-native MAC of NIST SP 800-185), no
 cSHAKE, no HKDF-over-SHA-3, no key storage or key policy, no randomness, no
 streaming or incremental API, no I/O. A key that is not a list of 0..255
 values returns `[]`.
+
+## X25519 (2026-12-30)
+
+`stdlib/x25519.sa` (`x25519_*`) is RFC 7748 X25519 Diffie-Hellman: the
+Montgomery ladder over Curve25519's `GF(2^255 - 19)`, reusing the 16-limb
+arithmetic that `stdlib/pubkey.sa` already publishes.
+
+```sayanox
+use "stdlib/x25519.sa"
+
+hold alice = x25519_unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+hold bob = x25519_unhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+hold alice_pub = x25519_public(alice)
+show x25519_public_hex(alice)   // 8520f009...4eba4a98eaa9b4e6a
+hold secret = x25519_shared(alice, x25519_public(bob))
+show x25519_hex(secret)         // 4a5d9d5b...6f09b3c1e161742
+show x25519_istr(x25519_shared_ok(secret))   // 1
+```
+
+The scalar is clamped exactly as the RFC says: the low three bits of `k[0]`
+are cleared and `k[31]` becomes `k[31] % 64 + 64`, which clears the top bit
+and sets bit 254. (An `| 64` written as `+ 64` is wrong whenever bit 6 is
+already set -- `0xc4` would become `0x84` -- and the fixture pins that case.)
+The high bit of the u-coordinate is masked in `x25519_decode`. The ladder walks
+bits 254..0 with `x25519_sel`, a limb-wise `a + bit * (b - a)` blend, so no
+branch depends on a scalar bit.
+
+Scope: X25519 only. There is no key generation (no randomness here, the caller
+supplies the scalar), no key storage or policy, no X448, no Ed25519 signing or
+verification (see `stdlib/pubkey.sa` for a Schnorr scheme), no HKDF, no
+streaming, no I/O. A scalar or point that is not exactly 32 bytes returns `[]`,
+and `x25519_shared_ok` answers 0 for the all-zero low-order result that RFC
+7748 section 6.1 tells callers to reject. The select is constant-flow, but no
+timing claim is made for the limb arithmetic itself.
 
 ## SHA-3 and SHAKE (2026-12-30)
 

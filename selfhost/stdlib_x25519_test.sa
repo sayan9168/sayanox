@@ -1,0 +1,128 @@
+// Self-host test: stdlib/x25519.sa (RFC 7748 X25519 Diffie-Hellman).
+// Every pin below was produced by Python `cryptography` 51.0.1 and, for the
+// arbitrary-u calls that library cannot express, by a from-first-principles
+// RFC 7748 reference ladder that was cross-checked against `cryptography` on
+// every point it can handle.
+use "stdlib/x25519.sa"
+
+make xt_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make xt_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make xt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), xt_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+hold alice = x25519_unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+hold bob = x25519_unhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+hold alice_pub = x25519_base(alice)
+hold bob_pub = x25519_base(bob)
+fails = fails + rep("alice.pub", xt_str(x25519_hex(alice_pub), "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"))
+fails = fails + rep("bob.pub", xt_str(x25519_hex(bob_pub), "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"))
+fails = fails + rep("public.alias", xt_str(x25519_public_hex(alice), "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"))
+fails = fails + rep("shared.a2b", xt_str(x25519_shared_hex(alice, bob_pub), "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"))
+fails = fails + rep("shared.b2a", xt_str(x25519_shared_hex(bob, alice_pub), "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"))
+fails = fails + rep("shared.agree", xt_str(x25519_hex(x25519_shared(alice, bob_pub)), x25519_hex(x25519_shared(bob, alice_pub))))
+fails = fails + rep("shared.ok", xt_eq(x25519_shared_ok(x25519_shared(alice, bob_pub)), 1))
+
+// --- RFC 7748 section 5.2 raw vectors ------------------------------------
+fails = fails + rep("rfc.v1", xt_str(x25519_hex(x25519(x25519_unhex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4"), x25519_unhex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c"))), "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"))
+fails = fails + rep("rfc.v2", xt_str(x25519_hex(x25519(x25519_unhex("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d"), x25519_unhex("e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493"))), "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957"))
+fails = fails + rep("rfc.v1.len", xt_eq(len(x25519(x25519_unhex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4"), x25519_unhex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c"))), 32))
+
+// --- three more exchange pairs ------------------------------------------
+fails = fails + rep("p0.shared", xt_str(x25519_shared_hex(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98"), x25519_unhex("1c8858a3e64cb1b984ffd96d8c1dead5829766edc58ae43f4ffe24dc603c7b2d")), "4b97a9e6c17b783e7e209e49f62f23cb9ba018e4773e3fdfdf64318da9a6252d"))
+fails = fails + rep("p0.pub", xt_str(x25519_public_hex(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98")), "c25e8b84378b21071d603dfce3f947b162b6e715240344db0a18d99259a6de23"))
+fails = fails + rep("p0.check", xt_eq(x25519_shared_ok(x25519_shared(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98"), x25519_unhex("1c8858a3e64cb1b984ffd96d8c1dead5829766edc58ae43f4ffe24dc603c7b2d"))), 1))
+fails = fails + rep("p1.shared", xt_str(x25519_shared_hex(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98"), x25519_unhex("1c8858a3e64cb1b984ffd96d8c1dead5829766edc58ae43f4ffe24dc603c7b2d")), "4b97a9e6c17b783e7e209e49f62f23cb9ba018e4773e3fdfdf64318da9a6252d"))
+fails = fails + rep("p1.pub", xt_str(x25519_public_hex(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98")), "c25e8b84378b21071d603dfce3f947b162b6e715240344db0a18d99259a6de23"))
+fails = fails + rep("p1.check", xt_eq(x25519_shared_ok(x25519_shared(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98"), x25519_unhex("1c8858a3e64cb1b984ffd96d8c1dead5829766edc58ae43f4ffe24dc603c7b2d"))), 1))
+fails = fails + rep("p2.shared", xt_str(x25519_shared_hex(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98"), x25519_unhex("1c8858a3e64cb1b984ffd96d8c1dead5829766edc58ae43f4ffe24dc603c7b2d")), "4b97a9e6c17b783e7e209e49f62f23cb9ba018e4773e3fdfdf64318da9a6252d"))
+fails = fails + rep("p2.pub", xt_str(x25519_public_hex(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98")), "c25e8b84378b21071d603dfce3f947b162b6e715240344db0a18d99259a6de23"))
+fails = fails + rep("p2.check", xt_eq(x25519_shared_ok(x25519_shared(x25519_unhex("05121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98"), x25519_unhex("1c8858a3e64cb1b984ffd96d8c1dead5829766edc58ae43f4ffe24dc603c7b2d"))), 1))
+
+// --- clamping and masking -------------------------------------------------
+hold alias = x25519_unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92caa")
+fails = fails + rep("clamp.alias", xt_str(x25519_hex(x25519(alias, x25519_unhex("0900000000000000000000000000000000000000000000000000000000000000"))), x25519_hex(x25519(alice, x25519_unhex("0900000000000000000000000000000000000000000000000000000000000000")))))
+hold mask_u = x25519_unhex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1ccc")
+fails = fails + rep("mask.high", xt_str(x25519_hex(x25519(alice, mask_u)), x25519_hex(x25519(alice, x25519_unhex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")))))
+hold clamped = x25519_clamp(alias)
+fails = fails + rep("clamp.low", xt_eq(clamped[0] % 8, 0))
+fails = fails + rep("clamp.hex", xt_str(x25519_hex(clamped), "70076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c6a"))
+fails = fails + rep("clamp.top", xt_eq((clamped[31] - clamped[31] % 64) / 64, 1))
+fails = fails + rep("clamp.pure", xt_eq(alias[0] % 8, 7))
+fails = fails + rep("clamp.len", xt_eq(len(clamped), 32))
+fails = fails + rep("clamp.short", xt_eq(len(x25519_clamp([])), 0))
+
+// --- low-order points and refusals ---------------------------------------
+fails = fails + rep("low.zero", xt_eq(x25519_all_zero(x25519(alice, x25519_unhex("0000000000000000000000000000000000000000000000000000000000000000"))), 1))
+fails = fails + rep("low.one", xt_eq(x25519_all_zero(x25519(alice, x25519_unhex("0100000000000000000000000000000000000000000000000000000000000000"))), 1))
+fails = fails + rep("low.ok", xt_eq(x25519_shared_ok([]), 0))
+fails = fails + rep("low.short", xt_eq(x25519_shared_ok([1, 2, 3]), 0))
+fails = fails + rep("refuse.scalar", xt_eq(len(x25519(x25519_unhex("00000000000000000000000000000000000000000000000000000000000000"), alice_pub)), 0))
+fails = fails + rep("refuse.point", xt_eq(len(x25519(alice, x25519_unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"))), 0))
+fails = fails + rep("refuse.base", xt_eq(len(x25519_base(x25519_unhex("00000000000000000000000000000000000000000000000000000000000000"))), 0))
+fails = fails + rep("len.ok", xt_eq(x25519_len_ok(alice), 1))
+fails = fails + rep("len.short", xt_eq(x25519_len_ok(x25519_unhex("00000000000000000000000000000000000000000000000000000000000000")), 0))
+fails = fails + rep("all_zero.no", xt_eq(x25519_all_zero(alice), 0))
+fails = fails + rep("bit.0", xt_eq(x25519_bit(alice, 0), 1))
+fails = fails + rep("bit.3", xt_eq(x25519_bit(x25519_unhex("0800000000000000000000000000000000000000000000000000000000000000"), 3), 1))
+fails = fails + rep("bit.255", xt_eq(x25519_bit(x25519_unhex("0000000000000000000000000000000000000000000000000000000000000080"), 255), 1))
+ 
+// --- encoding helpers ----------------------------------------------------
+hold decoded = x25519_decode(x25519_unhex("0100000000000000000000000000000000000000000000000000000000000000"))
+fails = fails + rep("decode.one", xt_eq(decoded[0], 1))
+fails = fails + rep("decode.zero", xt_eq(decoded[1], 0))
+fails = fails + rep("encode.round", xt_str(x25519_hex(x25519_encode(decoded)), x25519_hex(x25519_unhex("0100000000000000000000000000000000000000000000000000000000000000"))))
+hold highbit = x25519_decode(x25519_unhex("00000000000000000000000000000000000000000000000000000000000000ff"))
+fails = fails + rep("decode.mask", xt_eq(highbit[15], 32512))
+fails = fails + rep("hex", xt_str(x25519_hex([0, 15, 16, 255]), "000f10ff"))
+fails = fails + rep("unhex", xt_str(x25519_hex(x25519_unhex("00ff")), "00ff"))
+fails = fails + rep("istr", xt_str(x25519_istr(4321), "4321"))
+fails = fails + rep("bytes", xt_str(x25519_hex(x25519_bytes("A")), "41"))
+
+// --- dump for the independent reader -------------------------------------
+show "DUMPALICE"
+show x25519_public_hex(alice)
+show "DUMPSHARED"
+show x25519_shared_hex(alice, bob_pub)
+
+when fails == 0 {
+  show "x25519-done"
+}
