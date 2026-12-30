@@ -10133,6 +10133,41 @@ make emit_lg_alloc_routine(xs: list, ah: num, hoff: num, coff: num) -> list {
   give xs
 }
 
+// Is this value exactly a call of a make that already returns a double?
+// The floating-point evaluator emits the call's result pair, so a whole
+// call stored into a double list (push or element assignment) keeps the
+// double value instead of truncating through the integer register.
+make dbl_call_value(t: str) -> num {
+  hold n = len(t)
+  when n < 3 || sx_index(t, n - 1) != 41 { give 0 }
+  hold nm = ""
+  hold j = 0
+  while j < n && is_name_char(sx_index(t, j)) == 1 {
+    nm = concat(nm, chr(sx_index(t, j)))
+    j = j + 1
+  }
+  when len(nm) == 0 { give 0 }
+  hold p = j
+  while p < n && sx_index(t, p) == 32 { p = p + 1 }
+  when p >= n || sx_index(t, p) != 40 { give 0 }
+  hold fi = slot_of(fn_names, nm)
+  when fi < 0 || fn_retstr[fi] != 2 { give 0 }
+  hold depth = 0
+  hold q = p
+  while q < n {
+    when sx_index(t, q) == 40 { depth = depth + 1 }
+    otherwise {
+      when sx_index(t, q) == 41 {
+        depth = depth - 1
+        when depth == 0 && q != n - 1 { give 0 }
+      }
+    }
+    q = q + 1
+  }
+  when depth != 0 { give 0 }
+  give 1
+}
+
 make emit_list_append(call: str, assigned: str) -> num {
   when starts(call, "push(") == 0 || len(call) < 7 || sx_index(call, len(call) - 1) != 41 {
     hold e = fail(1, concat(concat("line ", numstr(lineno)), ": malformed push"))
@@ -10181,7 +10216,7 @@ make emit_list_append(call: str, assigned: str) -> num {
     kind = 5
     hold pchecked = emit_checked_index(kind)
     hold ppair = 0
-    when expr_fp_walk(value) == 1 || dbl_elem_fp_ok(value) == 1 {
+    when expr_fp_walk(value) == 1 || dbl_elem_fp_ok(value) == 1 || dbl_call_value(value) == 1 {
       ppair = emit_fp_expression(value, 0)
     } otherwise {
       hold pdone = emit_expression(value)
@@ -11845,7 +11880,7 @@ make emit_list_set(word: str, tail: str) -> num {
     when fn_active >= 0 && dynamic_len < 0 { kind = 6 }
     hold dchecked = emit_checked_index(kind)
     hold vpair = 0
-    when expr_fp_walk(value_text) == 1 || dbl_elem_fp_ok(value_text) == 1 {
+    when expr_fp_walk(value_text) == 1 || dbl_elem_fp_ok(value_text) == 1 || dbl_call_value(value_text) == 1 {
       vpair = emit_fp_expression(value_text, 0)
     } otherwise {
       hold vdone = emit_expression(value_text)
@@ -20068,6 +20103,46 @@ make dbl_ptype_set(fi: num, idx: num, kind: num) -> num {
 // double list, x reads back as a double list too, exactly as a double
 // literal hold would. The mark lives in strnames so every later index,
 // len and show takes the double path.
+// `push(xs, VALUE)`: VALUE is a double expression when it reads a double
+// name, a double-list element, a call of a double make, or guarded
+// arithmetic on those, so a push of an arithmetic value into an
+// otherwise-plain list marks the whole list double at scan time. The
+// caller filters the call make itself (it must not be the make whose
+// body holds the line), and this uses the same guard helpers the
+// element scan uses, at the arithmetic depth a push value allows.
+make dbl_push_value_ok(line: str, dv: str, sidx: num, fi: num) -> num {
+  hold n = len(line)
+  when n < 7 || starts(line, "push(") == 0 { give 0 }
+  when sx_index(line, n - 1) != 41 { give 0 }
+  hold pargs = sub(line, 5, n - 1)
+  hold pcomma = list_element_end(pargs, 0)
+  when pcomma >= len(pargs) { give 0 }
+  hold pname = trim(sub(pargs, 0, pcomma))
+  hold pvalue = trim(sub(pargs, pcomma + 1, len(pargs)))
+  when is_bare_name(pname) == 0 { give 0 }
+  when dbl_elem_fp_ok(pvalue) == 1 { give 1 }
+  when dbl_elem_wide(pvalue) == 1 { give 1 }
+  hold pcallname = ""
+  hold pcj = 0
+  while pcj < len(pvalue) && is_name_char(sx_index(pvalue, pcj)) == 1 {
+    pcallname = concat(pcallname, chr(sx_index(pvalue, pcj)))
+    pcj = pcj + 1
+  }
+  when len(pcallname) > 0 {
+    hold pcidx = slot_of(fn_names, pcallname)
+    when pcidx >= 0 && pcidx != fi {
+      hold pp = pcj
+      while pp < len(pvalue) && sx_index(pvalue, pp) == 32 { pp = pp + 1 }
+      when pp == pcj && pp < len(pvalue) && sx_index(pvalue, pp) == 40 {
+        when fi < 0 { give 1 }
+        hold creep = fn_reaches(pcidx, fi)
+        when creep == 0 { give 1 }
+      }
+    }
+  }
+  give 0
+}
+
 make dbl_scan_holdlist(line: str, dv: str, sidx: num) -> num {
   hold n = len(line)
   when n < 6 { give 0 }
@@ -20689,14 +20764,31 @@ make dbl_mixed_give_ok(t: str, fi: num) -> num {
   hold toks = tokenize(t)
   when len(toks) == 0 || sx_index(toks, 0) == 33 { give 0 }
   hold tn = tok_count(toks)
-  hold depth = 0
+  // A call inside a plain group `(f(x) + 1) * 2` evaluates like a call at
+  // the outer level: the group adds no pending operand of its own. A call
+  // inside another call's arguments or inside an index keeps the integer
+  // path, because those consumers read a 32-bit slot. `bkind` stacks one
+  // kind per open bracket: g = group, c = call arguments, i = index.
+  hold bkind = ""
   hold k = 0
   while k < tn {
     hold tk = tok_at(toks, k)
-    when string_eq(tk, "(") == 1 || string_eq(tk, "[") == 1 { depth = depth + 1 }
-    when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 { depth = depth - 1 }
+    when string_eq(tk, "(") == 1 {
+      hold prevk = ""
+      when k > 0 { prevk = tok_at(toks, k - 1) }
+      when len(prevk) > 0 && sx_index(prevk, 0) == 118 { bkind = concat(bkind, "c") }
+      otherwise { bkind = concat(bkind, "g") }
+    }
+    when string_eq(tk, "[") == 1 { bkind = concat(bkind, "i") }
+    when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 {
+      when len(bkind) > 0 { bkind = sub(bkind, 0, len(bkind) - 1) }
+    }
     when sx_index(tk, 0) == 118 && k + 1 < tn && string_eq(tok_at(toks, k + 1), "(") == 1 {
-      when depth != 0 { give 0 }
+      hold bk = 0
+      while bk < len(bkind) {
+        when sx_index(bkind, bk) == 99 || sx_index(bkind, bk) == 105 { give 0 }
+        bk = bk + 1
+      }
       hold nm = sub(tk, 1, len(tk))
       hold okc = 0
       when string_eq(nm, "len") == 1 || string_eq(nm, "string_eq") == 1 { okc = 1 }
@@ -20850,6 +20942,39 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
           hold gvtext = trim(sub(line, 5, len(line)))
           when dbl_whole_call(gvtext) == fi && home_bad == 0 { accepted = 1 }
           when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(gvtext, fi) == 1 { accepted = 1 }
+        }
+        // A push into a list, or an assignment to a list element, stores
+        // the call's value the same way a held destination does: the scan
+        // marks the list double when the pushed value is double, and the
+        // emitter stores the result pair. Whole-call stores need no
+        // re-entrancy guard; operand shapes do, and storing sites in a
+        // body with an unguarded mixed give stay integer.
+        when accepted == 0 && starts(line, "push(") == 1 && len(line) > 6 && sx_index(line, len(line) - 1) == 41 {
+          hold pargs = sub(line, 5, len(line) - 1)
+          hold pcomma = list_element_end(pargs, 0)
+          when pcomma < len(pargs) {
+            hold pname = trim(sub(pargs, 0, pcomma))
+            hold pvalue = trim(sub(pargs, pcomma + 1, len(pargs)))
+            when is_bare_name(pname) == 1 {
+              when dbl_whole_call(pvalue) == fi && home_bad == 0 { accepted = 1 }
+              when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(pvalue, fi) == 1 { accepted = 1 }
+            }
+          }
+        }
+        when accepted == 0 && starts(line, "hold ") == 0 && starts(line, "show ") == 0 && starts(line, "give ") == 0 && starts(line, "push(") == 0 {
+          hold nm = first_word(line)
+          hold after = trim(sub(line, len(nm), len(line)))
+          when is_bare_name(nm) == 1 && starts(after, "[") == 1 {
+            hold aclose = list_target_close(after)
+            when aclose >= 2 {
+              hold arest = trim(sub(after, aclose + 1, len(after)))
+              when starts(arest, "=") == 1 && starts(arest, "==") == 0 {
+                hold aval = trim(sub(arest, 1, len(arest)))
+                when dbl_whole_call(aval) == fi && home_bad == 0 { accepted = 1 }
+                when accepted == 0 && reach_bad == 0 && home_bad == 0 && dbl_value_operand_ok(aval, fi) == 1 { accepted = 1 }
+              }
+            }
+          }
         }
         when accepted == 0 { give 0 }
       }
@@ -21024,6 +21149,25 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
             dv = concat(dv, concat(concat("|", pname), "=2|"))
             hold pmark = dbl_scope_mark(sidx, pname, 2)
             changed = 1
+          }
+        }
+      }
+      // A push of a guarded arithmetic (or any clean-widening) value into
+      // an otherwise-plain list marks the list double too, exactly like a
+      // literal element would. The call make is filtered inside, and a
+      // non-body (top-level) push has no containing make.
+      when starts(line, "push(") == 1 && len(line) > 6 && sx_index(line, len(line) - 1) == 41 {
+        hold pargs2 = sub(line, 5, len(line) - 1)
+        hold pcomma2 = list_element_end(pargs2, 0)
+        when pcomma2 < len(pargs2) {
+          hold pname2 = trim(sub(pargs2, 0, pcomma2))
+          hold pvalue2 = trim(sub(pargs2, pcomma2 + 1, len(pargs2)))
+          when is_bare_name(pname2) == 1 && slot_of(dv, pname2) < 0 {
+            when dbl_push_value_ok(line, dv, sidx, fi) == 1 {
+              dv = concat(dv, concat(concat("|", pname2), "=2|"))
+              hold pmark2 = dbl_scope_mark(sidx, pname2, 2)
+              changed = 1
+            }
           }
         }
       }

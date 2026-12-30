@@ -1,0 +1,36 @@
+// Push-grown lists and push / element-assignment call sites: a push of
+// run-time arithmetic widens the whole list to the double kind, like a
+// literal element does, and a call consumed by `push(...)` or `xs[i] = ...`
+// keeps the callee on the double result kind. A call-mixed `give` inside a
+// plain group, `(big(n) + 1) * 2`, publishes double too; a call inside
+// another call's arguments or an index keeps the integer kind. A mixed
+// give reading a struct field publishes double the same way.
+make big(n: num) -> num {
+  give n * n
+}
+make grouped(n: num) -> num {
+  give (big(n) + 1) * 2
+}
+show big(2)
+hold a = 46341
+hold xs = []
+push(xs, a * a)
+show xs[0]
+show len(xs)
+hold ys = []
+push(ys, big(46341))
+show ys[0]
+hold zs = [1.5]
+zs[0] = big(46341)
+show zs[0]
+hold ws = []
+push(ws, big(46341) + 1)
+show ws[0]
+show grouped(46341)
+show grouped(2)
+struct P { v }
+make use(n: num) -> num {
+  hold p = P { n }
+  give p.v * 2 + big(n)
+}
+show use(46341)
