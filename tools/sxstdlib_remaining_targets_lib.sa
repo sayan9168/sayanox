@@ -25,9 +25,10 @@ make xq_name(index: num) -> str {
   when index == 22 { give "test-stdlib-kdf" }
   when index == 23 { give "test-stdlib-tar" }
   when index == 24 { give "test-stdlib-chacha" }
+  when index == 25 { give "test-stdlib-gzip" }
   give ""
 }
-make xq_count() -> num { give 25 }
+make xq_count() -> num { give 26 }
 make xq_known(name: str) -> num {
   hold i = 0
   while i < xq_count() {
