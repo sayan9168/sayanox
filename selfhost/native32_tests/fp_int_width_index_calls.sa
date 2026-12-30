@@ -6,7 +6,9 @@
 // another call's arguments or an index; a recursive or mutually
 // recursive call as the single first operand publishes double
 // (nothing is pending while it runs). The same call behind a pending
-// operand stays 32-bit (fp_int_width_scope.sa), and `exit(...)`
+// operand stays 32-bit (fp_int_width_scope.sa); a literal prefix
+// before the reaching call publishes double too (a re-entrant
+// evaluation rewrites the identical literal bits), and `exit(...)`
 // contexts widen the same way (fp_int_width_exit.sa).
 make big(n: num) -> num {
   give n * n
@@ -46,3 +48,10 @@ show xs[big(46341) % 4] + 1
 show use(46341)
 show rec(40)
 show evenish(40)
+make recp(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give 2 * recp(n - 1)
+}
+show recp(40)
