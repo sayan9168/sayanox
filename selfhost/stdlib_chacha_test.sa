@@ -1,0 +1,219 @@
+// Self-host test: stdlib/chacha.sa (RFC 8439 ChaCha20, Poly1305 and the
+// AEAD construction). Every pin below was produced by an independent
+// implementation (Python `cryptography` 51.0.1 ChaCha20Poly1305 and a
+// from-first-principles Poly1305), not by this module.
+use "stdlib/chacha.sa"
+
+make ct_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold v = n
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make ct_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make ct_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make ct_hex(got: list, want: str) -> num {
+  give ct_str(sbytes_hex_encode(got), want)
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), ct_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+hold key = sbytes_hex_decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+hold nonce = sbytes_hex_decode("000000090000004a00000000")
+hold nonce2 = sbytes_hex_decode("000000000000004a00000000")
+
+// --- 32-bit word helpers --------------------------------------------------
+fails = fails + rep("add32.wrap", ct_eq(chacha_add32(4294967295, 1), 0))
+fails = fails + rep("add32.plain", ct_eq(chacha_add32(4000000000, 200000000), 4200000000))
+fails = fails + rep("xor32.zero", ct_eq(chacha_xor32(123456789, 123456789), 0))
+fails = fails + rep("xor32.cancel", ct_eq(chacha_xor32(chacha_xor32(4294967295, 2863311530), 4294967295), 2863311530))
+fails = fails + rep("xor8.bits", ct_eq(chacha_xor8(255, 0), 255))
+fails = fails + rep("xor8.mid", ct_eq(chacha_xor8(240, 15), 255))
+fails = fails + rep("rotl32.one", ct_eq(chacha_rotl32(1, 1), 2))
+fails = fails + rep("rotl32.top", ct_eq(chacha_rotl32(2147483648, 1), 1))
+fails = fails + rep("rotl32.16", ct_eq(chacha_rotl32(1, 16), 65536))
+fails = fails + rep("rotl32.7", ct_eq(chacha_rotl32(1, 7), 128))
+fails = fails + rep("rotl32.full", ct_eq(chacha_rotl32(2863311530, 31), 1431655765))
+fails = fails + rep("pow2.31", ct_eq(chacha_pow2(31), 2147483648))
+fails = fails + rep("le32.zero", ct_eq(chacha_le32([1, 0, 0, 0], 0), 1))
+fails = fails + rep("le32.mixed", ct_eq(chacha_le32([255, 0, 0, 128], 0), 2147483903))
+fails = fails + rep("put32.round", ct_hex(chacha_put32([], 16909060), "04030201"))
+fails = fails + rep("put64.hi", ct_hex(chacha_put64([], 258), "0201000000000000"))
+
+// --- state and block ------------------------------------------------------
+hold st = chacha_state(key, 7, nonce)
+fails = fails + rep("state.len", ct_eq(len(st), 16))
+fails = fails + rep("state.c0", ct_eq(st[0], 1634760805))
+fails = fails + rep("state.c1", ct_eq(st[1], 857760878))
+fails = fails + rep("state.c2", ct_eq(st[2], 2036477234))
+fails = fails + rep("state.c3", ct_eq(st[3], 1797285236))
+fails = fails + rep("state.k0", ct_eq(st[4], 50462976))
+fails = fails + rep("state.k7", ct_eq(st[11], 522067228))
+fails = fails + rep("state.counter", ct_eq(st[12], 7))
+fails = fails + rep("state.n0", ct_eq(st[13], 150994944))
+fails = fails + rep("state.n2", ct_eq(st[15], 0))
+
+fails = fails + rep("block.2.3.2", ct_hex(chacha_block(key, 1, nonce), "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e"))
+fails = fails + rep("block.zero.counter", ct_hex(sbytes_slice(chacha_block(key, 0, nonce), 0, 8), "8adc91fd9ff4f0f5"))
+fails = fails + rep("block.counter.bumps", ct_hex(sbytes_slice(chacha_block(key, 2, nonce), 0, 8), "0a88837739d7bf4e"))
+
+// --- ChaCha20 encryption (§2.4.2) ----------------------------------------
+hold pt = sbytes_from_str("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+fails = fails + rep("pt.len", ct_eq(len(pt), 114))
+fails = fails + rep("xor.2.4.2", ct_hex(chacha_xor(key, 1, nonce2, pt), "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d"))
+hold ct242 = chacha_xor(key, 1, nonce2, pt)
+fails = fails + rep("xor.roundtrip", ct_hex(chacha_xor(key, 1, nonce2, ct242), sbytes_hex_encode(pt)))
+fails = fails + rep("xor.empty", ct_eq(len(chacha_xor(key, 1, nonce, [])), 0))
+
+hold t1 = []
+hold ti1 = 0
+while ti1 < 1 {
+  t1 = push(t1, (ti1 * 7 + 3) % 256)
+  ti1 = ti1 + 1
+}
+fails = fails + rep("tail.1", ct_hex(chacha_xor(key, 1, nonce, t1), "13"))
+hold t15 = []
+hold ti15 = 0
+while ti15 < 15 {
+  t15 = push(t15, (ti15 * 7 + 3) % 256)
+  ti15 = ti15 + 1
+}
+fails = fails + rep("tail.15", ct_hex(chacha_xor(key, 1, nonce, t15), "13fbf6fcce1d74216b4d944ff47e14"))
+hold t63 = []
+hold ti63 = 0
+while ti63 < 63 {
+  t63 = push(t63, (ti63 * 7 + 3) % 256)
+  ti63 = ti63 + 1
+}
+fails = fails + rep("tail.63", ct_hex(chacha_xor(key, 1, nonce, t63), "13fbf6fcce1d74216b4d944ff47e14a8b4ab754fbc56f5a7af90135a041ab992316895bef899a71d0fe0fe35eeb547eee648fdb9b160333d40421a4805fe89"))
+hold t64 = []
+hold ti64 = 0
+while ti64 < 64 {
+  t64 = push(t64, (ti64 * 7 + 3) % 256)
+  ti64 = ti64 + 1
+}
+fails = fails + rep("tail.64", ct_hex(chacha_xor(key, 1, nonce, t64), "13fbf6fcce1d74216b4d944ff47e14a8b4ab754fbc56f5a7af90135a041ab992316895bef899a71d0fe0fe35eeb547eee648fdb9b160333d40421a4805fe89f2"))
+hold t65 = []
+hold ti65 = 0
+while ti65 < 65 {
+  t65 = push(t65, (ti65 * 7 + 3) % 256)
+  ti65 = ti65 + 1
+}
+fails = fails + rep("tail.65", ct_hex(chacha_xor(key, 1, nonce, t65), "13fbf6fcce1d74216b4d944ff47e14a8b4ab754fbc56f5a7af90135a041ab992316895bef899a71d0fe0fe35eeb547eee648fdb9b160333d40421a4805fe89f2c9"))
+hold t100 = []
+hold ti100 = 0
+while ti100 < 100 {
+  t100 = push(t100, (ti100 * 7 + 3) % 256)
+  ti100 = ti100 + 1
+}
+fails = fails + rep("tail.100", ct_hex(chacha_xor(key, 1, nonce, t100), "13fbf6fcce1d74216b4d944ff47e14a8b4ab754fbc56f5a7af90135a041ab992316895bef899a71d0fe0fe35eeb547eee648fdb9b160333d40421a4805fe89f2c94252afe63152ba03cea5a0fd359cfaae6c82dce5634099cecd3c1f8da00a74448b492a"))
+
+// --- Poly1305 (§2.5.2) ----------------------------------------------------
+hold pkey = sbytes_hex_decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+fails = fails + rep("poly.2.5.2", ct_hex(chacha_poly1305(pkey, sbytes_from_str("Cryptographic Forum Research Group")), "a8061dc1305136c6c22b8baf0c0127a9"))
+fails = fails + rep("poly.empty", ct_hex(chacha_poly1305(pkey, []), "0103808afb0db2fd4abff6af4149f51b"))
+fails = fails + rep("poly.clamp", ct_hex(chacha_clamp(sbytes_hex_decode("ffffffffffffffffffffffffffffffff")), "ffffff0ffcffff0ffcffff0ffcffff0f"))
+hold m32 = []
+hold mi = 0
+while mi < 32 {
+  m32 = push(m32, (mi * 11) % 256)
+  mi = mi + 1
+}
+fails = fails + rep("poly.32", ct_hex(chacha_poly1305(pkey, m32), "dc8e72bb5e08c5a4196be73b05bafc47"))
+fails = fails + rep("poly.key.half", ct_hex(chacha_poly1305(sbytes_hex_decode("00000000000000000000000000000000ffffffffffffffffffffffffffffffff"), sbytes_from_str("x")), "ffffffffffffffffffffffffffffffff"))
+
+
+// --- AEAD_CHACHA20_POLY1305 (§2.8.2) -------------------------------------
+hold akey = sbytes_hex_decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+hold anonce = sbytes_hex_decode("070000004041424344454647")
+hold aad = sbytes_hex_decode("50515253c0c1c2c3c4c5c6c7")
+hold apt = sbytes_from_str("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+hold sealed = chacha_aead_seal(akey, anonce, aad, apt)
+fails = fails + rep("aead.len", ct_eq(len(sealed), 130))
+fails = fails + rep("aead.2.8.2", ct_hex(sealed, "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"))
+fails = fails + rep("aead.tag", ct_hex(chacha_aead_tag(akey, anonce, aad, sbytes_slice(sealed, 0, 114)), "1ae10b594f09e26a7e902ecbd0600691"))
+fails = fails + rep("aead.open", ct_hex(chacha_aead_open(akey, anonce, aad, sealed), sbytes_hex_encode(apt)))
+hold bad_ct = chacha_copy(sealed)
+bad_ct[5] = chacha_xor8(bad_ct[5], 1)
+fails = fails + rep("aead.bad.ct", ct_eq(len(chacha_aead_open(akey, anonce, aad, bad_ct)), 0))
+hold bad_tag = chacha_copy(sealed)
+bad_tag[129] = chacha_xor8(bad_tag[129], 128)
+fails = fails + rep("aead.bad.tag", ct_eq(len(chacha_aead_open(akey, anonce, aad, bad_tag)), 0))
+hold bad_aad = chacha_copy(aad)
+bad_aad[0] = chacha_xor8(bad_aad[0], 1)
+fails = fails + rep("aead.bad.aad", ct_eq(len(chacha_aead_open(akey, anonce, aad, bad_aad)), 0))
+fails = fails + rep("aead.short", ct_eq(len(chacha_aead_open(akey, anonce, aad, sbytes_slice(sealed, 0, 15))), 0))
+fails = fails + rep("aead.bad.nonce", ct_eq(len(chacha_aead_open(akey, sbytes_slice(anonce, 0, 11), aad, sealed)), 0))
+fails = fails + rep("aead.bad.key", ct_eq(len(chacha_aead_open(sbytes_slice(akey, 0, 31), anonce, aad, sealed)), 0))
+
+fails = fails + rep("aead.v0", ct_hex(chacha_aead_seal(akey, anonce, sbytes_hex_decode(""), sbytes_hex_decode("68656c6c6f")), "f71e85316eadbcb32f6c82bbf8a12e7f25bfc750a7"))
+fails = fails + rep("aead.v0.open", ct_hex(chacha_aead_open(akey, anonce, sbytes_hex_decode(""), sbytes_hex_decode("f71e85316eadbcb32f6c82bbf8a12e7f25bfc750a7")), "68656c6c6f"))
+fails = fails + rep("aead.v1", ct_hex(chacha_aead_seal(akey, anonce, sbytes_hex_decode("616164626c6f636b"), sbytes_hex_decode("")), "1fc62029ab416d46e8ef0ea5c26da8cf"))
+fails = fails + rep("aead.v1.open", ct_hex(chacha_aead_open(akey, anonce, sbytes_hex_decode("616164626c6f636b"), sbytes_hex_decode("1fc62029ab416d46e8ef0ea5c26da8cf")), ""))
+fails = fails + rep("aead.v2", ct_hex(chacha_aead_seal(akey, anonce, sbytes_hex_decode(""), sbytes_hex_decode("")), "a0784d7a4716f3feb4f64e7f4b39bf04"))
+fails = fails + rep("aead.v2.open", ct_hex(chacha_aead_open(akey, anonce, sbytes_hex_decode(""), sbytes_hex_decode("a0784d7a4716f3feb4f64e7f4b39bf04")), ""))
+fails = fails + rep("aead.v3", ct_hex(chacha_aead_seal(akey, anonce, sbytes_hex_decode("50515253c0c1c2c3c4c5c6c7"), sbytes_hex_decode("")), "e622e5647a38d967a7ecbcb46c7f675c"))
+fails = fails + rep("aead.v3.open", ct_hex(chacha_aead_open(akey, anonce, sbytes_hex_decode("50515253c0c1c2c3c4c5c6c7"), sbytes_hex_decode("e622e5647a38d967a7ecbcb46c7f675c")), ""))
+
+// --- shape guards ---------------------------------------------------------
+fails = fails + rep("key.ok", ct_eq(chacha_key_ok(akey), 1))
+fails = fails + rep("key.short", ct_eq(chacha_key_ok(sbytes_slice(akey, 0, 31)), 0))
+fails = fails + rep("key.long", ct_eq(chacha_key_ok(chacha_cat(akey, [0])), 0))
+fails = fails + rep("nonce.ok", ct_eq(chacha_nonce_ok(anonce), 1))
+fails = fails + rep("nonce.short", ct_eq(chacha_nonce_ok(sbytes_slice(anonce, 0, 11)), 0))
+fails = fails + rep("nonce.long", ct_eq(chacha_nonce_ok(chacha_cat(anonce, [0])), 0))
+fails = fails + rep("seal.empty", ct_eq(len(chacha_aead_seal([], anonce, aad, apt)), 0))
+fails = fails + rep("seal.badlen", ct_eq(len(chacha_aead_seal(akey, [], aad, apt)), 0))
+fails = fails + rep("copy.independent", ct_eq(len(chacha_copy([])), 0))
+hold keep = sbytes_from_str("abc")
+hold padded = chacha_pad16(keep)
+fails = fails + rep("pad16.len", ct_eq(len(padded), 16))
+fails = fails + rep("pad16.pure", ct_eq(len(keep), 3))
+fails = fails + rep("cat.pure", ct_eq(len(chacha_cat(keep, [1, 2])), 5))
+fails = fails + rep("cat.input", ct_eq(len(keep), 3))
+
+// --- dump for the independent reader -------------------------------------
+show "DUMPBLOCK"
+show sbytes_hex_encode(chacha_block(key, 1, nonce))
+show "DUMPSEAL"
+show sbytes_hex_encode(sealed)
+show "DUMPMAC"
+show sbytes_hex_encode(chacha_mac_data(aad, sbytes_slice(sealed, 0, 114)))
+
+when fails == 0 {
+  show "chacha-done"
+}
