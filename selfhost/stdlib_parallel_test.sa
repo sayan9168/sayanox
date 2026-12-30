@@ -1,0 +1,188 @@
+// Self-host test: stdlib/parallel.sa (mutex, rwlock, semaphore, barrier,
+// latch, deadlock analysis, scheduling policy, Amdahl).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/parallel.sa"
+
+make pt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make pt_zero_list(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make pt_cell(xs: list, i: num) -> num {
+  when i < 0 or i >= len(xs) {
+    give 0 - 2
+  }
+  give xs[i]
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), par_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- limits and helpers ---------------------------------------------------
+fails = fails + rep("max.threads", pt_eq(par_max_threads(), 64))
+fails = fails + rep("max.nodes", pt_eq(par_max_nodes(), 32))
+fails = fails + rep("max.permits", pt_eq(par_max_permits(), 1000000))
+fails = fails + rep("istr.neg", string_eq(par_istr(0 - 7), "-7"))
+fails = fails + rep("floor.2.5", pt_eq(par_floor_pos(2.5), 2))
+fails = fails + rep("count.ok", par_count_ok(3, 5))
+fails = fails + rep("count.over", 1 - par_count_ok(6, 5))
+fails = fails + rep("count.frac", 1 - par_count_ok(1.5, 5))
+fails = fails + rep("max.of", pt_eq(par_max(2, 9), 9))
+fails = fails + rep("min.of", pt_eq(par_min(2, 9), 2))
+
+// --- mutex ----------------------------------------------------------------
+hold m = par_mutex_new()
+fails = fails + rep("mutex.free", par_mutex_free(m))
+fails = fails + rep("mutex.ok", par_mutex_ok(m))
+hold l1 = par_mutex_lock(m, 1)
+fails = fails + rep("mutex.lock", pt_eq(l1[0], 1))
+fails = fails + rep("mutex.owner", pt_eq(l1[1], 1))
+fails = fails + rep("mutex.depth", pt_eq(l1[2], 1))
+fails = fails + rep("mutex.reentrant", pt_eq(par_mutex_lock([1, 1, 0], 1)[0], 2))
+fails = fails + rep("mutex.reentrant.depth", pt_eq(par_mutex_lock([1, 1, 0], 1)[2], 2))
+hold contended = par_mutex_lock([1, 1, 0], 2)
+fails = fails + rep("mutex.contended", pt_eq(contended[0], 3))
+fails = fails + rep("mutex.waiters", pt_eq(contended[3], 1))
+fails = fails + rep("mutex.lock.zero-owner", pt_eq(par_mutex_lock([0, 0, 0], 0)[0], 0 - 1))
+fails = fails + rep("mutex.lock.range", pt_eq(par_mutex_lock([0, 0, 0], 70)[0], 0 - 1))
+fails = fails + rep("mutex.lock.bad-state", pt_eq(par_mutex_lock([0, 0], 1)[0], 0 - 1))
+fails = fails + rep("mutex.unlock.wrong-owner", pt_eq(par_mutex_unlock([1, 1, 0], 2)[0], 0 - 1))
+fails = fails + rep("mutex.unlock.free", pt_eq(par_mutex_unlock([0, 0, 0], 1)[0], 0 - 2))
+fails = fails + rep("mutex.unlock.nested", pt_eq(par_mutex_unlock([1, 2, 0], 1)[0], 2))
+fails = fails + rep("mutex.unlock.nested.depth", pt_eq(par_mutex_unlock([1, 2, 0], 1)[2], 1))
+hold released = par_mutex_unlock([1, 1, 0], 1)
+fails = fails + rep("mutex.unlock", pt_eq(released[0], 1))
+fails = fails + rep("mutex.unlock.owner", pt_eq(released[1], 0))
+fails = fails + rep("mutex.not-free", 1 - par_mutex_free([1, 1, 0]))
+
+// --- read/write lock ------------------------------------------------------
+hold rw = par_rw_new()
+hold r1 = par_rw_read_try(rw)
+fails = fails + rep("rw.read", pt_eq(r1[0], 1))
+fails = fails + rep("rw.readers", pt_eq(r1[1], 1))
+fails = fails + rep("rw.read.again", pt_eq(par_rw_read_try([1, 0, 0])[1], 2))
+fails = fails + rep("rw.write.blocked", pt_eq(par_rw_write_try([1, 0, 0])[0], 2))
+fails = fails + rep("rw.write.queued", pt_eq(par_rw_write_try([1, 0, 0])[3], 1))
+fails = fails + rep("rw.writer-preference", pt_eq(par_rw_read_try([0, 0, 1])[0], 2))
+fails = fails + rep("rw.write", pt_eq(par_rw_write_try([0, 0, 0])[0], 1))
+hold handed = par_rw_unwrite([0, 1, 1])
+fails = fails + rep("rw.handoff.writer", pt_eq(handed[2], 1))
+fails = fails + rep("rw.handoff.waiting", pt_eq(handed[3], 0))
+hold unheld = par_rw_unwrite([0, 1, 0])
+fails = fails + rep("rw.unwrite", pt_eq(unheld[2], 0))
+fails = fails + rep("rw.unread", pt_eq(par_rw_unread([2, 0, 0])[1], 1))
+fails = fails + rep("rw.unread.none", pt_eq(par_rw_unread([0, 0, 0])[0], 0 - 1))
+fails = fails + rep("rw.unwrite.none", pt_eq(par_rw_unwrite([1, 0, 0])[0], 0 - 1))
+fails = fails + rep("rw.bad-state", pt_eq(par_rw_write_try([0, 0])[0], 0 - 1))
+
+// --- semaphore ------------------------------------------------------------
+hold sem = par_sem_new(2)
+fails = fails + rep("sem.ok", par_sem_ok(sem))
+fails = fails + rep("sem.refuse", pt_zero_list(par_sem_new(0 - 1)))
+fails = fails + rep("sem.take", pt_eq(par_sem_take(sem)[1], 1))
+fails = fails + rep("sem.take.last", pt_eq(par_sem_take([1, 0])[1], 0))
+hold waited = par_sem_take([0, 0])
+fails = fails + rep("sem.wait", pt_eq(waited[0], 2))
+fails = fails + rep("sem.waiters", pt_eq(waited[2], 1))
+hold off = par_sem_give([0, 1])
+fails = fails + rep("sem.handoff", pt_eq(off[2], 0))
+fails = fails + rep("sem.handoff.permits", pt_eq(off[1], 0))
+fails = fails + rep("sem.give", pt_eq(par_sem_give([1, 0])[1], 2))
+fails = fails + rep("sem.give.overflow", pt_eq(par_sem_give([1000000, 0])[0], 0 - 1))
+fails = fails + rep("sem.bad-state", pt_eq(par_sem_take([5])[0], 0 - 1))
+
+// --- barrier --------------------------------------------------------------
+fails = fails + rep("barrier.new.ok", par_barrier_ok(par_barrier_new(3)))
+fails = fails + rep("barrier.refuse.one", pt_zero_list(par_barrier_new(1)))
+hold b1 = par_barrier_arrive([3, 0, 0])
+fails = fails + rep("barrier.wait", pt_eq(b1[0], 2))
+fails = fails + rep("barrier.arrived", pt_eq(b1[2], 1))
+hold b2 = par_barrier_arrive([3, 2, 0])
+fails = fails + rep("barrier.trip", pt_eq(b2[0], 1))
+fails = fails + rep("barrier.reset", pt_eq(b2[2], 0))
+fails = fails + rep("barrier.trips", pt_eq(b2[3], 1))
+
+// --- countdown latch ------------------------------------------------------
+hold latch = par_latch_new(2)
+fails = fails + rep("latch.ok", par_latch_ok(latch))
+hold d1 = par_latch_down(latch)
+fails = fails + rep("latch.step", pt_eq(d1[0], 2))
+fails = fails + rep("latch.left", pt_eq(d1[1], 1))
+hold d2 = par_latch_down([1])
+fails = fails + rep("latch.trip", pt_eq(d2[0], 1))
+fails = fails + rep("latch.zero", pt_eq(d2[1], 0))
+fails = fails + rep("latch.done", pt_eq(par_latch_down([0])[0], 3))
+fails = fails + rep("latch.bad", pt_eq(par_latch_down([1, 2])[0], 0 - 1))
+
+// --- wait-for graph -------------------------------------------------------
+fails = fails + rep("edges.ok", par_edges_ok([0, 1, 1, 2], 3))
+fails = fails + rep("edges.odd", 1 - par_edges_ok([0, 1, 1], 3))
+fails = fails + rep("edges.range", 1 - par_edges_ok([0, 5], 3))
+fails = fails + rep("edges.nodes", 1 - par_edges_ok([0, 1], 40))
+fails = fails + rep("waits.direct", par_waits([0, 1, 1, 2], 1, 2))
+fails = fails + rep("waits.absent", 1 - par_waits([0, 1, 1, 2], 0, 2))
+hold ring = [0, 1, 1, 2, 2, 0]
+fails = fails + rep("deadlock.ring", par_deadlock(ring, 3))
+fails = fails + rep("deadlock.ring.size", pt_eq(par_deadlock_size(ring, 3), 3))
+fails = fails + rep("deadlock.chain", 1 - par_deadlock([0, 1, 1, 2], 3))
+fails = fails + rep("deadlock.self", par_deadlock([0, 0], 1))
+fails = fails + rep("deadlock.pair", pt_eq(par_deadlock_size([0, 1, 1, 0], 2), 2))
+fails = fails + rep("deadlock.bad", pt_eq(par_deadlock([0, 9], 2), 0 - 1))
+fails = fails + rep("reach.diagonal", pt_eq(par_reach([0, 1, 1, 2], 3)[0], 0))
+fails = fails + rep("reach.transitive", pt_eq(par_reach([0, 1, 1, 2], 3)[2], 1))
+fails = fails + rep("reach.empty", pt_zero_list(par_reach([0, 9], 2)))
+
+// --- work stealing --------------------------------------------------------
+fails = fails + rep("steal.last", 1 - par_steal_ok(1))
+fails = fails + rep("steal.two", par_steal_ok(2))
+fails = fails + rep("steal.half.5", pt_eq(par_steal_count(5), 2))
+fails = fails + rep("steal.half.7", pt_eq(par_steal_count(7), 3))
+fails = fails + rep("steal.none", pt_eq(par_steal_count(1), 0))
+
+// --- scheduling -----------------------------------------------------------
+fails = fails + rep("edf.ok", par_jobs_ok([1, 10, 2, 20]))
+fails = fails + rep("edf.odd", 1 - par_jobs_ok([1, 10, 2]))
+fails = fails + rep("edf.negative", 1 - par_jobs_ok([1, 0 - 5]))
+fails = fails + rep("edf.earliest", pt_eq(par_edf_next([7, 50, 3, 20, 9, 20]), 3))
+fails = fails + rep("edf.single", pt_eq(par_edf_next([4, 9]), 4))
+fails = fails + rep("edf.empty", pt_eq(par_edf_next([]), 0 - 1))
+fails = fails + rep("edf.bad", pt_eq(par_edf_next([1]), 0 - 1))
+fails = fails + rep("edf.late", pt_eq(par_edf_late([1, 10, 2, 40], 20), 1))
+fails = fails + rep("edf.on-time", pt_eq(par_edf_late([1, 10, 2, 40], 5), 0 - 1))
+fails = fails + rep("backoff.first", pt_eq(par_backoff_ms(0, 10, 100), 10))
+fails = fails + rep("backoff.second", pt_eq(par_backoff_ms(1, 10, 100), 20))
+fails = fails + rep("backoff.capped", pt_eq(par_backoff_ms(10, 10, 100), 100))
+fails = fails + rep("backoff.bad.cap", pt_eq(par_backoff_ms(0, 10, 5), 0 - 1))
+fails = fails + rep("backoff.bad.attempt", pt_eq(par_backoff_ms(0 - 1, 10, 100), 0 - 1))
+fails = fails + rep("pool.normal", pt_eq(par_pool_size(4, 2), 8))
+fails = fails + rep("pool.floor", pt_eq(par_pool_size(0, 2), 1))
+fails = fails + rep("pool.cap", pt_eq(par_pool_size(100, 2), 64))
+fails = fails + rep("pool.negative", pt_eq(par_pool_size(0 - 1, 2), 0))
+
+// --- Amdahl ceiling -------------------------------------------------------
+fails = fails + rep("amdahl.full", pt_eq(par_amdahl_q8(256, 4), 1024))
+fails = fails + rep("amdahl.none", pt_eq(par_amdahl_q8(0, 4), 256))
+fails = fails + rep("amdahl.half", pt_eq(par_amdahl_q8(128, 4), 409))
+fails = fails + rep("amdahl.one", pt_eq(par_amdahl_q8(128, 1), 256))
+fails = fails + rep("amdahl.procs", pt_eq(par_amdahl_q8(128, 65), 0 - 1))
+fails = fails + rep("amdahl.parallel", pt_eq(par_amdahl_q8(300, 4), 0 - 1))
+
+when fails == 0 {
+  show "parallel-done"
+}

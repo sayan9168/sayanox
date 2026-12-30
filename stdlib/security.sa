@@ -1,0 +1,741 @@
+// stdlib/security.sa -- secret handling, key derivation and input guards
+// (prefix `sec_`), built on stdlib/crypto.sa.
+//
+// WHAT THIS IS: the small set of decisions an application has to get right
+// around a secret, expressed as pure functions so they can be tested and
+// pinned:
+//   * comparison that does not leak where two values first differ
+//     (sec_ct_eq_hex, sec_ct_eq_list);
+//   * a password/key derivation function (PBKDF2-HMAC-SHA256, RFC 8018
+//     section 5.2) with an honest iteration parameter;
+//   * a deterministic token derivation from caller-supplied entropy
+//     (sec_token_hex) -- this module never reads /dev/urandom itself, because
+//     a pure function is what every backend can run and what a test can pin;
+//   * redaction for logs (sec_redact_line, sec_redact_hex);
+//   * structural guards: relative-path traversal (sec_path_safe,
+//     sec_path_join), header injection (sec_header_safe), URL/allowlist
+//     matching (sec_host_allowed), and a documented password policy
+//     (sec_password_score / sec_password_ok).
+//
+// WHAT THIS IS NOT: it is not a TLS stack, a certificate parser, a signature
+// scheme, a key store, an OS sandbox, or a source of randomness. It cannot
+// make a weak password strong, and the guards are syntactic: sec_path_safe
+// rejects a traversal *shape*, it does not resolve symlinks, and
+// sec_host_allowed compares text, so a resolver-level attack is out of scope.
+// sec_password_score is a documented rule set, not a zxcvbn-style model.
+//
+// HONEST LIMITS of the primitives: SHA-256/HMAC are the portable reference
+// implementations in stdlib/crypto.sa, so they are NOT constant time
+// internally; sec_ct_eq_* removes the early exit from the *comparison*, which
+// is the part an attacker usually measures over a network. PBKDF2 here costs
+// about 0.2 ms per iteration, so iteration counts in the hundreds of
+// thousands (what a real password store uses) take minutes: the cap is
+// sec_pbkdf2_max_iter() and the caller must choose. Timing numbers are from
+// the C and native lanes; seed-min is an interpreter and is slower.
+
+use "stdlib/crypto.sa"
+
+// ---------------------------------------------------------------------------
+// Local helpers (this module defines only its own sec_ names)
+// ---------------------------------------------------------------------------
+
+// Copy bytes [a, b) of a string.
+make sec_slice(s: str, a: num, b: num) -> str {
+  when a < 0 or b > len(s) or a > b {
+    give ""
+  }
+  hold out = ""
+  hold i = a
+  while i < b {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// Decimal text of a non-negative integer.
+make sec_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Lowercase one ASCII letter.
+make sec_lower(c: num) -> num {
+  when c >= 65 and c <= 90 {
+    give c + 32
+  }
+  give c
+}
+
+// Case-insensitive prefix test.
+make sec_starts_ci(text: str, part: str) -> num {
+  when len(text) < len(part) {
+    give 0
+  }
+  hold i = 0
+  while i < len(part) {
+    when sec_lower(sx_index(text, i)) != sec_lower(sx_index(part, i)) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Case-insensitive whole-string equality.
+make sec_eq_ci(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sec_lower(sx_index(a, i)) != sec_lower(sx_index(b, i)) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when the string ends with the given text.
+make sec_ends_with(s: str, part: str) -> num {
+  when len(s) < len(part) {
+    give 0
+  }
+  hold at = len(s) - len(part)
+  hold i = 0
+  while i < len(part) {
+    when sx_index(s, at + i) != sx_index(part, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Exact floor of a non-negative double (`%` truncates both operands here).
+make sec_floor(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Ceiling of n / d for non-negative integers.
+make sec_ceil_div(n: num, d: num) -> num {
+  when d <= 0 {
+    give 0
+  }
+  hold q = (n - (n % d)) / d
+  when n % d != 0 {
+    q = q + 1
+  }
+  give q
+}
+
+// ---------------------------------------------------------------------------
+// Limits
+// ---------------------------------------------------------------------------
+
+make sec_pbkdf2_max_iter() -> num {
+  give 100000
+}
+
+make sec_pbkdf2_max_len() -> num {
+  give 64
+}
+
+make sec_max_secret() -> num {
+  give 4096
+}
+
+// ---------------------------------------------------------------------------
+// Comparison
+// ---------------------------------------------------------------------------
+
+// 1 when two byte lists are equal, looked at in full either way. Lengths are
+// compared directly: the length of a secret is not normally the secret.
+make sec_ct_eq_list(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold diff = 0
+  hold i = 0
+  while i < len(a) {
+    hold d = a[i] - b[i]
+    when d != 0 {
+      diff = diff + 1
+    }
+    i = i + 1
+  }
+  when diff == 0 {
+    give 1
+  }
+  give 0
+}
+
+// 1 when two hex strings are equal, without an early exit.
+make sec_ct_eq_hex(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold diff = 0
+  hold i = 0
+  while i < len(a) {
+    hold ca = sec_lower(sx_index(a, i))
+    hold cb = sec_lower(sx_index(b, i))
+    when ca != cb {
+      diff = diff + 1
+    }
+    i = i + 1
+  }
+  when diff == 0 {
+    give 1
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// PBKDF2-HMAC-SHA256 (RFC 8018)
+// ---------------------------------------------------------------------------
+
+// Big-endian 32-bit block index.
+make sec_be32(v: num) -> list {
+  hold b0 = (v - (v % 16777216)) / 16777216 % 256
+  hold b1 = (v - (v % 65536)) / 65536 % 256
+  hold b2 = (v - (v % 256)) / 256 % 256
+  hold b3 = v % 256
+  give [b0, b1, b2, b3]
+}
+
+// PBKDF2-HMAC-SHA256 over byte lists; [] when an argument is refused
+// (iterations outside 1..sec_pbkdf2_max_iter(), dklen outside
+// 1..sec_pbkdf2_max_len(), or a value that is not a byte).
+make sec_pbkdf2_raw(pass: list, salt: list, iterations: num, dklen: num) -> list {
+  when iterations < 1 or iterations > sec_pbkdf2_max_iter() {
+    give []
+  }
+  when iterations != sec_floor(iterations) {
+    give []
+  }
+  when dklen < 1 or dklen > sec_pbkdf2_max_len() {
+    give []
+  }
+  when dklen != sec_floor(dklen) {
+    give []
+  }
+  hold i = 0
+  while i < len(pass) {
+    when pass[i] < 0 or pass[i] > 255 {
+      give []
+    }
+    i = i + 1
+  }
+  i = 0
+  while i < len(salt) {
+    when salt[i] < 0 or salt[i] > 255 {
+      give []
+    }
+    i = i + 1
+  }
+  hold out = []
+  hold blocks = sec_ceil_div(dklen, 32)
+  hold block = 1
+  while block <= blocks {
+    hold msg = []
+    i = 0
+    while i < len(salt) {
+      msg = push(msg, salt[i])
+      i = i + 1
+    }
+    hold idx = sec_be32(block)
+    i = 0
+    while i < 4 {
+      msg = push(msg, idx[i])
+      i = i + 1
+    }
+    hold u = cx_hmac_raw(pass, msg)
+    hold acc = []
+    i = 0
+    while i < len(u) {
+      acc = push(acc, u[i])
+      i = i + 1
+    }
+    hold round = 1
+    while round < iterations {
+      u = cx_hmac_raw(pass, u)
+      i = 0
+      while i < len(u) {
+        acc[i] = cx_xor8(acc[i], u[i])
+        i = i + 1
+      }
+      round = round + 1
+    }
+    i = 0
+    while i < len(acc) and len(out) < dklen {
+      out = push(out, acc[i])
+      i = i + 1
+    }
+    block = block + 1
+  }
+  give out
+}
+
+// PBKDF2 over text, as lowercase hex; "" when refused.
+make sec_pbkdf2_hex(pass: str, salt: str, iterations: num, dklen: num) -> str {
+  hold raw = sec_pbkdf2_raw(cx_bytes(pass), cx_bytes(salt), iterations, dklen)
+  when len(raw) == 0 {
+    give ""
+  }
+  give cx_hex(raw)
+}
+
+// ---------------------------------------------------------------------------
+// Token derivation from caller-supplied entropy
+// ---------------------------------------------------------------------------
+
+// Derive `nbytes` (1..64) of token material from an entropy byte list. The
+// output is HMAC-SHA256(entropy, "sayanox-token" || counter) blocks, so the
+// same entropy always gives the same token and a test can pin it. `entropy`
+// must be at least 16 bytes: this function cannot create entropy, only stretch
+// what the caller already has (read /dev/urandom, not a timestamp).
+make sec_token_raw(entropy: list, nbytes: num) -> list {
+  when len(entropy) < 16 or nbytes < 1 or nbytes > 64 {
+    give []
+  }
+  when nbytes != sec_floor(nbytes) {
+    give []
+  }
+  hold label = cx_bytes("sayanox-token")
+  hold out = []
+  hold counter = 0
+  while len(out) < nbytes {
+    hold msg = []
+    hold i = 0
+    while i < len(label) {
+      msg = push(msg, label[i])
+      i = i + 1
+    }
+    i = 0
+    while i < len(entropy) {
+      msg = push(msg, entropy[i])
+      i = i + 1
+    }
+    msg = push(msg, counter)
+    hold block = cx_hmac_raw(entropy, msg)
+    i = 0
+    while i < len(block) and len(out) < nbytes {
+      out = push(out, block[i])
+      i = i + 1
+    }
+    counter = counter + 1
+  }
+  give out
+}
+
+// Token as lowercase hex; "" when refused.
+make sec_token_hex(entropy: list, nbytes: num) -> str {
+  hold raw = sec_token_raw(entropy, nbytes)
+  when len(raw) == 0 {
+    give ""
+  }
+  give cx_hex(raw)
+}
+
+// ---------------------------------------------------------------------------
+// Redaction for logs
+// ---------------------------------------------------------------------------
+
+// 1 when the value after any of the given names should be treated as secret,
+// looking at `name=`, `name: `, `name = ` and quoted forms case-insensitively.
+make sec_name_at(text: str, at: num, name: str) -> num {
+  when at + len(name) > len(text) {
+    give 0
+  }
+  hold i = 0
+  while i < len(name) {
+    when sec_lower(sx_index(text, at + i)) != sec_lower(sx_index(name, i)) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Redact the value that follows one name in a line.
+make sec_redact_one(text: str, name: str) -> str {
+  hold n = len(text)
+  hold i = 0
+  hold cut_at = 0 - 1
+  hold sep_at = 0 - 1
+  while i + len(name) <= n {
+    when sec_name_at(text, i, name) == 1 {
+      hold after = i + len(name)
+      hold j = after
+      while j < n and (sx_index(text, j) == 32 or sx_index(text, j) == 9) {
+        j = j + 1
+      }
+      when j < n {
+        hold c = sx_index(text, j)
+        when c == 61 or c == 58 {
+          cut_at = j + 1
+          sep_at = j
+        }
+      }
+    }
+    i = i + 1
+  }
+  when cut_at < 0 {
+    give text
+  }
+  // Skip the separator, spaces and one optional quote.
+  hold start = cut_at
+  while start < n and (sx_index(text, start) == 32 or sx_index(text, start) == 9) {
+    start = start + 1
+  }
+  hold quote = 0
+  when start < n {
+    hold q = sx_index(text, start)
+    when q == 34 or q == 39 {
+      quote = q
+      start = start + 1
+    }
+  }
+  when start >= n {
+    give text
+  }
+  hold stop = start
+  when quote != 0 {
+    while stop < n and sx_index(text, stop) != quote {
+      stop = stop + 1
+    }
+  } otherwise {
+    hold scanning = 1
+    while stop < n and scanning == 1 {
+      hold d = sx_index(text, stop)
+      when d == 32 or d == 9 or d == 44 or d == 59 {
+        scanning = 0
+      } otherwise {
+        stop = stop + 1
+      }
+    }
+  }
+  hold out = sec_slice(text, 0, start)
+  out = concat(out, "***")
+  give concat(out, sec_slice(text, stop, n))
+}
+
+// Replace the characters after a name/value separator with "***".
+// `names` is comma separated (for example "password,token,api_key,secret").
+// Text that does not contain a listed name is returned unchanged.
+make sec_redact_line(text: str, names: str) -> str {
+  hold out = text
+  hold pos = 0
+  while pos < len(names) {
+    hold start = pos
+    while pos < len(names) and sx_index(names, pos) != 44 {
+      pos = pos + 1
+    }
+    hold name = sec_slice(names, start, pos)
+    pos = pos + 1
+    while len(name) > 0 and sx_index(name, 0) == 32 {
+      name = sec_slice(name, 1, len(name))
+    }
+    when len(name) > 0 {
+      out = sec_redact_one(out, name)
+    }
+  }
+  give out
+}
+
+// Show the first `keep` characters of a hex value and its length, never the
+// rest. `keep` is clamped to 0..16 and cannot reach the whole value.
+make sec_redact_hex(value: str, keep: num) -> str {
+  hold k = keep
+  when k < 0 {
+    k = 0
+  }
+  when k > 16 {
+    k = 16
+  }
+  hold n = len(value)
+  hold shown = k * 2
+  when shown > n {
+    shown = n
+  }
+  hold out = sec_slice(value, 0, shown)
+  out = concat(out, "...")
+  give concat(out, concat("(", concat(sec_istr(n), " hex)")))
+}
+
+// ---------------------------------------------------------------------------
+// Structural guards
+// ---------------------------------------------------------------------------
+
+// 1 when a relative path is safe to join under a fixed base: non-empty, at
+// most 1024 bytes, no NUL/control character, not absolute, no backslash, and
+// no "." or ".." component. This is a shape test, not a resolver: it says
+// nothing about symlinks or case-insensitive filesystems.
+make sec_path_safe(rel: str) -> num {
+  when len(rel) == 0 or len(rel) > 1024 {
+    give 0
+  }
+  when sx_index(rel, 0) == 47 {
+    give 0
+  }
+  hold i = 0
+  while i < len(rel) {
+    hold c = sx_index(rel, i)
+    when c < 32 or c == 127 or c == 92 {
+      give 0
+    }
+    i = i + 1
+  }
+  hold pos = 0
+  while pos <= len(rel) {
+    hold start = pos
+    while pos < len(rel) and sx_index(rel, pos) != 47 {
+      pos = pos + 1
+    }
+    hold part = sec_slice(rel, start, pos)
+    when string_eq(part, ".") == 1 or string_eq(part, "..") == 1 {
+      give 0
+    }
+    pos = pos + 1
+  }
+  give 1
+}
+
+// Join a safe relative path under a base. "" when the relative path is
+// refused or the base is empty.
+make sec_path_join(base: str, rel: str) -> str {
+  when len(base) == 0 {
+    give ""
+  }
+  when sec_path_safe(rel) == 0 {
+    give ""
+  }
+  when sec_ends_with(base, "/") == 1 {
+    give concat(base, rel)
+  }
+  give concat(base, concat("/", rel))
+}
+
+// 1 when a value can be put in an HTTP header without splitting it: no CR,
+// LF, TAB or other control character, at most 4096 bytes. A Sayanox string is
+// a C string, so it cannot carry a NUL byte at all -- the check below covers
+// every control byte a string can actually hold.
+make sec_header_safe(value: str) -> num {
+  when len(value) > 4096 {
+    give 0
+  }
+  hold i = 0
+  while i < len(value) {
+    hold c = sx_index(value, i)
+    when c < 32 or c == 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when every character is an ASCII digit.
+make sec_digits_ok(s: str) -> num {
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 48 or c > 57 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Host of an http/https URL, lowercased, without a port; "" when the URL is
+// refused (wrong scheme, missing host, userinfo, whitespace).
+make sec_url_host(url: str) -> str {
+  hold n = len(url)
+  hold scheme = 0
+  when n > 7 and sec_starts_ci(url, "http://") == 1 {
+    scheme = 7
+  }
+  when n > 8 and sec_starts_ci(url, "https://") == 1 {
+    scheme = 8
+  }
+  when scheme == 0 {
+    give ""
+  }
+  hold i = scheme
+  hold host = ""
+  hold done = 0
+  while i < n and done == 0 {
+    hold c = sx_index(url, i)
+    when c == 47 or c == 63 or c == 35 {
+      done = 1
+    } otherwise {
+      when c == 64 {
+        give ""
+      }
+      when c < 33 or c > 126 {
+        give ""
+      }
+      host = concat(host, chr(sec_lower(c)))
+      i = i + 1
+    }
+  }
+  hold colon = -1
+  hold j = 0
+  while j < len(host) {
+    when sx_index(host, j) == 58 {
+      colon = j
+    }
+    j = j + 1
+  }
+  when colon >= 0 {
+    hold port = sec_slice(host, colon + 1, len(host))
+    when len(port) == 0 or sec_digits_ok(port) == 0 {
+      give ""
+    }
+    host = sec_slice(host, 0, colon)
+  }
+  when len(host) == 0 {
+    give ""
+  }
+  give host
+}
+
+// 1 when the URL is an http/https URL whose host appears exactly in a
+// comma-or-newline separated allowlist. A userinfo "@" and a host that only
+// suffix-matches are refused, so "evil-example.com" never matches
+// "example.com".
+make sec_host_allowed(url: str, allow: str) -> num {
+  hold host = sec_url_host(url)
+  when len(host) == 0 {
+    give 0
+  }
+  hold pos = 0
+  while pos < len(allow) {
+    hold start = pos
+    while pos < len(allow) and sx_index(allow, pos) != 44 and sx_index(allow, pos) != 10 {
+      pos = pos + 1
+    }
+    hold item = sec_slice(allow, start, pos)
+    pos = pos + 1
+    while len(item) > 0 and (sx_index(item, len(item) - 1) == 32 or sx_index(item, len(item) - 1) == 13) {
+      item = sec_slice(item, 0, len(item) - 1)
+    }
+    while len(item) > 0 and sx_index(item, 0) == 32 {
+      item = sec_slice(item, 1, len(item))
+    }
+    when len(item) > 0 and sec_eq_ci(item, host) == 1 {
+      give 1
+    }
+  }
+  give 0
+}
+
+// 1 when the password is one of the few shapes this rule set refuses outright.
+make sec_common_password(pw: str) -> num {
+  hold bad = "password,123456,12345678,qwerty,letmein,admin,welcome,monkey,dragon,iloveyou,abc123,password1,111111,000000,sayanox"
+  hold pos = 0
+  while pos < len(bad) {
+    hold start = pos
+    while pos < len(bad) and sx_index(bad, pos) != 44 {
+      pos = pos + 1
+    }
+    hold item = sec_slice(bad, start, pos)
+    pos = pos + 1
+    when len(item) > 0 and sec_eq_ci(item, pw) == 1 {
+      give 1
+    }
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// Password policy (documented rules, not a strength oracle)
+// ---------------------------------------------------------------------------
+
+// Score 0..4. +1 for length >= 12, +1 for >= 16, +1 for two of
+// {lower, upper, digit, symbol}, +1 for containing none of a small
+// common-password list. An empty or over-long (>4096) password scores 0.
+make sec_password_score(pw: str) -> num {
+  when len(pw) == 0 or len(pw) > sec_max_secret() {
+    give 0
+  }
+  hold score = 0
+  when len(pw) >= 12 {
+    score = score + 1
+  }
+  when len(pw) >= 16 {
+    score = score + 1
+  }
+  hold kinds = 0
+  hold lower = 0
+  hold upper = 0
+  hold digit = 0
+  hold symbol = 0
+  hold i = 0
+  while i < len(pw) {
+    hold c = sx_index(pw, i)
+    when c >= 97 and c <= 122 {
+      lower = 1
+    }
+    when c >= 65 and c <= 90 {
+      upper = 1
+    }
+    when c >= 48 and c <= 57 {
+      digit = 1
+    }
+    when c >= 33 and c <= 126 and (c < 48 or (c > 57 and c < 65) or (c > 90 and c < 97) or c > 122) {
+      symbol = 1
+    }
+    i = i + 1
+  }
+  kinds = lower + upper + digit + symbol
+  when kinds >= 2 {
+    score = score + 1
+  }
+  when sec_common_password(pw) == 0 {
+    score = score + 1
+  }
+  give score
+}
+
+// 1 when the password reaches `minlen` (>= 12) and scores at least 3.
+make sec_password_ok(pw: str, minlen: num) -> num {
+  hold need = minlen
+  when need < 12 {
+    need = 12
+  }
+  when len(pw) < need {
+    give 0
+  }
+  when sec_password_score(pw) >= 3 {
+    give 1
+  }
+  give 0
+}

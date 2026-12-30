@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **136** Sayanox files directly under `stdlib/`:
-**95 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **150** Sayanox files directly under `stdlib/`:
+**109 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -18,8 +18,13 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | Module | Contract | One exact maintained reference |
 | --- | --- | --- |
 | `stdlib/ai.sa` | flat matrices, regression and one-hidden-layer training, dense inference, activations, metrics, normalization and nearest-neighbour primitives | `selfhost/stdlib_hash_test.sa` |
+| `stdlib/android.sa` | Android packaging and debug helpers (`ax_*`): package/version/SDK/permission validators (`ax_package_ok`, `ax_version_code_ok` 1..2100000000, `ax_version_name_ok` 1..64 printable bytes, `ax_sdk_ok` 21..35, `ax_perm_ok` with an upper-case capability segment, `ax_version_cmp`) and NDK naming for arm64-v8a/armeabi-v7a/x86_64/x86 (`ax_abi_ok`, `ax_abi_triple`, `ax_abi_min_sdk`, `ax_abi_lib`); JNI symbols with the `_1`/`_00024`/`_2`/`_3` escapes (`ax_mangle`, `ax_jni_symbol`), type codes 1-11 into descriptors (`ax_type_desc`, `ax_jni_sig`, `ax_jni_sig_ok`); base-128 varints and length-delimited fields (`ax_varint`, `ax_pb_bytes`, `ax_pb_varint`, `ax_bundle_version`, `ax_bundle_config` = `Bundletool{version 1.15.6}`); JDWP framing (`ax_jdwp_handshake`, `ax_jdwp_packet`, `ax_jdwp_reply`, `ax_jdwp_ok`); a binary AXML writer with the UTF-8 string pool and the seven `android:name`/`label`/`hasCode`/`package`/`minSdkVersion`/`targetSdkVersion`/`versionCode`-`versionName` resource IDs (`ax_pool`, `ax_resmap`, `ax_start_tag`, `ax_end_tag`, `ax_ns_chunk`, `ax_axml_ok`, `ax_manifest`: manifest + uses-sdk + application with `hasCode=false` + up to three uses-permission); and stored-DEFLATE ZIP writing (`ax_local`, `ax_central`, `ax_eocd`, `ax_zip1`, `ax_zip2`, `ax_zip_ok`, `ax_apk`, `ax_aab`, DOS date 1980-01-01); output byte-verified against an independent XML/ZIP reader, no signing, no DEX, no bundletool | `selfhost/stdlib_android_test.sa` |
 | `stdlib/ascii.sa` | ASCII classification, byte-wise case conversion and identifier validation | `selfhost/stdlib_text_test.sa` |
+| `stdlib/audio.sa` | RIFF/WAVE PCM codec and integer DSP (`au_*`): strict `fmt `/`data` walk for format tag 1, 8/16/24/32-bit, 1-2 channels, 8000-192000 Hz, `au_wav_info`/`au_wav_samples`/`au_wav_build`/`au_duration_ms`; sample ops `au_peak`, `au_rms`, `au_scale`, `au_clip`, `au_gain`, `au_normalize`, `au_mix`, `au_fade_in`/`au_fade_out`, `au_mono`/`au_to_stereo`, `au_reverse`, `au_concat`, `au_silence`, linear `au_resample`; byte-exact builder pinned against an independent RIFF writer, 1 MiB / 262144-frame caps | `selfhost/stdlib_audio_test.sa` |
 | `stdlib/base32.sa` | RFC 4648 base32 codec (`b32_*`) for byte lists and NUL-free strings; canonical padding/pad-bit validation, case-insensitive decode, `b32_valid` separates failure from empty text | `selfhost/stdlib_library_pack_base32_test.sa` |
+| `stdlib/camera.sa` | capture pipeline over `stdlib/canvas.sa` (`cm_*`): RAW Bayer planes with the four colour-filter arrangements (`cm_plane_ok`, `cm_at`, `cm_cell_colours`, `cm_cell_avg`) and honest 2x2 binning demosaic (`cm_demosaic`, one output pixel per cell), 8.8 fixed-point `cm_log2_q8`, exposure `cm_ev100_tenths`/`cm_ev100_whole` (f-number in tenths, shutter in microseconds, ISO), pinned Kelvin white-balance table `cm_kelvin_r`/`cm_kelvin_b` with `cm_white_balance`/`cm_balance_kelvin`, metering and one-step auto exposure (`cm_luma_mean`, `cm_ae_gain`, `cm_ae_step`) with a 0.25x-4.00x gain window, and letterbox framing (`cm_aspect_ok`, `cm_fit`); 256x256 plane cap, odd planes refused; no device I/O, no V4L2/DirectShow/AVFoundation, no JPEG/HEIF/RAW demux, no autofocus or rolling-shutter model | `selfhost/stdlib_camera_test.sa` |
+| `stdlib/canvas.sa` | RGBA raster canvas, drawing and image output (`cv_*`): `cv_new`/`cv_ok`/`cv_get`/`cv_set`, `cv_fill`, `cv_hline`/`cv_vline`, `cv_rect`/`cv_rect_outline`, Bresenham `cv_line`, `cv_circle`/`cv_circle_outline`, `cv_blend`, `cv_blit`, `cv_gradient_v`, `cv_invert`/`cv_gray`, `cv_flip_h`, `cv_scale`, `cv_crc32`/`cv_adler32`, and `cv_png` (8-bit RGBA, stored-DEFLATE zlib) plus `cv_ppm` (P6); 256x256 cap, integer-only pixels, PNG bytes pinned against an independent encoder that decodes back to the same pixels | `selfhost/stdlib_canvas_test.sa` |
+| `stdlib/bluetooth.sa` | BLE wire helpers (`ble_*`): six-octet device addresses (`ble_addr_ok`, `ble_addr_str`/`ble_addr_of` in either case), canonical 128-bit text for 16-bit SIG UUIDs, the link-layer CRC-24 (init 0x555555, poly 0x00065B, pinned vectors), legacy advertising payloads as AD structures (`ble_ad_flags`/`ble_ad_name`/`ble_ad_service`/`ble_ad_tx`, `ble_adv_build`, strict `ble_adv_ok` with padding only at the end, `ble_ad_find`/`ble_ad_count`), ATT MTU fragmentation (`ble_mtu_ok`, `ble_chunk_size`, `ble_chunk_count`, `ble_chunk`), connection-parameter validation including the 2x(1+latency) supervision rule (`ble_params_ok`), an integer RSSI path-loss distance in centimetres with a pinned Q8 fractional table, a six-digit passkey derivation and flat GATT handle tables (`ble_gatt_lookup`, `ble_gatt_table_ok`); no HCI transport, no GAP/GATT state machine, no pairing protocol, no L2CAP or extended advertising | `selfhost/stdlib_bluetooth_test.sa` |
 | `stdlib/bytes.sa` | byte buffers, hex/Base64 codecs, endian integer packing and CRC-16/CCITT-FALSE (`sbytes_*`) | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/channel.sa` | spawn-framed byte channels (`chan_*`): `chan_create`/`chan_send`/`chan_recv`/`chan_close` over `/bin/cat` with `<n>\n` framing, size clamp and handle/zero-size refusals; no poll, timeout or partial reads | `selfhost/stdlib_channel_test.sa` |
 | `stdlib/cli.sa` | packed command-line flag, option and positional-argument parsing (`scli_*`) | `selfhost/stdlib_extended_test.sa` |
@@ -29,6 +34,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/csv_stream.sa` | incremental RFC 4180 reading (`cs_*`) over `stdlib/csv.sa`: `cs_feed`/`cs_feed_d` take a chunk and return the status, the leftover state and the completed rows, so memory is bounded by the longest record instead of the document; quoted CRLF and doubled quotes may be split across any chunk boundary, CRLF and bare LF terminate identically, `cs_flush` refuses an unterminated quoted field instead of inventing a record, and a record past `cs_max_bytes()` (64 KiB) is refused rather than buffered without bound | `selfhost/stdlib_csv_stream_test.sa` |
 | `stdlib/csv_table.sa` | whole CSV documents, validated packed tables, updates, filtering and projection; `ct_parse_d`/`ct_write_d` read and write any supported delimiter | `selfhost/stdlib_csv_dialect_test.sa` |
 | `stdlib/data_toolkit.sa` | bounded header-based CSV analysis composed from CSV tables/queries, exact decimals, JSON writer and UTF-8 ([guide](DATA_TOOLKIT.md)) | `selfhost/stdlib_data_toolkit_test.sa` |
+| `stdlib/database.sa` | storage-engine internals (`db_*`): slotted pages as `[capacity, key, value, ...]` with sorted keys, binary-searched `db_page_find`/`db_page_get`, status-first `db_page_put`/`db_page_del` (insert, replace, remove, absent, refused), `db_page_split` at the median with `db_split_mid`/`db_split_left`/`db_split_right`, and a printed byte model (`db_page_used`, `db_page_free`, `db_page_fits`, `db_page_fill` against a 4096-byte page); a checksummed four-number write-ahead log with `db_wal_append`, `db_wal_ok`, `db_wal_broken` and `db_wal_replay`; and conflict serializability (`db_serializable`, `db_conflict_count`) delegating cycle detection to `stdlib/parallel.sa`; no file I/O, mmap, fsync, B+tree, buffer pool, MVCC or recovery protocol | `selfhost/stdlib_database_test.sa` |
 | `stdlib/datetime.sa` | proleptic Gregorian calendar: `dt_is_leap`, `dt_days_in_month`, `dt_valid`, `dt_jdn`, `dt_from_jdn`, `dt_weekday`, `dt_weekday_name`, `dt_month_name`, `dt_day_of_year`, `dt_days_between`, `dt_add_days`, `dt_format`, `dt_parse`, `dt_istr` | `selfhost/stdlib_datetime_test.sa` |
 | `stdlib/decimal.sa` | exact, bounded decimal-string arithmetic: validation, normalization, comparison predicates, add/sub/mul/div, rounding, `abs`/`sign`/`min`/`max`, `trunc`/`floor`/`ceil`, `mod`, integer `pow`, and fixed-point formatting (`dec_to_fixed`) | `selfhost/stdlib_decimal_mature_test.sa` |
 | `stdlib/deque.sa` | persistent fixed-capacity numeric ring deque (`Deque`, `DequePop`) | `selfhost/stdlib_vnext_test.sa` |
@@ -60,7 +66,9 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/math_adv.sa` | complex (`ma_cadd`/`ma_cmul`), matrix (`ma_mmul`, `ma_transpose`, `ma_mdet2`, `ma_mat_inv2`) and statistics (`ma_mean`, `ma_median`, `ma_stddev`); integers in, division truncates toward zero, stddev integer-scaled | `selfhost/stdlib_math_adv_test.sa` |
 | `stdlib/money.sa` | exact decimal money helpers (`mo_*`) over `stdlib/decimal.sa`: packed amount lists, sum, largest-remainder allocation/split, tax/discount/rate rounding; never converts amounts through IEEE doubles | `selfhost/stdlib_library_pack_money_test.sa` |
 | `stdlib/net.sa` | strict IPv4/CIDR/hostname helpers plus bounded literal-IPv4 TCP/UDP sockets (`net_tcp_*`, `net_udp_*`, `net_socket_*`); process-backed API and Linux/Python capability boundary documented below | `selfhost/stdlib_net_socket_test.sa` |
+| `stdlib/notify.sa` | notification payload decisions (`nt_*`): title/body/tag validation and space collapsing (`nt_text_ok`, `nt_trim`, `nt_collapse`), the five levels and their names (`nt_priority_ok`, `nt_priority_name`/`nt_priority_of`, `nt_interrupts`), a one-line `1|priority|tag|title|body` record with escape-aware `nt_escape`/`nt_unescape`, `nt_record`/`nt_field`/`nt_parse_ok`/`nt_record_priority`, `{key}` template rendering, quiet hours (`nt_quiet_hour`, `nt_may_show`), a fixed-window limiter (`nt_window_hit`, `nt_rate_ok`), a djb2-style 32-bit dedup key and `nt_group_label`; no APNs/FCM/WebPush envelope, no channels, badges or receipts, no clock and no persistence | `selfhost/stdlib_notify_test.sa` |
 | `stdlib/num_util.sa` | 17 untyped numeric helpers (`nu_trunc`, `nu_floor`, `nu_ceil`, `nu_round`, `nu_frac`, `nu_min`, `nu_max`, `nu_mod_pos`, `nu_int_div`, `nu_wrap`, `nu_map_range`, `nu_avg`, `nu_median3`, `nu_pi`, `nu_deg2rad`, `nu_rad2deg`, `nu_turn`) | `selfhost/stdlib_modules_test.sa` |
+| `stdlib/parallel.sa` | deterministic concurrency control (`par_*`): a recursive mutex (`par_mutex_lock`/`unlock`/`free`), a writer-preferred read/write lock (`par_rw_read_try`/`write_try`/`unread`/`unwrite`), a counting semaphore with waiter hand-off, a reusable barrier and a countdown latch, all as pure `[status, ...state]` transitions on flat number lists; wait-for deadlock analysis (`par_waits`, `par_reach` Warshall closure, `par_deadlock`, `par_deadlock_size`); work-stealing policy (`par_steal_ok`/`par_steal_count`), earliest-deadline-first selection with tie-breaking (`par_edf_next`, `par_edf_late`), capped exponential backoff, pool sizing and the Amdahl ceiling in Q8 (`par_amdahl_q8`); no OS mutex, futex, fence or atomic, and no progress guarantee | `selfhost/stdlib_parallel_test.sa` |
 | `stdlib/path.sa` | lexical POSIX path normalization, joining and component extraction (`spath_*`); no filesystem access | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/process.sa` | shell-backed processes (`process_spawn`, `process_wait`, `process_kill`): pidfile spawn over `/bin/sh`, bounded liveness polling, signal range 1..64; exit status not captured for non-child jobs | `selfhost/stdlib_process_test.sa` |
 | `stdlib/pubkey.sa` | Curve25519 Schnorr-SHA256 key generation, signing and verification (`pk_*`) with domain separation and bounded 16-bit limbs; mathematical construction is documented, not an independent security audit | `selfhost/stdlib_pubkey_test.sa` |
@@ -68,6 +76,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/regex.sa` | bounded byte-oriented regular expressions (`rx_*`): literals, `.`, ASCII classes and ranges with the `\d`/`\w`/`\s` complements, `\xHH` and control escapes, capturing and `(?:` non-capturing groups, alternation, greedy and lazy `*` `+` `?` `{m}` `{m,}` `{m,n}`, and the `^` `$` `\A` `\Z` `\b` `\B` anchors; `rx_find`/`rx_span`/`rx_groups`/`rx_group`/`rx_text`/`rx_match`/`rx_full`/`rx_search`/`rx_find_all`/`rx_count`/`rx_replace`/`rx_replace_first`/`rx_escape`; Python `re` preference order in `re.ASCII` mode over bytes, with stated limits (200-byte pattern, 1024-byte subject, 16 groups, 256 matches, per-attempt step budget). Backreferences, lookaround, inline flags, possessive quantifiers, POSIX classes and an unbounded repetition of an empty-matching body are refused, not guessed at | `selfhost/stdlib_regex_test.sa` |
 | `stdlib/result.sa` | explicit numeric success/error results with validation, fallback and replacement helpers | `selfhost/stdlib_library_pack_intmath_test.sa` |
 | `stdlib/running.sa` | prefix minima/maxima and consecutive differences of numeric lists | `selfhost/stdlib_text_test.sa` |
+| `stdlib/security.sa` | secret-handling decisions (`sec_*`) over `stdlib/crypto.sa`: `sec_ct_eq_list`/`sec_ct_eq_hex` (no early exit), PBKDF2-HMAC-SHA256 `sec_pbkdf2_raw`/`sec_pbkdf2_hex` (1-100000 iterations, 1-64 byte output, RFC 7914 vector), `sec_token_raw`/`sec_token_hex` (HMAC-SHA256 label chain over caller entropy, >=16 bytes), `sec_redact_line`/`sec_redact_hex`, and the structural guards `sec_path_safe`/`sec_path_join`, `sec_header_safe`, `sec_url_host`/`sec_host_allowed`, `sec_password_score`/`sec_password_ok`; no TLS, no signature scheme, no randomness source | `selfhost/stdlib_security_test.sa` |
 | `stdlib/semver.sa` | Semantic Versioning 2.0.0 (`sv_valid`, `sv_major`, `sv_minor`, `sv_patch`, `sv_prerelease`, `sv_build`, `sv_cmp`, `sv_eq`, `sv_lt`, `sv_gt`, `sv_lte`, `sv_gte`, `sv_to_str`; prerelease precedence, numeric identifiers without leading zeros, build metadata ignored, 128-byte cap, 2147483647 field cap) | `selfhost/stdlib_semver_test.sa` |
 | `stdlib/set.sa` | persistent strictly-ascending numeric set (`set_*`): membership by binary search, add/remove, union/intersect/difference/symmetric difference, subset/equality, min/max; cap 4096, invalid input returns `[]` | `selfhost/stdlib_library_pack_set_test.sa` |
 | `stdlib/signal.sa` | trap-backed signal registration (`signal_set`, `signal_ignore`) for signals 1..64 (SIGKILL/SIGSTOP refused): shell trap markers with fractional-signal refusal; handlers run via the shell, not in-process C | `selfhost/stdlib_signal_test.sa` |
@@ -104,11 +113,16 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/url.sa` | percent-encoding/decoding (`surl_encode`, `surl_decode`, `surl_decode_ok`) and packed query strings (`surl_query_parse`, `surl_query_write`, `surl_query_push`, `surl_query_count`, `surl_query_key`, `surl_query_value`, `surl_query_get`, `surl_query_has`, `surl_query_empty`) | `selfhost/stdlib_url_test.sa` |
 | `stdlib/usentence.sa` | Unicode 17.0.0 sentence segmentation (`usb_*`) after `stdlib/utf8.sa`: UAX #29 rev 47 default SB1–SB11/SB998 state machine, 15 classes and 2,495 merged property ranges, scalar/UTF-8 boundary lists, count, ordinal start/end, at/slice/take/drop; up to 4,096 scalars, NUL only in scalar lists; no CLDR abbreviations or locale tailoring | `selfhost/stdlib_usentence_test.sa` |
 | `stdlib/utext.sa` | code-point-aware text (`ut_*`) over `stdlib/utf8.sa`: length, at/slice/take/drop, reverse, ASCII-only case mapping, exact Unicode `White_Space` trimming, non-splitting truncation, search/count/prefix/suffix; code points not graphemes, no normalization or display width | `selfhost/stdlib_utext_test.sa` |
+| `stdlib/ui.sa` | the sxui core (`ui_*`): integer UI maths with no window, event loop, font rasteriser or I/O. Rectangles (`ui_rect`, `ui_rect_ok`, `ui_inset`, `ui_inset4`, `ui_center`, `ui_contains`, `ui_intersect`, `ui_is_empty`), weighted splits that always add back up because the last slice takes the remainder (`ui_split_cols`, `ui_split_rows`) and hit testing over a flattened list (`ui_hit`); focus traversal with wrap (`ui_focus_next`) and the button state machine (`ui_button_step`, `ui_button_clicked`, `ui_slider_value`) plus a 44 px pointer target (`ui_target_ok`, `ui_min_target`); integer easing in thousandths (`ui_ease_linear`, `ui_ease_in_quad`, `ui_ease_out_quad`, `ui_ease_in_out_cubic`, `ui_lerp`, `ui_progress`); a monospace metric model with greedy word wrap and ellipsis (`ui_advance`, `ui_line_height`, `ui_text_w`, `ui_cols`, `ui_text_h`, `ui_text_wrap`, `ui_text_ellipsis`); colour parse/format/blend/luma (`ui_colour`, `ui_colour_hex`, `ui_blend`, `ui_luma`, `ui_delta`, `ui_readable` — a channel heuristic, not WCAG maths); and a byte-exact display list of fill/text/line/clip/pop ops (`ui_dl_fill`, `ui_dl_text`, `ui_dl_line`, `ui_dl_clip`, `ui_dl_pop`, `ui_dl_ok`, `ui_dl_ops`) parsed back by an independent reader; drawing itself belongs to `stdlib/canvas.sa` | `selfhost/stdlib_ui_test.sa` |
+| `stdlib/tooling.sa` | developer-tooling primitives (`tl_*`) with no process, filesystem, clock or network: one-byte/two-hex helpers and a byte-wise `tl_text_cmp`; a path glob subset with `*` (never crosses `/`), `**` (crosses `/`), `?`, `[abc]`/`[a-z]`/`[!abc]`/`[^abc]` classes and strict `tl_glob_ok` validation, matched by a bounded backtracking `tl_glob_match`; `sha256sum`-shaped checksum manifests (`tl_manifest_put`/`drop`/`select`/`get`/`find`, strict sorted `tl_manifest_ok`, `tl_manifest_changed`, `tl_stale`); and a unified diff (`tl_diff_text`, LCS edit script with three lines of context, `,count` dropped at 1 and `-0,0` starts, 512-line sides) with a verifying applier (`tl_patch_apply`, `tl_patch_ok`, `tl_refused`) that re-checks every context line and hunk count and never trusts offsets; plus gate text (`tl_status_line`, `tl_verdict`, `tl_exit_code`, `tl_budget_ok`). Diffs are byte-identical to Python `difflib.unified_diff` on the fixture cases and round-trip through an independent reader; no shell expansion, brace sets, escape byte or `\ No newline at end of file` marker | `selfhost/stdlib_tooling_test.sa` |
 | `stdlib/utf8.sa` | strict RFC 3629 UTF-8 codec (`u8_*`): validation, scalar encode/decode, byte-offset ↔ code-point-index navigation, slicing, list/byte round trips, BOM strip, and maximal-subpart repair; refuses overlong forms, surrogates and > U+10FFFF; NUL-free strings, cap 65536 bytes | `selfhost/stdlib_utf8_test.sa` |
 | `stdlib/uwidth.sa` | terminal display width (`uw_*`) over `stdlib/utf8.sa`: 0/1/2 columns per code point from Unicode 17.0.0 `EastAsianWidth` and `General_Category`, string width, monospace test, column padding and non-splitting column truncation; Ambiguous is 1, controls are 0; sums code points, so use `ug_width` for ZWJ sequences | `selfhost/stdlib_uwidth_test.sa` |
 | `stdlib/uword.sa` | UAX #29 word boundaries (`uwb_*`) over `stdlib/utf8.sa` + `stdlib/uwidth.sa`: 19 `Word_Break` classes and `Extended_Pictographic` from the Unicode 17.0.0 data files (1,432 property entries merged to 1,100 class triples, 451 emoji entries to 156 pairs, bisection), WB1-WB999 including WB3c `ZWJ` x pictograph, WB4 skipping of `Extend`/`Format`/`ZWJ` on both sides, WB7a/b/c Hebrew quotes, WB11/WB12 decimals, WB13a/b `ExtendNumLet` and WB15/16 regional-indicator pairing; `uwb_class`/`uwb_is_extpict` for one code point, `uwb_breaks_cp`/`uwb_count_cp` over a code-point list, `uwb_breaks`/`uwb_count` over a string in byte offsets, and `uwb_word_start`/`uwb_word_end`/`uwb_slice`/`uwb_take`/`uwb_drop`; refuses malformed UTF-8 and text over 4,096 code points | `selfhost/stdlib_uword_test.sa` |
 | `stdlib/vector.sa` | numeric vector add, subtract, scale, dot product and squared lengths/distances | `selfhost/stdlib_text_test.sa` |
+| `stdlib/video.sa` | frame pipeline over `stdlib/canvas.sa` (`vd_*`): BT.601 full-range YUV 4:2:0 packing/unpacking with integer-only averaging, `vd_y`/`vd_u`/`vd_v` and the inverse `vd_r_of`/`vd_g_of`/`vd_b_of`, frame differencing (`vd_diff_mean` in thousandths of a full step, `vd_diff_max`) and `vd_scene_cut`, a frame clock (`vd_frame_ms`, `vd_frame_of`, `vd_ms_of`, `vd_timecode`) for 1-120 fps, and an uncompressed AVI writer (`vd_clip_add`, `vd_clip_frames`, `vd_avi`) producing RIFF/AVI with avih, strh/strf 24-bit BI_RGB, bottom-up 4-byte-strided `00db` frames and an idx1 key-frame index; 256x256 frame cap, 64-frame clip cap, odd or 1-pixel frame sides refused rather than cropped; no decode, no H.264/VP8/MP4/MKV, no audio stream, no studio-range Y | `selfhost/stdlib_video_test.sa` |
+| `stdlib/windows.sa` | Windows wire formats (`wn_*`), no Win32 call and no OS port: printable-ASCII UTF-16LE text (`wn_utf16`, `wn_utf16_ok`, `wn_utf16_str`, `wn_utf16_len`, `wn_utf16_units`); `CommandLineToArgvW` quoting (`wn_quote_arg`, `wn_cmdline`) with backslash-run doubling pinned by an independent re-parser; sorted environment blocks (`wn_env_block`, `wn_env_sorted_text`, `wn_env_entry`, `wn_env_item_ok`) closed by the empty entry; registry roots (`wn_hive`, `wn_hive_name`), key paths and value payloads for REG_SZ/EXPAND_SZ/BINARY/DWORD/QWORD/MULTI_SZ (`wn_reg_type`, `wn_reg_key_ok`, `wn_reg_value`, `wn_unhex`); `HRESULT_FROM_WIN32` and its `0x` spelling (`wn_hr`, `wn_hr_ok`, `wn_hr_hex`, `wn_error_text`); binary SIDs with 48-bit authorities and up to 15 sub-authorities (`wn_sid_ok`, `wn_sid_subs`, `wn_sid_size`, `wn_sid_bin`, `wn_sid_text`); PE32+ headers (`wn_dos_header`, `wn_coff_header`, `wn_opt_header64`, `wn_section`, `wn_import_desc`, `wn_thunk_name`/`wn_thunk_ord`, `wn_hint_name`) and a whole one-section image with the folded PE checksum (`wn_pe64`, `wn_pe_checksum`), byte-checked by an independent header parser; and the SxS manifest with asInvoker trust info and per-monitor-v2 DPI (`wn_manifest`, `wn_manifest_ok`, `wn_xml_escape`); no signing, no loader, no DEX/IL, no registry access at run time | `selfhost/stdlib_windows_test.sa` |
 | `stdlib/winpath.sa` | lexical Windows/POSIX path normalization, join and checked child join; no I/O or OS port claim | `selfhost/stdlib_vnext_test.sa` |
+| `stdlib/ws.sa` | WebSocket wire codec (RFC 6455, `ws_*`): SHA-1 accept key, base64, opening request/101 response, frame encode/decode with the 7/16/64-bit length forms, mask transform, fragmentation and control frames, close codes; every non-minimal, truncated, RSV-set or oversized input answered with an explicit refusal; no transport, no TLS, no permessage-deflate | `selfhost/stdlib_ws_test.sa` |
 | `stdlib/xml.sa` | basic XML reader (`xml_parse`, `xml_get`, `xml_tag`, `xml_count`, `xml_child`, `xml_attr`, `xml_text`): nested-string tree, tag paths, attribute lookup and entity decode; no namespaces, CDATA or comments | `selfhost/stdlib_xml_test.sa` |
 | `stdlib/yaml.sa` | block YAML reader (`yaml_parse`, `yaml_get`, `yaml_rows`, `yaml_cell`): indentation mappings, `-` sequences, flow maps, scalar types and JSON-like string output; no anchors, tags or multi-document streams | `selfhost/stdlib_yaml_test.sa` |
 | `stdlib/zlib.sa` | RFC 1950/1951 inflate (`zl_inflate`, `zl_zlib_inflate`) plus adler32 and hex: stored/fixed/dynamic Huffman, depth-limited decode tree, `zl_unfilter`/`zl_filter_row` scanline helpers | `selfhost/stdlib_zlib_test.sa` |
@@ -1902,6 +1916,109 @@ Executable oracles: `selfhost/stdlib_vnext_test.sa`,
 (portable subset), plus `selfhost/stdlib_vnext_io_test.sa` +
 `selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
+
+## Developer tooling (2026-12-29)
+
+`stdlib/tooling.sa` (`tl_*`) is the part of a build tool that can be decided
+from text: which paths a pattern selects, which checksums changed, and what a
+patch would do. It never spawns a process, reads a file or looks at a clock.
+
+```sayanox
+use "stdlib/tooling.sa"
+
+show tl_istr(tl_glob_match("src/**/*.sa", "src/a/b/c.sa"))    // 1
+show tl_istr(tl_glob_match("*.sa", "src/a.sa"))               // 0: `*` stops at `/`
+
+hold m = tl_manifest_put("", "0123...ef", "src/a.sa")         // 64 lowercase hex
+show tl_istr(tl_manifest_changed(m, tl_manifest_drop(m, "src/a.sa")))  // 1
+
+hold patch = tl_diff_text("one\ntwo\n", "one\nTWO\n")
+show patch                       // --- a / +++ b / @@ -1,2 +1,2 @@ / -two / +TWO
+show tl_patch_apply("one\ntwo\n", patch)   // the patched text
+show tl_istr(tl_patch_ok("one\nxx\n", patch))  // 0: context mismatch refused
+```
+
+The glob subset is `*` (any bytes except `/`), `**` (any bytes including `/`),
+`?` and `[abc]` / `[a-z]` / `[!abc]` classes; there is no brace expansion, no
+escape byte and no shell word splitting. Manifests are `sha256sum`-shaped,
+sorted by path, duplicate-free and newline-terminated, and `tl_manifest_ok`
+enforces all of that.
+
+`tl_diff_text` builds a longest-common-subsequence edit script and prints a
+unified patch with three lines of context, dropping the `,count` at one and
+starting an empty range at the line before the insertion point, exactly as
+GNU diff does. `tl_patch_apply` re-verifies every context line and both hunk
+counts, so a patch built against a different file is refused instead of being
+applied at the wrong offset. Both sides are capped at 512 lines and must be
+newline terminated; there is no `\ No newline at end of file` marker, no
+binary diff and no three-way merge.
+
+## The sxui core (2026-12-29)
+
+`stdlib/ui.sa` (`ui_*`) is the part of a UI that can be decided without a
+window: layout maths, widget state, text metrics, colour and a display list.
+A host feeds pointer and key state in and gets numbers and bytes back; the
+raster side belongs to `stdlib/canvas.sa`.
+
+```sayanox
+use "stdlib/ui.sa"
+
+hold cols = ui_split_cols(ui_rect(10, 20, 300, 200), [1, 2, 1], 10)
+show ui_istr(ui_hit(cols, 200, 100))          // 1: the middle column
+show ui_istr(ui_button_clicked(2, ui_button_step(2, 1, 0)))   // 1: released inside
+
+hold dl = ui_dl_fill([], ui_colour("#20406080"), ui_rect(4, 8, 100, 20))
+dl = ui_dl_text(dl, ui_colour("#FFFFFF"), 8, 12, "hi")
+show ui_istr(len(dl))                          // 26: 13-byte fill + 11-byte header + 2 bytes
+```
+
+Layout splits are integer: shares are floored and the last slice takes the
+remainder, so slices always add back up to the inner width. Easing works in
+thousandths, text is one fixed 6x14 monospace metric (wrap moves a word to the
+next line unless it is longer than a whole line), and colours are 8-bit
+channels with `ui_blend` compositing by source alpha. `ui_readable` is a
+per-channel difference heuristic and is **not** WCAG contrast maths.
+
+The display list is a byte format: `1` fill (13 bytes), `2` text (11 + n
+bytes), `3` line (13), `4` clip push (9), `5` clip pop (1). `ui_dl_ok` walks it
+and refuses unknown opcodes and truncated records; tests parse the bytes back
+with an independent reader.
+
+Scope: no window creation, no event queue, no font rasteriser, no image I/O, no
+accessibility API and no platform widgets.
+
+## Windows wire formats (2026-12-29)
+
+`stdlib/windows.sa` (`wn_*`) builds and checks the byte layouts Windows itself
+consumes, without a Win32 call, a registry handle, a loader or any claim of a
+Windows runtime port. Paths stay in `stdlib/winpath.sa`; this module starts at
+the bytes.
+
+```sayanox
+use "stdlib/windows.sa"
+
+hold pe = wn_pe64([176, 1, 0, 195], 5368709120)   // PE32+ with one .text section
+show wn_istr(len(pe))                              // 1024: 512-byte headers + one raw block
+show wn_hr_hex(wn_hr(5))                           // "0x80070005"
+show wn_sid_text(wn_sid_bin("S-1-5-18"))           // "S-1-5-18"
+```
+
+Text is UTF-16LE for printable ASCII only (`wn_utf16`), and command lines follow
+the `CommandLineToArgvW` rules: quotes wrap arguments holding a space, tab or
+quote, and backslash runs before a quote double (`2n+1` before a quote, `2n` at
+the end of a quoted argument). `wn_cmdline` and `wn_env_block` take
+newline-separated text because a Sayanox list holds numbers, not strings.
+
+The PE writer emits a 64-byte DOS header with `e_lfanew` at 0x80, the PE
+signature, a COFF header, the 240-byte PE32+ optional header (ImageBase
+0x140000000, 4096/512 alignment, subsystem 3, `0x0160` DLL characteristics) and
+one `.text` section at RVA 0x1000, then fills the folded PE checksum. Tests parse
+the result with an independent header reader and recompute the checksum with the
+field zeroed.
+
+Scope: no code signing, no relocations, no resource directory, no import-table
+linker (only the descriptor/thunk/hint-name byte builders), no DEX/IL, no actual
+registry or environment access.
 
 ## Byte regular expressions (2026-11-17)
 

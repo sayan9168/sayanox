@@ -1,0 +1,1101 @@
+// stdlib/ui.sa -- the sxui core: deterministic immediate-mode UI maths.
+//
+// Rectangles, weighted splits, hit testing, focus traversal, widget state
+// machines, integer easing, monospace text metrics and wrapping, colour
+// arithmetic and a byte-exact display list. Everything is integer maths over
+// numbers and number lists.
+//
+// No window, no event loop, no font rasteriser, no I/O: a host feeds pointer
+// and key state in and gets numbers and bytes back. Raster output belongs to
+// `stdlib/canvas.sa`; this module only decides what to draw and where.
+
+// ---------------------------------------------------------------------------
+// Byte and number helpers
+// ---------------------------------------------------------------------------
+
+// Decimal text for a number, including negatives.
+make ui_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// Largest integer <= x for x >= 0.
+make ui_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// `x / d` rounded toward zero, using the truncating `%` this language has.
+make ui_idiv(x: num, d: num) -> num {
+  when d == 0 {
+    give 0
+  }
+  hold r = x % d
+  give (x - r) / d
+}
+
+// Append every byte of `xs` to `out`.
+make ui_put(out: list, xs: list) -> list {
+  hold i = 0
+  while i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Two bytes of a 16-bit little-endian value; negatives become 0.
+make ui_le16(v: num) -> list {
+  hold x = v
+  when x < 0 {
+    x = 0
+  }
+  when x > 65535 {
+    x = 65535
+  }
+  hold n = ui_floor_pos(x)
+  hold out = []
+  out = push(out, n % 256)
+  hold hi = (n - (n % 256)) / 256
+  out = push(out, hi % 256)
+  give out
+}
+
+// Four bytes of a 32-bit little-endian value; negatives become 0.
+make ui_le32(v: num) -> list {
+  hold x = v
+  when x < 0 {
+    x = 0
+  }
+  when x > 4294967295 {
+    x = 4294967295
+  }
+  hold n = ui_floor_pos(x)
+  hold out = []
+  out = push(out, n % 256)
+  hold r1 = (n - (n % 256)) / 256
+  out = push(out, r1 % 256)
+  hold r2 = (r1 - (r1 % 256)) / 256
+  out = push(out, r2 % 256)
+  hold r3 = (r2 - (r2 % 256)) / 256
+  out = push(out, r3 % 256)
+  give out
+}
+
+// The bytes of a string, one number per byte.
+make ui_ascii(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// A string rebuilt from byte values.
+make ui_str(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, chr(bs[i] % 256))
+    i = i + 1
+  }
+  give out
+}
+
+// Bytes [a, b) of a string as a string.
+make ui_strslice(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b and i < len(s) {
+    when i >= 0 {
+      out = concat(out, chr(sx_index(s, i)))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when every element is a byte value.
+make ui_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    when v < 0 or v > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// `v` limited to lo..hi inclusive.
+make ui_clamp(v: num, lo: num, hi: num) -> num {
+  when v < lo {
+    give lo
+  }
+  when v > hi {
+    give hi
+  }
+  give ui_floor_pos(v)
+}
+
+// One upper-case hex digit.
+make ui_hexdig(d: num) -> str {
+  hold c = 48 + d
+  when d > 9 {
+    c = 55 + d
+  }
+  give chr(c)
+}
+
+// Two upper-case hex digits.
+make ui_hex2(v: num) -> str {
+  hold x = ui_floor_pos(v)
+  hold hi = (x - (x % 16)) / 16
+  give concat(ui_hexdig(hi % 16), ui_hexdig(x % 16))
+}
+
+// Hex digit value, or -1.
+make ui_hexval(c: num) -> num {
+  when c >= 48 and c <= 57 {
+    give c - 48
+  }
+  when c >= 65 and c <= 70 {
+    give c - 55
+  }
+  when c >= 97 and c <= 102 {
+    give c - 87
+  }
+  give 0 - 1
+}
+
+// ---------------------------------------------------------------------------
+// Rectangles and layout
+// ---------------------------------------------------------------------------
+
+// A rectangle as [x, y, width, height].
+make ui_rect(x: num, y: num, w: num, h: num) -> list {
+  hold out = []
+  out = push(out, x)
+  out = push(out, y)
+  out = push(out, w)
+  out = push(out, h)
+  give out
+}
+
+// 1 when a list is a rectangle with a non-negative width and height.
+make ui_rect_ok(r: list) -> num {
+  when len(r) != 4 {
+    give 0
+  }
+  when r[2] < 0 or r[3] < 0 {
+    give 0
+  }
+  when r[2] != ui_floor_pos(r[2]) or r[3] != ui_floor_pos(r[3]) {
+    give 0
+  }
+  give 1
+}
+
+// Element `i` of a rectangle, or 0 when out of range.
+make ui_at(r: list, i: num) -> num {
+  when i < 0 or i >= len(r) {
+    give 0
+  }
+  give r[i]
+}
+
+// The x coordinate just past the right edge.
+make ui_right(r: list) -> num {
+  give ui_at(r, 0) + ui_at(r, 2)
+}
+
+// The y coordinate just past the bottom edge.
+make ui_bottom(r: list) -> num {
+  give ui_at(r, 1) + ui_at(r, 3)
+}
+
+// The same rectangle shrunk by `d` on every side, clamped at zero size.
+make ui_inset(r: list, d: num) -> list {
+  hold pad = ui_floor_pos(d)
+  hold w = ui_at(r, 2) - pad * 2
+  when w < 0 {
+    w = 0
+  }
+  hold h = ui_at(r, 3) - pad * 2
+  when h < 0 {
+    h = 0
+  }
+  give ui_rect(ui_at(r, 0) + pad, ui_at(r, 1) + pad, w, h)
+}
+
+// The same rectangle shrunk by four independent edges.
+make ui_inset4(r: list, left: num, top: num, right_pad: num, bottom: num) -> list {
+  hold l = ui_floor_pos(left)
+  hold t = ui_floor_pos(top)
+  hold rp = ui_floor_pos(right_pad)
+  hold b = ui_floor_pos(bottom)
+  hold w = ui_at(r, 2) - l - rp
+  when w < 0 {
+    w = 0
+  }
+  hold h = ui_at(r, 3) - t - b
+  when h < 0 {
+    h = 0
+  }
+  give ui_rect(ui_at(r, 0) + l, ui_at(r, 1) + t, w, h)
+}
+
+// A `w` by `h` box centred in `outer`.
+make ui_center(outer: list, w: num, h: num) -> list {
+  hold x = ui_at(outer, 0) + ui_idiv(ui_at(outer, 2) - w, 2)
+  hold y = ui_at(outer, 1) + ui_idiv(ui_at(outer, 3) - h, 2)
+  give ui_rect(x, y, w, h)
+}
+
+// 1 when the point is inside the half-open rectangle [x, x+w) by [y, y+h).
+make ui_contains(r: list, px: num, py: num) -> num {
+  when ui_rect_ok(r) == 0 {
+    give 0
+  }
+  when px < ui_at(r, 0) or px >= ui_right(r) {
+    give 0
+  }
+  when py < ui_at(r, 1) or py >= ui_bottom(r) {
+    give 0
+  }
+  give 1
+}
+
+// The overlap of two rectangles, possibly empty.
+make ui_intersect(a: list, b: list) -> list {
+  hold x = ui_at(a, 0)
+  when ui_at(b, 0) > x {
+    x = ui_at(b, 0)
+  }
+  hold y = ui_at(a, 1)
+  when ui_at(b, 1) > y {
+    y = ui_at(b, 1)
+  }
+  hold right = ui_right(a)
+  when ui_right(b) < right {
+    right = ui_right(b)
+  }
+  hold bottom = ui_bottom(a)
+  when ui_bottom(b) < bottom {
+    bottom = ui_bottom(b)
+  }
+  hold w = right - x
+  when w < 0 {
+    w = 0
+  }
+  hold h = bottom - y
+  when h < 0 {
+    h = 0
+  }
+  give ui_rect(x, y, w, h)
+}
+
+// 1 when a rectangle has no area.
+make ui_is_empty(r: list) -> num {
+  when ui_rect_ok(r) == 0 {
+    give 1
+  }
+  when ui_at(r, 2) == 0 or ui_at(r, 3) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// Weighted horizontal slices of `r`: one rectangle per weight, separated by
+// `gap`. Shares are floored and the last slice takes the remainder, so the
+// slices always add back up to the inner width.
+make ui_split_cols(r: list, weights: list, gap: num) -> list {
+  when ui_rect_ok(r) == 0 or len(weights) == 0 {
+    give []
+  }
+  hold n = len(weights)
+  hold total = 0
+  hold i = 0
+  while i < n {
+    when weights[i] < 0 {
+      give []
+    }
+    total = total + weights[i]
+    i = i + 1
+  }
+  when total < 1 {
+    give []
+  }
+  hold g = ui_floor_pos(gap)
+  hold last = n - 1
+  hold avail = ui_at(r, 2) - g * last
+  when avail < 0 {
+    avail = 0
+  }
+  hold out = []
+  hold x = ui_at(r, 0)
+  hold given = 0
+  i = 0
+  while i < n {
+    hold share = 0
+    when i + 1 < n {
+      share = ui_idiv(avail * weights[i], total)
+      given = given + share
+    }
+    when i + 1 == n {
+      share = avail - given
+      when share < 0 {
+        share = 0
+      }
+    }
+    out = push(out, x)
+    out = push(out, ui_at(r, 1))
+    out = push(out, share)
+    out = push(out, ui_at(r, 3))
+    x = x + share + g
+    i = i + 1
+  }
+  give out
+}
+
+// Weighted vertical slices of `r`; see `ui_split_cols`.
+make ui_split_rows(r: list, weights: list, gap: num) -> list {
+  when ui_rect_ok(r) == 0 or len(weights) == 0 {
+    give []
+  }
+  hold n = len(weights)
+  hold total = 0
+  hold i = 0
+  while i < n {
+    when weights[i] < 0 {
+      give []
+    }
+    total = total + weights[i]
+    i = i + 1
+  }
+  when total < 1 {
+    give []
+  }
+  hold g = ui_floor_pos(gap)
+  hold last = n - 1
+  hold avail = ui_at(r, 3) - g * last
+  when avail < 0 {
+    avail = 0
+  }
+  hold out = []
+  hold y = ui_at(r, 1)
+  hold given = 0
+  i = 0
+  while i < n {
+    hold share = 0
+    when i + 1 < n {
+      share = ui_idiv(avail * weights[i], total)
+      given = given + share
+    }
+    when i + 1 == n {
+      share = avail - given
+      when share < 0 {
+        share = 0
+      }
+    }
+    out = push(out, ui_at(r, 0))
+    out = push(out, y)
+    out = push(out, ui_at(r, 2))
+    out = push(out, share)
+    y = y + share + g
+    i = i + 1
+  }
+  give out
+}
+
+// The index of the first rectangle in a flattened list that contains the
+// point, or -1 when none does (later rectangles are not consulted).
+make ui_hit(rects: list, px: num, py: num) -> num {
+  when len(rects) % 4 != 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  while i < len(rects) {
+    hold r = ui_rect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3])
+    when ui_contains(r, px, py) == 1 {
+      give ui_idiv(i, 4)
+    }
+    i = i + 4
+  }
+  give 0 - 1
+}
+
+// ---------------------------------------------------------------------------
+// Focus and widget state
+// ---------------------------------------------------------------------------
+
+// The next focusable index after `current` in direction `dir` (1 or -1),
+// wrapping. `flags` holds 0/1 per slot. Answers -1 when nothing is focusable.
+make ui_focus_next(flags: list, current: num, dir: num) -> num {
+  hold n = len(flags)
+  when n == 0 or (dir != 1 and dir != 0 - 1) {
+    give 0 - 1
+  }
+  hold at = current
+  hold steps = 0
+  while steps < n {
+    at = at + dir
+    when at >= n {
+      at = 0
+    }
+    when at < 0 {
+      at = n - 1
+    }
+    when flags[at] == 1 {
+      give at
+    }
+    steps = steps + 1
+  }
+  give 0 - 1
+}
+
+// Widget states: 0 idle, 1 hover, 2 pressed, 3 disabled.
+make ui_idle() -> num {
+  give 0
+}
+
+make ui_hover() -> num {
+  give 1
+}
+
+make ui_pressed() -> num {
+  give 2
+}
+
+make ui_disabled() -> num {
+  give 3
+}
+
+// The next button state from the previous state, whether the pointer is inside
+// and whether the button is held down.
+make ui_button_step(prev: num, inside: num, down: num) -> num {
+  when prev == 3 {
+    give 3
+  }
+  when down == 1 and inside == 1 {
+    give 2
+  }
+  when down == 1 {
+    give 0
+  }
+  when inside == 1 {
+    give 1
+  }
+  give 0
+}
+
+// 1 when a release completed a press: pressed then hovered.
+make ui_button_clicked(prev: num, next: num) -> num {
+  when prev == 2 and next == 1 {
+    give 1
+  }
+  give 0
+}
+
+// The value a horizontal slider takes when the pointer is at `px`, inside the
+// track `r`, for the inclusive integer range lo..hi.
+make ui_slider_value(r: list, px: num, lo: num, hi: num) -> num {
+  when ui_rect_ok(r) == 0 or hi < lo or ui_at(r, 2) == 0 {
+    give lo
+  }
+  hold span = ui_at(r, 2) - 1
+  hold off = px - ui_at(r, 0)
+  when off < 0 {
+    off = 0
+  }
+  when off > span {
+    off = span
+  }
+  hold width = hi - lo
+  give lo + ui_idiv(off * width, span)
+}
+
+// 1 when the widget is at least the minimum pointer/touch target in both axes.
+make ui_target_ok(r: list) -> num {
+  when ui_at(r, 2) < ui_min_target() {
+    give 0
+  }
+  when ui_at(r, 3) < ui_min_target() {
+    give 0
+  }
+  give 1
+}
+
+// The pointer/touch target minimum, in device-independent pixels.
+make ui_min_target() -> num {
+  give 44
+}
+
+// The focus-ring thickness in pixels.
+make ui_ring() -> num {
+  give 2
+}
+
+// A text scale in thousandths (1000 is 1.00x) clamped to 500..2000.
+make ui_text_scale(v: num) -> num {
+  give ui_clamp(v, 500, 2000)
+}
+
+// 1 when a text scale is inside the supported window.
+make ui_text_scale_ok(v: num) -> num {
+  when v < 500 or v > 2000 {
+    give 0
+  }
+  give 1
+}
+
+// `v` scaled by a thousandths factor.
+make ui_scale(v: num, factor: num) -> num {
+  give ui_idiv(v * factor, 1000)
+}
+
+// ---------------------------------------------------------------------------
+// Easing and time
+// ---------------------------------------------------------------------------
+
+// Linear progress: t clamped to 0..1000.
+make ui_ease_linear(t: num) -> num {
+  give ui_clamp(t, 0, 1000)
+}
+
+// Quadratic ease-in over 0..1000.
+make ui_ease_in_quad(t: num) -> num {
+  hold x = ui_clamp(t, 0, 1000)
+  give ui_idiv(x * x, 1000)
+}
+
+// Quadratic ease-out over 0..1000.
+make ui_ease_out_quad(t: num) -> num {
+  hold x = 1000 - ui_clamp(t, 0, 1000)
+  give 1000 - ui_idiv(x * x, 1000)
+}
+
+// Cubic ease-in-out over 0..1000, symmetric about the half-way point.
+make ui_ease_in_out_cubic(t: num) -> num {
+  hold x = ui_clamp(t, 0, 1000)
+  when x < 500 {
+    give ui_idiv(4 * x * x * x, 1000000)
+  }
+  hold y = 1000 - x
+  give 1000 - ui_idiv(4 * y * y * y, 1000000)
+}
+
+// `a` to `b` by thousandths `t`, rounded toward zero.
+make ui_lerp(a: num, b: num, t: num) -> num {
+  hold p = ui_clamp(t, 0, 1000)
+  give a + ui_idiv((b - a) * p, 1000)
+}
+
+// Thousandths progress of `now` through a window starting at `start`, or 0
+// before the window and 1000 after it.
+make ui_progress(now: num, start: num, duration: num) -> num {
+  when duration < 1 {
+    give 1000
+  }
+  hold elapsed = now - start
+  when elapsed <= 0 {
+    give 0
+  }
+  when elapsed >= duration {
+    give 1000
+  }
+  give ui_idiv(elapsed * 1000, duration)
+}
+
+// ---------------------------------------------------------------------------
+// Monospace text metrics
+// ---------------------------------------------------------------------------
+
+// Advance width of one glyph in pixels.
+make ui_advance() -> num {
+  give 6
+}
+
+// Line height in pixels.
+make ui_line_height() -> num {
+  give 14
+}
+
+// Pixel width of `s` on one line.
+make ui_text_w(s: str) -> num {
+  give len(s) * ui_advance()
+}
+
+// How many glyphs fit in `width` pixels.
+make ui_cols(width: num) -> num {
+  hold w = ui_floor_pos(width)
+  give ui_idiv(w, ui_advance())
+}
+
+// Pixel height of `s` when wrapped, i.e. its line count times the line height.
+make ui_text_h(s: str) -> num {
+  give ui_line_count(s) * ui_line_height()
+}
+
+// Number of lines in `s`, counting explicit newlines.
+make ui_line_count(s: str) -> num {
+  hold n = 1
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 10 {
+      n = n + 1
+    }
+    i = i + 1
+  }
+  give n
+}
+
+// Greedy word wrap at `width` pixels: words break at spaces, explicit newlines
+// start a new line, a word that does not fit moves to the next line whole, and
+// only a word longer than a whole line is split across lines.
+make ui_text_wrap(s: str, width: num) -> str {
+  hold cols = ui_cols(width)
+  when cols < 1 {
+    give ""
+  }
+  hold out = ""
+  hold line = 0
+  hold word = ""
+  hold wlen = 0
+  hold i = 0
+  while i <= len(s) {
+    hold c = 0
+    hold boundary = 0
+    when i < len(s) {
+      c = sx_index(s, i)
+    }
+    when i == len(s) or c == 32 or c == 10 {
+      boundary = 1
+    }
+    when boundary == 0 {
+      word = concat(word, chr(c))
+      wlen = wlen + 1
+    }
+    when boundary == 1 {
+      while wlen > 0 {
+        // A word that fits on a whole line but not in the space left moves to
+        // the next line whole; only a word longer than a line is split.
+        when line > 0 and wlen <= cols and wlen > cols - line - 1 {
+          out = concat(out, chr(10))
+          line = 0
+        }
+        hold room = cols - line
+        when line > 0 {
+          room = room - 1
+        }
+        when room < 1 {
+          out = concat(out, chr(10))
+          line = 0
+          room = cols
+        }
+        hold take = wlen
+        when take > room {
+          take = room
+        }
+        when line > 0 {
+          out = concat(out, " ")
+          line = line + 1
+        }
+        hold k = 0
+        hold rest = ""
+        hold rlen = 0
+        while k < wlen {
+          hold ch = sx_index(word, k)
+          when k < take {
+            out = concat(out, chr(ch))
+            line = line + 1
+          }
+          when k >= take {
+            rest = concat(rest, chr(ch))
+            rlen = rlen + 1
+          }
+          k = k + 1
+        }
+        word = rest
+        wlen = rlen
+      }
+      when i < len(s) and c == 10 {
+        out = concat(out, chr(10))
+        line = 0
+      }
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// `s` cut to fit `width` pixels, ending in "..." when it had to be cut.
+make ui_text_ellipsis(s: str, width: num) -> str {
+  hold cols = ui_cols(width)
+  when len(s) <= cols {
+    give s
+  }
+  when cols <= 3 {
+    give ""
+  }
+  give concat(ui_strslice(s, 0, cols - 3), "...")
+}
+
+// ---------------------------------------------------------------------------
+// Colour
+// ---------------------------------------------------------------------------
+
+// An opaque black colour, the value used when parsing fails.
+make ui_black() -> list {
+  hold out = []
+  hold z = 0
+  out = push(out, z)
+  out = push(out, z)
+  out = push(out, z)
+  hold solid = 255
+  out = push(out, solid)
+  give out
+}
+
+// 1 when a list is an [r, g, b, a] colour.
+make ui_colour_ok(c: list) -> num {
+  when len(c) != 4 {
+    give 0
+  }
+  give ui_bytes_ok(c)
+}
+
+// Parse "#RRGGBB", "RRGGBB", "#RRGGBBAA" or "RRGGBBAA" into [r, g, b, a].
+// Anything else answers [] so callers can fall back explicitly.
+make ui_colour(s: str) -> list {
+  hold at = 0
+  when len(s) > 0 and sx_index(s, 0) == 35 {
+    at = 1
+  }
+  hold digits = len(s) - at
+  when digits != 6 and digits != 8 {
+    give []
+  }
+  hold out = []
+  hold i = at
+  while i < len(s) {
+    hold hi = ui_hexval(sx_index(s, i))
+    hold lo = ui_hexval(sx_index(s, i + 1))
+    when hi < 0 or lo < 0 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  when len(out) == 3 {
+    hold opaque = 255
+    out = push(out, opaque)
+  }
+  give out
+}
+
+// "#RRGGBB" for an opaque colour, "#RRGGBBAA" when it carries transparency.
+make ui_colour_hex(c: list) -> str {
+  when ui_colour_ok(c) == 0 {
+    give ""
+  }
+  hold out = concat("#", ui_hex2(c[0]))
+  out = concat(out, ui_hex2(c[1]))
+  out = concat(out, ui_hex2(c[2]))
+  when c[3] != 255 {
+    out = concat(out, ui_hex2(c[3]))
+  }
+  give out
+}
+
+// The alpha channel.
+make ui_alpha(c: list) -> num {
+  when ui_colour_ok(c) == 0 {
+    give 0
+  }
+  give c[3]
+}
+
+// The same colour made fully opaque.
+make ui_opaque(c: list) -> list {
+  when ui_colour_ok(c) == 0 {
+    give ui_black()
+  }
+  give ui_rect(c[0], c[1], c[2], 255)
+}
+
+// `src` composited over `dst` by its alpha, per channel.
+make ui_blend(dst: list, src: list) -> list {
+  when ui_colour_ok(dst) == 0 or ui_colour_ok(src) == 0 {
+    give ui_black()
+  }
+  hold sa = src[3]
+  hold out = []
+  hold i = 0
+  while i < 3 {
+    hold d = dst[i]
+    hold s = src[i]
+    hold v = d + ui_idiv((s - d) * sa, 255)
+    out = push(out, ui_clamp(v, 0, 255))
+    i = i + 1
+  }
+  hold da = dst[3]
+  hold a = sa + ui_idiv(da * (255 - sa), 255)
+  out = push(out, ui_clamp(a, 0, 255))
+  give out
+}
+
+// Rec.601 luma in 0..255: (299 r + 587 g + 114 b) / 1000.
+make ui_luma(c: list) -> num {
+  when ui_colour_ok(c) == 0 {
+    give 0
+  }
+  hold v = 299 * c[0] + 587 * c[1] + 114 * c[2]
+  give ui_clamp(ui_idiv(v, 1000), 0, 255)
+}
+
+// The largest per-channel difference between two colours.
+make ui_delta(a: list, b: list) -> num {
+  when ui_colour_ok(a) == 0 or ui_colour_ok(b) == 0 {
+    give 0
+  }
+  hold out = 0
+  hold i = 0
+  while i < 3 {
+    hold d = a[i] - b[i]
+    when d < 0 {
+      d = 0 - d
+    }
+    when d > out {
+      out = d
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when two colours differ by at least `min_delta` in every channel, which is
+// this module's simple stand-in for a contrast check (it is not WCAG maths).
+make ui_readable(a: list, b: list, min_delta: num) -> num {
+  when ui_colour_ok(a) == 0 or ui_colour_ok(b) == 0 {
+    give 0
+  }
+  hold floor = ui_floor_pos(min_delta)
+  hold i = 0
+  while i < 3 {
+    hold d = a[i] - b[i]
+    when d < 0 {
+      d = 0 - d
+    }
+    when d < floor {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// ---------------------------------------------------------------------------
+// Display list
+// ---------------------------------------------------------------------------
+
+// Opcodes: 1 filled rectangle, 2 text run, 3 line, 4 clip push, 5 clip pop.
+make ui_op_fill() -> num {
+  give 1
+}
+
+make ui_op_text() -> num {
+  give 2
+}
+
+make ui_op_line() -> num {
+  give 3
+}
+
+make ui_op_clip() -> num {
+  give 4
+}
+
+make ui_op_pop() -> num {
+  give 5
+}
+
+// Fill: opcode, r, g, b, a, then x, y, w, h as 16-bit little-endian (13 bytes).
+make ui_dl_fill(dl: list, colour: list, r: list) -> list {
+  when ui_colour_ok(colour) == 0 or ui_rect_ok(r) == 0 {
+    give dl
+  }
+  hold out = dl
+  out = push(out, ui_op_fill())
+  hold i = 0
+  while i < 4 {
+    out = push(out, colour[i])
+    i = i + 1
+  }
+  out = ui_put(out, ui_le16(ui_at(r, 0)))
+  out = ui_put(out, ui_le16(ui_at(r, 1)))
+  out = ui_put(out, ui_le16(ui_at(r, 2)))
+  out = ui_put(out, ui_le16(ui_at(r, 3)))
+  give out
+}
+
+// Text: opcode, r, g, b, a, x and y as 16-bit, byte count as 16-bit, then the
+// ASCII bytes (11 + n bytes).
+make ui_dl_text(dl: list, colour: list, x: num, y: num, s: str) -> list {
+  when ui_colour_ok(colour) == 0 or len(s) > 4096 {
+    give dl
+  }
+  hold out = dl
+  out = push(out, ui_op_text())
+  hold i = 0
+  while i < 4 {
+    out = push(out, colour[i])
+    i = i + 1
+  }
+  out = ui_put(out, ui_le16(x))
+  out = ui_put(out, ui_le16(y))
+  out = ui_put(out, ui_le16(len(s)))
+  out = ui_put(out, ui_ascii(s))
+  give out
+}
+
+// Line: opcode, r, g, b, a, then x1, y1, x2, y2 as 16-bit (13 bytes).
+make ui_dl_line(dl: list, colour: list, x1: num, y1: num, x2: num, y2: num) -> list {
+  when ui_colour_ok(colour) == 0 {
+    give dl
+  }
+  hold out = dl
+  out = push(out, ui_op_line())
+  hold i = 0
+  while i < 4 {
+    out = push(out, colour[i])
+    i = i + 1
+  }
+  out = ui_put(out, ui_le16(x1))
+  out = ui_put(out, ui_le16(y1))
+  out = ui_put(out, ui_le16(x2))
+  out = ui_put(out, ui_le16(y2))
+  give out
+}
+
+// Clip push: opcode, then the rectangle (9 bytes).
+make ui_dl_clip(dl: list, r: list) -> list {
+  when ui_rect_ok(r) == 0 {
+    give dl
+  }
+  hold out = dl
+  out = push(out, ui_op_clip())
+  out = ui_put(out, ui_le16(ui_at(r, 0)))
+  out = ui_put(out, ui_le16(ui_at(r, 1)))
+  out = ui_put(out, ui_le16(ui_at(r, 2)))
+  out = ui_put(out, ui_le16(ui_at(r, 3)))
+  give out
+}
+
+// Clip pop: opcode only (1 byte).
+make ui_dl_pop(dl: list) -> list {
+  hold out = dl
+  out = push(out, ui_op_pop())
+  give out
+}
+
+// 1 when every opcode in the display list is one this module writes.
+make ui_dl_ok(dl: list) -> num {
+  when ui_bytes_ok(dl) == 0 {
+    give 0
+  }
+  hold at = 0
+  while at < len(dl) {
+    hold op = dl[at]
+    when op == 1 or op == 3 {
+      when at + 13 > len(dl) {
+        give 0
+      }
+      at = at + 13
+    }
+    when op == 2 {
+      when at + 11 > len(dl) {
+        give 0
+      }
+      hold n = dl[at + 9] + 256 * dl[at + 10]
+      when at + 11 + n > len(dl) {
+        give 0
+      }
+      at = at + 11 + n
+    }
+    when op == 4 {
+      when at + 9 > len(dl) {
+        give 0
+      }
+      at = at + 9
+    }
+    when op == 5 {
+      at = at + 1
+    }
+    when op < 1 or op > 5 {
+      give 0
+    }
+  }
+  give 1
+}
+
+// The number of opcodes in a display list, or -1 when it does not parse.
+make ui_dl_ops(dl: list) -> num {
+  when ui_dl_ok(dl) == 0 {
+    give 0 - 1
+  }
+  hold at = 0
+  hold n = 0
+  while at < len(dl) {
+    hold op = dl[at]
+    when op == 1 or op == 3 {
+      at = at + 13
+    }
+    when op == 2 {
+      hold skip = dl[at + 9] + 256 * dl[at + 10]
+      at = at + 11 + skip
+    }
+    when op == 4 {
+      at = at + 9
+    }
+    when op == 5 {
+      at = at + 1
+    }
+    n = n + 1
+  }
+  give n
+}

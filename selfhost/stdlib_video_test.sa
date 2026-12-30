@@ -1,0 +1,234 @@
+// Self-host test: stdlib/video.sa (YUV 4:2:0, frame diff, timeline, AVI).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/video.sa"
+
+// One lowercase hex byte, so AVI bytes can be compared as text.
+make vt_hx(v: num) -> str {
+  hold hi = (v - (v % 16)) / 16
+  hold lo = v % 16
+  hold ch = 48 + hi
+  when hi > 9 {
+    ch = 87 + hi
+  }
+  hold cl = 48 + lo
+  when lo > 9 {
+    cl = 87 + lo
+  }
+  give concat(chr(ch), chr(cl))
+}
+
+// Lowercase hex of a byte list.
+make vt_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, vt_hx(bs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make vt_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b and i < len(bs) {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+make vt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make vt_zero_str(x: str) -> num {
+  when len(x) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make vt_zero_list(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// A 2x2 canvas of one colour, the smallest frame a 4:2:0 clip can carry.
+make vt_solid(r: num, g: num, b: num) -> list {
+  give cv_new(2, 2, r, g, b, 255)
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), vd_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- limits ---------------------------------------------------------------
+fails = fails + rep("max.dim", vt_eq(vd_max_dim(), 256))
+fails = fails + rep("max.frames", vt_eq(vd_max_frames(), 64))
+fails = fails + rep("max.fps", vt_eq(vd_max_fps(), 120))
+
+// --- integer helpers ------------------------------------------------------
+fails = fails + rep("floor.pos", vt_eq(vd_floor(2.75), 2))
+fails = fails + rep("floor.pos.int", vt_eq(vd_floor(9), 9))
+fails = fails + rep("floor.neg", vt_eq(vd_floor(0 - 2.25), 0 - 3))
+fails = fails + rep("floor.neg.int", vt_eq(vd_floor(0 - 4), 0 - 4))
+fails = fails + rep("half.odd", vt_eq(vd_half(7), 3))
+fails = fails + rep("half.even", vt_eq(vd_half(8), 4))
+fails = fails + rep("align4.none", vt_eq(vd_align4(8), 8))
+fails = fails + rep("align4.one", vt_eq(vd_align4(5), 8))
+fails = fails + rep("align4.three", vt_eq(vd_align4(9), 12))
+fails = fails + rep("clamp.low", vt_eq(vd_clamp255(0 - 9), 0))
+fails = fails + rep("clamp.high", vt_eq(vd_clamp255(300), 255))
+
+// --- little-endian words --------------------------------------------------
+fails = fails + rep("le16", string_eq(vt_hex(vd_le16(258)), "0201"))
+fails = fails + rep("le32", string_eq(vt_hex(vd_le32(65536)), "00000100"))
+fails = fails + rep("le32.max", string_eq(vt_hex(vd_le32(4294967295)), "ffffffff"))
+hold word = vd_le32(305419896)
+fails = fails + rep("le32.read", vt_eq(vd_le32_read(word, 0), 305419896))
+fails = fails + rep("fourcc", string_eq(vt_hex(vd_fourcc("AVI ")), "41564920"))
+fails = fails + rep("fourcc.refuse", vt_zero_list(vd_fourcc("AVI")))
+
+// --- BT.601 coefficients --------------------------------------------------
+fails = fails + rep("y.red", vt_eq(vd_y(255, 0, 0), 77))
+fails = fails + rep("u.red", vt_eq(vd_u(255, 0, 0), 85))
+fails = fails + rep("v.red", vt_eq(vd_v(255, 0, 0), 255))
+fails = fails + rep("y.green", vt_eq(vd_y(0, 255, 0), 149))
+fails = fails + rep("u.green", vt_eq(vd_u(0, 255, 0), 43))
+fails = fails + rep("v.green", vt_eq(vd_v(0, 255, 0), 21))
+fails = fails + rep("y.blue", vt_eq(vd_y(0, 0, 255), 29))
+fails = fails + rep("u.blue", vt_eq(vd_u(0, 0, 255), 255))
+fails = fails + rep("v.blue", vt_eq(vd_v(0, 0, 255), 107))
+fails = fails + rep("y.white", vt_eq(vd_y(255, 255, 255), 255))
+fails = fails + rep("u.white", vt_eq(vd_u(255, 255, 255), 128))
+fails = fails + rep("v.white", vt_eq(vd_v(255, 255, 255), 128))
+fails = fails + rep("y.black", vt_eq(vd_y(0, 0, 0), 0))
+fails = fails + rep("u.black", vt_eq(vd_u(0, 0, 0), 128))
+fails = fails + rep("y.gray", vt_eq(vd_y(128, 128, 128), 128))
+fails = fails + rep("u.gray", vt_eq(vd_u(128, 128, 128), 128))
+fails = fails + rep("v.gray", vt_eq(vd_v(128, 128, 128), 128))
+
+// --- inverse matrix -------------------------------------------------------
+fails = fails + rep("inv.gray.r", vt_eq(vd_r_of(128, 128, 128), 128))
+fails = fails + rep("inv.gray.g", vt_eq(vd_g_of(128, 128, 128), 128))
+fails = fails + rep("inv.gray.b", vt_eq(vd_b_of(128, 128, 128), 128))
+fails = fails + rep("inv.red.r", vt_eq(vd_r_of(77, 85, 255), 255))
+fails = fails + rep("inv.red.g", vt_eq(vd_g_of(77, 85, 255), 1))
+fails = fails + rep("inv.red.b", vt_eq(vd_b_of(77, 85, 255), 1))
+
+// --- 4:2:0 packing --------------------------------------------------------
+hold red = vt_solid(255, 0, 0)
+hold yuv = vd_yuv420(red)
+fails = fails + rep("yuv.len", vt_eq(len(yuv), 8))
+fails = fails + rep("yuv.w", vt_eq(yuv[0], 2))
+fails = fails + rep("yuv.h", vt_eq(yuv[1], 2))
+fails = fails + rep("yuv.y0", vt_eq(yuv[2], 77))
+fails = fails + rep("yuv.y3", vt_eq(yuv[5], 77))
+fails = fails + rep("yuv.u", vt_eq(yuv[6], 85))
+fails = fails + rep("yuv.v", vt_eq(yuv[7], 255))
+fails = fails + rep("yuv.ok", vd_yuv_ok(yuv))
+fails = fails + rep("yuv.ok.truncated", 1 - vd_yuv_ok(vd_le16(2)))
+
+// --- odd and tiny frames are refused --------------------------------------
+hold odd = cv_new(3, 2, 10, 20, 30, 255)
+fails = fails + rep("frame.odd", 1 - vd_frame_ok(odd))
+fails = fails + rep("frame.odd.refuse", vt_zero_list(vd_yuv420(odd)))
+hold thin = cv_new(2, 1, 10, 20, 30, 255)
+fails = fails + rep("frame.thin", 1 - vd_frame_ok(thin))
+hold good = cv_new(4, 2, 10, 20, 30, 255)
+fails = fails + rep("frame.even", vd_frame_ok(good))
+hold wide = vd_yuv420(good)
+fails = fails + rep("yuv.wide.len", vt_eq(len(wide), 14))
+
+// --- round trip -----------------------------------------------------------
+hold gray = vt_solid(128, 128, 128)
+hold gray_back = vd_rgba(vd_yuv420(gray))
+hold gp = cv_get(gray_back, 1, 1)
+fails = fails + rep("rt.gray.r", vt_eq(gp[0], 128))
+fails = fails + rep("rt.gray.g", vt_eq(gp[1], 128))
+fails = fails + rep("rt.gray.b", vt_eq(gp[2], 128))
+fails = fails + rep("rt.gray.a", vt_eq(gp[3], 255))
+hold red_back = vd_rgba(yuv)
+hold rp = cv_get(red_back, 0, 0)
+fails = fails + rep("rt.red.r", vt_eq(rp[0], 255))
+fails = fails + rep("rt.refuse", vt_zero_list(vd_rgba(vd_le16(2))))
+
+// --- frame difference -----------------------------------------------------
+hold black = vt_solid(0, 0, 0)
+hold white = vt_solid(255, 255, 255)
+fails = fails + rep("diff.same", vt_eq(vd_diff_mean(red, red), 0))
+fails = fails + rep("diff.max.same", vt_eq(vd_diff_max(red, red), 0))
+fails = fails + rep("diff.black-white", vt_eq(vd_diff_mean(black, white), 1000))
+fails = fails + rep("diff.red-black", vt_eq(vd_diff_mean(red, black), 333))
+fails = fails + rep("diff.max.red-black", vt_eq(vd_diff_max(red, black), 255))
+fails = fails + rep("diff.size", vt_eq(vd_diff_mean(red, good), 0 - 1))
+fails = fails + rep("cut.black-white", vt_eq(vd_scene_cut(black, white, 900), 1))
+fails = fails + rep("cut.red-black", vt_eq(vd_scene_cut(red, black, 900), 0))
+fails = fails + rep("cut.size", vt_eq(vd_scene_cut(red, good, 1), 0 - 1))
+
+// --- timeline -------------------------------------------------------------
+fails = fails + rep("fps.30", vd_fps_ok(30))
+fails = fails + rep("fps.zero", 1 - vd_fps_ok(0))
+fails = fails + rep("fps.121", 1 - vd_fps_ok(121))
+fails = fails + rep("fps.fraction", 1 - vd_fps_ok(29.5))
+fails = fails + rep("frame_ms.30", vt_eq(vd_frame_ms(30), 33))
+fails = fails + rep("frame_ms.25", vt_eq(vd_frame_ms(25), 40))
+fails = fails + rep("frame_ms.bad", vt_eq(vd_frame_ms(0), 0 - 1))
+fails = fails + rep("frame_of.500", vt_eq(vd_frame_of(500, 30), 15))
+fails = fails + rep("frame_of.1000", vt_eq(vd_frame_of(1000, 30), 30))
+fails = fails + rep("frame_of.neg", vt_eq(vd_frame_of(0 - 1, 30), 0 - 1))
+fails = fails + rep("ms_of.15", vt_eq(vd_ms_of(15, 30), 500))
+fails = fails + rep("ms_of.1", vt_eq(vd_ms_of(1, 30), 33))
+fails = fails + rep("timecode.zero", string_eq(vd_timecode(0), "00:00:00.000"))
+fails = fails + rep("timecode.ms", string_eq(vd_timecode(1500), "00:00:01.500"))
+fails = fails + rep("timecode.late", string_eq(vd_timecode(3661000), "01:01:01.000"))
+fails = fails + rep("timecode.neg", vt_zero_str(vd_timecode(0 - 1)))
+
+// --- AVI writer -----------------------------------------------------------
+fails = fails + rep("stride.2", vt_eq(vd_stride(2), 8))
+fails = fails + rep("stride.1", vt_eq(vd_stride(1), 4))
+fails = fails + rep("stride.3", vt_eq(vd_stride(3), 12))
+hold row0 = cv_new(2, 2, 255, 0, 0, 255)
+hold bgr = vd_frame_bgr(row0)
+fails = fails + rep("bgr.len", vt_eq(len(bgr), 16))
+fails = fails + rep("bgr.first", string_eq(vt_hex(bgr), "0000ff0000ff00000000ff0000ff0000"))
+hold blue = vt_solid(0, 0, 255)
+hold clip = vd_clip_add([], red)
+fails = fails + rep("clip.len", vt_eq(len(clip), 24))
+clip = vd_clip_add(clip, blue)
+fails = fails + rep("clip.frames", vt_eq(vd_clip_frames(clip), 2))
+fails = fails + rep("clip.ok", vd_clip_ok(clip, 2, 2, 30, 2))
+fails = fails + rep("clip.ok.count", 1 - vd_clip_ok(clip, 2, 2, 30, 3))
+fails = fails + rep("clip.ok.size", 1 - vd_clip_ok(clip, 4, 4, 30, 2))
+hold clip_before = len(clip)
+clip = vd_clip_add(clip, [1])
+fails = fails + rep("clip.refuse.canvas", vt_eq(len(clip), clip_before))
+hold one = vd_clip_add([], red)
+hold avi = vd_avi(one, 2, 2, 30, 1)
+fails = fails + rep("avi.len", vt_eq(len(avi), 272))
+fails = fails + rep("avi.riff.head", string_eq(vt_hex(vt_slice(avi, 0, 12)), "524946460801000041564920"))
+fails = fails + rep("avi.avih.frames", string_eq(vt_hex(vt_slice(avi, 48, 52)), "01000000"))
+fails = fails + rep("avi.avih.size", string_eq(vt_hex(vt_slice(avi, 64, 72)), "0200000002000000"))
+fails = fails + rep("avi.movi.head", string_eq(vt_hex(vt_slice(avi, 212, 224)), "4c4953541c0000006d6f7669"))
+fails = fails + rep("avi.idx1.head", string_eq(vt_hex(vt_slice(avi, 248, 256)), "6964783110000000"))
+fails = fails + rep("avi.idx1.entry", string_eq(vt_hex(vt_slice(avi, 256, 272)), "30306462100000000400000010000000"))
+fails = fails + rep("avi.empty", vt_zero_list(vd_avi([], 2, 2, 30, 0)))
+fails = fails + rep("avi.bad.fps", vt_zero_list(vd_avi(clip, 2, 2, 0, 2)))
+fails = fails + rep("avi.bad.size", vt_zero_list(vd_avi(clip, 4, 4, 30, 2)))
+fails = fails + rep("avi.bad.count", vt_zero_list(vd_avi(clip, 2, 2, 30, 1)))
+
+when fails == 0 {
+  show "video-done"
+}

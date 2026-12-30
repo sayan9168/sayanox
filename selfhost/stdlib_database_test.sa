@@ -1,0 +1,190 @@
+// Self-host test: stdlib/database.sa (slotted pages, split, WAL, conflicts).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/database.sa"
+
+make dt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make dt_zero_list(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// A page rebuilt from a key list, so tests do not repeat db_page_put chains.
+make dt_page(keys: list) -> list {
+  hold p = db_page_new()
+  hold i = 0
+  while i < len(keys) {
+    hold r = db_page_put(p, keys[i], keys[i] * 10)
+    p = db_payload(r)
+    i = i + 1
+  }
+  give p
+}
+
+// Copy of a byte/number list with element `at` replaced.
+make dt_set(xs: list, at: num, v: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    when i == at {
+      out = push(out, v)
+    }
+    when i != at {
+      out = push(out, xs[i])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), db_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- limits and the byte model --------------------------------------------
+fails = fails + rep("max.pairs", dt_eq(db_max_pairs(), 64))
+fails = fails + rep("page.bytes", dt_eq(db_page_bytes(), 4096))
+fails = fails + rep("header.bytes", dt_eq(db_header_bytes(), 16))
+fails = fails + rep("slot.bytes", dt_eq(db_slot_bytes(), 24))
+fails = fails + rep("max.value", dt_eq(db_max_value(), 1000000000))
+fails = fails + rep("istr.neg", string_eq(db_istr(0 - 9), "-9"))
+fails = fails + rep("num.ok", db_num_ok(7))
+fails = fails + rep("num.neg", 1 - db_num_ok(0 - 1))
+fails = fails + rep("num.frac", 1 - db_num_ok(1.5))
+fails = fails + rep("num.huge", 1 - db_num_ok(1000000001))
+
+// --- an empty page --------------------------------------------------------
+hold empty = db_page_new()
+fails = fails + rep("page.ok", db_page_ok(empty))
+fails = fails + rep("page.count", dt_eq(db_page_count(empty), 0))
+fails = fails + rep("page.used", dt_eq(db_page_used(empty), 16))
+fails = fails + rep("page.free", dt_eq(db_page_free(empty), 4080))
+fails = fails + rep("page.fill", dt_eq(db_page_fill(empty), 0))
+fails = fails + rep("page.malformed", 1 - db_page_ok([16, 5, 5, 3, 3]))
+
+// --- insert, replace, read ------------------------------------------------
+hold one = db_page_put(empty, 5, 50)
+fails = fails + rep("put.insert", dt_eq(db_status(one), 1))
+hold p1 = db_payload(one)
+fails = fails + rep("put.count", dt_eq(db_page_count(p1), 1))
+fails = fails + rep("get.hit", dt_eq(db_page_get(p1, 5), 50))
+fails = fails + rep("get.miss", dt_eq(db_page_get(p1, 6), 0 - 1))
+hold p3 = dt_page([9, 3, 7])
+fails = fails + rep("order.count", dt_eq(db_page_count(p3), 3))
+fails = fails + rep("order.first", dt_eq(db_page_get(p3, 3), 30))
+fails = fails + rep("order.middle", dt_eq(db_page_get(p3, 7), 70))
+fails = fails + rep("order.last", dt_eq(db_page_get(p3, 9), 90))
+fails = fails + rep("order.sorted", db_page_ok(p3))
+hold repl = db_page_put(p3, 7, 777)
+fails = fails + rep("put.replace", dt_eq(db_status(repl), 2))
+hold p4 = db_payload(repl)
+fails = fails + rep("put.replace.value", dt_eq(db_page_get(p4, 7), 777))
+fails = fails + rep("put.replace.count", dt_eq(db_page_count(p4), 3))
+fails = fails + rep("put.refuse.key", dt_eq(db_status(db_page_put(empty, 0 - 1, 5)), 0 - 1))
+fails = fails + rep("put.refuse.value", dt_eq(db_status(db_page_put(empty, 1, 0 - 1)), 0 - 1))
+fails = fails + rep("put.refuse.page", dt_eq(db_status(db_page_put([16, 5, 5, 3, 3], 1, 1)), 0 - 1))
+hold small = [2]
+hold s1 = db_payload(db_page_put(small, 1, 10))
+hold s2 = db_payload(db_page_put(s1, 2, 20))
+fails = fails + rep("put.full", dt_eq(db_status(db_page_put(s2, 3, 30)), 0 - 1))
+
+// --- delete and lookup ----------------------------------------------------
+hold d1 = db_page_del(p4, 7)
+fails = fails + rep("del.ok", dt_eq(db_status(d1), 1))
+hold p5 = db_payload(d1)
+fails = fails + rep("del.count", dt_eq(db_page_count(p5), 2))
+fails = fails + rep("del.gone", dt_eq(db_page_get(p5, 7), 0 - 1))
+fails = fails + rep("del.absent", dt_eq(db_status(db_page_del(p5, 7)), 2))
+fails = fails + rep("del.malformed", dt_eq(db_status(db_page_del([16, 5, 5, 3, 3], 5)), 0 - 1))
+fails = fails + rep("find.first", dt_eq(db_page_find(p3, 3), 0))
+fails = fails + rep("find.last", dt_eq(db_page_find(p3, 9), 2))
+fails = fails + rep("find.none", dt_eq(db_page_find(p3, 4), 0 - 1))
+fails = fails + rep("below.yes", db_page_all_below(p3, 10))
+fails = fails + rep("below.no", 1 - db_page_all_below(p3, 7))
+
+// --- occupancy ------------------------------------------------------------
+fails = fails + rep("used.three", dt_eq(db_page_used(p3), 88))
+fails = fails + rep("free.three", dt_eq(db_page_free(p3), 4008))
+fails = fails + rep("fill.three", dt_eq(db_page_fill(p3), 4))
+fails = fails + rep("fits.none", db_page_fits(p3, 0))
+fails = fails + rep("fits.some", db_page_fits(p3, 10))
+fails = fails + rep("fits.no", 1 - db_page_fits(p3, 200))
+fails = fails + rep("fill.malformed", dt_eq(db_page_fill([0]), 0 - 1))
+
+// --- split ----------------------------------------------------------------
+hold wide = dt_page([1, 2, 3, 4, 5])
+hold sp = db_page_split(wide)
+fails = fails + rep("split.status", dt_eq(db_status(sp), 1))
+fails = fails + rep("split.mid", dt_eq(db_split_mid(sp), 3))
+hold left = db_split_left(sp)
+hold right = db_split_right(sp)
+fails = fails + rep("split.left.count", dt_eq(db_page_count(left), 2))
+fails = fails + rep("split.right.count", dt_eq(db_page_count(right), 2))
+fails = fails + rep("split.left.ok", db_page_ok(left))
+fails = fails + rep("split.right.ok", db_page_ok(right))
+fails = fails + rep("split.left.first", dt_eq(db_page_get(left, 1), 10))
+fails = fails + rep("split.left.last", dt_eq(db_page_get(left, 2), 20))
+fails = fails + rep("split.right.first", dt_eq(db_page_get(right, 4), 40))
+fails = fails + rep("split.right.last", dt_eq(db_page_get(right, 5), 50))
+hold total = db_page_count(left) + db_page_count(right)
+fails = fails + rep("split.conserves", dt_eq(total + 1, db_page_count(wide)))
+fails = fails + rep("split.single", dt_eq(db_status(db_page_split(p1)), 0 - 1))
+fails = fails + rep("split.malformed", dt_eq(db_status(db_page_split([16, 5, 5, 3, 3])), 0 - 1))
+
+// --- write-ahead log ------------------------------------------------------
+hold rec = db_record(1, 5, 50)
+fails = fails + rep("record.len", dt_eq(len(rec), 4))
+fails = fails + rep("record.kind", dt_eq(rec[0], 1))
+fails = fails + rep("record.key", dt_eq(rec[1], 5))
+fails = fails + rep("record.val", dt_eq(rec[2], 50))
+fails = fails + rep("record.sum", dt_eq(rec[3], 21))
+fails = fails + rep("record.refuse.kind", dt_zero_list(db_record(3, 5, 50)))
+fails = fails + rep("record.refuse.key", dt_zero_list(db_record(1, 0 - 1, 50)))
+fails = fails + rep("record.delete", dt_eq(db_record(2, 5, 0)[2], 0))
+hold log1 = db_payload(db_wal_append([], 1, 5, 50))
+fails = fails + rep("wal.ok", db_wal_ok(log1))
+fails = fails + rep("wal.count", dt_eq(db_wal_count(log1), 1))
+hold log2 = db_payload(db_wal_append(log1, 1, 7, 70))
+hold log3 = db_payload(db_wal_append(log2, 2, 5, 0))
+fails = fails + rep("wal.count.three", dt_eq(db_wal_count(log3), 3))
+fails = fails + rep("wal.ok.three", db_wal_ok(log3))
+fails = fails + rep("wal.broken.none", dt_eq(db_wal_broken(log3), 0 - 1))
+hold damaged = dt_set(log2, 3, 99)
+fails = fails + rep("wal.broken.detected", 1 - db_wal_ok(damaged))
+fails = fails + rep("wal.broken.record", dt_eq(db_wal_broken(damaged), 0))
+fails = fails + rep("wal.ragged", 1 - db_wal_ok([1, 2, 3]))
+fails = fails + rep("wal.append.ragged", dt_eq(db_status(db_wal_append([1, 2, 3], 1, 1, 1)), 0 - 1))
+fails = fails + rep("wal.append.refuse", dt_eq(db_status(db_wal_append([], 9, 1, 1)), 0 - 1))
+hold replay = db_wal_replay(log3)
+fails = fails + rep("replay.status", dt_eq(db_status(replay), 1))
+hold table = db_payload(replay)
+fails = fails + rep("replay.count", dt_eq(db_page_count(table), 1))
+fails = fails + rep("replay.value", dt_eq(db_page_get(table, 7), 70))
+fails = fails + rep("replay.deleted", dt_eq(db_page_get(table, 5), 0 - 1))
+fails = fails + rep("replay.damaged", dt_eq(db_status(db_wal_replay(damaged)), 0 - 1))
+
+// --- conflict serializability --------------------------------------------
+fails = fails + rep("serial.chain", db_serializable([0, 1, 1, 2], 3))
+fails = fails + rep("serial.cycle", 1 - db_serializable([0, 1, 1, 0], 2))
+fails = fails + rep("serial.empty", db_serializable([], 3))
+fails = fails + rep("serial.malformed", dt_eq(db_serializable([0, 9], 2), 0 - 1))
+fails = fails + rep("conflict.pair", dt_eq(db_conflict_count([0, 1, 1, 0], 2), 2))
+fails = fails + rep("conflict.none", dt_eq(db_conflict_count([0, 1], 2), 0))
+fails = fails + rep("conflict.malformed", dt_eq(db_conflict_count([0, 1, 1], 2), 0 - 1))
+
+when fails == 0 {
+  show "database-done"
+}

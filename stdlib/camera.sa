@@ -1,0 +1,608 @@
+// stdlib/camera.sa -- still/sequence capture pipeline: a RAW Bayer sensor
+// plane, the 3A steps that sit between it and a viewfinder (white balance,
+// auto exposure, metering) and the letterbox fit (prefix `cm_`).
+//
+// A sensor plane is a flat number list [width, height, then one 8-bit value
+// per photosite, row-major]. Width and height must both be even, because the
+// demosaic step bins each 2x2 colour-filter cell into one RGB pixel; an odd
+// plane is refused rather than cropped. The four supported colour-filter
+// arrangements are the ones printed on real sensors: "RGGB", "BGGR", "GRBG"
+// and "GBRG".
+//
+// Demosaic is honest 2x2 binning, not a full reconstruction filter: one output
+// pixel per 2x2 cell, each channel averaged over the two photosites that
+// actually carry it, so output is at most 128x128 from a 256x256 plane. There
+// is no bilinear/malvar interpolation, no sharpening, no bad-pixel correction,
+// no lens shading, no black-level clamp beyond 0..255, and no vignetting model.
+//
+// White balance and auto exposure work in Q8 fixed point (256 = unity gain),
+// never in floats: cm_log2_q8 publishes the 8.8 logarithm the exposure math
+// needs, and every gain is clamped to 0.25x..4.00x (64..1024) so a hostile
+// Kelvin value cannot blow a channel out. Auto exposure only *suggests* a gain
+// from the measured mean; there is no feedback loop, no hysteresis and no
+// per-zone metering.
+//
+// HONEST SCOPE: nothing here opens a device. There is no V4L2, DirectShow,
+// AVFoundation, libcamera, MIPI/CSI transport, JPEG/HEIF/RAW demux, EXIF
+// writer, autofocus search, or rolling-shutter model. A caller supplies the
+// photosite plane (from a test pattern, a file, or a platform binding) and
+// this module turns it into a canvas that stdlib/canvas.sa can encode and
+// stdlib/video.sa can clip.
+
+use "stdlib/canvas.sa"
+
+// ---------------------------------------------------------------------------
+// Limits and integer helpers
+// ---------------------------------------------------------------------------
+
+// Largest sensor side accepted, matching cv_max_dim().
+make cm_max_dim() -> num {
+  give 256
+}
+
+// Unity gain in Q8 fixed point.
+make cm_q8_one() -> num {
+  give 256
+}
+
+// Lowest and highest gain the 3A steps will apply (0.25x and 4.00x).
+make cm_gain_min() -> num {
+  give 64
+}
+
+// Highest gain (4.00x).
+make cm_gain_max() -> num {
+  give 1024
+}
+
+// Largest integer <= x for x >= 0 (numeric modulo cannot be used: `%`
+// truncates both operands).
+make cm_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Floor of x for either sign.
+make cm_floor(x: num) -> num {
+  when x >= 0 {
+    give cm_floor_pos(x)
+  }
+  hold y = cm_floor_pos(0 - x)
+  when y == 0 - x {
+    give 0 - y
+  }
+  give 0 - y - 1
+}
+
+// Integer half of a non-negative integer.
+make cm_half(n: num) -> num {
+  hold r = n % 2
+  give (n - r) / 2
+}
+
+// Clamp a channel to 0..255.
+make cm_clamp255(v: num) -> num {
+  hold n = cm_floor(v)
+  when n < 0 {
+    give 0
+  }
+  when n > 255 {
+    give 255
+  }
+  give n
+}
+
+// Clamp a Q8 gain to cm_gain_min()..cm_gain_max().
+make cm_clamp_gain(g: num) -> num {
+  hold n = cm_floor(g)
+  when n < cm_gain_min() {
+    give cm_gain_min()
+  }
+  when n > cm_gain_max() {
+    give cm_gain_max()
+  }
+  give n
+}
+
+// Decimal text for an integer of either sign.
+make cm_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// 256 * log2(x) for x > 0, floored, by halving to the mantissa and then
+// squaring it once per output bit. Answers -1 for x <= 0.
+make cm_log2_q8(x: num) -> num {
+  when x <= 0 {
+    give 0 - 1
+  }
+  hold m = x
+  hold e = 0
+  while m >= 2 {
+    m = m / 2
+    e = e + 1
+  }
+  while m < 1 {
+    m = m * 2
+    e = e - 1
+  }
+  hold frac = 0
+  hold bit = 128
+  hold i = 0
+  while i < 8 {
+    m = m * m
+    when m >= 2 {
+      m = m / 2
+      frac = frac + bit
+    }
+    bit = cm_half(bit)
+    i = i + 1
+  }
+  hold base = e * 256
+  give base + frac
+}
+
+// ---------------------------------------------------------------------------
+// Exposure
+// ---------------------------------------------------------------------------
+
+// 100th-stop exponent of an f-number given in tenths, so f/2.8 is 28. Answers
+// the Q8 log2 of N^2, or -1 for a non-positive f-number.
+make cm_fnumber_q8(f_tenths: num) -> num {
+  when f_tenths <= 0 {
+    give 0 - 1
+  }
+  hold n = f_tenths / 10
+  hold n2 = n * n
+  give cm_log2_q8(n2)
+}
+
+// Microseconds in one second, the shutter-speed unit this module uses.
+make cm_us_per_s() -> num {
+  give 1000000
+}
+
+// EV100 in tenths of a stop: log2(N^2 / t) - log2(ISO / 100), where t is the
+// shutter time in microseconds and the f-number is given in tenths.
+// Answers -9999 for any out-of-range input.
+make cm_ev100_tenths(f_tenths: num, shutter_us: num, iso: num) -> num {
+  when f_tenths <= 0 or shutter_us <= 0 or iso <= 0 {
+    give 0 - 9999
+  }
+  hold n = f_tenths / 10
+  hold n2 = n * n
+  hold sec_q8 = cm_log2_q8(cm_us_per_s())
+  hold us_q8 = cm_log2_q8(shutter_us)
+  hold aperture_q8 = cm_log2_q8(n2)
+  hold iso_q8 = cm_log2_q8(iso)
+  hold hundred_q8 = cm_log2_q8(100)
+  hold spread = aperture_q8 + sec_q8 - us_q8 - iso_q8 + hundred_q8
+  give cm_floor(spread * 10 / 256)
+}
+
+// EV100 in tenths for a whole f-number (f/2 becomes 2).
+make cm_ev100_whole(f_num: num, shutter_us: num, iso: num) -> num {
+  give cm_ev100_tenths(f_num * 10, shutter_us, iso)
+}
+
+// ---------------------------------------------------------------------------
+// Sensor planes and demosaic
+// ---------------------------------------------------------------------------
+
+// 1 when the name is one of the four supported colour-filter arrangements.
+make cm_pattern_ok(name: str) -> num {
+  when string_eq(name, "RGGB") {
+    give 1
+  }
+  when string_eq(name, "BGGR") {
+    give 1
+  }
+  when string_eq(name, "GRBG") {
+    give 1
+  }
+  when string_eq(name, "GBRG") {
+    give 1
+  }
+  give 0
+}
+
+// 1 when the plane has the shape this module accepts: even sides, in range,
+// one 0..255 photosite per pixel.
+make cm_plane_ok(plane: list) -> num {
+  when len(plane) < 2 {
+    give 0
+  }
+  hold w = plane[0]
+  hold h = plane[1]
+  when w < 2 or h < 2 {
+    give 0
+  }
+  when w > cm_max_dim() or h > cm_max_dim() {
+    give 0
+  }
+  when w % 2 != 0 or h % 2 != 0 {
+    give 0
+  }
+  when len(plane) != 2 + w * h {
+    give 0
+  }
+  hold i = 2
+  while i < len(plane) {
+    when plane[i] < 0 or plane[i] > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The photosite value at (x, y); -1 when out of the plane.
+make cm_at(plane: list, x: num, y: num) -> num {
+  when cm_plane_ok(plane) == 0 {
+    give 0 - 1
+  }
+  hold w = plane[0]
+  hold h = plane[1]
+  when x < 0 or y < 0 or x >= w or y >= h {
+    give 0 - 1
+  }
+  give plane[2 + y * w + x]
+}
+
+// The colour each position of a 2x2 cell carries, as a three-character
+// string in the order top-left, top-right, bottom-left, bottom-right.
+make cm_cell_colours(pattern: str) -> str {
+  when string_eq(pattern, "RGGB") {
+    give "RGGB"
+  }
+  when string_eq(pattern, "BGGR") {
+    give "BGGR"
+  }
+  when string_eq(pattern, "GRBG") {
+    give "GRBG"
+  }
+  when string_eq(pattern, "GBRG") {
+    give "GBRG"
+  }
+  give ""
+}
+
+// Average of the photosites of one colour in a 2x2 cell whose top-left corner
+// is (x, y). `want` is 82 for 'R', 71 for 'G' or 66 for 'B'; a single
+// photosite of that colour answers its value directly.
+make cm_cell_avg(plane: list, x: num, y: num, pattern: str, want: num) -> num {
+  hold colours = cm_cell_colours(pattern)
+  hold total = 0
+  hold n = 0
+  hold dx = 0
+  while dx < 2 {
+    hold dy = 0
+    while dy < 2 {
+      hold c = sx_index(colours, dx + dy * 2)
+      when c == want {
+        total = total + cm_at(plane, x + dx, y + dy)
+        n = n + 1
+      }
+      dy = dy + 1
+    }
+    dx = dx + 1
+  }
+  when n == 0 {
+    give 0
+  }
+  give cm_floor(total / n)
+}
+
+// Demosaic a sensor plane to an RGBA canvas of half the size, one pixel per
+// 2x2 cell. Answers [] for a malformed plane or an unknown arrangement.
+make cm_demosaic(plane: list, pattern: str) -> list {
+  when cm_plane_ok(plane) == 0 {
+    give []
+  }
+  when cm_pattern_ok(pattern) == 0 {
+    give []
+  }
+  hold w = plane[0]
+  hold h = plane[1]
+  hold ow = cm_half(w)
+  hold oh = cm_half(h)
+  hold out = cv_new(ow, oh, 0, 0, 0, 255)
+  hold y = 0
+  while y < oh {
+    hold x = 0
+    while x < ow {
+      hold sx = x * 2
+      hold sy = y * 2
+      hold r = cm_cell_avg(plane, sx, sy, pattern, 82)
+      hold g = cm_cell_avg(plane, sx, sy, pattern, 71)
+      hold b = cm_cell_avg(plane, sx, sy, pattern, 66)
+      out = cv_set(out, x, y, r, g, b, 255)
+      x = x + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// White balance
+// ---------------------------------------------------------------------------
+
+// Q8 red gain for a colour temperature in Kelvin, linearly interpolated over
+// a pinned table (2700 K .. 10000 K) and clamped at both ends. Answers -1 for
+// a non-positive temperature.
+make cm_kelvin_r(k: num) -> num {
+  when k <= 0 {
+    give 0 - 1
+  }
+  when k <= 2700 {
+    give 205
+  }
+  when k <= 4000 {
+    hold span = k - 2700
+    hold scaled = span * (189 - 205)
+    give 205 + cm_floor(scaled / 1300)
+  }
+  when k <= 5500 {
+    hold span1 = k - 4000
+    hold scaled1 = span1 * (215 - 189)
+    give 189 + cm_floor(scaled1 / 1500)
+  }
+  when k <= 7000 {
+    hold span2 = k - 5500
+    hold scaled2 = span2 * (238 - 215)
+    give 215 + cm_floor(scaled2 / 1500)
+  }
+  when k <= 10000 {
+    hold span3 = k - 7000
+    hold scaled3 = span3 * (287 - 238)
+    give 238 + cm_floor(scaled3 / 3000)
+  }
+  give 287
+}
+
+// Q8 blue gain for a colour temperature in Kelvin (the mirror of cm_kelvin_r).
+make cm_kelvin_b(k: num) -> num {
+  when k <= 0 {
+    give 0 - 1
+  }
+  when k <= 2700 {
+    give 433
+  }
+  when k <= 4000 {
+    hold span = k - 2700
+    hold scaled = span * (373 - 433)
+    give 433 + cm_floor(scaled / 1300)
+  }
+  when k <= 5500 {
+    hold span1 = k - 4000
+    hold scaled1 = span1 * (328 - 373)
+    give 373 + cm_floor(scaled1 / 1500)
+  }
+  when k <= 7000 {
+    hold span2 = k - 5500
+    hold scaled2 = span2 * (282 - 328)
+    give 328 + cm_floor(scaled2 / 1500)
+  }
+  when k <= 10000 {
+    hold span3 = k - 7000
+    hold scaled3 = span3 * (214 - 282)
+    give 282 + cm_floor(scaled3 / 3000)
+  }
+  give 214
+}
+
+// Multiply one channel by a Q8 gain and clamp to 0..255.
+make cm_apply_gain(v: num, gain: num) -> num {
+  hold g = cm_clamp_gain(gain)
+  hold acc = v * g + 128
+  give cm_clamp255(cm_floor(acc / 256))
+}
+
+// A copy of the canvas with red and blue scaled by Q8 gains. Green is left
+// alone on purpose: it is the reference channel of a Bayer cell.
+make cm_white_balance(c: list, r_gain: num, b_gain: num) -> list {
+  when cv_ok(c) == 0 {
+    give []
+  }
+  hold w = cv_width(c)
+  hold h = cv_height(c)
+  hold out = cv_copy(c)
+  hold y = 0
+  while y < h {
+    hold x = 0
+    while x < w {
+      hold px = cv_get(c, x, y)
+      hold r = cm_apply_gain(px[0], r_gain)
+      hold b = cm_apply_gain(px[2], b_gain)
+      out = cv_set(out, x, y, r, px[1], b, px[3])
+      x = x + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+// White balance a canvas for a colour temperature, in one step.
+make cm_balance_kelvin(c: list, k: num) -> list {
+  when cm_kelvin_r(k) < 0 {
+    give []
+  }
+  give cm_white_balance(c, cm_kelvin_r(k), cm_kelvin_b(k))
+}
+
+// ---------------------------------------------------------------------------
+// Auto exposure and metering
+// ---------------------------------------------------------------------------
+
+// The luma the auto-exposure step aims at (mid grey).
+make cm_ae_target() -> num {
+  give 128
+}
+
+// Mean luma of a canvas (0..255), or -1 for an invalid canvas.
+make cm_luma_mean(c: list) -> num {
+  when cv_ok(c) == 0 {
+    give 0 - 1
+  }
+  hold n = cv_width(c) * cv_height(c)
+  hold total = 0
+  hold o = 2
+  while o + 3 < len(c) {
+    hold acc = 77 * c[o] + 150 * c[o + 1] + 29 * c[o + 2] + 128
+    total = total + cm_floor(acc / 256)
+    o = o + 4
+  }
+  give cm_floor(total / n)
+}
+
+// Q8 gain that would move the measured mean to the target, clamped to the
+// gain window. A mean of 0 asks for the maximum gain; an invalid canvas or
+// target answers -1.
+make cm_ae_gain(mean: num, target: num) -> num {
+  when mean < 0 or mean > 255 or target <= 0 or target > 255 {
+    give 0 - 1
+  }
+  when mean == 0 {
+    give cm_gain_max()
+  }
+  hold scaled = target * 256
+  give cm_clamp_gain(cm_floor(scaled / mean))
+}
+
+// Apply a Q8 gain to every channel of a canvas.
+make cm_apply_all(c: list, gain: num) -> list {
+  when cv_ok(c) == 0 {
+    give []
+  }
+  hold w = cv_width(c)
+  hold h = cv_height(c)
+  hold out = cv_copy(c)
+  hold y = 0
+  while y < h {
+    hold x = 0
+    while x < w {
+      hold px = cv_get(c, x, y)
+      hold r = cm_apply_gain(px[0], gain)
+      hold g = cm_apply_gain(px[1], gain)
+      hold b = cm_apply_gain(px[2], gain)
+      out = cv_set(out, x, y, r, g, b, px[3])
+      x = x + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+// One auto-exposure step: measure, propose, apply, and answer
+// [mean_before, gain_q8, mean_after]. A canvas that is already at the target
+// answers gain 256 and an unchanged mean.
+make cm_ae_step(c: list) -> list {
+  hold before = cm_luma_mean(c)
+  when before < 0 {
+    give []
+  }
+  hold gain = cm_ae_gain(before, cm_ae_target())
+  hold fixed = cm_apply_all(c, gain)
+  hold after = cm_luma_mean(fixed)
+  give [before, gain, after]
+}
+
+// 1 when two dims are a plausible sensor aspect (4:3, 3:2, 16:9 or square).
+make cm_aspect_ok(w: num, h: num) -> num {
+  when w < 2 or h < 2 {
+    give 0
+  }
+  when w % 2 != 0 or h % 2 != 0 {
+    give 0
+  }
+  hold q = w * 100 / h
+  hold qn = cm_floor(q)
+  when qn == 100 {
+    give 1
+  }
+  when qn == 133 {
+    give 1
+  }
+  when qn == 150 {
+    give 1
+  }
+  when qn == 177 {
+    give 1
+  }
+  give 0
+}
+
+// The other side of a box when `num/den` is the source aspect: a rounded-down
+// proportional length.
+make cm_scale_side(box: num, num: num, den: num) -> num {
+  when den <= 0 {
+    give 0
+  }
+  hold acc = box * num
+  give cm_floor(acc / den)
+}
+
+// Letterbox a canvas into a w x h viewfinder of black pixels, preserving the
+// source aspect and centring it. Answers [] when either side is invalid; a
+// source that is smaller than the box is scaled up, never stretched.
+make cm_fit(c: list, w: num, h: num) -> list {
+  when cv_ok(c) == 0 {
+    give []
+  }
+  when w < 1 or h < 1 or w > cm_max_dim() or h > cm_max_dim() {
+    give []
+  }
+  hold sw = cv_width(c)
+  hold sh = cv_height(c)
+  hold by_width = cm_scale_side(w, sh, sw)
+  hold by_height = cm_scale_side(h, sw, sh)
+  hold fit_w = w
+  hold fit_h = by_width
+  when by_width > h {
+    fit_h = h
+    fit_w = by_height
+  }
+  when fit_w < 1 {
+    fit_w = 1
+  }
+  when fit_h < 1 {
+    fit_h = 1
+  }
+  hold scaled = cv_scale(c, fit_w, fit_h)
+  hold out = cv_new(w, h, 0, 0, 0, 255)
+  hold ox = cm_half(w - fit_w)
+  hold oy = cm_half(h - fit_h)
+  give cv_blit(out, scaled, ox, oy)
+}

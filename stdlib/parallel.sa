@@ -1,0 +1,694 @@
+// stdlib/parallel.sa -- deterministic concurrency control: mutex, read/write
+// lock, semaphore, barrier, countdown latch, wait-for deadlock analysis, work
+// stealing, earliest-deadline-first scheduling, backoff, pool sizing and an
+// Amdahl ceiling (prefix `par_`).
+//
+// Sayanox has no shared address space: `stdlib/thread.sa` spawns child
+// processes and `stdlib/task_pool.sa` fans out over them. What a caller cannot
+// get from the runtime is a *decidable* model of how the pieces interleave, so
+// every primitive here is a pure transition on a flat number list, and every
+// answer is reproducible from its inputs alone. A caller keeps the state, asks
+// what a step does, and applies it -- the same function answers the same way on
+// every lane, which is what makes a schedule testable.
+//
+// State layouts (all plain number lists, status first on every transition):
+//
+//   mutex        [owner, depth, waiters]          owner 0 = free
+//   rwlock       [readers, writer, waiters]       writer 0 = free
+//   semaphore    [permits, waiters]
+//   barrier      [parties, arrived, trips]
+//   latch        [count]
+//   transition   [status, ...new state]           status 1 = done,
+//                                                 2 = waiting/partial,
+//                                                -1 = refused
+//
+// HONEST SCOPE: this module schedules *decisions*, never threads. There is no
+// OS mutex, no futex, no memory fence, no atomic instruction, no condition
+// variable wake-up, no fairness guarantee stronger than the rule printed on
+// each function, and no progress guarantee at all: par_deadlock reports what a
+// wait-for graph says, it does not prevent the wait.
+
+// ---------------------------------------------------------------------------
+// Limits and helpers
+// ---------------------------------------------------------------------------
+
+// Largest thread count any sizing helper will answer.
+make par_max_threads() -> num {
+  give 64
+}
+
+// Largest number of nodes the deadlock analysis accepts.
+make par_max_nodes() -> num {
+  give 32
+}
+
+// Largest permit count a semaphore accepts.
+make par_max_permits() -> num {
+  give 1000000
+}
+
+// Decimal text for an integer of either sign.
+make par_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// Largest integer <= x for x >= 0 (numeric modulo cannot be used: `%`
+// truncates both operands).
+make par_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// 1 when v is a whole number in 0..limit.
+make par_count_ok(v: num, limit: num) -> num {
+  when v < 0 or v > limit {
+    give 0
+  }
+  when v != par_floor_pos(v) {
+    give 0
+  }
+  give 1
+}
+
+// The largest of two numbers.
+make par_max(a: num, b: num) -> num {
+  when a > b {
+    give a
+  }
+  give b
+}
+
+// The smallest of two numbers.
+make par_min(a: num, b: num) -> num {
+  when a < b {
+    give a
+  }
+  give b
+}
+
+// ---------------------------------------------------------------------------
+// Mutex
+// ---------------------------------------------------------------------------
+
+// A free mutex: [owner 0, depth 0, waiters 0].
+make par_mutex_new() -> list {
+  give [0, 0, 0]
+}
+
+// 1 when the list is a mutex state.
+make par_mutex_ok(m: list) -> num {
+  when len(m) != 3 {
+    give 0
+  }
+  when par_count_ok(m[0], par_max_threads()) == 0 {
+    give 0
+  }
+  when par_count_ok(m[1], 1000) == 0 {
+    give 0
+  }
+  when par_count_ok(m[2], 1000000) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Acquire: free -> locked by `owner`; already owned -> depth + 1 (recursive);
+// held by someone else -> one more waiter. Status 1, 2 or 3; -1 for a bad
+// state or an out-of-range owner.
+make par_mutex_lock(m: list, owner: num) -> list {
+  when par_mutex_ok(m) == 0 {
+    give [0 - 1]
+  }
+  when par_count_ok(owner, par_max_threads()) == 0 or owner < 1 {
+    give [0 - 1]
+  }
+  hold held = m[0]
+  hold depth = m[1]
+  hold waiters = m[2]
+  when held == 0 {
+    give [1, owner, 1, waiters]
+  }
+  when held == owner {
+    give [2, held, depth + 1, waiters]
+  }
+  give [3, held, depth, waiters + 1]
+}
+
+// Release: depth above one only decrements; the last release frees the mutex.
+// Status 1 released, 2 still held, -1 not the owner, -2 already free.
+make par_mutex_unlock(m: list, owner: num) -> list {
+  when par_mutex_ok(m) == 0 {
+    give [0 - 1]
+  }
+  hold held = m[0]
+  hold depth = m[1]
+  hold waiters = m[2]
+  when held == 0 {
+    give [0 - 2, held, depth, waiters]
+  }
+  when held != owner {
+    give [0 - 1, held, depth, waiters]
+  }
+  when depth > 1 {
+    give [2, held, depth - 1, waiters]
+  }
+  give [1, 0, 0, waiters]
+}
+
+// 1 when the mutex is free.
+make par_mutex_free(m: list) -> num {
+  when par_mutex_ok(m) == 0 {
+    give 0
+  }
+  when m[0] == 0 {
+    give 1
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// Read/write lock, writer preferred
+// ---------------------------------------------------------------------------
+
+// A free read/write lock: [readers 0, writer 0, waiting writers 0].
+make par_rw_new() -> list {
+  give [0, 0, 0]
+}
+
+// 1 when the list is a read/write lock state.
+make par_rw_ok(s: list) -> num {
+  when len(s) != 3 {
+    give 0
+  }
+  when par_count_ok(s[0], 1000000) == 0 {
+    give 0
+  }
+  when par_count_ok(s[1], par_max_threads()) == 0 {
+    give 0
+  }
+  when par_count_ok(s[2], 1000000) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Take a read lock. Readers are refused while a writer holds the lock *or*
+// while any writer is queued, which is what makes the policy writer preferred
+// and stops a reader stream from starving a waiting writer.
+// Status 1 granted, 2 queued behind a writer.
+make par_rw_read_try(s: list) -> list {
+  when par_rw_ok(s) == 0 {
+    give [0 - 1]
+  }
+  hold readers = s[0]
+  hold writer = s[1]
+  hold waiting = s[2]
+  when writer != 0 or waiting > 0 {
+    give [2, readers, writer, waiting]
+  }
+  give [1, readers + 1, writer, waiting]
+}
+
+// Take the write lock: only from a completely free lock.
+// Status 1 granted, 2 queued.
+make par_rw_write_try(s: list) -> list {
+  when par_rw_ok(s) == 0 {
+    give [0 - 1]
+  }
+  hold readers = s[0]
+  hold writer = s[1]
+  hold waiting = s[2]
+  when writer != 0 or readers > 0 {
+    give [2, readers, writer, waiting + 1]
+  }
+  give [1, readers, 1, waiting]
+}
+
+// Release one read lock. Status 1 released, -1 none held.
+make par_rw_unread(s: list) -> list {
+  when par_rw_ok(s) == 0 {
+    give [0 - 1]
+  }
+  hold readers = s[0]
+  hold writer = s[1]
+  hold waiting = s[2]
+  when readers < 1 {
+    give [0 - 1, readers, writer, waiting]
+  }
+  give [1, readers - 1, writer, waiting]
+}
+
+// Release the write lock; a queued writer is handed the lock at once, so the
+// waiting count drops by one. Status 1 released, -1 no writer holds it.
+make par_rw_unwrite(s: list) -> list {
+  when par_rw_ok(s) == 0 {
+    give [0 - 1]
+  }
+  hold readers = s[0]
+  hold writer = s[1]
+  hold waiting = s[2]
+  when writer == 0 {
+    give [0 - 1, readers, writer, waiting]
+  }
+  when waiting > 0 {
+    give [1, readers, 1, waiting - 1]
+  }
+  give [1, readers, 0, 0]
+}
+
+// ---------------------------------------------------------------------------
+// Semaphore
+// ---------------------------------------------------------------------------
+
+// A semaphore with `permits` permits, or [] when the count is out of range.
+make par_sem_new(permits: num) -> list {
+  when par_count_ok(permits, par_max_permits()) == 0 {
+    give []
+  }
+  give [permits, 0]
+}
+
+// 1 when the list is a semaphore state.
+make par_sem_ok(s: list) -> num {
+  when len(s) != 2 {
+    give 0
+  }
+  when par_count_ok(s[0], par_max_permits()) == 0 {
+    give 0
+  }
+  when par_count_ok(s[1], 1000000) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Take one permit. Status 1 taken, 2 queued (none free).
+make par_sem_take(s: list) -> list {
+  when par_sem_ok(s) == 0 {
+    give [0 - 1]
+  }
+  hold permits = s[0]
+  hold waiters = s[1]
+  when permits > 0 {
+    give [1, permits - 1, waiters]
+  }
+  give [2, 0, waiters + 1]
+}
+
+// Give one permit back. A queued waiter is served first: the permit count does
+// not rise and the waiter count falls instead.
+make par_sem_give(s: list) -> list {
+  when par_sem_ok(s) == 0 {
+    give [0 - 1]
+  }
+  hold permits = s[0]
+  hold waiters = s[1]
+  when waiters > 0 {
+    give [1, permits, waiters - 1]
+  }
+  when permits >= par_max_permits() {
+    give [0 - 1, permits, waiters]
+  }
+  give [1, permits + 1, waiters]
+}
+
+// ---------------------------------------------------------------------------
+// Barrier and countdown latch
+// ---------------------------------------------------------------------------
+
+// A barrier for `parties` arrivals (2..64), or [] when out of range.
+make par_barrier_new(parties: num) -> list {
+  when parties < 2 or parties > par_max_threads() {
+    give []
+  }
+  when parties != par_floor_pos(parties) {
+    give []
+  }
+  give [parties, 0, 0]
+}
+
+// 1 when the list is a barrier state.
+make par_barrier_ok(b: list) -> num {
+  when len(b) != 3 {
+    give 0
+  }
+  when b[0] < 2 or b[0] > par_max_threads() {
+    give 0
+  }
+  when par_count_ok(b[1], par_max_threads()) == 0 {
+    give 0
+  }
+  when par_count_ok(b[2], 1000000) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// One arrival. Status 1 when this arrival trips the barrier (the arrival count
+// resets and the generation counter rises), 2 while others are still coming.
+make par_barrier_arrive(b: list) -> list {
+  when par_barrier_ok(b) == 0 {
+    give [0 - 1]
+  }
+  hold parties = b[0]
+  hold arrived = b[1]
+  hold trips = b[2]
+  hold next = arrived + 1
+  when next >= parties {
+    give [1, parties, 0, trips + 1]
+  }
+  give [2, parties, next, trips]
+}
+
+// A latch that trips after `n` countdowns, or [] when n is out of range.
+make par_latch_new(n: num) -> list {
+  when par_count_ok(n, 1000000) == 0 {
+    give []
+  }
+  give [n]
+}
+
+// 1 when the list is a latch state.
+make par_latch_ok(l: list) -> num {
+  when len(l) != 1 {
+    give 0
+  }
+  give par_count_ok(l[0], 1000000)
+}
+
+// One countdown. Status 1 when the latch has just reached zero, 2 while
+// counting, 3 when it was already zero (never negative).
+make par_latch_down(l: list) -> list {
+  when par_latch_ok(l) == 0 {
+    give [0 - 1]
+  }
+  hold count = l[0]
+  when count == 0 {
+    give [3, 0]
+  }
+  hold next = count - 1
+  when next == 0 {
+    give [1, 0]
+  }
+  give [2, next]
+}
+
+// ---------------------------------------------------------------------------
+// Wait-for deadlock analysis
+// ---------------------------------------------------------------------------
+
+// 1 when `edges` is a flat [from, to, from, to, ...] list of node numbers.
+make par_edges_ok(edges: list, n: num) -> num {
+  when n < 0 or n > par_max_nodes() {
+    give 0
+  }
+  when len(edges) % 2 != 0 {
+    give 0
+  }
+  hold i = 0
+  while i < len(edges) {
+    hold v = edges[i]
+    when v < 0 or v >= n {
+      give 0
+    }
+    when v != par_floor_pos(v) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when `a` waits directly on `b`.
+make par_waits(edges: list, a: num, b: num) -> num {
+  hold i = 0
+  while i + 1 < len(edges) {
+    when edges[i] == a and edges[i + 1] == b {
+      give 1
+    }
+    i = i + 2
+  }
+  give 0
+}
+
+// Transitive closure of the wait-for graph, as a flat n x n 0/1 matrix.
+make par_reach(edges: list, n: num) -> list {
+  when par_edges_ok(edges, n) == 0 {
+    give []
+  }
+  hold cells = n * n
+  hold m = []
+  hold i = 0
+  while i < cells {
+    m = push(m, 0)
+    i = i + 1
+  }
+  hold e = 0
+  while e + 1 < len(edges) {
+    hold from = edges[e]
+    hold to = edges[e + 1]
+    hold at = from * n + to
+    m = par_set(m, at, 1)
+    e = e + 2
+  }
+  hold k = 0
+  while k < n {
+    hold r = 0
+    while r < n {
+      hold c = 0
+      while c < n {
+        hold rk = r * n + k
+        hold kc = k * n + c
+        when m[rk] == 1 and m[kc] == 1 {
+          hold rc = r * n + c
+          m = par_set(m, rc, 1)
+        }
+        c = c + 1
+      }
+      r = r + 1
+    }
+    k = k + 1
+  }
+  give m
+}
+
+// Copy of `xs` with element `at` replaced by `v`.
+make par_set(xs: list, at: num, v: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    when i == at {
+      out = push(out, v)
+    }
+    when i != at {
+      out = push(out, xs[i])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when the wait-for graph has a cycle, i.e. at least one thread waits on
+// itself through other threads. This is the definition of a deadlock in a
+// single-resource-per-thread model, and it says nothing about liveness in any
+// other model.
+make par_deadlock(edges: list, n: num) -> num {
+  hold m = par_reach(edges, n)
+  when len(m) == 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  while i < n {
+    hold self = i * n + i
+    when m[self] == 1 {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// How many threads sit on a cycle, or 0 when there is none: the number of
+// diagonal cells of the closure that are set.
+make par_deadlock_size(edges: list, n: num) -> num {
+  hold m = par_reach(edges, n)
+  when len(m) == 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  hold count = 0
+  while i < n {
+    hold self = i * n + i
+    when m[self] == 1 {
+      count = count + 1
+    }
+    i = i + 1
+  }
+  give count
+}
+
+// ---------------------------------------------------------------------------
+// Work stealing and scheduling policy
+// ---------------------------------------------------------------------------
+
+// 1 when a thief may steal from a deque holding `len` items: never from the
+// last item, because that is what the owner is about to take.
+make par_steal_ok(items: num) -> num {
+  when items > 1 {
+    give 1
+  }
+  give 0
+}
+
+// Items a thief takes from a deque holding `items`: half, rounded down.
+make par_steal_count(items: num) -> num {
+  when par_steal_ok(items) == 0 {
+    give 0
+  }
+  hold half = (items - (items % 2)) / 2
+  give half
+}
+
+// 1 when `jobs` is a flat [id, deadline, id, deadline, ...] list.
+make par_jobs_ok(jobs: list) -> num {
+  when len(jobs) % 2 != 0 {
+    give 0
+  }
+  hold i = 0
+  while i < len(jobs) {
+    hold v = jobs[i]
+    when v < 0 {
+      give 0
+    }
+    when v != par_floor_pos(v) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The id of the earliest deadline, ties broken by the smaller id; -1 when the
+// list is empty or malformed.
+make par_edf_next(jobs: list) -> num {
+  when par_jobs_ok(jobs) == 0 {
+    give 0 - 1
+  }
+  when len(jobs) == 0 {
+    give 0 - 1
+  }
+  hold best_id = jobs[0]
+  hold best_due = jobs[1]
+  hold i = 2
+  while i + 1 < len(jobs) {
+    hold id = jobs[i]
+    hold due = jobs[i + 1]
+    when due < best_due {
+      best_id = id
+      best_due = due
+    }
+    when due == best_due and id < best_id {
+      best_id = id
+    }
+    i = i + 2
+  }
+  give best_id
+}
+
+// The id of the first job whose deadline is already past `now`, or -1.
+make par_edf_late(jobs: list, now: num) -> num {
+  when par_jobs_ok(jobs) == 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  while i + 1 < len(jobs) {
+    when jobs[i + 1] < now {
+      give jobs[i]
+    }
+    i = i + 2
+  }
+  give 0 - 1
+}
+
+// Exponential backoff in milliseconds: base << attempt, capped. -1 when an
+// argument is negative or the cap is below the base.
+make par_backoff_ms(attempt: num, base: num, cap: num) -> num {
+  when attempt < 0 or base < 0 or cap < base {
+    give 0 - 1
+  }
+  hold n = par_floor_pos(attempt)
+  hold wait = base
+  hold i = 0
+  while i < n and wait < cap {
+    wait = wait * 2
+    i = i + 1
+  }
+  give par_min(wait, cap)
+}
+
+// Threads for a pool: cpus x per_cpu, clamped to 1..par_max_threads().
+make par_pool_size(cpus: num, per_cpu: num) -> num {
+  when cpus < 0 or per_cpu < 0 {
+    give 0
+  }
+  hold want = par_floor_pos(cpus * per_cpu)
+  when want < 1 {
+    give 1
+  }
+  give par_min(want, par_max_threads())
+}
+
+// Amdahl's ceiling in Q8 (256 = 1.00x) for a workload that is `parallel_q8`
+// parallel (0..256) on `procs` processors:
+//   S = n / (n * (1 - p) + p)
+// computed as floor(65536 * n / (n * (256 - p) + p)). -1 for bad input.
+make par_amdahl_q8(parallel_q8: num, procs: num) -> num {
+  when parallel_q8 < 0 or parallel_q8 > 256 {
+    give 0 - 1
+  }
+  when procs < 1 or procs > par_max_threads() {
+    give 0 - 1
+  }
+  when parallel_q8 != par_floor_pos(parallel_q8) {
+    give 0 - 1
+  }
+  when procs != par_floor_pos(procs) {
+    give 0 - 1
+  }
+  hold serial = 256 - parallel_q8
+  hold den = procs * serial + parallel_q8
+  hold num = 65536 * procs
+  give par_floor_pos(num / den)
+}

@@ -1,0 +1,175 @@
+// Self-host test: stdlib/audio.sa (RIFF/WAVE PCM codec and DSP helpers).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/audio.sa"
+
+// Integer to decimal text (seed-min has no numstr, so every fixture carries
+// its own tiny formatter, as the other selfhost fixtures do).
+make ts_istr(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold n = v
+  when n < 0 {
+    neg = 1
+    n = 0 - n
+  }
+  hold out = ""
+  while n > 0 {
+    hold d = n % 10
+    out = concat(chr(48 + d), out)
+    n = (n - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+
+make ts_join(xs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(xs) {
+    when i > 0 {
+      out = concat(out, ",")
+    }
+    out = concat(out, ts_istr(xs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make ts_copy(xs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+make ts_set(xs: list, at: num, v: num) -> list {
+  hold out = ts_copy(xs)
+  out[at] = v
+  give out
+}
+
+make ts_slice(xs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b and i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+make ts_hex(bs: list) -> str {
+  hold tab = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    when v % 1 != 0 or v < 0 or v > 255 {
+      give ""
+    }
+    hold hi = (v - (v % 16)) / 16
+    out = concat(out, chr(sx_index(tab, hi)))
+    out = concat(out, chr(sx_index(tab, v % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+make ts_eq_num(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), ts_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+hold s16 = [0 - 32768, 32767, 0, 1234, 0 - 1234, 4000, 0 - 4000, 0 - 1]
+hold s8 = [0 - 128, 127, 0, 0 - 1, 1, 5]
+hold s24 = [0 - 8388608, 8388607, 0, 100000, 0 - 100000]
+hold s32 = [0 - 2147483648, 2147483647, 70000, 0 - 70000]
+
+// --- encoding: byte-for-byte against an independent RIFF writer ------------
+hold f16 = au_wav_build(2, 8000, 16, s16)
+fails = fails + rep("wav16.hex", string_eq(ts_hex(f16), "524946463400000057415645666d74201000000001000200401f0000007d00000400100064617461100000000080ff7f0000d2042efba00f60f0ffff"))
+hold f8 = au_wav_build(1, 11025, 8, s8)
+fails = fails + rep("wav8.hex", string_eq(ts_hex(f8), "524946462a00000057415645666d74201000000001000100112b0000112b000001000800646174610600000000ff807f8185"))
+hold f24 = au_wav_build(1, 44100, 24, s24)
+fails = fails + rep("wav24.hex", string_eq(ts_hex(f24), "524946463400000057415645666d7420100000000100010044ac0000cc04020003001800646174610f000000000080ffff7f000000a086016079fe00"))
+hold f32 = au_wav_build(2, 48000, 32, s32)
+fails = fails + rep("wav32.hex", string_eq(ts_hex(f32), "524946463400000057415645666d7420100000000100020080bb000000dc050008002000646174611000000000000080ffffff7f7011010090eefeff"))
+
+// --- parsing ---------------------------------------------------------------
+hold info = au_wav_info(f16)
+hold info_text = ""
+hold k = 0
+while k < len(info) {
+  when k > 0 {
+    info_text = concat(info_text, " ")
+  }
+  info_text = concat(info_text, ts_istr(info[k]))
+  k = k + 1
+}
+fails = fails + rep("info16", string_eq(info_text, "2 8000 16 4 44 16"))
+fails = fails + rep("samples16", string_eq(ts_join(au_wav_samples(f16)), ts_join(s16)))
+fails = fails + rep("ok.16", au_wav_ok(f16))
+fails = fails + rep("ok.8", au_wav_ok(f8))
+fails = fails + rep("ok.24", au_wav_ok(f24))
+fails = fails + rep("ok.32", au_wav_ok(f32))
+fails = fails + rep("roundtrip.24", string_eq(ts_join(au_wav_samples(f24)), ts_join(s24)))
+fails = fails + rep("roundtrip.32", string_eq(ts_join(au_wav_samples(f32)), ts_join(s32)))
+fails = fails + rep("frames16", ts_eq_num(au_frame_count(s16, 2), 4))
+
+// --- sample operations -----------------------------------------------------
+fails = fails + rep("peak", ts_eq_num(au_peak(s16), 32768))
+fails = fails + rep("rms.milli", ts_eq_num(au_round(au_rms(s16) * 1000), 16516899))
+fails = fails + rep("scale2", string_eq(ts_join(au_scale(s16, 2, 1)), "-65536,65534,0,2468,-2468,8000,-8000,-2"))
+fails = fails + rep("clip100", string_eq(ts_join(au_clip(s16, 0 - 100, 100)), "-100,100,0,100,-100,100,-100,-1"))
+fails = fails + rep("gain.half", string_eq(ts_join(au_gain(s16, 0.5, 0 - 32768, 32767)), "-16384,16384,0,617,-617,2000,-2000,-1"))
+fails = fails + rep("norm1000", string_eq(ts_join(au_normalize(s16, 1000)), "-1000,1000,0,38,-38,122,-122,0"))
+fails = fails + rep("mix1", string_eq(ts_join(au_mix(s16, [1, 2, 3, 4, 5, 6, 7, 8], 0 - 32768, 32767)), "-32767,32767,3,1238,-1229,4006,-3993,7"))
+fails = fails + rep("fadein2", string_eq(ts_join(au_fade_in(s16, 2, 2)), "0,0,0,617,-1234,4000,-4000,-1"))
+fails = fails + rep("fadeout2", string_eq(ts_join(au_fade_out(s16, 2, 2)), "-32768,32767,0,1234,-617,2000,0,0"))
+fails = fails + rep("mono", string_eq(ts_join(au_mono(s16, 2)), "-1,617,1383,-2001"))
+fails = fails + rep("stereo", string_eq(ts_join(au_to_stereo([1, 2, 3])), "1,1,2,2,3,3"))
+fails = fails + rep("reverse", string_eq(ts_join(au_reverse(s16, 2)), "-4000,-1,-1234,4000,0,1234,-32768,32767"))
+fails = fails + rep("concat", string_eq(ts_join(au_concat(s8, s8)), "-128,127,0,-1,1,5,-128,127,0,-1,1,5"))
+fails = fails + rep("silence", string_eq(ts_join(au_silence(3, 2)), "0,0,0,0,0,0"))
+fails = fails + rep("down4k", string_eq(ts_join(au_resample(s16, 2, 8000, 4000)), "-32768,32767,-1234,4000"))
+fails = fails + rep("up16k", string_eq(ts_join(au_resample(s16, 2, 8000, 16000)), "-32768,32767,-16384,17001,0,1234,-617,2617,-1234,4000,-2617,2000,-4000,-1,-4000,-1"))
+fails = fails + rep("duration16.ms", ts_eq_num(au_duration_ms(f16), 0))
+fails = fails + rep("duration8.ms", ts_eq_num(au_duration_ms(f8), 0))
+
+// --- refusals --------------------------------------------------------------
+fails = fails + rep("refuse.tag3", ts_eq_num(len(au_wav_info(ts_set(f16, 20, 3))), 0))
+fails = fails + rep("refuse.ch3", ts_eq_num(len(au_wav_info(ts_set(f16, 22, 3))), 0))
+fails = fails + rep("refuse.bits12", ts_eq_num(len(au_wav_info(ts_set(f16, 34, 12))), 0))
+fails = fails + rep("refuse.magic", ts_eq_num(len(au_wav_info(ts_set(f16, 0, 66))), 0))
+fails = fails + rep("refuse.trunc", ts_eq_num(len(au_wav_info(ts_slice(f16, 0, len(f16) - 4))), 0))
+fails = fails + rep("refuse.odd", ts_eq_num(len(au_wav_info(ts_set(f16, 40, 5))), 0))
+fails = fails + rep("refuse.align", ts_eq_num(len(au_wav_build(2, 8000, 16, [1, 2, 3])), 0))
+fails = fails + rep("refuse.range", ts_eq_num(len(au_wav_build(1, 8000, 16, [40000])), 0))
+fails = fails + rep("refuse.frames", ts_eq_num(len(au_wav_build(1, 8000, 16, [1.5])), 0))
+fails = fails + rep("refuse.channels", ts_eq_num(len(au_wav_build(3, 8000, 16, [1, 2, 3])), 0))
+fails = fails + rep("refuse.rate", ts_eq_num(len(au_wav_build(1, 4000, 16, [1])), 0))
+fails = fails + rep("refuse.bits", ts_eq_num(len(au_wav_build(1, 8000, 12, [1])), 0))
+fails = fails + rep("refuse.hex", ts_eq_num(len(ts_hex([1, 2, 300])), 0))
+
+when fails == 0 {
+  show "audio-done"
+}

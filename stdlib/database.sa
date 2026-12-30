@@ -1,0 +1,612 @@
+// stdlib/database.sa -- storage-engine internals a query layer would otherwise
+// re-invent: a slotted page with sorted cells, insertion and deletion, a split
+// at the median, occupancy and byte accounting against a 4 KiB page, a
+// checksummed write-ahead log with replay, and a serializability check for a
+// conflict graph (prefix `db_`).
+//
+// A page is a flat number list [capacity, key, value, key, value, ...] whose
+// keys are non-negative integers in strictly increasing order. Pages are pure
+// values: db_page_put and db_page_del answer a new page. Every transition
+// answers a status first and the payload after it, so a refused write stays
+// visible instead of silently vanishing:
+//
+//   db_page_*   [status, ...page]           db_status / db_payload
+//   db_split_*  [status, mid_key, left_len, ...left, ...right]
+//
+// Values are non-negative; -1 means "absent" everywhere.
+//
+// The byte model is printed here so callers cannot mistake it for a real
+// on-disk format: a page costs db_header_bytes() (16) plus db_slot_bytes()
+// (24) per cell and must fit in db_page_bytes() (4096). The split takes the
+// median cell out as the separator key, leaving both halves shorter than the
+// original, so a full page always splits into two valid ones.
+//
+// The write-ahead log is a flat list of four-number records
+// [kind, key, value, checksum] where kind 1 = put and 2 = delete. The checksum
+// is a small mixing sum, not a CRC and not a hash: it catches a torn or
+// reordered record inside this module's own accounting, and nothing more.
+//
+// HONEST SCOPE: no file I/O, no mmap, no fsync, no B+tree search over many
+// pages, no buffer pool, no MVCC, no locks and no recovery protocol.
+// stdlib/sqlite.sa, stdlib/db_real.sa and the stdlib/store_* family own the
+// query and persistence surface; this module owns the page and log arithmetic.
+// Deadlock-shaped conflict detection is delegated to stdlib/parallel.sa rather
+// than duplicated.
+
+use "stdlib/parallel.sa"
+
+// ---------------------------------------------------------------------------
+// Limits and the byte model
+// ---------------------------------------------------------------------------
+
+// Cells a page may hold.
+make db_max_pairs() -> num {
+  give 64
+}
+
+// Fixed page size the byte model charges against.
+make db_page_bytes() -> num {
+  give 4096
+}
+
+// Page header cost in bytes.
+make db_header_bytes() -> num {
+  give 16
+}
+
+// Cost of one cell (key, value and slot) in bytes.
+make db_slot_bytes() -> num {
+  give 24
+}
+
+// Largest key or value this module stores.
+make db_max_value() -> num {
+  give 1000000000
+}
+
+// Decimal text for an integer of either sign.
+make db_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// 1 when v is a whole number in 0..db_max_value().
+make db_num_ok(v: num) -> num {
+  when v < 0 or v > db_max_value() {
+    give 0
+  }
+  when v != par_floor_pos(v) {
+    give 0
+  }
+  give 1
+}
+
+// `xs` with `v` inserted at index `at` (appended when at >= len(xs)).
+make db_insert_at(xs: list, at: num, v: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    when i == at {
+      out = push(out, v)
+    }
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  when at >= len(xs) {
+    out = push(out, v)
+  }
+  give out
+}
+
+// Copy of `xs` without the element at `at`.
+make db_drop_at(xs: list, at: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    when i != at {
+      out = push(out, xs[i])
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Copy of `xs` without the elements [a, b).
+make db_slice(xs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b and i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// A transition result: status first, then the payload.
+make db_pre(status: num, xs: list) -> list {
+  hold out = [status]
+  hold i = 0
+  while i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// The status of a transition result.
+make db_status(r: list) -> num {
+  when len(r) < 1 {
+    give 0 - 1
+  }
+  give r[0]
+}
+
+// The payload of a transition result (everything after the status).
+make db_payload(r: list) -> list {
+  give db_slice(r, 1, len(r))
+}
+
+// ---------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------
+
+// An empty page.
+make db_page_new() -> list {
+  hold cap = db_max_pairs()
+  give [cap]
+}
+
+// 1 when the list is a well-formed page: capacity in 1..db_max_pairs(), an odd
+// length, and keys that are legal and strictly increasing.
+make db_page_ok(p: list) -> num {
+  when len(p) < 1 {
+    give 0
+  }
+  hold cap = p[0]
+  when cap < 1 or cap > db_max_pairs() {
+    give 0
+  }
+  when len(p) % 2 != 1 {
+    give 0
+  }
+  hold cells = (len(p) - 1) / 2
+  when cells > cap {
+    give 0
+  }
+  hold last = 0 - 1
+  hold i = 1
+  while i + 1 < len(p) {
+    hold k = p[i]
+    hold v = p[i + 1]
+    when db_num_ok(k) == 0 or db_num_ok(v) == 0 {
+      give 0
+    }
+    when k <= last {
+      give 0
+    }
+    last = k
+    i = i + 2
+  }
+  give 1
+}
+
+// Cells in the page (0 for a malformed page).
+make db_page_count(p: list) -> num {
+  when db_page_ok(p) == 0 {
+    give 0
+  }
+  give (len(p) - 1) / 2
+}
+
+// Index of the pair holding `key`, or -1 (binary search over sorted keys).
+make db_page_find(p: list, key: num) -> num {
+  when db_page_ok(p) == 0 {
+    give 0 - 1
+  }
+  hold cells = (len(p) - 1) / 2
+  hold lo = 0
+  hold hi = cells - 1
+  while lo <= hi and hi >= 0 {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    hold at = 1 + mid * 2
+    hold k = p[at]
+    when k == key {
+      give mid
+    }
+    when k < key {
+      lo = mid + 1
+    }
+    when k > key {
+      hi = mid - 1
+    }
+  }
+  give 0 - 1
+}
+
+// The value stored under `key`, or -1 when the key is absent.
+make db_page_get(p: list, key: num) -> num {
+  hold at = db_page_find(p, key)
+  when at < 0 {
+    give 0 - 1
+  }
+  hold idx = 1 + at * 2 + 1
+  give p[idx]
+}
+
+// 1 when every key in the page is below `key` (an insertion point test).
+make db_page_all_below(p: list, key: num) -> num {
+  when db_page_ok(p) == 0 {
+    give 0
+  }
+  hold cells = (len(p) - 1) / 2
+  when cells == 0 {
+    give 1
+  }
+  hold last_at = 1 + (cells - 1) * 2
+  when p[last_at] < key {
+    give 1
+  }
+  give 0
+}
+
+// Bytes the page occupies under this module's model.
+make db_page_used(p: list) -> num {
+  when db_page_ok(p) == 0 {
+    give 0 - 1
+  }
+  hold cells = (len(p) - 1) / 2
+  give db_header_bytes() + db_slot_bytes() * cells
+}
+
+// Free bytes left in the page.
+make db_page_free(p: list) -> num {
+  hold used = db_page_used(p)
+  when used < 0 {
+    give 0 - 1
+  }
+  give db_page_bytes() - used
+}
+
+// 1 when `cells` more cells still fit in the page.
+make db_page_fits(p: list, cells: num) -> num {
+  hold free_bytes = db_page_free(p)
+  when free_bytes < 0 {
+    give 0
+  }
+  when cells < 0 {
+    give 0
+  }
+  hold need = cells * db_slot_bytes()
+  when need <= free_bytes {
+    give 1
+  }
+  give 0
+}
+
+// Occupancy in percent of the cell capacity, rounded down.
+make db_page_fill(p: list) -> num {
+  when db_page_ok(p) == 0 {
+    give 0 - 1
+  }
+  hold cells = (len(p) - 1) / 2
+  hold cap = p[0]
+  hold scaled = cells * 100
+  give par_floor_pos(scaled / cap)
+}
+
+// Insert or replace. Status 1 inserted, 2 replaced, -1 refused (malformed
+// page, bad key or value, or a full page).
+make db_page_put(p: list, key: num, val: num) -> list {
+  when db_page_ok(p) == 0 {
+    give [0 - 1]
+  }
+  when db_num_ok(key) == 0 or db_num_ok(val) == 0 {
+    give [0 - 1]
+  }
+  hold at = db_page_find(p, key)
+  when at >= 0 {
+    hold idx = 1 + at * 2 + 1
+    hold out = []
+    hold i = 0
+    while i < len(p) {
+      when i == idx {
+        out = push(out, val)
+      }
+      when i != idx {
+        out = push(out, p[i])
+      }
+      i = i + 1
+    }
+    give db_pre(2, out)
+  }
+  hold cells = (len(p) - 1) / 2
+  when cells >= p[0] {
+    give [0 - 1]
+  }
+  hold place = 0
+  hold found = 0
+  hold i2 = 1
+  while i2 + 1 < len(p) and found == 0 {
+    when p[i2] > key {
+      place = i2
+      found = 1
+    }
+    i2 = i2 + 2
+  }
+  when found == 0 {
+    place = len(p)
+  }
+  hold with_key = db_insert_at(p, place, key)
+  hold with_val = db_insert_at(with_key, place + 1, val)
+  give db_pre(1, with_val)
+}
+
+// Delete `key`. Status 1 removed, 2 absent (no-op), -1 malformed page.
+make db_page_del(p: list, key: num) -> list {
+  when db_page_ok(p) == 0 {
+    give [0 - 1]
+  }
+  hold at = db_page_find(p, key)
+  when at < 0 {
+    give [2]
+  }
+  hold idx = 1 + at * 2
+  hold out = db_drop_at(db_drop_at(p, idx + 1), idx)
+  give db_pre(1, out)
+}
+
+// Split a page at the median cell: status 1 with [status, mid_key, left_len,
+// ...left, ...right], or [status -1] for a malformed or single-cell page.
+make db_page_split(p: list) -> list {
+  when db_page_ok(p) == 0 {
+    give [0 - 1]
+  }
+  hold cells = (len(p) - 1) / 2
+  when cells < 2 {
+    give [0 - 1]
+  }
+  hold mid = (cells - (cells % 2)) / 2
+  hold mid_at = 1 + mid * 2
+  hold mid_key = p[mid_at]
+  hold cap = p[0]
+  hold left = [cap]
+  hold right = [cap]
+  hold i = 1
+  hold placed = 0
+  while i + 1 < len(p) {
+    when placed < mid {
+      left = push(left, p[i])
+      left = push(left, p[i + 1])
+    }
+    when placed > mid {
+      right = push(right, p[i])
+      right = push(right, p[i + 1])
+    }
+    placed = placed + 1
+    i = i + 2
+  }
+  hold left_len = len(left)
+  hold out = [1, mid_key, left_len]
+  hold k = 0
+  while k < len(left) {
+    out = push(out, left[k])
+    k = k + 1
+  }
+  k = 0
+  while k < len(right) {
+    out = push(out, right[k])
+    k = k + 1
+  }
+  give out
+}
+
+// The split's separator key, or -1.
+make db_split_mid(r: list) -> num {
+  when len(r) < 3 {
+    give 0 - 1
+  }
+  give r[1]
+}
+
+// The left half of a split result.
+make db_split_left(r: list) -> list {
+  when len(r) < 3 {
+    give []
+  }
+  hold count = r[2]
+  give db_slice(r, 3, 3 + count)
+}
+
+// The right half of a split result.
+make db_split_right(r: list) -> list {
+  when len(r) < 3 {
+    give []
+  }
+  hold start = 3 + r[2]
+  give db_slice(r, start, len(r))
+}
+
+// ---------------------------------------------------------------------------
+// Write-ahead log
+// ---------------------------------------------------------------------------
+
+// The checksum of one log record (a mixing sum, not a CRC).
+make db_record_sum(kind: num, key: num, val: num) -> num {
+  hold acc = kind * 7 + key * 13 + val * 29 + 5
+  give acc % 251
+}
+
+// One log record, or [] for an out-of-range field.
+make db_record(kind: num, key: num, val: num) -> list {
+  when kind != 1 and kind != 2 {
+    give []
+  }
+  when db_num_ok(key) == 0 {
+    give []
+  }
+  when kind == 1 and db_num_ok(val) == 0 {
+    give []
+  }
+  hold v = val
+  when kind == 2 {
+    v = 0
+  }
+  hold sum = db_record_sum(kind, key, v)
+  give [kind, key, v, sum]
+}
+
+// 1 when the list is a whole number of log records.
+make db_wal_shape_ok(log: list) -> num {
+  when len(log) % 4 != 0 {
+    give 0
+  }
+  give 1
+}
+
+// Number of records in the log.
+make db_wal_count(log: list) -> num {
+  when db_wal_shape_ok(log) == 0 {
+    give 0
+  }
+  give len(log) / 4
+}
+
+// 1 when every record is complete and its checksum matches.
+make db_wal_ok(log: list) -> num {
+  when db_wal_shape_ok(log) == 0 {
+    give 0
+  }
+  hold i = 0
+  while i + 3 < len(log) {
+    hold kind = log[i]
+    hold key = log[i + 1]
+    hold val = log[i + 2]
+    when kind != 1 and kind != 2 {
+      give 0
+    }
+    when db_num_ok(key) == 0 or db_num_ok(val) == 0 {
+      give 0
+    }
+    hold want = db_record_sum(kind, key, val)
+    when log[i + 3] != want {
+      give 0
+    }
+    i = i + 4
+  }
+  give 1
+}
+
+// Record number of the first damaged record, or -1 when the log is intact.
+make db_wal_broken(log: list) -> num {
+  when db_wal_shape_ok(log) == 0 {
+    give 0 - 1
+  }
+  hold i = 0
+  hold n = 0
+  while i + 3 < len(log) {
+    hold kind = log[i]
+    hold key = log[i + 1]
+    hold val = log[i + 2]
+    hold want = db_record_sum(kind, key, val)
+    when log[i + 3] != want {
+      give n
+    }
+    when kind != 1 and kind != 2 {
+      give n
+    }
+    n = n + 1
+    i = i + 4
+  }
+  give 0 - 1
+}
+
+// Append one record. Status 1 appended, -1 refused (bad field or a log that is
+// already ragged).
+make db_wal_append(log: list, kind: num, key: num, val: num) -> list {
+  when db_wal_shape_ok(log) == 0 {
+    give [0 - 1]
+  }
+  hold rec = db_record(kind, key, val)
+  when len(rec) == 0 {
+    give [0 - 1]
+  }
+  hold out = log
+  hold i = 0
+  while i < len(rec) {
+    out = push(out, rec[i])
+    i = i + 1
+  }
+  give db_pre(1, out)
+}
+
+// Replay a log onto a fresh page: status 1 with the page, 2 with the page when
+// some record could not be applied (a full page), -1 for a damaged log.
+make db_wal_replay(log: list) -> list {
+  when db_wal_ok(log) == 0 {
+    give [0 - 1]
+  }
+  hold page = db_page_new()
+  hold status = 1
+  hold i = 0
+  while i + 3 < len(log) {
+    hold kind = log[i]
+    hold key = log[i + 1]
+    hold val = log[i + 2]
+    when kind == 1 {
+      hold r = db_page_put(page, key, val)
+      when db_status(r) < 0 {
+        status = 2
+      }
+      page = db_payload(r)
+    }
+    when kind == 2 {
+      hold d = db_page_del(page, key)
+      page = db_payload(d)
+    }
+    i = i + 4
+  }
+  give db_pre(status, page)
+}
+
+// ---------------------------------------------------------------------------
+// Serializability
+// ---------------------------------------------------------------------------
+
+// 1 when the conflict graph over `n` transactions has no cycle, i.e. the
+// schedule is conflict-serializable under this single-resource model. -1 when
+// the graph itself is malformed; cycle detection is stdlib/parallel.sa's.
+make db_serializable(edges: list, n: num) -> num {
+  hold cycle = par_deadlock(edges, n)
+  when cycle < 0 {
+    give 0 - 1
+  }
+  give 1 - cycle
+}
+
+// Number of transactions that sit on a conflict cycle, or -1 when malformed.
+make db_conflict_count(edges: list, n: num) -> num {
+  hold size = par_deadlock_size(edges, n)
+  when size < 0 {
+    give 0 - 1
+  }
+  give size
+}

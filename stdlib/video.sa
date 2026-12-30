@@ -1,0 +1,788 @@
+// stdlib/video.sa -- frame pipeline for RGB video: BT.601 YUV 4:2:0 planes,
+// frame differencing, scene-cut detection, a timeline clock and a real
+// uncompressed AVI writer (prefix `vd_`).
+//
+// A frame is a canvas from stdlib/canvas.sa ([w, h, r, g, b, a, ...], 8-bit
+// channels, cv_max_dim() per side), so anything canvas can draw is a source of
+// video here. A YUV plane set is a flat number list:
+//
+//   [width, height, then width*height luma bytes, then (width/2)*(height/2)
+//    U bytes, then the same count of V bytes]
+//
+// Width and height must both be even for 4:2:0; odd sizes are refused rather
+// than cropped, because silent cropping is how a player drifts out of sync.
+// Chroma is the average of each 2x2 block, computed from the RGB pixels with
+// the BT.601 full-range matrix and integer rounding only.
+//
+// The AVI writer emits a single uncompressed video stream: RIFF/AVI with
+// LIST hdrl (avih + LIST strl(strh, strf)), LIST movi with one 24-bit BI_RGB
+// '00db' chunk per frame, and a trailing idx1 index. Rows are stored
+// bottom-up (the DIB convention) and padded to a 4-byte stride, frame chunks
+// are word aligned, and idx1 offsets are relative to the 'movi' fourcc. That
+// is the classic 1992 layout every player still reads: no interleaving, no
+// audio stream, no compression, no OpenDML (>1 GB) super-index.
+//
+// HONEST SCOPE: this is not a decoder/encoder pair. There is no H.264, VP8,
+// MPEG-2, MP4, MKV, WebM, frame-rate conversion, motion estimation or
+// container demuxing beyond what is described above, and no colour-space
+// other than full-range BT.601 (studio-range 16..235 Y is not produced).
+// Reading an AVI back is stdlib/image_png.sa's job for stills only; video
+// output here is write-only by design.
+
+use "stdlib/canvas.sa"
+
+// ---------------------------------------------------------------------------
+// Limits and integer helpers
+// ---------------------------------------------------------------------------
+
+// Largest frame side, matching cv_max_dim().
+make vd_max_dim() -> num {
+  give 256
+}
+
+// Largest number of frames one AVI carries (keeps a write() in one buffer).
+make vd_max_frames() -> num {
+  give 64
+}
+
+// Largest accepted frames-per-second value.
+make vd_max_fps() -> num {
+  give 120
+}
+
+// Largest integer <= x for x >= 0, by binary search (numeric modulo cannot be
+// used here: `%` truncates both operands).
+make vd_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Floor of x for either sign.
+make vd_floor(x: num) -> num {
+  when x >= 0 {
+    give vd_floor_pos(x)
+  }
+  hold y = vd_floor_pos(0 - x)
+  when y == 0 - x {
+    give 0 - y
+  }
+  give 0 - y - 1
+}
+
+// Integer half of a non-negative integer (float division would answer 0.5).
+make vd_half(n: num) -> num {
+  hold r = n % 2
+  give (n - r) / 2
+}
+
+// Clamp a channel to 0..255.
+make vd_clamp255(v: num) -> num {
+  hold n = vd_floor(v)
+  when n < 0 {
+    give 0
+  }
+  when n > 255 {
+    give 255
+  }
+  give n
+}
+
+// Little-endian 16-bit value as two bytes.
+make vd_le16(v: num) -> list {
+  hold x = vd_floor(v)
+  hold lo = x % 256
+  hold hi = (x - lo) / 256
+  hi = hi % 256
+  give [lo, hi]
+}
+
+// Little-endian 32-bit value as four bytes.
+make vd_le32(v: num) -> list {
+  hold x = vd_floor(v)
+  hold b0 = x % 256
+  hold r1 = (x - b0) / 256
+  hold b1 = r1 % 256
+  hold r2 = (r1 - b1) / 256
+  hold b2 = r2 % 256
+  hold r3 = (r2 - b2) / 256
+  hold b3 = r3 % 256
+  give [b0, b1, b2, b3]
+}
+
+// Round a byte count up to the next multiple of four.
+make vd_align4(n: num) -> num {
+  hold q = n % 4
+  when q == 0 {
+    give n
+  }
+  give n + (4 - q)
+}
+
+// The four ASCII bytes of a four-character code.
+make vd_fourcc(s: str) -> list {
+  when len(s) != 4 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < 4 {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// Append every element of xs to out and answer out.
+make vd_put(out: list, xs: list) -> list {
+  hold i = 0
+  while i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// A chunk body: n copies of byte b.
+make vd_rep(b: num, n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, b)
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Frame comparison and timeline
+// ---------------------------------------------------------------------------
+
+// Mean absolute channel difference between two frames, in thousandths of a
+// 0..255 step (0 = identical, 1000 = maximum). Alpha is ignored: it carries
+// no picture.
+make vd_diff_mean(a: list, b: list) -> num {
+  when cv_ok(a) == 0 or cv_ok(b) == 0 {
+    give 0 - 1
+  }
+  when cv_width(a) != cv_width(b) or cv_height(a) != cv_height(b) {
+    give 0 - 1
+  }
+  hold n = cv_width(a) * cv_height(b)
+  hold total = 0
+  hold o = 2
+  while o + 3 < len(a) {
+    hold dr = a[o] - b[o]
+    hold dg = a[o + 1] - b[o + 1]
+    hold db = a[o + 2] - b[o + 2]
+    when dr < 0 {
+      dr = 0 - dr
+    }
+    when dg < 0 {
+      dg = 0 - dg
+    }
+    when db < 0 {
+      db = 0 - db
+    }
+    total = total + dr + dg + db
+    o = o + 4
+  }
+  hold den = n * 3 * 255
+  hold scaled = total * 1000
+  give vd_floor(scaled / den)
+}
+
+// Largest single-channel difference between two frames (0..255).
+make vd_diff_max(a: list, b: list) -> num {
+  when cv_ok(a) == 0 or cv_ok(b) == 0 {
+    give 0 - 1
+  }
+  when cv_width(a) != cv_width(b) or cv_height(a) != cv_height(b) {
+    give 0 - 1
+  }
+  hold worst = 0
+  hold o = 2
+  while o + 3 < len(a) {
+    hold dr = a[o] - b[o]
+    hold dg = a[o + 1] - b[o + 1]
+    hold db = a[o + 2] - b[o + 2]
+    when dr < 0 {
+      dr = 0 - dr
+    }
+    when dg < 0 {
+      dg = 0 - dg
+    }
+    when db < 0 {
+      db = 0 - db
+    }
+    when dr > worst {
+      worst = dr
+    }
+    when dg > worst {
+      worst = dg
+    }
+    when db > worst {
+      worst = db
+    }
+    o = o + 4
+  }
+  give worst
+}
+
+// 1 when the mean difference reaches `permille`, else 0. Frame size mismatch
+// is a refusal (-1), never a silent "no cut".
+make vd_scene_cut(a: list, b: list, permille: num) -> num {
+  hold d = vd_diff_mean(a, b)
+  when d < 0 {
+    give 0 - 1
+  }
+  when d >= permille {
+    give 1
+  }
+  give 0
+}
+
+// 1..120 frames per second, 0 otherwise.
+make vd_fps_ok(fps: num) -> num {
+  when fps != vd_floor(fps) {
+    give 0
+  }
+  when fps < 1 or fps > vd_max_fps() {
+    give 0
+  }
+  give 1
+}
+
+// Milliseconds captured by one frame at `fps`, rounded down.
+make vd_frame_ms(fps: num) -> num {
+  when vd_fps_ok(fps) == 0 {
+    give 0 - 1
+  }
+  give vd_floor(1000 / fps)
+}
+
+// Frame index that is on screen at `ms` (0-based).
+make vd_frame_of(ms: num, fps: num) -> num {
+  when vd_fps_ok(fps) == 0 or ms < 0 {
+    give 0 - 1
+  }
+  hold scaled = ms * fps
+  give vd_floor(scaled / 1000)
+}
+
+// First millisecond of `frame` at `fps`.
+make vd_ms_of(frame: num, fps: num) -> num {
+  when vd_fps_ok(fps) == 0 or frame < 0 {
+    give 0 - 1
+  }
+  hold scaled = frame * 1000
+  give vd_floor(scaled / fps)
+}
+
+// Decimal text for a non-negative integer.
+make vd_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Two-digit zero-padded text for 0..99.
+make vd_two(n: num) -> str {
+  when n < 10 {
+    give concat("0", vd_istr(n))
+  }
+  give vd_istr(n)
+}
+
+// Three-digit zero-padded text for 0..999.
+make vd_three(n: num) -> str {
+  when n < 10 {
+    give concat("00", vd_istr(n))
+  }
+  when n < 100 {
+    give concat("0", vd_istr(n))
+  }
+  give vd_istr(n)
+}
+
+// "HH:MM:SS.mmm" for a millisecond position; negative input answers "".
+make vd_timecode(ms: num) -> str {
+  when ms < 0 {
+    give ""
+  }
+  hold rest = ms
+  hold ms_part = rest % 1000
+  rest = (rest - ms_part) / 1000
+  hold sec = rest % 60
+  rest = (rest - sec) / 60
+  hold min = rest % 60
+  hold hour = (rest - min) / 60
+  hold a = concat(vd_two(hour), concat(":", vd_two(min)))
+  hold b = concat(vd_two(sec), concat(".", vd_three(ms_part)))
+  give concat(a, concat(":", b))
+}
+
+// ---------------------------------------------------------------------------
+// BT.601 full-range YUV 4:2:0
+// ---------------------------------------------------------------------------
+
+// Luma of one RGB triple, 0..255.
+make vd_y(r: num, g: num, b: num) -> num {
+  hold acc = 77 * r + 150 * g + 29 * b + 128
+  give vd_clamp255(vd_floor(acc / 256))
+}
+
+// Blue-difference chroma of one RGB triple, 0..255.
+make vd_u(r: num, g: num, b: num) -> num {
+  hold acc = 0 - 43 * r - 85 * g + 128 * b + 128
+  hold scaled = vd_floor(acc / 256)
+  give vd_clamp255(scaled + 128)
+}
+
+// Red-difference chroma of one RGB triple, 0..255.
+make vd_v(r: num, g: num, b: num) -> num {
+  hold acc = 128 * r - 107 * g - 21 * b + 128
+  hold scaled = vd_floor(acc / 256)
+  give vd_clamp255(scaled + 128)
+}
+
+// 1 when a frame can be converted (both sides even, non-zero, in range).
+make vd_frame_ok(c: list) -> num {
+  when cv_ok(c) == 0 {
+    give 0
+  }
+  hold w = cv_width(c)
+  hold h = cv_height(c)
+  when w < 2 or h < 2 {
+    give 0
+  }
+  when w % 2 != 0 or h % 2 != 0 {
+    give 0
+  }
+  give 1
+}
+
+// Average luma of the 2x2 block whose top-left pixel is (x, y).
+make vd_block_y(c: list, x: num, y: num) -> num {
+  hold total = 0
+  hold dy = 0
+  while dy < 2 {
+    hold dx = 0
+    while dx < 2 {
+      hold px = cv_get(c, x + dx, y + dy)
+      total = total + vd_y(px[0], px[1], px[2])
+      dx = dx + 1
+    }
+    dy = dy + 1
+  }
+  give vd_floor(total / 4)
+}
+
+// Average U of the 2x2 block whose top-left pixel is (x, y).
+make vd_block_u(c: list, x: num, y: num) -> num {
+  hold total = 0
+  hold dy = 0
+  while dy < 2 {
+    hold dx = 0
+    while dx < 2 {
+      hold px = cv_get(c, x + dx, y + dy)
+      total = total + vd_u(px[0], px[1], px[2])
+      dx = dx + 1
+    }
+    dy = dy + 1
+  }
+  give vd_floor(total / 4)
+}
+
+// Average V of the 2x2 block whose top-left pixel is (x, y).
+make vd_block_v(c: list, x: num, y: num) -> num {
+  hold total = 0
+  hold dy = 0
+  while dy < 2 {
+    hold dx = 0
+    while dx < 2 {
+      hold px = cv_get(c, x + dx, y + dy)
+      total = total + vd_v(px[0], px[1], px[2])
+      dx = dx + 1
+    }
+    dy = dy + 1
+  }
+  give vd_floor(total / 4)
+}
+
+// Convert a canvas to planar 4:2:0. Answers [] when the frame is not
+// convertible (odd side, 1-pixel side, or an invalid canvas).
+make vd_yuv420(c: list) -> list {
+  when vd_frame_ok(c) == 0 {
+    give []
+  }
+  hold w = cv_width(c)
+  hold h = cv_height(c)
+  hold cw = vd_half(w)
+  hold ch = vd_half(h)
+  hold out = [w, h]
+  hold y = 0
+  while y < h {
+    hold x = 0
+    while x < w {
+      hold px = cv_get(c, x, y)
+      out = push(out, vd_y(px[0], px[1], px[2]))
+      x = x + 1
+    }
+    y = y + 1
+  }
+  hold by = 0
+  while by < ch {
+    hold bx = 0
+    while bx < cw {
+      out = push(out, vd_block_u(c, bx * 2, by * 2))
+      bx = bx + 1
+    }
+    by = by + 1
+  }
+  by = 0
+  while by < ch {
+    hold bx2 = 0
+    while bx2 < cw {
+      out = push(out, vd_block_v(c, bx2 * 2, by * 2))
+      bx2 = bx2 + 1
+    }
+    by = by + 1
+  }
+  give out
+}
+
+// 1 when the list has the shape vd_yuv420 answers, else 0.
+make vd_yuv_ok(yuv: list) -> num {
+  when len(yuv) < 2 {
+    give 0
+  }
+  hold w = yuv[0]
+  hold h = yuv[1]
+  when w < 2 or h < 2 or w % 2 != 0 or h % 2 != 0 {
+    give 0
+  }
+  hold half_pixels = vd_half(w) * vd_half(h)
+  hold want = 2 + w * h + 2 * half_pixels
+  when len(yuv) != want {
+    give 0
+  }
+  hold i = 2
+  while i < len(yuv) {
+    when yuv[i] < 0 or yuv[i] > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Red channel of a YUV triple (BT.601 inverse).
+make vd_r_of(y: num, u: num, v: num) -> num {
+  hold cs = v - 128
+  hold acc = 359 * cs + 128
+  give vd_clamp255(y + vd_floor(acc / 256))
+}
+
+// Green channel of a YUV triple (BT.601 inverse).
+make vd_g_of(y: num, u: num, v: num) -> num {
+  hold us = u - 128
+  hold vs = v - 128
+  hold acc = 88 * us + 183 * vs + 128
+  give vd_clamp255(y - vd_floor(acc / 256))
+}
+
+// Blue channel of a YUV triple (BT.601 inverse).
+make vd_b_of(y: num, u: num, v: num) -> num {
+  hold us = u - 128
+  hold acc = 454 * us + 128
+  give vd_clamp255(y + vd_floor(acc / 256))
+}
+
+// Rebuild an RGBA canvas from planar 4:2:0. Answers [] when the plane set is
+// malformed. Chroma is shared by each 2x2 block, as the format says.
+make vd_rgba(yuv: list) -> list {
+  when vd_yuv_ok(yuv) == 0 {
+    give []
+  }
+  hold w = yuv[0]
+  hold h = yuv[1]
+  hold cw = vd_half(w)
+  hold ch = vd_half(h)
+  hold ybase = 2
+  hold ubase = ybase + w * h
+  hold vbase = ubase + cw * ch
+  hold out = cv_new(w, h, 0, 0, 0, 255)
+  hold y = 0
+  while y < h {
+    hold x = 0
+    while x < w {
+      hold hx = vd_half(x)
+      hold hy = vd_half(y)
+      hold ci = hy * cw + hx
+      hold yy = yuv[ybase + y * w + x]
+      hold cu = yuv[ubase + ci]
+      hold cvv = yuv[vbase + ci]
+      hold r = vd_r_of(yy, cu, cvv)
+      hold g = vd_g_of(yy, cu, cvv)
+      hold b = vd_b_of(yy, cu, cvv)
+      out = cv_set(out, x, y, r, g, b, 255)
+      x = x + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// AVI writer
+// ---------------------------------------------------------------------------
+
+// Bytes per row of a 24-bit DIB of width w, padded to four.
+make vd_stride(w: num) -> num {
+  give vd_align4(w * 3)
+}
+
+// One BI_RGB 24-bit BGR row, padded to the stride. Rows are bottom-up, so the
+// caller passes the canvas row it wants and this only flips channel order.
+make vd_bgr_row(c: list, y: num, w: num) -> list {
+  hold out = []
+  hold x = 0
+  while x < w {
+    hold px = cv_get(c, x, y)
+    out = push(out, px[2])
+    out = push(out, px[1])
+    out = push(out, px[0])
+    x = x + 1
+  }
+  hold pad = vd_stride(w) - w * 3
+  hold i = 0
+  while i < pad {
+    out = push(out, 0)
+    i = i + 1
+  }
+  give out
+}
+
+// The whole frame as DIB rows, bottom row first.
+make vd_frame_bgr(c: list) -> list {
+  hold w = cv_width(c)
+  hold h = cv_height(c)
+  hold out = []
+  hold row = h - 1
+  while row >= 0 {
+    out = vd_put(out, vd_bgr_row(c, row, w))
+    row = row - 1
+  }
+  give out
+}
+
+// A RIFF chunk: fourcc, little-endian size, body, and a pad byte when the
+// body length is odd.
+make vd_riff_chunk(code: str, body: list) -> list {
+  hold out = vd_fourcc(code)
+  out = vd_put(out, vd_le32(len(body)))
+  out = vd_put(out, body)
+  when len(body) % 2 != 0 {
+    out = push(out, 0)
+  }
+  give out
+}
+
+// LIST chunk: 'LIST', size, list type, then the child chunks.
+make vd_list_chunk(kind: str, body: list) -> list {
+  hold inner = vd_fourcc(kind)
+  inner = vd_put(inner, body)
+  give vd_riff_chunk("LIST", inner)
+}
+
+// The 56-byte avih body.
+make vd_avih(w: num, h: num, fps: num, frames: num, buf: num) -> list {
+  hold out = vd_le32(vd_floor(1000000 / fps))
+  out = vd_put(out, vd_le32(buf))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le32(16))
+  out = vd_put(out, vd_le32(frames))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le32(1))
+  out = vd_put(out, vd_le32(buf))
+  out = vd_put(out, vd_le32(w))
+  out = vd_put(out, vd_le32(h))
+  out = vd_put(out, vd_rep(0, 16))
+  give out
+}
+
+// The 56-byte strh body for one uncompressed video stream.
+make vd_strh(w: num, h: num, fps: num, frames: num, buf: num) -> list {
+  hold out = vd_fourcc("vids")
+  out = vd_put(out, vd_fourcc("DIB "))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le16(0))
+  out = vd_put(out, vd_le16(0))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le32(1))
+  out = vd_put(out, vd_le32(fps))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le32(frames))
+  out = vd_put(out, vd_le32(buf))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le16(0))
+  out = vd_put(out, vd_le16(0))
+  out = vd_put(out, vd_le16(w))
+  out = vd_put(out, vd_le16(h))
+  give out
+}
+
+// The 40-byte BITMAPINFOHEADER body for 24-bit BI_RGB.
+make vd_strf(w: num, h: num) -> list {
+  hold out = vd_le32(40)
+  out = vd_put(out, vd_le32(w))
+  out = vd_put(out, vd_le32(h))
+  out = vd_put(out, vd_le16(1))
+  out = vd_put(out, vd_le16(24))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le32(vd_stride(w) * h))
+  out = vd_put(out, vd_le32(2835))
+  out = vd_put(out, vd_le32(2835))
+  out = vd_put(out, vd_le32(0))
+  out = vd_put(out, vd_le32(0))
+  give out
+}
+
+// Little-endian 32-bit read at byte offset `at` of a byte list.
+make vd_le32_read(bs: list, at: num) -> num {
+  hold b0 = bs[at]
+  hold b1 = bs[at + 1]
+  hold b2 = bs[at + 2]
+  hold b3 = bs[at + 3]
+  hold w0 = 256 * b1 + b0
+  hold w1 = 65536 * b2 + w0
+  give 16777216 * b3 + w1
+}
+
+// Append one frame to a clip in the order it is added: a '00db' RIFF chunk
+// carrying the 24-bit DIB bytes of c. Answers acc unchanged for an invalid
+// canvas, so a caller cannot corrupt a half-written clip by mistake.
+make vd_clip_add(acc: list, c: list) -> list {
+  when cv_ok(c) == 0 {
+    give acc
+  }
+  hold out = vd_put(acc, vd_riff_chunk("00db", vd_frame_bgr(c)))
+  give out
+}
+
+// Number of complete frame chunks in a clip body.
+make vd_clip_frames(acc: list) -> num {
+  hold n = 0
+  hold at = 0
+  while at + 8 <= len(acc) {
+    hold sz = vd_le32_read(acc, at + 4)
+    hold step = vd_align4(8 + sz)
+    at = at + step
+    n = n + 1
+  }
+  give n
+}
+
+// 1 when a clip body is exactly `nf` frame chunks of stride*h bytes.
+make vd_clip_ok(acc: list, w: num, h: num, fps: num, nf: num) -> num {
+  when w < 1 or h < 1 {
+    give 0
+  }
+  when w > vd_max_dim() or h > vd_max_dim() {
+    give 0
+  }
+  when vd_fps_ok(fps) == 0 {
+    give 0
+  }
+  when nf < 1 or nf > vd_max_frames() {
+    give 0
+  }
+  hold want = vd_stride(w) * h
+  hold at = 0
+  hold seen = 0
+  while at + 8 <= len(acc) {
+    hold sz = vd_le32_read(acc, at + 4)
+    when sz != want {
+      give 0
+    }
+    hold step = vd_align4(8 + sz)
+    at = at + step
+    seen = seen + 1
+  }
+  when at != len(acc) {
+    give 0
+  }
+  when seen != nf {
+    give 0
+  }
+  give 1
+}
+
+// The idx1 body for a clip. Offsets are relative to the 'movi' fourcc, so the
+// first frame sits at 4 and every entry is a key frame.
+make vd_idx1(acc: list) -> list {
+  hold out = []
+  hold at = 0
+  hold pos = 4
+  while at + 8 <= len(acc) {
+    hold sz = vd_le32_read(acc, at + 4)
+    out = vd_put(out, vd_fourcc("00db"))
+    // AVIIF_KEYFRAME (0x10): every uncompressed frame is a key frame.
+    out = vd_put(out, vd_le32(16))
+    out = vd_put(out, vd_le32(pos))
+    out = vd_put(out, vd_le32(sz))
+    hold step = vd_align4(8 + sz)
+    at = at + step
+    pos = pos + step
+  }
+  give out
+}
+
+// A complete uncompressed AVI byte list from a clip body, or [] when the clip
+// is invalid (bad size, fps outside 1..120, wrong frame count, ragged chunks).
+make vd_avi(acc: list, w: num, h: num, fps: num, nf: num) -> list {
+  when vd_clip_ok(acc, w, h, fps, nf) == 0 {
+    give []
+  }
+  hold buf = vd_stride(w) * h
+  hold avih = vd_riff_chunk("avih", vd_avih(w, h, fps, nf, buf))
+  hold strh = vd_riff_chunk("strh", vd_strh(w, h, fps, nf, buf))
+  hold strf = vd_riff_chunk("strf", vd_strf(w, h))
+  hold strl_body = vd_put(strh, strf)
+  hold strl = vd_list_chunk("strl", strl_body)
+  hold hdrl_body = vd_put(avih, strl)
+  hold hdrl = vd_list_chunk("hdrl", hdrl_body)
+  hold movi_list = vd_list_chunk("movi", acc)
+  hold index = vd_riff_chunk("idx1", vd_idx1(acc))
+  hold body = vd_fourcc("AVI ")
+  body = vd_put(body, hdrl)
+  body = vd_put(body, movi_list)
+  body = vd_put(body, index)
+  hold out = vd_fourcc("RIFF")
+  out = vd_put(out, vd_le32(len(body)))
+  out = vd_put(out, body)
+  give out
+}

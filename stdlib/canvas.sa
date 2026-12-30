@@ -1,0 +1,862 @@
+// stdlib/canvas.sa -- RGBA raster canvas, drawing primitives and a PNG/PPM
+// encoder (prefix `cv_`).
+//
+// A canvas is a flat list of numbers: [width, height, then four 0..255
+// channels per pixel in row-major order, top row first]. Drawing operations
+// patch the list in place and also return it, so `hold c = cv_new(...)` then
+// `cv_fill(c, ...)` is the idiom; cv_copy, cv_scale and cv_flip_h answer new
+// canvases and never touch their argument.
+//
+// Canvas width and height are capped at cv_max_dim() (256) each, so a canvas
+// holds at most 65,536 pixels. Every operation is integer, arithmetic only:
+// there are no floats in a pixel, alpha compositing uses the standard
+// (src*alpha + dst*(255-alpha) + 127)/255 rounding, and clipping is exact --
+// a shape that leaves the canvas is cut, never wrapped, and an out-of-range
+// coordinate in cv_get/cv_set is refused instead of wrapping.
+//
+// Output formats: PNG (8-bit RGBA, colour type 6, no interlace, filter 0,
+// zlib stream built from stored/uncompressed DEFLATE blocks -- valid, widely
+// readable, and deliberately simple: this module is not a compressor) and
+// binary PPM (P6, 8-bit RGB, alpha dropped). Both answer a byte list; writing
+// it to disk is the caller's job (write_bytes), which keeps every function
+// here pure and runnable on seed-min, gen2, native_aot and sxc_native.
+//
+// HONEST SCOPE: no anti-aliasing beyond the alpha blend in cv_blend, no text,
+// no image loading (stdlib/image_png.sa reads PNG back), no rotation, no
+// path/bezier fills, no colour spaces, no 16-bit channels, no tRNS. A circle
+// is a filled or outlined integer raster; a line is Bresenham with one-pixel
+// width. PNG compression is stored-only, so cv_png output is larger than a
+// real encoder would produce for the same pixels.
+
+// ---------------------------------------------------------------------------
+// Limits, tests and 32-bit helpers (arithmetic only)
+// ---------------------------------------------------------------------------
+
+make cv_max_dim() -> num {
+  give 256
+}
+
+make cv_max_pixels() -> num {
+  give 65536
+}
+
+// 2^n for 0 <= n <= 63.
+make cv_pow2(n: num) -> num {
+  hold p = 1
+  hold i = 0
+  while i < n {
+    p = p * 2
+    i = i + 1
+  }
+  give p
+}
+
+// Bitwise AND of two 32-bit words.
+make cv_and32(a: num, b: num) -> num {
+  hold r = 0
+  hold p = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb == 1 and yb == 1 {
+      r = r + p
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    p = p * 2
+    i = i + 1
+  }
+  give r
+}
+
+// Bitwise XOR of two 32-bit words.
+make cv_xor32(a: num, b: num) -> num {
+  hold r = 0
+  hold p = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      r = r + p
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    p = p * 2
+    i = i + 1
+  }
+  give r
+}
+
+// Logical right shift inside 32 bits.
+make cv_shr32(x: num, n: num) -> num {
+  hold d = cv_pow2(n)
+  hold lo = x % d
+  give (x - lo) / d
+}
+
+// Exact floor of a non-negative double; `%` truncates both operands in this
+// dialect, so this binary search is the portable way to read a fractional part.
+make cv_floor(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Strict channel/coordinate test: an integer in 0..255.
+make cv_byte_ok(v: num) -> num {
+  when v < 0 or v > 255 {
+    give 0
+  }
+  when v != cv_floor(v) {
+    give 0
+  }
+  give 1
+}
+
+// Append a big-endian 32-bit value.
+make cv_put32be(out: list, v: num) -> list {
+  hold x = v % 4294967296
+  hold b3 = x % 256
+  hold b2 = (x - b3) / 256 % 256
+  hold b1 = (x - b3 - b2 * 256) / 65536 % 256
+  hold b0 = (x - b3 - b2 * 256 - b1 * 65536) / 16777216
+  out = push(out, b0)
+  out = push(out, b1)
+  out = push(out, b2)
+  out = push(out, b3)
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Canvas construction and pixel access
+// ---------------------------------------------------------------------------
+
+// 1 when the list is a canvas this module will operate on.
+make cv_ok(c: list) -> num {
+  when len(c) < 6 {
+    give 0
+  }
+  hold w = c[0]
+  hold h = c[1]
+  when w < 1 or h < 1 or w > cv_max_dim() or h > cv_max_dim() {
+    give 0
+  }
+  when w != cv_floor(w) or h != cv_floor(h) {
+    give 0
+  }
+  when len(c) != 2 + w * h * 4 {
+    give 0
+  }
+  give 1
+}
+
+make cv_width(c: list) -> num {
+  when cv_ok(c) == 0 {
+    give 0
+  }
+  give c[0]
+}
+
+make cv_height(c: list) -> num {
+  when cv_ok(c) == 0 {
+    give 0
+  }
+  give c[1]
+}
+
+// A new canvas filled with one colour; [] when a size or channel is refused.
+make cv_new(w: num, h: num, r: num, g: num, b: num, a: num) -> list {
+  when cv_byte_ok(r) == 0 or cv_byte_ok(g) == 0 or cv_byte_ok(b) == 0 or cv_byte_ok(a) == 0 {
+    give []
+  }
+  when w < 1 or h < 1 or w > cv_max_dim() or h > cv_max_dim() {
+    give []
+  }
+  when w != cv_floor(w) or h != cv_floor(h) {
+    give []
+  }
+  hold out = []
+  out = push(out, w)
+  out = push(out, h)
+  hold n = w * h * 4
+  hold i = 0
+  while i < n {
+    hold k = i % 4
+    hold v = a
+    when k == 0 {
+      v = r
+    }
+    when k == 1 {
+      v = g
+    }
+    when k == 2 {
+      v = b
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// Index of the first channel of (x, y), or -1 when the point is outside.
+make cv_off(c: list, x: num, y: num) -> num {
+  when cv_ok(c) == 0 {
+    give 0 - 1
+  }
+  when x < 0 or y < 0 or x >= c[0] or y >= c[1] {
+    give 0 - 1
+  }
+  when x != cv_floor(x) or y != cv_floor(y) {
+    give 0 - 1
+  }
+  // Bound first: seed-min refuses a list index inside parenthesized arithmetic.
+  hold w = c[0]
+  hold row = y * w
+  hold col = row + x
+  give 2 + col * 4
+}
+
+// [r, g, b, a] at a point, or [] when it is outside the canvas. The channels
+// are bound to names first: a seed-min list literal cannot hold an index
+// expression.
+make cv_get(c: list, x: num, y: num) -> list {
+  hold o = cv_off(c, x, y)
+  when o < 0 {
+    give []
+  }
+  hold r = c[o]
+  hold g = c[o + 1]
+  hold b = c[o + 2]
+  hold a = c[o + 3]
+  give [r, g, b, a]
+}
+
+// Patch one pixel. Answers the canvas (unchanged) when the point is outside.
+make cv_set(c: list, x: num, y: num, r: num, g: num, b: num, a: num) -> list {
+  hold o = cv_off(c, x, y)
+  when o < 0 {
+    give c
+  }
+  when cv_byte_ok(r) == 0 or cv_byte_ok(g) == 0 or cv_byte_ok(b) == 0 or cv_byte_ok(a) == 0 {
+    give c
+  }
+  c[o] = r
+  c[o + 1] = g
+  c[o + 2] = b
+  c[o + 3] = a
+  give c
+}
+
+// A deep copy.
+make cv_copy(c: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(c) {
+    out = push(out, c[i])
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+make cv_fill(c: list, r: num, g: num, b: num, a: num) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  hold o = 2
+  while o + 3 < len(c) {
+    c[o] = r
+    c[o + 1] = g
+    c[o + 2] = b
+    c[o + 3] = a
+    o = o + 4
+  }
+  give c
+}
+
+// Horizontal span from x0 to x1 inclusive, clipped to the canvas.
+make cv_hline(c: list, x0: num, x1: num, y: num, r: num, g: num, b: num, a: num) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  hold lo = x0
+  hold hi = x1
+  when lo > hi {
+    lo = x1
+    hi = x0
+  }
+  when lo < 0 {
+    lo = 0
+  }
+  when hi >= c[0] {
+    hi = c[0] - 1
+  }
+  hold x = lo
+  while x <= hi {
+    c = cv_set(c, x, y, r, g, b, a)
+    x = x + 1
+  }
+  give c
+}
+
+// Vertical span from y0 to y1 inclusive, clipped to the canvas.
+make cv_vline(c: list, x: num, y0: num, y1: num, r: num, g: num, b: num, a: num) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  hold lo = y0
+  hold hi = y1
+  when lo > hi {
+    lo = y1
+    hi = y0
+  }
+  when lo < 0 {
+    lo = 0
+  }
+  when hi >= c[1] {
+    hi = c[1] - 1
+  }
+  hold y = lo
+  while y <= hi {
+    c = cv_set(c, x, y, r, g, b, a)
+    y = y + 1
+  }
+  give c
+}
+
+// Filled axis-aligned rectangle with a top-left corner and a size.
+make cv_rect(c: list, x: num, y: num, w: num, h: num, r: num, g: num, b: num, a: num) -> list {
+  when w <= 0 or h <= 0 {
+    give c
+  }
+  hold j = y
+  while j < y + h {
+    c = cv_hline(c, x, x + w - 1, j, r, g, b, a)
+    j = j + 1
+  }
+  give c
+}
+
+// One-pixel rectangle outline.
+make cv_rect_outline(c: list, x: num, y: num, w: num, h: num, r: num, g: num, b: num, a: num) -> list {
+  when w <= 0 or h <= 0 {
+    give c
+  }
+  c = cv_hline(c, x, x + w - 1, y, r, g, b, a)
+  c = cv_hline(c, x, x + w - 1, y + h - 1, r, g, b, a)
+  c = cv_vline(c, x, y, y + h - 1, r, g, b, a)
+  c = cv_vline(c, x + w - 1, y, y + h - 1, r, g, b, a)
+  give c
+}
+
+// Bresenham line, one pixel wide, either direction, clipped per pixel.
+make cv_line(c: list, x0: num, y0: num, x1: num, y1: num, r: num, g: num, b: num, a: num) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  hold x = cv_floor(x0)
+  hold y = cv_floor(y0)
+  hold ex = cv_floor(x1)
+  hold ey = cv_floor(y1)
+  hold dx = ex - x
+  hold dy = ey - y
+  hold sx = 1
+  when dx < 0 {
+    sx = 0 - 1
+  }
+  hold sy = 1
+  when dy < 0 {
+    sy = 0 - 1
+  }
+  when dx < 0 {
+    dx = 0 - dx
+  }
+  when dy < 0 {
+    dy = 0 - dy
+  }
+  hold err = dx - dy
+  hold done = 0
+  while done == 0 {
+    c = cv_set(c, x, y, r, g, b, a)
+    when x == ex and y == ey {
+      done = 1
+    } otherwise {
+      hold e2 = 2 * err
+      when e2 > 0 - dy {
+        err = err - dy
+        x = x + sx
+      }
+      when e2 < dx {
+        err = err + dx
+        y = y + sy
+      }
+    }
+  }
+  give c
+}
+
+// Integer square root by binary search: the largest m with m*m <= x.
+make cv_isqrt(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 1048576
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid * mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Filled circle: every pixel whose centre is inside the radius.
+make cv_circle(c: list, cx: num, cy: num, rad: num, r: num, g: num, b: num, a: num) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  when rad < 0 {
+    give c
+  }
+  hold y = 0 - rad
+  while y <= rad {
+    hold span = cv_isqrt(rad * rad - y * y)
+    c = cv_hline(c, cx - span, cx + span, cy + y, r, g, b, a)
+    y = y + 1
+  }
+  give c
+}
+
+// One-pixel circle outline: the extreme pixel of each row of the disc.
+make cv_circle_outline(c: list, cx: num, cy: num, rad: num, r: num, g: num, b: num, a: num) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  when rad < 0 {
+    give c
+  }
+  hold y = 0 - rad
+  while y <= rad {
+    hold span = cv_isqrt(rad * rad - y * y)
+    c = cv_set(c, cx - span, cy + y, r, g, b, a)
+    c = cv_set(c, cx + span, cy + y, r, g, b, a)
+    y = y + 1
+  }
+  give c
+}
+
+// Copy src onto dst with its top-left corner at (x, y), clipped.
+make cv_blit(dst: list, src: list, x: num, y: num) -> list {
+  when cv_ok(dst) == 0 or cv_ok(src) == 0 {
+    give dst
+  }
+  // Width and height are bound first: seed-min refuses a list index inside a
+  // parenthesized arithmetic expression.
+  hold sw = src[0]
+  hold sh = src[1]
+  hold j = 0
+  while j < sh {
+    hold i = 0
+    while i < sw {
+      hold row = j * sw
+      hold col = row + i
+      hold o = 2 + col * 4
+      dst = cv_set(dst, x + i, y + j, src[o], src[o + 1], src[o + 2], src[o + 3])
+      i = i + 1
+    }
+    j = j + 1
+  }
+  give dst
+}
+
+// Whole-number division with rounding half away from zero.
+make cv_div_round(a: num, b: num) -> num {
+  when b == 0 {
+    give 0
+  }
+  hold neg = 0
+  hold x = a
+  hold y = b
+  when x < 0 {
+    neg = 1
+    x = 0 - x
+  }
+  when y < 0 {
+    y = 0 - y
+  }
+  hold q = (x - (x % y)) / y
+  hold rem = x % y
+  when rem * 2 >= y {
+    q = q + 1
+  }
+  when neg == 1 {
+    q = 0 - q
+  }
+  give q
+}
+
+// Source-over alpha blend of one colour onto the pixel at (x, y). Channels
+// stay unpremultiplied: out_a = a + da*(255-a)/255 and
+// out_c = (c*a*255 + dc*da*(255-a)) / (255*out_a), both rounded once.
+make cv_blend(c: list, x: num, y: num, r: num, g: num, b: num, a: num) -> list {
+  hold o = cv_off(c, x, y)
+  when o < 0 {
+    give c
+  }
+  when cv_byte_ok(r) == 0 or cv_byte_ok(g) == 0 or cv_byte_ok(b) == 0 or cv_byte_ok(a) == 0 {
+    give c
+  }
+  when a == 255 {
+    give cv_set(c, x, y, r, g, b, 255)
+  }
+  when a == 0 {
+    give c
+  }
+  hold da = c[o + 3]
+  hold out_a = a + cv_div_round(da * (255 - a), 255)
+  hold den = 255 * out_a
+  hold cr = cv_div_round(r * a * 255 + c[o] * da * (255 - a), den)
+  hold cg = cv_div_round(g * a * 255 + c[o + 1] * da * (255 - a), den)
+  hold cb = cv_div_round(b * a * 255 + c[o + 2] * da * (255 - a), den)
+  c[o] = cr
+  c[o + 1] = cg
+  c[o + 2] = cb
+  c[o + 3] = out_a
+  give c
+}
+
+// Linear interpolation of two channels, rounded, without floats.
+make cv_mix_channel(a: num, b: num, num: num, den: num) -> num {
+  hold v = a + cv_div_round((b - a) * num, den)
+  when v < 0 {
+    v = 0
+  }
+  when v > 255 {
+    v = 255
+  }
+  give v
+}
+
+// Vertical gradient from the top colour to the bottom colour, inclusive.
+make cv_gradient_v(c: list, r0: num, g0: num, b0: num, r1: num, g1: num, b1: num) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  hold h = c[1]
+  hold y = 0
+  while y < h {
+    hold num = 0
+    when h > 1 {
+      num = y
+    }
+    hold den = h - 1
+    when den < 1 {
+      den = 1
+    }
+    hold rr = cv_mix_channel(r0, r1, num, den)
+    hold gg = cv_mix_channel(g0, g1, num, den)
+    hold bb = cv_mix_channel(b0, b1, num, den)
+    c = cv_hline(c, 0, c[0] - 1, y, rr, gg, bb, 255)
+    y = y + 1
+  }
+  give c
+}
+
+// Invert every channel, alpha included.
+make cv_invert(c: list) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  hold o = 2
+  while o < len(c) {
+    c[o] = 255 - c[o]
+    o = o + 1
+  }
+  give c
+}
+
+// Replace every pixel with its luma (ITU-R BT.601 integer weights).
+make cv_gray(c: list) -> list {
+  when cv_ok(c) == 0 {
+    give c
+  }
+  hold o = 2
+  while o + 3 < len(c) {
+    hold r = c[o]
+    hold g = c[o + 1]
+    hold b = c[o + 2]
+    hold acc = 77 * r + 150 * g + 29 * b + 128
+    hold y = acc / 256
+    hold q = cv_floor(y)
+    c[o] = q
+    c[o + 1] = q
+    c[o + 2] = q
+    o = o + 4
+  }
+  give c
+}
+
+// Mirror a new canvas left-to-right.
+make cv_flip_h(c: list) -> list {
+  when cv_ok(c) == 0 {
+    give []
+  }
+  hold w = c[0]
+  hold out = cv_new(w, c[1], 0, 0, 0, 0)
+  hold y = 0
+  while y < c[1] {
+    hold x = 0
+    while x < w {
+      hold o = 2 + (y * w + x) * 4
+      out = cv_set(out, w - 1 - x, y, c[o], c[o + 1], c[o + 2], c[o + 3])
+      x = x + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+// Nearest-neighbour scale to a new canvas.
+make cv_scale(c: list, w2: num, h2: num) -> list {
+  when cv_ok(c) == 0 {
+    give []
+  }
+  when w2 < 1 or h2 < 1 or w2 > cv_max_dim() or h2 > cv_max_dim() {
+    give []
+  }
+  hold out = cv_new(w2, h2, 0, 0, 0, 0)
+  hold y = 0
+  while y < h2 {
+    hold sy = cv_floor(y * c[1] / h2)
+    hold x = 0
+    while x < w2 {
+      hold sw = c[0]
+      hold sx = cv_floor(x * sw / w2)
+      hold row = sy * sw
+      hold col = row + sx
+      hold o = 2 + col * 4
+      out = cv_set(out, x, y, c[o], c[o + 1], c[o + 2], c[o + 3])
+      x = x + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Checksums needed by PNG (RFC 1950 Adler-32 and the PNG CRC-32)
+// ---------------------------------------------------------------------------
+
+make cv_adler32(bs: list) -> num {
+  hold a = 1
+  hold b = 0
+  hold i = 0
+  while i < len(bs) {
+    hold byte = bs[i]
+    a = a + byte
+    a = a % 65521
+    b = b + a
+    b = b % 65521
+    i = i + 1
+  }
+  give b * 65536 + a
+}
+
+make cv_crc32(bs: list) -> num {
+  hold crc = 4294967295
+  hold i = 0
+  while i < len(bs) {
+    crc = cv_xor32(crc, bs[i])
+    hold k = 0
+    while k < 8 {
+      hold low = cv_and32(crc, 1)
+      crc = cv_shr32(crc, 1)
+      when low == 1 {
+        crc = cv_xor32(crc, 3988292384)
+      }
+      k = k + 1
+    }
+    i = i + 1
+  }
+  give cv_xor32(crc, 4294967295)
+}
+
+// ---------------------------------------------------------------------------
+// PNG and PPM output
+// ---------------------------------------------------------------------------
+
+// Raw scanlines: a zero filter byte then four channels per pixel, row by row.
+make cv_scanlines(c: list) -> list {
+  hold out = []
+  hold w = c[0]
+  hold y = 0
+  while y < c[1] {
+    out = push(out, 0)
+    hold o = 2 + y * w * 4
+    hold n = w * 4
+    hold i = 0
+    while i < n {
+      out = push(out, c[o + i])
+      i = i + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+// A zlib stream made only of stored (uncompressed) DEFLATE blocks.
+make cv_zlib_stored(raw: list) -> list {
+  hold out = []
+  out = push(out, 120)
+  out = push(out, 1)
+  hold at = 0
+  hold n = len(raw)
+  hold first = 1
+  while first == 1 or at < n {
+    first = 0
+    hold left = n - at
+    hold take = 65535
+    when left < take {
+      take = left
+    }
+    hold final = 0
+    when left <= 65535 {
+      final = 1
+    }
+    out = push(out, final)
+    out = push(out, take % 256)
+    out = push(out, cv_shr32(take, 8) % 256)
+    hold nlen = 65535 - take
+    out = push(out, nlen % 256)
+    out = push(out, cv_shr32(nlen, 8) % 256)
+    hold i = 0
+    while i < take {
+      out = push(out, raw[at + i])
+      i = i + 1
+    }
+    at = at + take
+  }
+  hold ad = cv_adler32(raw)
+  out = cv_put32be(out, ad)
+  give out
+}
+
+// One PNG chunk: length, type, data, CRC of type and data.
+make cv_chunk(kind: str, data: list) -> list {
+  hold out = []
+  out = cv_put32be(out, len(data))
+  hold crc_in = []
+  hold i = 0
+  while i < 4 {
+    hold v = sx_index(kind, i)
+    out = push(out, v)
+    crc_in = push(crc_in, v)
+    i = i + 1
+  }
+  i = 0
+  while i < len(data) {
+    out = push(out, data[i])
+    crc_in = push(crc_in, data[i])
+    i = i + 1
+  }
+  give cv_put32be(out, cv_crc32(crc_in))
+}
+
+// Encode a canvas as an 8-bit RGBA PNG; [] when the canvas is refused.
+make cv_png(c: list) -> list {
+  when cv_ok(c) == 0 {
+    give []
+  }
+  hold out = [137, 80, 78, 71, 13, 10, 26, 10]
+  hold ihdr = []
+  ihdr = cv_put32be(ihdr, c[0])
+  ihdr = cv_put32be(ihdr, c[1])
+  ihdr = push(ihdr, 8)
+  ihdr = push(ihdr, 6)
+  ihdr = push(ihdr, 0)
+  ihdr = push(ihdr, 0)
+  ihdr = push(ihdr, 0)
+  hold head = cv_chunk("IHDR", ihdr)
+  hold body = cv_chunk("IDAT", cv_zlib_stored(cv_scanlines(c)))
+  hold tail = cv_chunk("IEND", [])
+  hold i = 0
+  while i < len(head) {
+    out = push(out, head[i])
+    i = i + 1
+  }
+  i = 0
+  while i < len(body) {
+    out = push(out, body[i])
+    i = i + 1
+  }
+  i = 0
+  while i < len(tail) {
+    out = push(out, tail[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Decimal text of a non-negative integer.
+make cv_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold v = n
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Encode a canvas as a binary PPM (P6, 8-bit RGB); alpha is dropped.
+make cv_ppm(c: list) -> list {
+  when cv_ok(c) == 0 {
+    give []
+  }
+  hold header = concat("P6\n", concat(cv_istr(c[0]), concat(" ", concat(cv_istr(c[1]), "\n255\n"))))
+  hold out = []
+  hold i = 0
+  while i < len(header) {
+    out = push(out, sx_index(header, i))
+    i = i + 1
+  }
+  hold o = 2
+  while o + 3 < len(c) {
+    out = push(out, c[o])
+    out = push(out, c[o + 1])
+    out = push(out, c[o + 2])
+    o = o + 4
+  }
+  give out
+}

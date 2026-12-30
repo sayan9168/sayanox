@@ -1,0 +1,163 @@
+// Self-host test: stdlib/notify.sa (records, templates, quiet hours, limits).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/notify.sa"
+
+make ntt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make ntt_zero_str(x: str) -> num {
+  when len(x) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// Repeat a one-byte string n times.
+make ntt_rep(s: str, n: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < n {
+    out = concat(out, s)
+    i = i + 1
+  }
+  give out
+}
+
+// A string carrying a real newline, built without a literal escape.
+make ntt_two_lines() -> str {
+  give concat("one", concat(chr(10), "two"))
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), nt_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- limits ---------------------------------------------------------------
+fails = fails + rep("max.title", ntt_eq(nt_max_title(), 64))
+fails = fails + rep("max.body", ntt_eq(nt_max_body(), 512))
+fails = fails + rep("max.tag", ntt_eq(nt_max_tag(), 32))
+
+// --- priorities -----------------------------------------------------------
+fails = fails + rep("prio.ok.min", nt_priority_ok(0))
+fails = fails + rep("prio.ok.urgent", nt_priority_ok(4))
+fails = fails + rep("prio.bad.high", 1 - nt_priority_ok(5))
+fails = fails + rep("prio.bad.neg", 1 - nt_priority_ok(0 - 1))
+fails = fails + rep("prio.bad.frac", 1 - nt_priority_ok(2.5))
+fails = fails + rep("prio.name.2", string_eq(nt_priority_name(2), "default"))
+fails = fails + rep("prio.name.4", string_eq(nt_priority_name(4), "urgent"))
+fails = fails + rep("prio.name.bad", ntt_zero_str(nt_priority_name(9)))
+fails = fails + rep("prio.of.high", ntt_eq(nt_priority_of("high"), 3))
+fails = fails + rep("prio.of.bad", ntt_eq(nt_priority_of("High"), 0 - 1))
+fails = fails + rep("prio.interrupts.3", nt_interrupts(3))
+fails = fails + rep("prio.interrupts.2", 1 - nt_interrupts(2))
+
+// --- text validation and cleaning -----------------------------------------
+fails = fails + rep("text.ok", nt_text_ok("hello", 8))
+fails = fails + rep("text.empty", 1 - nt_text_ok("", 8))
+fails = fails + rep("text.long", 1 - nt_text_ok("hello", 4))
+fails = fails + rep("text.control", 1 - nt_text_ok(ntt_two_lines(), 16))
+fails = fails + rep("slice.mid", string_eq(nt_slice("abcdef", 1, 4), "bcd"))
+fails = fails + rep("slice.clip", string_eq(nt_slice("abcdef", 4, 99), "ef"))
+fails = fails + rep("slice.empty", ntt_zero_str(nt_slice("abcdef", 3, 3)))
+fails = fails + rep("trim.both", string_eq(nt_trim("  hi  "), "hi"))
+fails = fails + rep("trim.none", string_eq(nt_trim("hi"), "hi"))
+fails = fails + rep("trim.blank", ntt_zero_str(nt_trim("   ")))
+fails = fails + rep("collapse.runs", string_eq(nt_collapse("  a   b  "), "a b"))
+fails = fails + rep("collapse.single", string_eq(nt_collapse("a b"), "a b"))
+
+// --- escaping -------------------------------------------------------------
+fails = fails + rep("escape.pipe", string_eq(nt_escape("a|b"), "a\\pb"))
+fails = fails + rep("escape.backslash", string_eq(nt_escape("a\\b"), "a\\\\b"))
+fails = fails + rep("escape.newline", string_eq(nt_escape(ntt_two_lines()), "one\\ntwo"))
+fails = fails + rep("escape.plain", string_eq(nt_escape("plain"), "plain"))
+fails = fails + rep("unescape.pipe", string_eq(nt_unescape("a\\pb"), "a|b"))
+fails = fails + rep("unescape.backslash", string_eq(nt_unescape("a\\\\b"), "a\\b"))
+fails = fails + rep("unescape.newline", string_eq(nt_unescape("one\\ntwo"), ntt_two_lines()))
+fails = fails + rep("unescape.unknown", ntt_zero_str(nt_unescape("a\\zb")))
+fails = fails + rep("unescape.truncated", ntt_zero_str(nt_unescape("ab\\")))
+fails = fails + rep("escape.roundtrip", string_eq(nt_unescape(nt_escape("x|y\\z")), "x|y\\z"))
+
+// --- records --------------------------------------------------------------
+hold rec = nt_record("Hello", "World body", 2, "chat")
+fails = fails + rep("record.text", string_eq(rec, "1|2|chat|Hello|World body"))
+fails = fails + rep("record.fields", ntt_eq(nt_fields(rec), 5))
+fails = fails + rep("record.v", string_eq(nt_field(rec, 0), "1"))
+fails = fails + rep("record.prio", string_eq(nt_field(rec, 1), "2"))
+fails = fails + rep("record.tag", string_eq(nt_field(rec, 2), "chat"))
+fails = fails + rep("record.title", string_eq(nt_field(rec, 3), "Hello"))
+fails = fails + rep("record.body", string_eq(nt_field(rec, 4), "World body"))
+fails = fails + rep("record.field.5", ntt_zero_str(nt_field(rec, 5)))
+fails = fails + rep("record.parse", nt_parse_ok(rec))
+fails = fails + rep("record.prio.read", ntt_eq(nt_record_priority(rec), 2))
+hold piped = nt_record("a|b", "c|d", 3, "tag|1")
+fails = fails + rep("record.pipe.title", string_eq(nt_field(piped, 3), "a|b"))
+fails = fails + rep("record.pipe.body", string_eq(nt_field(piped, 4), "c|d"))
+fails = fails + rep("record.pipe.tag", string_eq(nt_field(piped, 2), "tag|1"))
+fails = fails + rep("record.pipe.parse", nt_parse_ok(piped))
+fails = fails + rep("record.pipe.fields", ntt_eq(nt_fields(piped), 5))
+fails = fails + rep("record.clean.title", string_eq(nt_field(nt_record("  a   b  ", "body", 1, "t"), 3), "a b"))
+fails = fails + rep("record.refuse.prio", ntt_zero_str(nt_record("t", "b", 9, "tag")))
+fails = fails + rep("record.refuse.title", ntt_zero_str(nt_record("", "b", 1, "tag")))
+fails = fails + rep("record.refuse.body", ntt_zero_str(nt_record("t", "", 1, "tag")))
+fails = fails + rep("record.refuse.tag", ntt_zero_str(nt_record("t", "b", 1, "")))
+fails = fails + rep("record.refuse.long", ntt_zero_str(nt_record("t", "b", 1, ntt_rep("x", 33))))
+fails = fails + rep("record.refuse.version", 1 - nt_parse_ok("2|1|chat|Hello|Body"))
+fails = fails + rep("record.refuse.count", 1 - nt_parse_ok("1|1|chat|Hello"))
+fails = fails + rep("record.refuse.priority", 1 - nt_parse_ok("1|9|chat|Hello|Body"))
+fails = fails + rep("record.refuse.empty", 1 - nt_parse_ok(""))
+fails = fails + rep("record.refuse.prio.read", ntt_eq(nt_record_priority("2|1|chat|Hello|Body"), 0 - 1))
+
+// --- templates ------------------------------------------------------------
+fails = fails + rep("render.one", string_eq(nt_render("Hi {name}!", "name", "Ramu"), "Hi Ramu!"))
+fails = fails + rep("render.two", string_eq(nt_render("{a}-{a}", "a", "x"), "x-x"))
+fails = fails + rep("render.miss", string_eq(nt_render("plain", "a", "x"), "plain"))
+fails = fails + rep("render.empty.key", ntt_zero_str(nt_render("plain", "", "x")))
+fails = fails + rep("starts.yes", nt_starts("hello", "he"))
+fails = fails + rep("starts.no", 1 - nt_starts("hello", "lo"))
+fails = fails + rep("starts.long", 1 - nt_starts("he", "hello"))
+
+// --- quiet hours ----------------------------------------------------------
+fails = fails + rep("quiet.23", nt_quiet_hour(23))
+fails = fails + rep("quiet.2", nt_quiet_hour(2))
+fails = fails + rep("quiet.6", nt_quiet_hour(6))
+fails = fails + rep("quiet.7", 1 - nt_quiet_hour(7))
+fails = fails + rep("quiet.12", 1 - nt_quiet_hour(12))
+fails = fails + rep("quiet.24", 1 - nt_quiet_hour(24))
+fails = fails + rep("show.urgent.night", nt_may_show(4, 3))
+fails = fails + rep("show.default.night", 1 - nt_may_show(2, 3))
+fails = fails + rep("show.default.day", nt_may_show(2, 12))
+fails = fails + rep("show.bad.prio", 1 - nt_may_show(7, 12))
+
+// --- rate limiting --------------------------------------------------------
+fails = fails + rep("window.inside", nt_window_hit(999, 500, 500))
+fails = fails + rep("window.edge", 1 - nt_window_hit(1000, 500, 500))
+fails = fails + rep("window.before", 1 - nt_window_hit(400, 500, 500))
+fails = fails + rep("window.zero", 1 - nt_window_hit(400, 400, 0))
+fails = fails + rep("rate.below", nt_rate_ok(2, 3))
+fails = fails + rep("rate.at", 1 - nt_rate_ok(3, 3))
+fails = fails + rep("rate.zero", 1 - nt_rate_ok(0, 0))
+fails = fails + rep("rate.neg", 1 - nt_rate_ok(0 - 1, 3))
+
+// --- dedup key and grouping -----------------------------------------------
+fails = fails + rep("dedup.stable", string_eq(nt_dedup_key("chat", "Hello"), "13f1d55f"))
+fails = fails + rep("dedup.other", string_eq(nt_dedup_key("chat", "Hi there"), "da540d58"))
+fails = fails + rep("dedup.tag", string_eq(nt_dedup_key("chat", ""), "ba7e410b"))
+fails = fails + rep("dedup.differs", 1 - string_eq(nt_dedup_key("a", "b"), nt_dedup_key("b", "a")))
+fails = fails + rep("group.one", string_eq(nt_group_label("chat", 1), "chat"))
+fails = fails + rep("group.many", string_eq(nt_group_label("chat", 3), "chat x3"))
+fails = fails + rep("group.none", ntt_zero_str(nt_group_label("", 3)))
+fails = fails + rep("group.zero", ntt_zero_str(nt_group_label("chat", 0)))
+
+when fails == 0 {
+  show "notify-done"
+}

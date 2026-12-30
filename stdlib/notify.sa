@@ -1,0 +1,647 @@
+// stdlib/notify.sa -- user-facing notification decisions: payload validation
+// and cleaning, priority levels, a canonical one-line record with a parser,
+// template rendering, quiet hours, a fixed-window rate limiter and a dedup key
+// (prefix `nt_`).
+//
+// Everything here is a pure function of its arguments. Nothing sends, queues,
+// retries or blocks: the caller keeps the record text and the counters, asks
+// this module what should happen next, and talks to the platform itself.
+//
+// A record is one text line so it survives an append-only log and can be read
+// back:
+//
+//   1|priority|tag|title|body
+//
+// with `|` escaped as `\p`, `\` as `\\`, CR as `\r` and LF as `\n`, so a field
+// may itself contain the separator without breaking the record. The leading 1
+// is the record version; nt_parse_ok refuses any other version, a wrong field
+// count or a bad priority rather than guessing.
+//
+// HONEST SCOPE: no APNs/FCM/WebPush payload envelope, no iOS/Android channel
+// objects, no badges, action buttons, rich media or delivery receipts, no
+// persistence and no clock. Quiet hours take the hour number the caller read
+// from its own clock, and the rate limiter takes the timestamps it is given.
+
+// ---------------------------------------------------------------------------
+// Limits
+// ---------------------------------------------------------------------------
+
+// Longest title accepted, in bytes.
+make nt_max_title() -> num {
+  give 64
+}
+
+// Longest body accepted, in bytes.
+make nt_max_body() -> num {
+  give 512
+}
+
+// Longest tag accepted, in bytes.
+make nt_max_tag() -> num {
+  give 32
+}
+
+// Decimal text for an integer of either sign.
+make nt_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// Largest integer <= x for x >= 0 (numeric modulo cannot be used: `%`
+// truncates both operands).
+make nt_floor_pos(x: num) -> num {
+  when x <= 0 {
+    give 0
+  }
+  hold lo = 0
+  hold hi = 4503599627370496
+  while lo < hi {
+    hold gap = hi - lo
+    hold half = (gap - (gap % 2)) / 2
+    hold mid = lo + half
+    when mid <= x {
+      lo = mid + 1
+    } otherwise {
+      hi = mid
+    }
+  }
+  give lo - 1
+}
+
+// Bytes [a, b) of a string, clipped to the string.
+make nt_slice(s: str, a: num, b: num) -> str {
+  hold n = len(s)
+  hold lo = nt_floor_pos(a)
+  hold hi = nt_floor_pos(b)
+  when lo > n {
+    lo = n
+  }
+  when hi > n {
+    hi = n
+  }
+  hold out = ""
+  hold i = lo
+  while i < hi {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Priorities
+// ---------------------------------------------------------------------------
+
+// 1 when p is one of the five levels 0..4.
+make nt_priority_ok(p: num) -> num {
+  when p < 0 or p > 4 {
+    give 0
+  }
+  when p != nt_floor_pos(p) {
+    give 0
+  }
+  give 1
+}
+
+// The level's stable name; "" for an out-of-range level.
+make nt_priority_name(p: num) -> str {
+  when nt_priority_ok(p) == 0 {
+    give ""
+  }
+  when p == 0 {
+    give "min"
+  }
+  when p == 1 {
+    give "low"
+  }
+  when p == 2 {
+    give "default"
+  }
+  when p == 3 {
+    give "high"
+  }
+  give "urgent"
+}
+
+// The level for a name, or -1 when the name is not one of the five.
+make nt_priority_of(name: str) -> num {
+  when string_eq(name, "min") {
+    give 0
+  }
+  when string_eq(name, "low") {
+    give 1
+  }
+  when string_eq(name, "default") {
+    give 2
+  }
+  when string_eq(name, "high") {
+    give 3
+  }
+  when string_eq(name, "urgent") {
+    give 4
+  }
+  give 0 - 1
+}
+
+// 1 when the level interrupts quiet hours (high and urgent, by policy).
+make nt_interrupts(p: num) -> num {
+  when nt_priority_ok(p) == 0 {
+    give 0
+  }
+  when p >= 3 {
+    give 1
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// Text validation and cleaning
+// ---------------------------------------------------------------------------
+
+// 1 when `s` is non-empty, within `cap` bytes and free of control bytes.
+make nt_text_ok(s: str, cap: num) -> num {
+  hold n = len(s)
+  when n < 1 or n > cap {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold b = sx_index(s, i)
+    when b < 32 {
+      give 0
+    }
+    when b == 127 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// `s` without leading or trailing spaces.
+make nt_trim(s: str) -> str {
+  hold n = len(s)
+  hold a = 0
+  hold scanning = 1
+  while scanning == 1 and a < n {
+    when sx_index(s, a) == 32 {
+      a = a + 1
+    } otherwise {
+      scanning = 0
+    }
+  }
+  hold b = n
+  hold back = 1
+  while back == 1 and b > a {
+    when sx_index(s, b - 1) == 32 {
+      b = b - 1
+    } otherwise {
+      back = 0
+    }
+  }
+  give nt_slice(s, a, b)
+}
+
+// `s` trimmed, with every run of spaces inside it collapsed to one space.
+make nt_collapse(s: str) -> str {
+  hold t = nt_trim(s)
+  hold n = len(t)
+  hold out = ""
+  hold i = 0
+  hold spaces = 0
+  while i < n {
+    hold b = sx_index(t, i)
+    when b == 32 {
+      spaces = spaces + 1
+    }
+    when b != 32 {
+      when spaces > 0 {
+        out = concat(out, " ")
+      }
+      out = concat(out, chr(b))
+      spaces = 0
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// `s` with the record separators escaped: `\` -> `\\`, `|` -> `\p`, CR -> `\r`
+// and LF -> `\n`.
+make nt_escape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold b = sx_index(s, i)
+    when b == 92 {
+      out = concat(out, "\\\\")
+    }
+    when b == 124 {
+      out = concat(out, "\\p")
+    }
+    when b == 13 {
+      out = concat(out, "\\r")
+    }
+    when b == 10 {
+      out = concat(out, "\\n")
+    }
+    when b != 92 and b != 124 and b != 13 and b != 10 {
+      out = concat(out, chr(b))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// The inverse of nt_escape, or "" when an escape is unknown or truncated.
+make nt_unescape(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  hold bad = 0
+  while i < len(s) and bad == 0 {
+    hold b = sx_index(s, i)
+    when b != 92 {
+      out = concat(out, chr(b))
+      i = i + 1
+    }
+    when b == 92 {
+      when i + 1 >= len(s) {
+        bad = 1
+      }
+      when bad == 0 {
+        hold e = sx_index(s, i + 1)
+        when e == 92 {
+          out = concat(out, "\\")
+        }
+        when e == 112 {
+          out = concat(out, "|")
+        }
+        when e == 114 {
+          out = concat(out, chr(13))
+        }
+        when e == 110 {
+          out = concat(out, chr(10))
+        }
+        when e != 92 and e != 112 and e != 114 and e != 110 {
+          bad = 1
+        }
+        when bad == 0 {
+          i = i + 2
+        }
+      }
+    }
+  }
+  when bad == 1 {
+    give ""
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Records
+// ---------------------------------------------------------------------------
+
+// The canonical record for one notification, or "" when the payload is
+// invalid (empty or oversized title/body, bad priority, oversized tag).
+make nt_record(title: str, body: str, p: num, tag: str) -> str {
+  when nt_priority_ok(p) == 0 {
+    give ""
+  }
+  hold t = nt_collapse(title)
+  hold m = nt_collapse(body)
+  when nt_text_ok(t, nt_max_title()) == 0 {
+    give ""
+  }
+  when nt_text_ok(m, nt_max_body()) == 0 {
+    give ""
+  }
+  when len(tag) == 0 {
+    give ""
+  }
+  when nt_text_ok(tag, nt_max_tag()) == 0 {
+    give ""
+  }
+  hold head = concat("1|", nt_istr(p))
+  hold a = concat(head, concat("|", nt_escape(tag)))
+  hold b = concat(a, concat("|", nt_escape(t)))
+  give concat(b, concat("|", nt_escape(m)))
+}
+
+// Number of fields in a record (5), or 0 when the record is malformed.
+make nt_fields(rec: str) -> num {
+  hold n = len(rec)
+  hold count = 1
+  hold i = 0
+  hold esc = 0
+  while i < n {
+    hold b = sx_index(rec, i)
+    when esc == 1 {
+      esc = 0
+    }
+    when esc == 0 and b == 92 {
+      esc = 1
+    }
+    when esc == 0 and b == 124 {
+      count = count + 1
+    }
+    i = i + 1
+  }
+  when esc == 1 {
+    give 0
+  }
+  give count
+}
+
+// The raw (still escaped) text of field `i`, or "" when out of range.
+make nt_raw_field(rec: str, i: num) -> str {
+  hold n = len(rec)
+  hold curr = 0
+  hold start = 0
+  hold stop = 0 - 1
+  hold esc = 0
+  hold j = 0
+  while j < n {
+    hold b = sx_index(rec, j)
+    hold split = 0
+    when esc == 1 {
+      esc = 0
+    } otherwise {
+      when b == 92 {
+        esc = 1
+      }
+      when b == 124 {
+        split = 1
+      }
+    }
+    when split == 1 {
+      when curr == i {
+        when stop < 0 {
+          stop = j
+        }
+      }
+      curr = curr + 1
+      when stop < 0 {
+        start = j + 1
+      }
+    }
+    j = j + 1
+  }
+  when stop < 0 {
+    stop = n
+  }
+  when curr < i {
+    give ""
+  }
+  give nt_slice(rec, start, stop)
+}
+
+// The unescaped text of field `i`, or "" when out of range or malformed.
+make nt_field(rec: str, i: num) -> str {
+  when i < 0 or i > 4 {
+    give ""
+  }
+  hold raw = nt_raw_field(rec, i)
+  when i == 0 or i == 1 {
+    give raw
+  }
+  give nt_unescape(raw)
+}
+
+// 1 when a record is a well-formed version 1 line with a valid payload.
+make nt_parse_ok(rec: str) -> num {
+  when nt_fields(rec) != 5 {
+    give 0
+  }
+  when string_eq(nt_field(rec, 0), "1") == 0 {
+    give 0
+  }
+  hold p = 0 - 1
+  hold raw = nt_field(rec, 1)
+  when string_eq(raw, "0") {
+    p = 0
+  }
+  when string_eq(raw, "1") {
+    p = 1
+  }
+  when string_eq(raw, "2") {
+    p = 2
+  }
+  when string_eq(raw, "3") {
+    p = 3
+  }
+  when string_eq(raw, "4") {
+    p = 4
+  }
+  when nt_priority_ok(p) == 0 {
+    give 0
+  }
+  hold tag = nt_field(rec, 2)
+  hold title = nt_field(rec, 3)
+  hold body = nt_field(rec, 4)
+  when nt_text_ok(tag, nt_max_tag()) == 0 {
+    give 0
+  }
+  when nt_text_ok(title, nt_max_title()) == 0 {
+    give 0
+  }
+  when nt_text_ok(body, nt_max_body()) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// The priority of a well-formed record, or -1.
+make nt_record_priority(rec: str) -> num {
+  when nt_parse_ok(rec) == 0 {
+    give 0 - 1
+  }
+  hold raw = nt_field(rec, 1)
+  hold p = 0
+  when string_eq(raw, "1") {
+    p = 1
+  }
+  when string_eq(raw, "2") {
+    p = 2
+  }
+  when string_eq(raw, "3") {
+    p = 3
+  }
+  when string_eq(raw, "4") {
+    p = 4
+  }
+  give p
+}
+
+// ---------------------------------------------------------------------------
+// Templates
+// ---------------------------------------------------------------------------
+
+// 1 when `s` starts with `part`.
+make nt_starts(s: str, part: str) -> num {
+  when len(part) > len(s) {
+    give 0
+  }
+  hold i = 0
+  while i < len(part) {
+    when sx_index(s, i) != sx_index(part, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Replace every `{key}` in `tpl` with `value`, once per occurrence.
+// Answers "" for an empty key.
+make nt_render(tpl: str, key: str, value: str) -> str {
+  when len(key) == 0 {
+    give ""
+  }
+  hold needle = concat("{", concat(key, "}"))
+  hold out = ""
+  hold i = 0
+  hold n = len(tpl)
+  while i < n {
+    hold rest = nt_slice(tpl, i, n)
+    when nt_starts(rest, needle) == 1 {
+      out = concat(out, value)
+      i = i + len(needle)
+    }
+    when nt_starts(rest, needle) == 0 {
+      out = concat(out, chr(sx_index(tpl, i)))
+      i = i + 1
+    }
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Quiet hours and delivery policy
+// ---------------------------------------------------------------------------
+
+// 1 when the hour (0..23) falls in the default quiet window 22:00-06:59.
+make nt_quiet_hour(hour: num) -> num {
+  when hour < 0 or hour > 23 {
+    give 0
+  }
+  when hour >= 22 {
+    give 1
+  }
+  when hour <= 6 {
+    give 1
+  }
+  give 0
+}
+
+// 1 when a notification of priority `p` may be shown at `hour`.
+make nt_may_show(p: num, hour: num) -> num {
+  when nt_priority_ok(p) == 0 {
+    give 0
+  }
+  when hour < 0 or hour > 23 {
+    give 0
+  }
+  when nt_interrupts(p) == 1 {
+    give 1
+  }
+  when nt_quiet_hour(hour) == 1 {
+    give 0
+  }
+  give 1
+}
+
+// 1 while `now` is still inside the fixed window that started at `start`.
+make nt_window_hit(now: num, start: num, window_ms: num) -> num {
+  when window_ms <= 0 {
+    give 0
+  }
+  when now < start {
+    give 0
+  }
+  hold age = now - start
+  when age < window_ms {
+    give 1
+  }
+  give 0
+}
+
+// 1 when another notification is still allowed (count below the limit).
+make nt_rate_ok(count: num, limit: num) -> num {
+  when limit <= 0 {
+    give 0
+  }
+  when count < 0 {
+    give 0
+  }
+  when count < limit {
+    give 1
+  }
+  give 0
+}
+
+// 32-bit djb2-style multiplicative hash of the tag and title
+// (h = h*131 + byte, mod 2^32) as eight lowercase hex digits: a stable dedup
+// key that survives a restart. It is a hash, not a MAC.
+make nt_dedup_key(tag: str, title: str) -> str {
+  hold h = 2166136261
+  hold s = concat(tag, concat("|", title))
+  hold i = 0
+  while i < len(s) {
+    hold b = sx_index(s, i)
+    hold seeded = h * 131
+    h = seeded + b
+    h = h % 4294967296
+    i = i + 1
+  }
+  hold out = ""
+  hold k = 0
+  while k < 8 {
+    hold shift = 28 - k * 4
+    hold p = 1
+    hold t = 0
+    while t < shift {
+      p = p * 2
+      t = t + 1
+    }
+    hold scaled = nt_floor_pos(h / p)
+    hold digit = scaled % 16
+    hold ch = 48 + digit
+    when digit > 9 {
+      ch = 87 + digit
+    }
+    out = concat(out, chr(ch))
+    k = k + 1
+  }
+  give out
+}
+
+// "tag x2" style group label, or just the tag when count is 1.
+make nt_group_label(tag: str, count: num) -> str {
+  when len(tag) == 0 {
+    give ""
+  }
+  when count < 1 {
+    give ""
+  }
+  when count == 1 {
+    give tag
+  }
+  give concat(tag, concat(" x", nt_istr(count)))
+}

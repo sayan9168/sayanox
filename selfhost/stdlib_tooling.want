@@ -1,0 +1,229 @@
+istr.zero=1
+istr.neg=1
+istr.big=1
+bytes.round=1
+bytes.len=1
+slice.mid=1
+slice.past=1
+slice.empty=1
+starts.yes=1
+starts.no=1
+starts.long=1
+ends.yes=1
+ends.no=1
+range.eq=1
+range.ne=1
+range.len=1
+min=1
+max=1
+find.hit=1
+find.miss=1
+lines.empty=1
+lines.one=1
+lines.two=1
+lines.tail=1
+starts.empty=1
+starts.two=1
+starts.plain=1
+line.text=1
+line.oob=1
+line.same=1
+lines_ok.empty=1
+lines_ok.nl=1
+lines_ok.bare=1
+hexval.digit=1
+hexval.lower=1
+hexval.upper=1
+hexval.bad=1
+hex2.zero=1
+hex2.max=1
+hex2.wrap=1
+hex_ok.good=1
+hex_ok.short=1
+hex_ok.upper=1
+hex_ok.offset=1
+text_cmp.lt=1
+text_cmp.eq=1
+text_cmp.gt=1
+man.empty.ok=1
+man.empty.count=1
+man.put.count=1
+man.put.ok=1
+man.put.sorted=1
+man.put.sorted2=1
+man.put.sorted3=1
+man.put.hex=1
+man.find.hit=1
+man.find.miss=1
+man.get.hit=1
+man.get.miss=1
+man.replace.count=1
+man.replace.hex=1
+man.drop.count=1
+man.drop.ok=1
+man.drop.gone=1
+man.changed.same=1
+man.changed.one=1
+man.changed.put=1
+man.line=1
+man.line.oob=1
+man.path.oob=1
+man.put.badhex=1
+man.put.newline=1
+man.put.emptypath=1
+man.ok.unsorted=1
+man.ok.noterm=1
+man.ok.onespace=1
+man.ok.shorthex=1
+man.sel.txt=1
+man.sel.src=1
+man.sel.none=1
+man.sel.badglob=1
+stale.same=1
+stale.diff=1
+glob.ok.star=1
+glob.ok.class=1
+glob.ok.open=1
+glob.ok.empty.class=1
+glob.ok.neg=1
+glob.ok.slash.class=1
+glob.match.star=1
+glob.match.star.slash=1
+glob.match.star.empty=1
+glob.match.dstar=1
+glob.match.dstar.path=1
+glob.match.dstar.prefix=1
+glob.match.dstar.nodir=1
+glob.match.dstar.inner=1
+glob.match.q=1
+glob.match.q.two=1
+glob.match.q.slash=1
+glob.match.class=1
+glob.match.class.miss=1
+glob.match.range=1
+glob.match.range.miss=1
+glob.match.neg=1
+glob.match.neg.hit=1
+glob.match.neg.caret=1
+glob.match.mid=1
+glob.match.mid.slash=1
+glob.match.literal=1
+glob.match.literal.len=1
+glob.match.badpat=1
+diff.len=1
+diff.exact=1
+diff.hunks=1
+diff.same=1
+diff.noterm=1
+diff.empty.side=1
+diff.append.exact=1
+diff.far.hunks=1
+diff.far.has-=1
+diff.far.has+=1
+patch.round1=1
+patch.ok1=1
+patch.round2=1
+patch.delete.all=1
+patch.insert.all=1
+patch.context.bad=1
+patch.context.bad.refused=1
+patch.truncated=1
+patch.noheader=1
+patch.badhunk=1
+patch.counts=1
+patch.garbage=1
+patch.noterm=1
+patch.refuse.detect=1
+patch.refuse.plain=1
+hunkhead.ok=1
+hunkhead.a=1
+hunkhead.ac=1
+hunkhead.b=1
+hunkhead.bc=1
+hunkhead.nocount=1
+hunkhead.nocount.b=1
+hunkhead.bad=1
+parse.num=1
+parse.num.none=1
+plural.zero=1
+plural.one=1
+count.label=1
+count.label.one=1
+status.ok=1
+status.one=1
+status.fail=1
+exit.ok=1
+exit.fail=1
+verdict.ok=1
+verdict.fail=1
+budget.in=1
+budget.out=1
+GLOB *.sa main.sa = 1
+GLOB *.sa a/b.sa = 0
+GLOB ** a/b/c.sa = 1
+GLOB **/*.sa a/b/c.sa = 1
+GLOB **/*.sa c.sa = 0
+GLOB src/** src/a/b.sa = 1
+GLOB src/** srcx/a.sa = 0
+GLOB a/**/b a/x/y/b = 1
+GLOB a/**/b a/b = 0
+GLOB ?.sa a.sa = 1
+GLOB ?.sa ab.sa = 0
+GLOB [abc].sa b.sa = 1
+GLOB [abc].sa d.sa = 0
+GLOB [a-c]x cx = 1
+GLOB [a-c]x dx = 0
+GLOB [!a].sa b.sa = 1
+GLOB [!a].sa a.sa = 0
+GLOB [^a].sa b.sa = 1
+GLOB [!a-c]x dx = 1
+GLOB [!a-c]x bx = 0
+GLOB a*b axxb = 1
+GLOB a*b ax/xb = 0
+GLOB a*b ab = 1
+GLOB *  = 1
+GLOB **  = 1
+GLOB x*y*z xaybzc = 0
+GLOB x*y*z xaybz = 1
+GLOB file-*.tar.gz file-2024.tar.gz = 1
+GLOB file-*.tar.gz file-2024.zip = 0
+GLOBCOUNT 0
+DIFF1
+--- a
++++ b
+@@ -1,3 +1,3 @@
+ one
+-two
++TWO
+ three
+
+DIFF2
+--- a
++++ b
+@@ -1,2 +1,3 @@
+ a
+ b
++c
+
+DIFF3
+--- a
++++ b
+@@ -1,4 +1,4 @@
+-a
++A
+ b
+ c
+ d
+@@ -13,4 +13,4 @@
+ m
+ n
+ o
+-p
++P
+
+MANIFEST
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  a.txt
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  b.txt
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  src/c.sa
+
+tooling-done

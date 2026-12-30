@@ -1,0 +1,220 @@
+// Self-host test: stdlib/bluetooth.sa (BLE addresses, AD payloads, CRC-24,
+// MTU fragmentation, connection parameters, RSSI, GATT tables).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/bluetooth.sa"
+
+make btt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make btt_zero_list(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make btt_zero_str(x: str) -> num {
+  when len(x) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// A run of `n` copies of one byte.
+make btt_rep(b: num, n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, b)
+    i = i + 1
+  }
+  give out
+}
+
+make btt_str(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, chr(bs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), ble_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- limits and hex helpers -----------------------------------------------
+fails = fails + rep("max.adv", btt_eq(ble_max_adv(), 31))
+fails = fails + rep("max.name", btt_eq(ble_max_name(), 248))
+fails = fails + rep("istr.neg", string_eq(ble_istr(0 - 42), "-42"))
+fails = fails + rep("hexdigit.0", string_eq(ble_hexdigit(0), "0"))
+fails = fails + rep("hexdigit.10", string_eq(ble_hexdigit(10), "a"))
+fails = fails + rep("hexdigit.15", string_eq(ble_hexdigit(15), "f"))
+fails = fails + rep("hexdigit.bad", string_eq(ble_hexdigit(16), "?"))
+fails = fails + rep("hex2", string_eq(ble_hex2(255), "ff"))
+fails = fails + rep("hex2.low", string_eq(ble_hex2(16), "10"))
+fails = fails + rep("hex4", string_eq(ble_hex4(3333), "0d05"))
+fails = fails + rep("hex4.max", string_eq(ble_hex4(65535), "ffff"))
+fails = fails + rep("xor.zero", btt_eq(ble_xor(0, 0, 8), 0))
+fails = fails + rep("xor.pass", btt_eq(ble_xor(255, 0, 8), 255))
+fails = fails + rep("xor.mix", btt_eq(ble_xor(170, 85, 8), 255))
+fails = fails + rep("xor.24", btt_eq(ble_xor(16777215, 0, 24), 16777215))
+fails = fails + rep("bytes.ok", ble_bytes_ok([0, 128, 255]))
+fails = fails + rep("bytes.bad", 1 - ble_bytes_ok([0, 256]))
+
+// --- addresses ------------------------------------------------------------
+hold mac = [0, 17, 34, 51, 68, 85]
+fails = fails + rep("addr.str", string_eq(ble_addr_str(mac), "00:11:22:33:44:55"))
+hold loud = [170, 187, 204, 221, 238, 255]
+fails = fails + rep("addr.upper", string_eq(ble_addr_str(loud), "AA:BB:CC:DD:EE:FF"))
+fails = fails + rep("addr.parse", string_eq(ble_addr_str(ble_addr_of("AA:BB:CC:DD:EE:FF")), "AA:BB:CC:DD:EE:FF"))
+fails = fails + rep("addr.case", string_eq(ble_addr_str(ble_addr_of("aa:bb:cc:dd:ee:ff")), "AA:BB:CC:DD:EE:FF"))
+fails = fails + rep("addr.short", btt_eq(len(ble_addr_of("AA:BB")), 0))
+fails = fails + rep("addr.dashes", btt_eq(len(ble_addr_of("AA-BB-CC-DD-EE-FF")), 0))
+fails = fails + rep("addr.nonhex", btt_eq(len(ble_addr_of("AA:BB:CC:DD:EE:GG")), 0))
+fails = fails + rep("addr.len", btt_zero_str(ble_addr_str([1, 2, 3, 4, 5])))
+fails = fails + rep("addr.range", btt_eq(ble_addr_ok([1, 2, 3, 4, 5, 300]), 0))
+
+// --- names ----------------------------------------------------------------
+fails = fails + rep("name.one", ble_name_ok("a"))
+fails = fails + rep("name.empty", 1 - ble_name_ok(""))
+fails = fails + rep("name.word", ble_name_ok("Sayanox"))
+fails = fails + rep("name.long", 1 - ble_name_ok(btt_str(btt_rep(65, 249))))
+fails = fails + rep("name.control", 1 - ble_name_ok(concat("a", chr(9))))
+
+// --- UUID text ------------------------------------------------------------
+fails = fails + rep("uuid.heart", string_eq(ble_uuid16_str(6157), "0000180d-0000-1000-8000-00805f9b34fb"))
+fails = fails + rep("uuid.zero", string_eq(ble_uuid16_str(0), "00000000-0000-1000-8000-00805f9b34fb"))
+fails = fails + rep("uuid.range", btt_zero_str(ble_uuid16_str(65536)))
+fails = fails + rep("uuid.ok", ble_uuid16_ok(65535))
+fails = fails + rep("uuid.neg", 1 - ble_uuid16_ok(0 - 1))
+
+// --- CRC-24 ---------------------------------------------------------------
+fails = fails + rep("crc.empty", btt_eq(ble_crc24([]), 5592405))
+fails = fails + rep("crc.one", btt_eq(ble_crc24([1]), 5553948))
+fails = fails + rep("crc.hello", btt_eq(ble_crc24([104, 101, 108, 108, 111]), 823808))
+fails = fails + rep("crc.bytes", btt_eq(ble_crc24([0, 1, 2, 3, 4, 5, 6, 7]), 15069747))
+fails = fails + rep("crc.refuse", btt_eq(ble_crc24([300]), 0 - 1))
+
+// --- advertising structures -----------------------------------------------
+fails = fails + rep("ad.flags.type", btt_eq(ble_ad_flags(6)[1], 1))
+fails = fails + rep("ad.flags.value", btt_eq(ble_ad_flags(6)[2], 6))
+fails = fails + rep("ad.flags.len", btt_eq(len(ble_ad_flags(6)), 3))
+fails = fails + rep("ad.name.len", btt_eq(len(ble_ad_name("Hi")), 4))
+fails = fails + rep("ad.name.empty", btt_zero_list(ble_ad_name("")))
+hold svc = ble_ad_service(6157)
+fails = fails + rep("ad.service.len", btt_eq(len(svc), 4))
+fails = fails + rep("ad.service.lo", btt_eq(svc[2], 13))
+fails = fails + rep("ad.service.hi", btt_eq(svc[3], 24))
+fails = fails + rep("ad.service.refuse", btt_zero_list(ble_ad_service(65536)))
+hold tx = ble_ad_tx(0 - 4)
+fails = fails + rep("ad.tx.len", btt_eq(len(tx), 3))
+fails = fails + rep("ad.tx.value", btt_eq(tx[2], 252))
+fails = fails + rep("ad.tx.refuse", btt_zero_list(ble_ad_tx(300)))
+
+// --- full advertising payload --------------------------------------------
+hold adv = ble_adv_build("Sayanox", 6157, 6, 0 - 4)
+fails = fails + rep("adv.len", btt_eq(len(adv), 19))
+fails = fails + rep("adv.ok", ble_adv_ok(adv))
+fails = fails + rep("adv.count", btt_eq(ble_ad_count(adv), 4))
+fails = fails + rep("adv.find.flags", btt_eq(len(ble_ad_find(adv, 1)), 1))
+fails = fails + rep("adv.find.name", btt_eq(len(ble_ad_find(adv, 9)), 7))
+fails = fails + rep("adv.find.uuid", btt_eq(len(ble_ad_find(adv, 3)), 2))
+fails = fails + rep("adv.find.tx", btt_eq(len(ble_ad_find(adv, 10)), 1))
+fails = fails + rep("adv.find.missing", btt_zero_list(ble_ad_find(adv, 22)))
+fails = fails + rep("adv.name.text", string_eq(btt_str(ble_ad_find(adv, 9)), "Sayanox"))
+fails = fails + rep("adv.tx.byte", btt_eq(ble_ad_find(adv, 10)[0], 252))
+fails = fails + rep("adv.refuse.long-name", btt_zero_list(ble_adv_build(btt_str(btt_rep(65, 30)), 6157, 6, 0)))
+fails = fails + rep("adv.refuse.uuid", btt_zero_list(ble_adv_build("x", 70000, 6, 0)))
+fails = fails + rep("adv.refuse.flags", btt_zero_list(ble_adv_build("x", 6157, 300, 0)))
+
+// --- strict payload validation -------------------------------------------
+fails = fails + rep("advok.padding", ble_adv_ok([0]))
+fails = fails + rep("advok.trailing", ble_adv_ok([3, 3, 1, 2, 0]))
+fails = fails + rep("advok.short", 1 - ble_adv_ok([3, 3, 1]))
+fails = fails + rep("advok.mid-padding", 1 - ble_adv_ok([0, 0]))
+fails = fails + rep("advok.truncated", 1 - ble_adv_ok([1]))
+fails = fails + rep("advok.long", 1 - ble_adv_ok(btt_rep(0, 32)))
+fails = fails + rep("advcount.padding", btt_eq(ble_ad_count([0]), 0))
+fails = fails + rep("advcount.bad", btt_eq(ble_ad_count([9, 9]), 0))
+
+// --- MTU and fragmentation -----------------------------------------------
+fails = fails + rep("mtu.min", ble_mtu_ok(23))
+fails = fails + rep("mtu.below", 1 - ble_mtu_ok(22))
+fails = fails + rep("mtu.max", ble_mtu_ok(517))
+fails = fails + rep("mtu.above", 1 - ble_mtu_ok(518))
+fails = fails + rep("mtu.frac", 1 - ble_mtu_ok(23.5))
+fails = fails + rep("chunk.size", btt_eq(ble_chunk_size(23), 20))
+fails = fails + rep("chunk.size.bad", btt_eq(ble_chunk_size(22), 0))
+fails = fails + rep("count.zero", btt_eq(ble_chunk_count(0, 23), 0))
+fails = fails + rep("count.exact", btt_eq(ble_chunk_count(20, 23), 1))
+fails = fails + rep("count.plus1", btt_eq(ble_chunk_count(21, 23), 2))
+fails = fails + rep("count.negative", btt_eq(ble_chunk_count(0 - 1, 23), 0))
+hold payload = btt_rep(7, 25)
+hold c0 = ble_chunk(payload, 0, 23)
+hold c1 = ble_chunk(payload, 1, 23)
+fails = fails + rep("chunk.first", btt_eq(len(c0), 20))
+fails = fails + rep("chunk.last", btt_eq(len(c1), 5))
+fails = fails + rep("chunk.none", btt_zero_list(ble_chunk(payload, 2, 23)))
+fails = fails + rep("chunk.bad.mtu", btt_zero_list(ble_chunk(payload, 0, 22)))
+
+// --- connection parameters ------------------------------------------------
+fails = fails + rep("interval.min", ble_interval_ok(6))
+fails = fails + rep("interval.below", 1 - ble_interval_ok(5))
+fails = fails + rep("interval.max", ble_interval_ok(3200))
+fails = fails + rep("timeout.min", ble_timeout_ok(10))
+fails = fails + rep("timeout.below", 1 - ble_timeout_ok(9))
+fails = fails + rep("params.ok", ble_params_ok(24, 0, 100))
+fails = fails + rep("params.tight", ble_params_ok(6, 0, 10))
+fails = fails + rep("params.short-timeout", 1 - ble_params_ok(3200, 0, 10))
+fails = fails + rep("params.latency", 1 - ble_params_ok(3200, 4, 20))
+fails = fails + rep("params.bad.interval", 1 - ble_params_ok(0, 0, 100))
+fails = fails + rep("params.bad.latency", 1 - ble_params_ok(24, 500, 100))
+
+// --- RSSI path loss -------------------------------------------------------
+fails = fails + rep("frac.zero", btt_eq(ble_rssi_frac(0), 256))
+fails = fails + rep("frac.nineteen", btt_eq(ble_rssi_frac(19), 2281))
+fails = fails + rep("frac.over", btt_eq(ble_rssi_frac(25), 2281))
+fails = fails + rep("rssi.reference", btt_eq(ble_rssi_cm(0 - 59, 0 - 59), 100))
+fails = fails + rep("rssi.near", btt_eq(ble_rssi_cm(0 - 60, 0 - 59), 112))
+fails = fails + rep("rssi.far", btt_eq(ble_rssi_cm(0 - 79, 0 - 59), 1000))
+fails = fails + rep("rssi.farther", btt_eq(ble_rssi_cm(0 - 99, 0 - 59), 10000))
+fails = fails + rep("rssi.close", btt_eq(ble_rssi_cm(0 - 39, 0 - 59), 10))
+fails = fails + rep("rssi.strong", btt_eq(ble_rssi_cm(0 - 40, 0 - 59), 11))
+fails = fails + rep("rssi.refuse.rssi", btt_eq(ble_rssi_cm(1, 0 - 59), 0 - 1))
+fails = fails + rep("rssi.refuse.tx", btt_eq(ble_rssi_cm(0 - 60, 30), 0 - 1))
+
+// --- pairing helper and GATT tables ---------------------------------------
+fails = fails + rep("passkey.pinned", string_eq(ble_passkey([1, 2, 3, 4]), "602767"))
+fails = fails + rep("passkey.padded", string_eq(ble_passkey([97, 98, 99, 100]), "079631"))
+fails = fails + rep("passkey.short", btt_zero_str(ble_passkey([1, 2, 3])))
+fails = fails + rep("passkey.range", btt_zero_str(ble_passkey([1, 2, 3, 300])))
+fails = fails + rep("handle.ok", ble_handle_ok(1))
+fails = fails + rep("handle.zero", 1 - ble_handle_ok(0))
+fails = fails + rep("handle.max", ble_handle_ok(65535))
+fails = fails + rep("handle.over", 1 - ble_handle_ok(65536))
+hold table = [1, 6157, 3, 6158]
+fails = fails + rep("gatt.hit", btt_eq(ble_gatt_lookup(table, 3), 6158))
+fails = fails + rep("gatt.miss", btt_eq(ble_gatt_lookup(table, 9), 0 - 1))
+fails = fails + rep("gatt.ragged", btt_eq(ble_gatt_lookup([1, 2, 3], 1), 0 - 1))
+fails = fails + rep("gatt.table.ok", ble_gatt_table_ok(table))
+fails = fails + rep("gatt.table.order", 1 - ble_gatt_table_ok([3, 6157, 1, 6158]))
+fails = fails + rep("gatt.table.handle", 1 - ble_gatt_table_ok([0, 6157]))
+fails = fails + rep("gatt.table.uuid", 1 - ble_gatt_table_ok([1, 70000]))
+fails = fails + rep("gatt.table.ragged", 1 - ble_gatt_table_ok([1, 6157, 3]))
+
+when fails == 0 {
+  show "bluetooth-done"
+}

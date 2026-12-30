@@ -1,0 +1,237 @@
+// Self-host test: stdlib/ws.sa (RFC 6455 codec).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/ws.sa"
+
+// Integer to decimal text (seed-min has no numstr, so every fixture carries
+// its own tiny formatter, as the other selfhost fixtures do).
+make tw_istr(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold n = v
+  when n < 0 {
+    neg = 1
+    n = 0 - n
+  }
+  hold out = ""
+  while n > 0 {
+    hold d = n % 10
+    out = concat(chr(48 + d), out)
+    n = (n - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+
+make tw_join(xs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(xs) {
+    when i > 0 {
+      out = concat(out, ",")
+    }
+    out = concat(out, tw_istr(xs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make tw_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+make tw_hex(bs: list) -> str {
+  hold tab = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    hold hi = (v - (v % 16)) / 16
+    out = concat(out, chr(sx_index(tab, hi)))
+    out = concat(out, chr(sx_index(tab, v % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+make tw_unhex(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i + 1 < len(s) {
+    hold hi = ws_hex_val(sx_index(s, i))
+    hold lo = ws_hex_val(sx_index(s, i + 1))
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+make tw_repeat(s: str, n: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < n {
+    out = concat(out, s)
+    i = i + 1
+  }
+  give out
+}
+
+make tw_list(v: num, n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+make tw_prefix(xs: list, n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n and i < len(xs) {
+    out = push(out, xs[i])
+    i = i + 1
+  }
+  give out
+}
+
+make tw_zero_list(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make tw_zero_str(x: str) -> num {
+  when len(x) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make tw_eq_num(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), tw_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- SHA-1: FIPS 180-4 / RFC 3174 vectors --------------------------------
+fails = fails + rep("sha1.empty", string_eq(ws_sha1(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709"))
+fails = fails + rep("sha1.abc", string_eq(ws_sha1("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d"))
+fails = fails + rep("sha1.56", string_eq(ws_sha1("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "84983e441c3bd26ebaae4aa1f95129e5e54670f1"))
+fails = fails + rep("sha1.320", string_eq(ws_sha1(tw_repeat("a", 320)), "c673529ce3a278578ef05d2b80ba3ba364e32190"))
+
+// --- base64 (RFC 4648 section 10) ----------------------------------------
+fails = fails + rep("b64.empty", string_eq(ws_b64_encode([]), ""))
+fails = fails + rep("b64.f", string_eq(ws_b64_encode(tw_bytes("f")), "Zg=="))
+fails = fails + rep("b64.fo", string_eq(ws_b64_encode(tw_bytes("fo")), "Zm8="))
+fails = fails + rep("b64.foo", string_eq(ws_b64_encode(tw_bytes("foo")), "Zm9v"))
+fails = fails + rep("b64.foob", string_eq(ws_b64_encode(tw_bytes("foob")), "Zm9vYg=="))
+fails = fails + rep("b64.fooba", string_eq(ws_b64_encode(tw_bytes("fooba")), "Zm9vYmE="))
+fails = fails + rep("b64.foobar", string_eq(ws_b64_encode(tw_bytes("foobar")), "Zm9vYmFy"))
+fails = fails + rep("b64.refuse", tw_zero_str(ws_b64_encode([300])))
+
+// --- opening handshake ---------------------------------------------------
+hold key = "dGhlIHNhbXBsZSBub25jZQ=="
+fails = fails + rep("accept.rfc", string_eq(ws_accept_key(key), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
+fails = fails + rep("accept.empty", tw_zero_str(ws_accept_key("")))
+hold req = ws_request("example.com", "/chat?room=1", key)
+fails = fails + rep("request", string_eq(req, "GET /chat?room=1 HTTP/1.1\r\nHost: example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"))
+hold resp = ws_response(key)
+fails = fails + rep("response", string_eq(resp, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"))
+fails = fails + rep("handshake.ok", ws_handshake_ok(resp, key))
+fails = fails + rep("handshake.wrong-key", 1 - ws_handshake_ok(resp, "AAAAAAAAAAAAAAAAAAAAAA=="))
+fails = fails + rep("handshake.no-101", 1 - ws_handshake_ok("HTTP/1.1 200 OK\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n", key))
+fails = fails + rep("handshake.no-upgrade", 1 - ws_handshake_ok("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n", key))
+fails = fails + rep("status.101", tw_eq_num(ws_status("HTTP/1.1 101 Switching Protocols"), 101))
+fails = fails + rep("status.junk", tw_eq_num(ws_status("XTTP/1.1 101"), 0 - 1))
+fails = fails + rep("status.short", tw_eq_num(ws_status("HTTP/1.1 10"), 0 - 1))
+fails = fails + rep("handshake.case-insensitive", ws_handshake_ok("HTTP/1.1 101 OK\r\nupgrade: WebSocket\r\nCONNECTION: upgrade\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n", key))
+fails = fails + rep("request.refuse.path", tw_zero_str(ws_request("example.com", "chat", key)))
+fails = fails + rep("request.refuse.host", tw_zero_str(ws_request("exa mple.com", "/", key)))
+fails = fails + rep("key_ok", ws_key_ok(key))
+fails = fails + rep("key.bad-len", 1 - ws_key_ok("abc"))
+fails = fails + rep("key.bad-pad", 1 - ws_key_ok("dGhlIHNhbXBsZSBub25jZQ="))
+fails = fails + rep("path.ok", ws_path_ok("/a/b?c=d"))
+fails = fails + rep("path.refuse", 1 - ws_path_ok("/a b"))
+fails = fails + rep("host.ok", ws_host_ok("example.com:8080"))
+fails = fails + rep("host.refuse", 1 - ws_host_ok("example.com/x"))
+
+// --- frames: RFC 6455 section 5.7 examples -------------------------------
+hold hello = tw_bytes("Hello")
+fails = fails + rep("frame.unmasked", string_eq(tw_hex(ws_frame_encode(1, hello, 1, [])), "810548656c6c6f"))
+fails = fails + rep("frame.masked", string_eq(tw_hex(ws_frame_encode(1, hello, 1, [55, 250, 33, 61])), "818537fa213d7f9f4d5158"))
+fails = fails + rep("frame.ping", string_eq(tw_hex(ws_ping_frame(tw_bytes("Hi"))), "89024869"))
+fails = fails + rep("frame.pong", string_eq(tw_hex(ws_pong_frame(tw_bytes("Hi"))), "8a024869"))
+fails = fails + rep("frame.close", string_eq(tw_hex(ws_close_frame(1000, tw_bytes("bye"))), "880503e8627965"))
+hold big = tw_list(0, 300)
+fails = fails + rep("frame.126", string_eq(tw_hex(ws_frame_encode(2, big, 1, [0, 0, 0, 0])), concat("82fe012c00000000", tw_repeat("00", 300))))
+hold huge = tw_list(0, 65536)
+hold huge_frame = ws_frame_encode(2, huge, 1, [])
+fails = fails + rep("frame.127.header", string_eq(tw_hex(tw_prefix(huge_frame, 10)), "827f0000000000010000"))
+
+// --- decoding ------------------------------------------------------------
+hold hdr = ws_frame_decode(tw_unhex("818537fa213d7f9f4d5158"), 0)
+fails = fails + rep("decode.header", string_eq(tw_join(hdr), "11,1,1,1,5,6"))
+fails = fails + rep("decode.payload", string_eq(tw_hex(ws_payload(tw_unhex("818537fa213d7f9f4d5158"), hdr)), "48656c6c6f"))
+fails = fails + rep("decode.text", string_eq(ws_payload_text(ws_payload(tw_unhex("818537fa213d7f9f4d5158"), hdr)), "Hello"))
+hold plain = ws_frame_decode(tw_unhex("810548656c6c6f"), 0)
+fails = fails + rep("decode.plain", string_eq(tw_join(plain), "7,1,1,0,5,2"))
+fails = fails + rep("decode.plain.payload", string_eq(ws_payload_text(ws_payload(tw_unhex("810548656c6c6f"), plain)), "Hello"))
+fails = fails + rep("decode.refuse.rsv", tw_zero_list(ws_frame_decode(tw_unhex("c10548"), 0)))
+fails = fails + rep("decode.refuse.opcode", tw_zero_list(ws_frame_decode(tw_unhex("83050000000000"), 0)))
+fails = fails + rep("decode.refuse.short", tw_zero_list(ws_frame_decode(tw_unhex("81"), 0)))
+fails = fails + rep("decode.refuse.body", tw_zero_list(ws_frame_decode(tw_unhex("810548656c6c"), 0)))
+fails = fails + rep("decode.refuse.ping-long", tw_zero_list(ws_frame_decode(tw_unhex("897e0080"), 0)))
+fails = fails + rep("decode.refuse.fragmented-control", tw_zero_list(ws_frame_decode(tw_unhex("09024869"), 0)))
+fails = fails + rep("decode.refuse.126-minimal", tw_zero_list(ws_frame_decode(tw_unhex("817e000548656c6c6f"), 0)))
+fails = fails + rep("decode.refuse.127-high", tw_zero_list(ws_frame_decode(tw_unhex("827f00000001000000010000"), 0)))
+fails = fails + rep("decode.refuse.mask-missing", tw_zero_list(ws_frame_decode(tw_unhex("8181"), 0)))
+
+// --- masking and close codes --------------------------------------------
+fails = fails + rep("mask.roundtrip", string_eq(tw_join(ws_apply_mask(ws_apply_mask(hello, [1, 2, 3, 4]), [1, 2, 3, 4])), "72,101,108,108,111"))
+fails = fails + rep("mask.refuse", tw_zero_list(ws_apply_mask(hello, [1, 2, 3])))
+fails = fails + rep("close.1000", ws_close_code_ok(1000))
+fails = fails + rep("close.1011", ws_close_code_ok(1011))
+fails = fails + rep("close.3000", ws_close_code_ok(3000))
+fails = fails + rep("close.4999", ws_close_code_ok(4999))
+fails = fails + rep("close.refuse.1005", 1 - ws_close_code_ok(1005))
+fails = fails + rep("close.refuse.1006", 1 - ws_close_code_ok(1006))
+fails = fails + rep("close.refuse.2999", 1 - ws_close_code_ok(2999))
+fails = fails + rep("close.refuse.5000", 1 - ws_close_code_ok(5000))
+fails = fails + rep("close.code-of", tw_eq_num(ws_close_code_of(ws_close_payload(4321, tw_bytes("gone"))), 4321))
+fails = fails + rep("close.refuse.reason-long", tw_zero_list(ws_close_payload(1000, tw_list(0, 124))))
+
+// --- limits --------------------------------------------------------------
+fails = fails + rep("limit.frame", tw_zero_list(ws_frame_encode(2, tw_list(0, 65537), 1, [])))
+fails = fails + rep("limit.opcode", tw_zero_list(ws_frame_encode(3, [], 1, [])))
+fails = fails + rep("limit.fin", tw_zero_list(ws_frame_encode(1, [], 2, [])))
+fails = fails + rep("limit.mask-len", tw_zero_list(ws_frame_encode(1, [], 1, [1, 2])))
+fails = fails + rep("limit.byte", tw_zero_list(ws_frame_encode(1, [256], 1, [])))
+fails = fails + rep("limit.fraction", tw_zero_list(ws_frame_encode(1, [1.5], 1, [])))
+
+when fails == 0 {
+  show "ws-done"
+}

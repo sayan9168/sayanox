@@ -1,0 +1,244 @@
+// Self-host test: stdlib/canvas.sa (RGBA raster, drawing primitives, PNG/PPM).
+// Pure: no file, socket or clock builtin, so every lane can run it.
+use "stdlib/canvas.sa"
+
+// Integer to decimal text (seed-min has no numstr, so every fixture carries
+// its own tiny formatter, as the other selfhost fixtures do).
+make tc_istr(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold n = v
+  when n < 0 {
+    neg = 1
+    n = 0 - n
+  }
+  hold out = ""
+  while n > 0 {
+    hold d = n % 10
+    out = concat(chr(48 + d), out)
+    n = (n - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+
+make tc_hex(bs: list) -> str {
+  hold tab = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    hold hi = (v - (v % 16)) / 16
+    out = concat(out, chr(sx_index(tab, hi)))
+    out = concat(out, chr(sx_index(tab, v % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// Pixels only (channel data), as hex.
+make tc_pixels(c: list) -> str {
+  hold out = []
+  hold o = 2
+  while o < len(c) {
+    out = push(out, c[o])
+    o = o + 1
+  }
+  give tc_hex(out)
+}
+
+// '#' where the red channel is non-zero, '.' otherwise, rows joined by '|'.
+make tc_art(c: list) -> str {
+  hold out = ""
+  hold y = 0
+  while y < cv_height(c) {
+    when y > 0 {
+      out = concat(out, "|")
+    }
+    hold x = 0
+    while x < cv_width(c) {
+      hold px = cv_get(c, x, y)
+      hold ch = "."
+      when px[0] > 0 {
+        ch = "#"
+      }
+      out = concat(out, ch)
+      x = x + 1
+    }
+    y = y + 1
+  }
+  give out
+}
+
+make tc_seq2(a: num, b: num) -> str {
+  give concat(concat(tc_istr(a), ","), tc_istr(b))
+}
+
+make tc_seq4(a: num, b: num, c: num, d: num) -> str {
+  hold out = concat(concat(tc_istr(a), ","), tc_istr(b))
+  out = concat(out, concat(",", tc_istr(c)))
+  give concat(out, concat(",", tc_istr(d)))
+}
+
+make tc_px_text(px: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(px) {
+    when i > 0 {
+      out = concat(out, ",")
+    }
+    out = concat(out, tc_istr(px[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make tc_eq_num(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make tc_empty(xs: list) -> num {
+  when len(xs) == 0 {
+    give 1
+  }
+  give 0
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), tc_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- construction and pixels ---------------------------------------------
+hold c = cv_new(3, 2, 1, 2, 3, 4)
+fails = fails + rep("new.size", tc_eq_num(cv_width(c) * 100 + cv_height(c), 302))
+fails = fails + rep("new.pixel", string_eq(tc_px_text(cv_get(c, 2, 1)), "1,2,3,4"))
+fails = fails + rep("new.len", tc_eq_num(len(c), 2 + 3 * 2 * 4))
+fails = fails + rep("new.refuse.size", tc_empty(cv_new(0, 2, 0, 0, 0, 255)))
+fails = fails + rep("new.refuse.big", tc_empty(cv_new(257, 2, 0, 0, 0, 255)))
+fails = fails + rep("new.refuse.channel", tc_empty(cv_new(2, 2, 0, 0, 0, 256)))
+fails = fails + rep("get.miss", tc_empty(cv_get(c, 3, 0)))
+fails = fails + rep("get.negative", tc_empty(cv_get(c, 0 - 1, 0)))
+hold _sink = cv_set(c, 0, 0, 9, 8, 7, 6)
+fails = fails + rep("set", string_eq(tc_px_text(cv_get(c, 0, 0)), "9,8,7,6"))
+hold _sink = cv_set(c, 9, 9, 255, 255, 255, 255)
+fails = fails + rep("set.clipped", string_eq(tc_px_text(cv_get(c, 2, 1)), "1,2,3,4"))
+
+// --- shapes as reviewable ASCII art on a 7x7 canvas ------------------------
+hold art = cv_new(7, 7, 0, 0, 0, 255)
+hold _sink = cv_line(art, 0, 0, 6, 6, 255, 0, 0, 255)
+fails = fails + rep("art.line", string_eq(tc_art(art), "#......|.#.....|..#....|...#...|....#..|.....#.|......#"))
+
+hold disc = cv_new(7, 7, 0, 0, 0, 255)
+hold _sink = cv_circle(disc, 3, 3, 3, 255, 0, 0, 255)
+fails = fails + rep("art.circle", string_eq(tc_art(disc), "...#...|.#####.|.#####.|#######|.#####.|.#####.|...#..."))
+
+hold ring = cv_new(7, 7, 0, 0, 0, 255)
+hold _sink = cv_circle_outline(ring, 3, 3, 3, 255, 0, 0, 255)
+fails = fails + rep("art.ring", string_eq(tc_art(ring), "...#...|.#...#.|.#...#.|#.....#|.#...#.|.#...#.|...#..."))
+
+hold box = cv_new(7, 7, 0, 0, 0, 255)
+hold _sink = cv_rect_outline(box, 1, 1, 5, 4, 255, 0, 0, 255)
+fails = fails + rep("art.rect", string_eq(tc_art(box), ".......|.#####.|.#...#.|.#...#.|.#####.|.......|......."))
+
+hold solid = cv_new(7, 7, 0, 0, 0, 255)
+hold _sink = cv_rect(solid, 1, 1, 3, 2, 255, 0, 0, 255)
+fails = fails + rep("art.solid", string_eq(tc_art(solid), ".......|.###...|.###...|.......|.......|.......|......."))
+
+// Spans are clipped, never wrapped.
+hold span = cv_new(4, 3, 0, 0, 0, 255)
+hold _sink = cv_hline(span, 0 - 5, 1, 1, 255, 0, 0, 255)
+fails = fails + rep("art.hline.clip", string_eq(tc_art(span), "....|##..|...."))
+
+// --- blending -------------------------------------------------------------
+hold bl = cv_new(2, 1, 0, 0, 0, 255)
+hold _sink = cv_blend(bl, 0, 0, 255, 255, 255, 128)
+fails = fails + rep("blend.half", string_eq(tc_px_text(cv_get(bl, 0, 0)), "128,128,128,255"))
+hold _sink = cv_blend(bl, 1, 0, 255, 255, 255, 255)
+fails = fails + rep("blend.opaque", string_eq(tc_px_text(cv_get(bl, 1, 0)), "255,255,255,255"))
+hold tr = cv_new(2, 1, 0, 0, 0, 0)
+hold _sink = cv_blend(tr, 0, 0, 10, 20, 30, 128)
+fails = fails + rep("blend.transparent", string_eq(tc_px_text(cv_get(tr, 0, 0)), "10,20,30,128"))
+hold _sink = cv_blend(tr, 1, 0, 10, 20, 30, 0)
+fails = fails + rep("blend.none", string_eq(tc_px_text(cv_get(tr, 1, 0)), "0,0,0,0"))
+
+// --- blit, gradient, invert, gray, flip, scale ----------------------------
+hold dst = cv_new(3, 2, 0, 0, 0, 255)
+hold src = cv_new(2, 2, 5, 6, 7, 255)
+hold _sink = cv_blit(dst, src, 1, 0)
+fails = fails + rep("blit", string_eq(tc_art(dst), ".##|.##"))
+
+hold grad = cv_new(1, 4, 0, 0, 0, 255)
+hold _sink = cv_gradient_v(grad, 0, 0, 0, 255, 255, 255)
+hold g0 = cv_get(grad, 0, 0)
+hold g1 = cv_get(grad, 0, 1)
+hold g2 = cv_get(grad, 0, 2)
+hold g3 = cv_get(grad, 0, 3)
+fails = fails + rep("gradient", string_eq(tc_seq4(g0[0], g1[0], g2[0], g3[0]), "0,85,170,255"))
+
+hold inv = cv_new(1, 1, 0, 200, 255, 255)
+hold _sink = cv_invert(inv)
+fails = fails + rep("invert", string_eq(tc_px_text(cv_get(inv, 0, 0)), "255,55,0,0"))
+
+hold gray = cv_new(1, 1, 255, 64, 32, 255)
+hold _sink = cv_gray(gray)
+fails = fails + rep("gray", string_eq(tc_px_text(cv_get(gray, 0, 0)), "118,118,118,255"))
+
+hold pat = cv_new(2, 1, 1, 0, 0, 255)
+hold _sink = cv_set(pat, 1, 0, 2, 0, 0, 255)
+hold flipped = cv_flip_h(pat)
+hold fl0 = cv_get(flipped, 0, 0)
+hold fl1 = cv_get(flipped, 1, 0)
+fails = fails + rep("flip", string_eq(tc_seq2(fl0[0], fl1[0]), "2,1"))
+hold pt0 = cv_get(pat, 0, 0)
+hold pt1 = cv_get(pat, 1, 0)
+fails = fails + rep("flip.source", string_eq(tc_seq2(pt0[0], pt1[0]), "1,2"))
+hold scaled = cv_scale(pat, 4, 1)
+hold sc0 = cv_get(scaled, 0, 0)
+hold sc1 = cv_get(scaled, 1, 0)
+hold sc2 = cv_get(scaled, 2, 0)
+hold sc3 = cv_get(scaled, 3, 0)
+fails = fails + rep("scale", string_eq(tc_seq4(sc0[0], sc1[0], sc2[0], sc3[0]), "1,1,2,2"))
+
+// --- checksums ------------------------------------------------------------
+hold digits = [49, 50, 51, 52, 53, 54, 55, 56, 57]
+fails = fails + rep("adler32", tc_eq_num(cv_adler32(digits), 152961502))
+fails = fails + rep("crc32", tc_eq_num(cv_crc32(digits), 3421780262))
+
+// --- PNG and PPM ----------------------------------------------------------
+hold pic = cv_new(3, 2, 0, 0, 0, 255)
+hold _sink = cv_set(pic, 0, 0, 255, 0, 0, 255)
+hold _sink = cv_set(pic, 1, 0, 0, 255, 0, 255)
+hold _sink = cv_set(pic, 2, 0, 0, 0, 255, 255)
+hold _sink = cv_set(pic, 0, 1, 255, 255, 255, 255)
+hold _sink = cv_set(pic, 1, 1, 0, 0, 0, 255)
+hold _sink = cv_set(pic, 2, 1, 128, 64, 32, 128)
+fails = fails + rep("png.hex", string_eq(tc_hex(cv_png(pic)), "89504e470d0a1a0a0000000d49484452000000030000000208060000009d74661a00000025494441547801011a00e5ff00ff0000ff00ff00ff0000ffff00ffffffff000000ff80402080a3f90c56c1763f280000000049454e44ae426082"))
+fails = fails + rep("png.pixels.roundtrip", string_eq(tc_pixels(pic), "ff0000ff00ff00ff0000ffffffffffff000000ff80402080"))
+fails = fails + rep("ppm.hex", string_eq(tc_hex(cv_ppm(pic)), "50360a3320320a3235350aff000000ff000000ffffffff000000804020"))
+
+// --- refusals -------------------------------------------------------------
+fails = fails + rep("png.refuse.empty", tc_empty(cv_png([])))
+fails = fails + rep("ppm.refuse.empty", tc_empty(cv_ppm([])))
+fails = fails + rep("ok.short", tc_eq_num(cv_ok([8, 8]), 0))
+fails = fails + rep("ok.bad-len", tc_eq_num(cv_ok([1, 1, 0, 0, 0]), 0))
+fails = fails + rep("scale.refuse", tc_empty(cv_scale(pic, 0, 1)))
+fails = fails + rep("floor.15", tc_eq_num(cv_floor(1.5), 1))
+fails = fails + rep("isqrt", tc_eq_num(cv_isqrt(49), 7))
+
+when fails == 0 {
+  show "canvas-done"
+}
