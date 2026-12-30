@@ -1,0 +1,208 @@
+// Self-host test: stdlib/aes.sa (FIPS-197 block cipher, ECB/CBC/CTR modes,
+// PKCS#7 padding, hex and byte helpers).
+// Pure: no randomness, no key storage, no I/O.
+use "stdlib/aes.sa"
+
+make at_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make at_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when two hex strings describe the same bytes.
+make at_hex(got: list, want: str) -> num {
+  when len(got) == 0 {
+    give 0
+  }
+  give at_str(aes_hex(got), want)
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), aes_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+// Deterministic pseudo-plaintext: byte i is (7*i + 3) mod 256.
+make pat(n: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, (i * 7 + 3) % 256)
+    i = i + 1
+  }
+  give out
+}
+
+hold fails = 0
+hold k128 = aes_unhex("000102030405060708090a0b0c0d0e0f")
+hold k192 = aes_unhex("000102030405060708090a0b0c0d0e0f1011121314151617")
+hold k256 = aes_unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+hold iv = aes_unhex("101112131415161718191a1b1c1d1e1f")
+
+// --- hex and byte helpers -------------------------------------------------
+fails = fails + rep("hex.round", at_str(aes_hex(aes_unhex("00ff10a5")), "00ff10a5"))
+fails = fails + rep("hex.upper", at_str(aes_hex(aes_unhex("ABcd")), "abcd"))
+fails = fails + rep("hex.odd", at_eq(len(aes_unhex("abc")), 0))
+fails = fails + rep("hex.bad", at_eq(len(aes_unhex("zz")), 0))
+fails = fails + rep("hex.empty", at_eq(len(aes_unhex("")), 0))
+fails = fails + rep("hex2.zero", at_str(aes_hex2(0), "00"))
+fails = fails + rep("hex2.max", at_str(aes_hex2(255), "ff"))
+fails = fails + rep("hexval.digit", at_eq(aes_hexval(55), 7))
+fails = fails + rep("hexval.lower", at_eq(aes_hexval(102), 15))
+fails = fails + rep("hexval.upper", at_eq(aes_hexval(70), 15))
+fails = fails + rep("hexval.bad", at_eq(aes_hexval(103), 0 - 1))
+fails = fails + rep("bytes.ok", at_eq(aes_bytes_ok([0, 255]), 1))
+fails = fails + rep("bytes.over", at_eq(aes_bytes_ok([256]), 0))
+fails = fails + rep("bytes.neg", at_eq(aes_bytes_ok([0 - 1]), 0))
+fails = fails + rep("eq.same", at_eq(aes_eq([1, 2], [1, 2]), 1))
+fails = fails + rep("eq.diff", at_eq(aes_eq([1, 2], [1, 3]), 0))
+fails = fails + rep("eq.len", at_eq(aes_eq([1], [1, 2]), 0))
+fails = fails + rep("slice.mid", at_str(aes_hex(aes_slice(k128, 2, 3)), "020304"))
+fails = fails + rep("slice.past", at_str(aes_hex(aes_slice(k128, 14, 9)), "0e0f"))
+fails = fails + rep("cat", at_str(aes_hex(aes_cat([1, 2], [3])), "010203"))
+fails = fails + rep("xor", at_str(aes_hex(aes_xor_list([15, 240], [255, 15])), "f0ff"))
+fails = fails + rep("xor.short", at_str(aes_hex(aes_xor_list([1, 2, 3], [255])), "fe"))
+fails = fails + rep("istr", at_str(aes_istr(4321), "4321"))
+
+// --- field arithmetic and tables -----------------------------------------
+fails = fails + rep("xtime.low", at_eq(aes_xtime(87), 174))
+fails = fails + rep("xtime.high", at_eq(aes_xtime(128), 27))
+fails = fails + rep("xtime.zero", at_eq(aes_xtime(0), 0))
+fails = fails + rep("mul.classic", at_eq(aes_mul(87, 131), 193))
+fails = fails + rep("mul.one", at_eq(aes_mul(83, 1), 83))
+fails = fails + rep("mul.zero", at_eq(aes_mul(0, 159), 0))
+hold sb = aes_sbox()
+hold isb = aes_inv_sbox()
+fails = fails + rep("sbox.0", at_eq(sb[0], 99))
+fails = fails + rep("sbox.1", at_eq(sb[1], 124))
+fails = fails + rep("sbox.53", at_eq(sb[83], 237))
+fails = fails + rep("sbox.ff", at_eq(sb[255], 22))
+fails = fails + rep("inv.63", at_eq(isb[99], 0))
+fails = fails + rep("sbox.len", at_eq(len(sb), 256))
+fails = fails + rep("sbox.perm", at_eq(isb[sb[42]], 42))
+fails = fails + rep("sbox.perm2", at_eq(sb[isb[145]], 145))
+
+// --- key schedule ---------------------------------------------------------
+fails = fails + rep("rounds.128", at_eq(aes_rounds(16), 10))
+fails = fails + rep("rounds.192", at_eq(aes_rounds(24), 12))
+fails = fails + rep("rounds.256", at_eq(aes_rounds(32), 14))
+fails = fails + rep("rounds.bad", at_eq(aes_rounds(15), 0))
+fails = fails + rep("key.ok", at_eq(aes_key_ok(k128), 1))
+fails = fails + rep("key.short", at_eq(aes_key_ok(aes_slice(k128, 0, 8)), 0))
+fails = fails + rep("key.badbyte", at_eq(aes_key_ok([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 256]), 0))
+fails = fails + rep("expand.128", at_eq(len(aes_expand(k128)), 176))
+fails = fails + rep("expand.192", at_eq(len(aes_expand(k192)), 208))
+fails = fails + rep("expand.256", at_eq(len(aes_expand(k256)), 240))
+fails = fails + rep("expand.first", at_str(aes_hex(aes_slice(aes_expand(k128), 0, 16)), "000102030405060708090a0b0c0d0e0f"))
+fails = fails + rep("expand.bad", at_eq(len(aes_expand([1, 2])), 0))
+fails = fails + rep("expand.last128", at_str(aes_hex(aes_slice(aes_expand(k128), 160, 16)), "13111d7fe3944a17f307a78b4d2b30c5"))
+
+// --- block cipher: FIPS-197 appendix C -----------------------------------
+hold pt = aes_unhex("00112233445566778899aabbccddeeff")
+fails = fails + rep("c.1", at_hex(aes_enc_block(aes_expand(k128), pt), "69c4e0d86a7b0430d8cdb78070b4c55a"))
+fails = fails + rep("c.2", at_hex(aes_enc_block(aes_expand(k192), pt), "dda97ca4864cdfe06eaf70a0ec0d7191"))
+fails = fails + rep("c.3", at_hex(aes_enc_block(aes_expand(k256), pt), "8ea2b7ca516745bfeafc49904b496089"))
+fails = fails + rep("c.1.dec", at_hex(aes_dec_block(aes_expand(k128), aes_unhex("69c4e0d86a7b0430d8cdb78070b4c55a")), "00112233445566778899aabbccddeeff"))
+fails = fails + rep("c.2.dec", at_hex(aes_dec_block(aes_expand(k192), aes_unhex("dda97ca4864cdfe06eaf70a0ec0d7191")), "00112233445566778899aabbccddeeff"))
+fails = fails + rep("c.3.dec", at_hex(aes_dec_block(aes_expand(k256), aes_unhex("8ea2b7ca516745bfeafc49904b496089")), "00112233445566778899aabbccddeeff"))
+fails = fails + rep("block.short", at_eq(len(aes_enc_block(aes_expand(k128), [1, 2, 3])), 0))
+fails = fails + rep("block.badrk", at_eq(len(aes_enc_block([1, 2, 3], pt)), 0))
+fails = fails + rep("block.badbyte", at_eq(len(aes_enc_block(aes_expand(k128), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 999])), 0))
+fails = fails + rep("dec.short", at_eq(len(aes_dec_block(aes_expand(k128), [1, 2, 3])), 0))
+
+// --- SP 800-38A ECB -------------------------------------------------------
+hold sa = aes_unhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
+hold sak = aes_unhex("2b7e151628aed2a6abf7158809cf4f3c")
+fails = fails + rep("ecb.128", at_hex(aes_ecb_encrypt(sak, sa), "3ad77bb40d7a3660a89ecaf32466ef97f5d3d58503b9699de785895a96fdbaaf43b1cd7f598ece23881b00e3ed0306887b0c785e27e8ad3f8223207104725dd4"))
+fails = fails + rep("ecb.dec", at_hex(aes_ecb_decrypt(sak, aes_unhex("3ad77bb40d7a3660a89ecaf32466ef97f5d3d58503b9699de785895a96fdbaaf43b1cd7f598ece23881b00e3ed0306887b0c785e27e8ad3f8223207104725dd4")), aes_hex(sa)))
+fails = fails + rep("ecb.unaligned", at_eq(len(aes_ecb_encrypt(sak, [1, 2, 3])), 0))
+
+// --- SP 800-38A CBC -------------------------------------------------------
+hold ivstd = aes_unhex("000102030405060708090a0b0c0d0e0f")
+fails = fails + rep("cbc.raw", at_hex(aes_cbc_encrypt_raw(sak, ivstd, sa), "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b273bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7"))
+fails = fails + rep("cbc.raw.dec", at_hex(aes_cbc_decrypt_raw(sak, ivstd, aes_unhex("7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b273bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7")), aes_hex(sa)))
+fails = fails + rep("cbc.iv.len", at_eq(len(aes_cbc_encrypt_raw(sak, [1, 2, 3], sa)), 0))
+fails = fails + rep("cbc.unaligned", at_eq(len(aes_cbc_encrypt_raw(sak, iv, [1, 2, 3])), 0))
+fails = fails + rep("cbc.empty.ct", at_eq(len(aes_cbc_decrypt_raw(sak, iv, [])), 0))
+
+// --- padding --------------------------------------------------------------
+fails = fails + rep("pad.empty", at_str(aes_hex(aes_pad([])), "10101010101010101010101010101010"))
+fails = fails + rep("pad.one", at_str(aes_hex(aes_pad([170])), "aa0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"))
+fails = fails + rep("pad.full", at_eq(len(aes_pad(aes_slice(k128, 0, 16))), 32))
+fails = fails + rep("unpad.ok", at_str(aes_hex(aes_unpad(aes_pad(pat(15)))), aes_hex(pat(15))))
+fails = fails + rep("unpad.bad", at_eq(len(aes_unpad(aes_unhex("0000000000000000000000000000000f"))), 0))
+fails = fails + rep("unpad.zero", at_eq(len(aes_unpad(aes_unhex("00000000000000000000000000000000"))), 0))
+fails = fails + rep("unpad.long", at_eq(len(aes_unpad(aes_unhex("0000000000000000000000000000001f"))), 0))
+fails = fails + rep("unpad.odd", at_eq(len(aes_unpad([1, 2, 3])), 0))
+fails = fails + rep("unpad.empty", at_eq(len(aes_unpad([])), 0))
+
+// --- CBC with padding -----------------------------------------------------
+hold c0 = aes_cbc_encrypt(k128, iv, pat(0))
+hold c1 = aes_cbc_encrypt(k128, iv, pat(1))
+hold c15 = aes_cbc_encrypt(k128, iv, pat(15))
+hold c17 = aes_cbc_encrypt(k128, iv, pat(17))
+fails = fails + rep("cbc.pat0", at_hex(c0, "0a940bb5416ef045f1c39458c653ea5a"))
+fails = fails + rep("cbc.pat1", at_hex(c1, "135b12a05b9feffed16dd2dda1e5bcef"))
+fails = fails + rep("cbc.pat15", at_hex(c15, "acecd365ee98a1222f822bd7aa6a9e95"))
+fails = fails + rep("cbc.pat17", at_hex(c17, "add2ed9dcb6c77261fef6d655c17463113adb0e2fa84d6baeb42fe5e7ba3207f"))
+fails = fails + rep("cbc.len0", at_eq(len(c0), 16))
+fails = fails + rep("cbc.len17", at_eq(len(c17), 32))
+fails = fails + rep("cbc.rt0", at_str(aes_hex(aes_cbc_decrypt(k128, iv, c0)), aes_hex(pat(0))))
+fails = fails + rep("cbc.rt1", at_str(aes_hex(aes_cbc_decrypt(k128, iv, c1)), aes_hex(pat(1))))
+fails = fails + rep("cbc.rt15", at_str(aes_hex(aes_cbc_decrypt(k128, iv, c15)), aes_hex(pat(15))))
+fails = fails + rep("cbc.rt17", at_str(aes_hex(aes_cbc_decrypt(k128, iv, c17)), aes_hex(pat(17))))
+fails = fails + rep("cbc.rt32", at_str(aes_hex(aes_cbc_decrypt(k256, iv, aes_cbc_encrypt(k256, iv, pat(32)))), aes_hex(pat(32))))
+fails = fails + rep("cbc.rt100", at_str(aes_hex(aes_cbc_decrypt(k192, iv, aes_cbc_encrypt(k192, iv, pat(100)))), aes_hex(pat(100))))
+hold tamper = c17
+hold lastv = tamper[31]
+lastv = lastv + 1
+hold wrapped = lastv % 256
+tamper[31] = wrapped
+fails = fails + rep("cbc.tamper", at_eq(len(aes_cbc_decrypt(k128, iv, tamper)), 0))
+fails = fails + rep("cbc.badkey", at_eq(len(aes_cbc_encrypt([1, 2], iv, pat(4))), 0))
+
+// --- CTR ------------------------------------------------------------------
+hold ctr0 = aes_unhex("00000000000000000000000000000000")
+fails = fails + rep("ctr.pat5", at_hex(aes_ctr_xor(k128, ctr0, pat(5)), "c5ab2a2f98"))
+fails = fails + rep("ctr.rt5", at_str(aes_hex(aes_ctr_decrypt(k128, ctr0, aes_ctr_xor(k128, ctr0, pat(5)))), aes_hex(pat(5))))
+fails = fails + rep("ctr.len5", at_eq(len(aes_ctr_xor(k128, ctr0, pat(5))), 5))
+fails = fails + rep("ctr.len33", at_eq(len(aes_ctr_xor(k128, ctr0, pat(33))), 33))
+fails = fails + rep("ctr.k192", at_hex(aes_ctr_xor(k192, aes_unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), pat(33)), "2888594a4bd444a4889b7f52a7bbcd9fa872aa0b46026a952cdd3104ec0f7cd83c"))
+fails = fails + rep("ctr.wrap", at_hex(aes_ctr_xor(k128, aes_unhex("000000000000000000000000000000ff"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "39bbd9edf829063d5e7e702ebea40a381337d5314ce3de09efb09d44a44830f5"))
+fails = fails + rep("ctr.next", at_str(aes_hex(aes_ctr_next(aes_unhex("000000000000000000000000000000ff"))), "00000000000000000000000000000100"))
+fails = fails + rep("ctr.next.carry", at_str(aes_hex(aes_ctr_next(aes_unhex("0000000000000000000000000000ffff"))), "00000000000000000000000000010000"))
+fails = fails + rep("ctr.next.wrap", at_str(aes_hex(aes_ctr_next(aes_unhex("ffffffffffffffffffffffffffffffff"))), "00000000000000000000000000000000"))
+fails = fails + rep("ctr.badctr", at_eq(len(aes_ctr_xor(k128, [1, 2], pat(4))), 0))
+fails = fails + rep("ctr.empty", at_eq(len(aes_ctr_xor(k128, ctr0, [])), 0))
+
+// --- dumped artifacts for the independent reader --------------------------
+show "DUMPCBC"
+show aes_hex(aes_cbc_encrypt(k256, iv, pat(32)))
+show "DUMPECB"
+show aes_hex(aes_ecb_encrypt(k256, pat(32)))
+show "DUMPCTR"
+show aes_hex(aes_ctr_xor(k192, aes_unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), pat(33)))
+show "DUMPEXP256"
+show aes_hex(aes_expand(k256))
+
+when fails == 0 {
+  show "aes-done"
+}
