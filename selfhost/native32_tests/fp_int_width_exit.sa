@@ -1,0 +1,8 @@
+// An `exit(...)` argument consumes a widened call the same way a
+// double index does: the make takes the double result kind, the exit
+// emission truncates the FP walk toward zero, and the status is the
+// low byte of the truncated value (46341 * 46341 = 2147488281 -> 25).
+make ex(n: num) -> num {
+  give n * n
+}
+exit(ex(46341))
