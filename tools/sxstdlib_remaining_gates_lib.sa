@@ -331,7 +331,11 @@ make xq_test_platform(d: str) -> num {
   when gzip != 0 {
     give gzip
   }
-  give xr_three("selfhost/stdlib_sha3_test.sa", concat(d, "/sha3"), read_file("selfhost/stdlib_sha3.want"))
+  hold sha3 = xr_three("selfhost/stdlib_sha3_test.sa", concat(d, "/sha3"), read_file("selfhost/stdlib_sha3.want"))
+  when sha3 != 0 {
+    give sha3
+  }
+  give xr_three("selfhost/stdlib_hmac_sha3_test.sa", concat(d, "/hmac_sha3"), read_file("selfhost/stdlib_hmac_sha3.want"))
 }
 
 make xq_dispatch(name: str) -> num {
