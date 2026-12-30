@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **149** Sayanox files directly under `stdlib/`:
-**108 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **150** Sayanox files directly under `stdlib/`:
+**109 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -114,6 +114,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/usentence.sa` | Unicode 17.0.0 sentence segmentation (`usb_*`) after `stdlib/utf8.sa`: UAX #29 rev 47 default SB1–SB11/SB998 state machine, 15 classes and 2,495 merged property ranges, scalar/UTF-8 boundary lists, count, ordinal start/end, at/slice/take/drop; up to 4,096 scalars, NUL only in scalar lists; no CLDR abbreviations or locale tailoring | `selfhost/stdlib_usentence_test.sa` |
 | `stdlib/utext.sa` | code-point-aware text (`ut_*`) over `stdlib/utf8.sa`: length, at/slice/take/drop, reverse, ASCII-only case mapping, exact Unicode `White_Space` trimming, non-splitting truncation, search/count/prefix/suffix; code points not graphemes, no normalization or display width | `selfhost/stdlib_utext_test.sa` |
 | `stdlib/ui.sa` | the sxui core (`ui_*`): integer UI maths with no window, event loop, font rasteriser or I/O. Rectangles (`ui_rect`, `ui_rect_ok`, `ui_inset`, `ui_inset4`, `ui_center`, `ui_contains`, `ui_intersect`, `ui_is_empty`), weighted splits that always add back up because the last slice takes the remainder (`ui_split_cols`, `ui_split_rows`) and hit testing over a flattened list (`ui_hit`); focus traversal with wrap (`ui_focus_next`) and the button state machine (`ui_button_step`, `ui_button_clicked`, `ui_slider_value`) plus a 44 px pointer target (`ui_target_ok`, `ui_min_target`); integer easing in thousandths (`ui_ease_linear`, `ui_ease_in_quad`, `ui_ease_out_quad`, `ui_ease_in_out_cubic`, `ui_lerp`, `ui_progress`); a monospace metric model with greedy word wrap and ellipsis (`ui_advance`, `ui_line_height`, `ui_text_w`, `ui_cols`, `ui_text_h`, `ui_text_wrap`, `ui_text_ellipsis`); colour parse/format/blend/luma (`ui_colour`, `ui_colour_hex`, `ui_blend`, `ui_luma`, `ui_delta`, `ui_readable` — a channel heuristic, not WCAG maths); and a byte-exact display list of fill/text/line/clip/pop ops (`ui_dl_fill`, `ui_dl_text`, `ui_dl_line`, `ui_dl_clip`, `ui_dl_pop`, `ui_dl_ok`, `ui_dl_ops`) parsed back by an independent reader; drawing itself belongs to `stdlib/canvas.sa` | `selfhost/stdlib_ui_test.sa` |
+| `stdlib/tooling.sa` | developer-tooling primitives (`tl_*`) with no process, filesystem, clock or network: one-byte/two-hex helpers and a byte-wise `tl_text_cmp`; a path glob subset with `*` (never crosses `/`), `**` (crosses `/`), `?`, `[abc]`/`[a-z]`/`[!abc]`/`[^abc]` classes and strict `tl_glob_ok` validation, matched by a bounded backtracking `tl_glob_match`; `sha256sum`-shaped checksum manifests (`tl_manifest_put`/`drop`/`select`/`get`/`find`, strict sorted `tl_manifest_ok`, `tl_manifest_changed`, `tl_stale`); and a unified diff (`tl_diff_text`, LCS edit script with three lines of context, `,count` dropped at 1 and `-0,0` starts, 512-line sides) with a verifying applier (`tl_patch_apply`, `tl_patch_ok`, `tl_refused`) that re-checks every context line and hunk count and never trusts offsets; plus gate text (`tl_status_line`, `tl_verdict`, `tl_exit_code`, `tl_budget_ok`). Diffs are byte-identical to Python `difflib.unified_diff` on the fixture cases and round-trip through an independent reader; no shell expansion, brace sets, escape byte or `\ No newline at end of file` marker | `selfhost/stdlib_tooling_test.sa` |
 | `stdlib/utf8.sa` | strict RFC 3629 UTF-8 codec (`u8_*`): validation, scalar encode/decode, byte-offset ↔ code-point-index navigation, slicing, list/byte round trips, BOM strip, and maximal-subpart repair; refuses overlong forms, surrogates and > U+10FFFF; NUL-free strings, cap 65536 bytes | `selfhost/stdlib_utf8_test.sa` |
 | `stdlib/uwidth.sa` | terminal display width (`uw_*`) over `stdlib/utf8.sa`: 0/1/2 columns per code point from Unicode 17.0.0 `EastAsianWidth` and `General_Category`, string width, monospace test, column padding and non-splitting column truncation; Ambiguous is 1, controls are 0; sums code points, so use `ug_width` for ZWJ sequences | `selfhost/stdlib_uwidth_test.sa` |
 | `stdlib/uword.sa` | UAX #29 word boundaries (`uwb_*`) over `stdlib/utf8.sa` + `stdlib/uwidth.sa`: 19 `Word_Break` classes and `Extended_Pictographic` from the Unicode 17.0.0 data files (1,432 property entries merged to 1,100 class triples, 451 emoji entries to 156 pairs, bisection), WB1-WB999 including WB3c `ZWJ` x pictograph, WB4 skipping of `Extend`/`Format`/`ZWJ` on both sides, WB7a/b/c Hebrew quotes, WB11/WB12 decimals, WB13a/b `ExtendNumLet` and WB15/16 regional-indicator pairing; `uwb_class`/`uwb_is_extpict` for one code point, `uwb_breaks_cp`/`uwb_count_cp` over a code-point list, `uwb_breaks`/`uwb_count` over a string in byte offsets, and `uwb_word_start`/`uwb_word_end`/`uwb_slice`/`uwb_take`/`uwb_drop`; refuses malformed UTF-8 and text over 4,096 code points | `selfhost/stdlib_uword_test.sa` |
@@ -1915,6 +1916,42 @@ Executable oracles: `selfhost/stdlib_vnext_test.sa`,
 (portable subset), plus `selfhost/stdlib_vnext_io_test.sa` +
 `selfhost/stdlib_vnext_worker.sa`
 (filesystem/process subset), run by `./sx target test-stdlib-next`.
+
+## Developer tooling (2026-12-29)
+
+`stdlib/tooling.sa` (`tl_*`) is the part of a build tool that can be decided
+from text: which paths a pattern selects, which checksums changed, and what a
+patch would do. It never spawns a process, reads a file or looks at a clock.
+
+```sayanox
+use "stdlib/tooling.sa"
+
+show tl_istr(tl_glob_match("src/**/*.sa", "src/a/b/c.sa"))    // 1
+show tl_istr(tl_glob_match("*.sa", "src/a.sa"))               // 0: `*` stops at `/`
+
+hold m = tl_manifest_put("", "0123...ef", "src/a.sa")         // 64 lowercase hex
+show tl_istr(tl_manifest_changed(m, tl_manifest_drop(m, "src/a.sa")))  // 1
+
+hold patch = tl_diff_text("one\ntwo\n", "one\nTWO\n")
+show patch                       // --- a / +++ b / @@ -1,2 +1,2 @@ / -two / +TWO
+show tl_patch_apply("one\ntwo\n", patch)   // the patched text
+show tl_istr(tl_patch_ok("one\nxx\n", patch))  // 0: context mismatch refused
+```
+
+The glob subset is `*` (any bytes except `/`), `**` (any bytes including `/`),
+`?` and `[abc]` / `[a-z]` / `[!abc]` classes; there is no brace expansion, no
+escape byte and no shell word splitting. Manifests are `sha256sum`-shaped,
+sorted by path, duplicate-free and newline-terminated, and `tl_manifest_ok`
+enforces all of that.
+
+`tl_diff_text` builds a longest-common-subsequence edit script and prints a
+unified patch with three lines of context, dropping the `,count` at one and
+starting an empty range at the line before the insertion point, exactly as
+GNU diff does. `tl_patch_apply` re-verifies every context line and both hunk
+counts, so a patch built against a different file is refused instead of being
+applied at the wrong offset. Both sides are capped at 512 lines and must be
+newline terminated; there is no `\ No newline at end of file` marker, no
+binary diff and no three-way merge.
 
 ## The sxui core (2026-12-29)
 

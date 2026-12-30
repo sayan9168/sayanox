@@ -1,0 +1,1334 @@
+// stdlib/tooling.sa -- pure developer-tooling primitives: path globbing,
+// checksum manifests, unified diffs and build-status text.
+//
+// Nothing here runs a build: there is no process spawn, no filesystem access,
+// no clock and no network. Every function takes text (or numbers) and returns
+// text (or numbers), so a host reads files, calls this module, and writes the
+// results. Glob matching follows the documented subset below rather than shell
+// word expansion, diffs are a plain LCS edit script rendered as a unified
+// patch, and applying a patch verifies every context line instead of trusting
+// offsets.
+
+// ---------------------------------------------------------------------------
+// Byte helpers
+// ---------------------------------------------------------------------------
+
+// Decimal text for a number, including negatives.
+make tl_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    give concat("-", out)
+  }
+  give out
+}
+
+// Bytes of a string.
+make tl_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// String from a byte list (low byte of each element).
+make tl_str(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, chr(bs[i] % 256))
+    i = i + 1
+  }
+  give out
+}
+
+// Bytes `a`..`b` of a string, clamped.
+make tl_slice(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b and i < len(s) {
+    when i >= 0 {
+      out = concat(out, chr(sx_index(s, i)))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when `s` starts with `p`.
+make tl_starts(s: str, p: str) -> num {
+  when len(p) > len(s) {
+    give 0
+  }
+  hold i = 0
+  while i < len(p) {
+    when sx_index(s, i) != sx_index(p, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when `s` ends with `p`.
+make tl_ends(s: str, p: str) -> num {
+  when len(p) > len(s) {
+    give 0
+  }
+  hold off = len(s) - len(p)
+  hold i = 0
+  while i < len(p) {
+    when sx_index(s, off + i) != sx_index(p, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when the two byte ranges are equal.
+make tl_range_eq(a: str, ai: num, ae: num, b: str, bi: num, be: num) -> num {
+  when ae - ai != be - bi {
+    give 0
+  }
+  hold i = 0
+  while ai + i < ae {
+    when sx_index(a, ai + i) != sx_index(b, bi + i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Smallest of two numbers.
+make tl_min(a: num, b: num) -> num {
+  when a < b {
+    give a
+  }
+  give b
+}
+
+// Largest of two numbers.
+make tl_max(a: num, b: num) -> num {
+  when a > b {
+    give a
+  }
+  give b
+}
+
+// Byte offset of the first `ch` at or after `from`, or -1.
+make tl_find(s: str, ch: num, from: num) -> num {
+  hold i = from
+  while i < len(s) {
+    when sx_index(s, i) == ch {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+// Number of newline-separated lines; a trailing newline does not add a line.
+make tl_line_count(s: str) -> num {
+  when len(s) == 0 {
+    give 0
+  }
+  hold n = 1
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 10 {
+      n = n + 1
+    }
+    i = i + 1
+  }
+  when sx_index(s, len(s) - 1) == 10 {
+    n = n - 1
+  }
+  give n
+}
+
+// Start offsets of each line plus one past the last byte.
+make tl_line_starts(s: str) -> list {
+  hold out = [0]
+  when len(s) == 0 {
+    give out
+  }
+  hold i = 0
+  while i < len(s) {
+    when sx_index(s, i) == 10 {
+      when i < len(s) - 1 {
+        out = push(out, i + 1)
+      }
+    }
+    i = i + 1
+  }
+  hold tail = len(s)
+  when tail > 0 {
+    when sx_index(s, tail - 1) == 10 {
+      tail = tail - 1
+    }
+  }
+  out = push(out, tail)
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Path globbing
+//
+// The subset is `*` (any bytes except `/`), `**` (any bytes including `/`),
+// `?` (one byte except `/`), and `[abc]` / `[a-z]` / `[!abc]` / `[^abc]`
+// classes. There is no brace expansion, no escape byte and no shell word
+// splitting: the pattern is matched against one path, byte for byte.
+// ---------------------------------------------------------------------------
+
+// 1 when the pattern is well formed (bounded, every `[` closed and non-empty).
+make tl_glob_ok(p: str) -> num {
+  when len(p) > 256 {
+    give 0
+  }
+  hold i = 0
+  hold wild = 0
+  while i < len(p) {
+    hold c = sx_index(p, i)
+    when c == 91 {
+      hold j = i + 1
+      when j < len(p) {
+        hold n0 = sx_index(p, j)
+        when n0 == 33 {
+          j = j + 1
+        }
+        when j < len(p) {
+          hold n1 = sx_index(p, j)
+          when n1 == 94 {
+            j = j + 1
+          }
+        }
+      }
+      hold close = 0
+      while j < len(p) {
+        when sx_index(p, j) == 93 {
+          close = j
+          j = len(p)
+        } else {
+          when sx_index(p, j) == 47 {
+            j = len(p)
+          } else {
+            j = j + 1
+          }
+        }
+      }
+      when close == 0 {
+        give 0
+      }
+      hold start = i + 1
+      hold first = sx_index(p, start)
+      when first == 33 {
+        start = start + 1
+      }
+      when start < len(p) {
+        hold second = sx_index(p, start)
+        when second == 94 {
+          start = start + 1
+        }
+      }
+      when close == start {
+        give 0
+      }
+      i = close
+    } else {
+      when c == 42 {
+        wild = wild + 1
+      }
+      when c == 63 {
+        wild = wild + 1
+      }
+    }
+    i = i + 1
+  }
+  when wild > 64 {
+    give 0
+  }
+  give 1
+}
+
+// 1 when byte `ch` is inside the class starting at `pi` (the `[`); `pe` is the
+// index of the closing `]`. Ranges are written `a-z`.
+make tl_class_has(p: str, pi: num, pe: num, ch: num) -> num {
+  hold start = pi + 1
+  hold neg = 0
+  when sx_index(p, start) == 33 {
+    neg = 1
+    start = start + 1
+  }
+  when sx_index(p, start) == 94 {
+    neg = 1
+    start = start + 1
+  }
+  hold hit = 0
+  hold i = start
+  while i < pe {
+    hold c = sx_index(p, i)
+    when i + 2 < pe {
+      hold dash = sx_index(p, i + 1)
+      when dash == 45 {
+        hold hi = sx_index(p, i + 2)
+        when ch >= c {
+          when ch <= hi {
+            hit = 1
+          }
+        }
+        i = i + 2
+      } else {
+        when ch == c {
+          hit = 1
+        }
+      }
+    } else {
+      when ch == c {
+        hit = 1
+      }
+    }
+    i = i + 1
+  }
+  when neg == 1 {
+    when hit == 1 {
+      give 0
+    }
+    give 1
+  }
+  give hit
+}
+
+// Recursive matcher; `depth` bounds the backtracking stack.
+make tl_gmd(p: str, pi: num, s: str, si: num, depth: num) -> num {
+  when depth > 400 {
+    give 0
+  }
+  hold pn = len(p)
+  hold sn = len(s)
+  while pi < pn {
+    hold c = sx_index(p, pi)
+    when c == 42 {
+      hold dbl = 0
+      hold step = 1
+      when pi + 1 < pn {
+        when sx_index(p, pi + 1) == 42 {
+          dbl = 1
+          step = 2
+        }
+      }
+      hold stop = sn
+      when dbl == 0 {
+        hold slash = tl_find(s, 47, si)
+        when slash >= 0 {
+          stop = slash
+        }
+      }
+      hold k = si
+      while k <= stop {
+        when tl_gmd(p, pi + step, s, k, depth + 1) == 1 {
+          give 1
+        }
+        k = k + 1
+      }
+      give 0
+    }
+    when c == 63 {
+      when si >= sn {
+        give 0
+      }
+      when sx_index(s, si) == 47 {
+        give 0
+      }
+      pi = pi + 1
+      si = si + 1
+    } else {
+      when c == 91 {
+        hold close = tl_find(p, 93, pi + 1)
+        when close < 0 {
+          give 0
+        }
+        when si >= sn {
+          give 0
+        }
+        when tl_class_has(p, pi, close, sx_index(s, si)) != 1 {
+          give 0
+        }
+        pi = close + 1
+        si = si + 1
+      } else {
+        when si >= sn {
+          give 0
+        }
+        when sx_index(s, si) != c {
+          give 0
+        }
+        pi = pi + 1
+        si = si + 1
+      }
+    }
+  }
+  when si == sn {
+    give 1
+  }
+  give 0
+}
+
+// 1 when `path` matches the glob `p`.
+make tl_glob_match(p: str, path: str) -> num {
+  when tl_glob_ok(p) != 1 {
+    give 0
+  }
+  give tl_gmd(p, 0, path, 0, 0)
+}
+
+// ---------------------------------------------------------------------------
+// Hex and byte-order text
+// ---------------------------------------------------------------------------
+
+// Value of a hex digit, or -1.
+make tl_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  give 0 - 1
+}
+
+// Two lowercase hex digits for one byte.
+make tl_hex2(v: num) -> str {
+  hold n = v % 256
+  hold hi = n / 16
+  hold lo = n % 16
+  hold digits = "0123456789abcdef"
+  give concat(tl_slice(digits, hi, hi + 1), tl_slice(digits, lo, lo + 1))
+}
+
+// 1 when 64 lowercase hex digits start at `at`.
+make tl_hex_ok(s: str, at: num) -> num {
+  when at < 0 {
+    give 0
+  }
+  hold end = at + 64
+  when end > len(s) {
+    give 0
+  }
+  hold i = at
+  while i < end {
+    when tl_hexval(sx_index(s, i)) < 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Byte-wise comparison of two strings: -1, 0 or 1.
+make tl_text_cmp(a: str, b: str) -> num {
+  hold n = tl_min(len(a), len(b))
+  hold i = 0
+  while i < n {
+    hold ca = sx_index(a, i)
+    hold cb = sx_index(b, i)
+    when ca < cb {
+      give 0 - 1
+    }
+    when ca > cb {
+      give 1
+    }
+    i = i + 1
+  }
+  when len(a) < len(b) {
+    give 0 - 1
+  }
+  when len(a) > len(b) {
+    give 1
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// Checksum manifests
+//
+// A manifest is `sha256sum`-shaped text: one `<64 lowercase hex>  <path>` line
+// per file, sorted byte-wise by path, each line terminated by `\n`. The empty
+// text is the empty manifest. Paths never contain a newline.
+// ---------------------------------------------------------------------------
+
+// 1 when 2 spaces and a non-empty path follow the 64 hex digits of one line.
+make tl_manifest_line_ok(line: str) -> num {
+  when len(line) < 67 {
+    give 0
+  }
+  when tl_hex_ok(line, 0) != 1 {
+    give 0
+  }
+  when sx_index(line, 64) != 32 {
+    give 0
+  }
+  when sx_index(line, 65) != 32 {
+    give 0
+  }
+  when sx_index(line, 66) == 32 {
+    give 0
+  }
+  give 1
+}
+
+// Line `i` of a manifest without its newline, or "" when out of range.
+make tl_manifest_line(m: str, i: num) -> str {
+  when i < 0 {
+    give ""
+  }
+  hold starts = tl_line_starts(m)
+  hold n = len(starts) - 1
+  when i >= n {
+    give ""
+  }
+  hold a = starts[i]
+  hold b = starts[i + 1]
+  when b > a {
+    when sx_index(m, b - 1) == 10 {
+      b = b - 1
+    }
+  }
+  give tl_slice(m, a, b)
+}
+
+// Number of entries.
+make tl_manifest_count(m: str) -> num {
+  when len(m) == 0 {
+    give 0
+  }
+  give tl_line_count(m)
+}
+
+// 1 when the text is a well-formed, sorted, duplicate-free manifest.
+make tl_manifest_ok(m: str) -> num {
+  when len(m) == 0 {
+    give 1
+  }
+  when sx_index(m, len(m) - 1) != 10 {
+    give 0
+  }
+  hold n = tl_manifest_count(m)
+  hold prev = ""
+  hold i = 0
+  while i < n {
+    hold line = tl_manifest_line(m, i)
+    when tl_manifest_line_ok(line) != 1 {
+      give 0
+    }
+    hold path = tl_slice(line, 66, len(line))
+    when i > 0 {
+      when tl_text_cmp(prev, path) >= 0 {
+        give 0
+      }
+    }
+    prev = path
+    i = i + 1
+  }
+  give 1
+}
+
+// Path of entry `i`, or "" when out of range.
+make tl_manifest_path(m: str, i: num) -> str {
+  hold line = tl_manifest_line(m, i)
+  when len(line) < 67 {
+    give ""
+  }
+  give tl_slice(line, 66, len(line))
+}
+
+// Hex digest of entry `i`, or "" when out of range.
+make tl_manifest_hex(m: str, i: num) -> str {
+  hold line = tl_manifest_line(m, i)
+  when len(line) < 67 {
+    give ""
+  }
+  give tl_slice(line, 0, 64)
+}
+
+// Index of `path` in the manifest, or -1.
+make tl_manifest_find(m: str, path: str) -> num {
+  hold n = tl_manifest_count(m)
+  hold i = 0
+  while i < n {
+    when tl_text_cmp(tl_manifest_path(m, i), path) == 0 {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+// Digest recorded for `path`, or "" when absent.
+make tl_manifest_get(m: str, path: str) -> str {
+  hold i = tl_manifest_find(m, path)
+  when i < 0 {
+    give ""
+  }
+  give tl_manifest_hex(m, i)
+}
+
+// Manifest text with `path` set to `hex`. Invalid input is refused by
+// returning `m` unchanged; an existing entry for the same path is replaced.
+make tl_manifest_put(m: str, hex: str, path: str) -> str {
+  when len(hex) != 64 {
+    give m
+  }
+  when tl_hex_ok(hex, 0) != 1 {
+    give m
+  }
+  when len(path) == 0 {
+    give m
+  }
+  hold bad = tl_find(path, 10, 0)
+  when bad >= 0 {
+    give m
+  }
+  hold entry = concat(concat(hex, "  "), path)
+  hold n = tl_manifest_count(m)
+  hold out = ""
+  hold placed = 0
+  hold i = 0
+  while i < n {
+    hold p = tl_manifest_path(m, i)
+    when placed == 0 {
+      when tl_text_cmp(path, p) < 0 {
+        out = concat(out, concat(entry, chr(10)))
+        placed = 1
+      }
+    }
+    when tl_text_cmp(path, p) != 0 {
+      out = concat(out, tl_manifest_line(m, i))
+      out = concat(out, chr(10))
+    }
+    i = i + 1
+  }
+  when placed == 0 {
+    out = concat(out, concat(entry, chr(10)))
+  }
+  give out
+}
+
+// Manifest text without the entry for `path`.
+make tl_manifest_drop(m: str, path: str) -> str {
+  hold n = tl_manifest_count(m)
+  hold out = ""
+  hold i = 0
+  while i < n {
+    when tl_text_cmp(path, tl_manifest_path(m, i)) != 0 {
+      out = concat(out, tl_manifest_line(m, i))
+      out = concat(out, chr(10))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Number of paths that were added, removed or rewritten between two manifests.
+make tl_manifest_changed(a: str, b: str) -> num {
+  hold out = 0
+  hold n = tl_manifest_count(a)
+  hold i = 0
+  while i < n {
+    hold path = tl_manifest_path(a, i)
+    hold j = tl_manifest_find(b, path)
+    when j < 0 {
+      out = out + 1
+    } else {
+      when tl_text_cmp(tl_manifest_hex(a, i), tl_manifest_hex(b, j)) != 0 {
+        out = out + 1
+      }
+    }
+    i = i + 1
+  }
+  hold m = tl_manifest_count(b)
+  hold k = 0
+  while k < m {
+    when tl_manifest_find(a, tl_manifest_path(b, k)) < 0 {
+      out = out + 1
+    }
+    k = k + 1
+  }
+  give out
+}
+
+// 1 when a recorded digest no longer matches the current one.
+make tl_stale(old_hex: str, new_hex: str) -> num {
+  when tl_text_cmp(old_hex, new_hex) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// ---------------------------------------------------------------------------
+// Line model
+// ---------------------------------------------------------------------------
+
+// Text of line `i` given its `starts` table, without the newline.
+make tl_line_text(s: str, starts: list, i: num) -> str {
+  hold n = len(starts) - 1
+  when i < 0 {
+    give ""
+  }
+  when i >= n {
+    give ""
+  }
+  hold a = starts[i]
+  hold b = starts[i + 1]
+  when b > a {
+    when sx_index(s, b - 1) == 10 {
+      b = b - 1
+    }
+  }
+  give tl_slice(s, a, b)
+}
+
+// 1 when line `i` of `a` equals line `j` of `b`.
+make tl_line_same(a: str, sa: list, i: num, b: str, sb: list, j: num) -> num {
+  hold la = tl_line_text(a, sa, i)
+  hold lb = tl_line_text(b, sb, j)
+  when tl_text_cmp(la, lb) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// 1 when the text is empty or ends with a newline (the diff precondition).
+make tl_lines_ok(s: str) -> num {
+  when len(s) == 0 {
+    give 1
+  }
+  when sx_index(s, len(s) - 1) == 10 {
+    give 1
+  }
+  give 0
+}
+
+// ---------------------------------------------------------------------------
+// Unified diff
+//
+// `tl_diff_text(a, b)` renders the longest-common-subsequence edit script of
+// two newline-terminated texts as a unified patch with three lines of context:
+//
+//   --- a
+//   +++ b
+//   @@ -1,2 +1,2 @@
+//    keep
+//   -gone
+//   +added
+//
+// The `,count` part is omitted when the count is 1 and a zero count starts at
+// the line before the insertion point, both as GNU diff prints them. Inputs
+// that are not newline terminated yield "".
+// ---------------------------------------------------------------------------
+
+// Suffix-LCS table, `(na+1)*(nb+1)` numbers.
+make tl_lcs_dp(a: str, sa: list, b: str, sb: list) -> list {
+  hold na = len(sa) - 1
+  hold nb = len(sb) - 1
+  hold w = nb + 1
+  hold total = (na + 1) * w
+  hold dp = []
+  hold k = 0
+  while k < total {
+    dp = push(dp, 0)
+    k = k + 1
+  }
+  hold i = na - 1
+  while i >= 0 {
+    hold j = nb - 1
+    while j >= 0 {
+      hold at = i * w + j
+      when tl_line_same(a, sa, i, b, sb, j) == 1 {
+        dp[at] = dp[(i + 1) * w + j + 1] + 1
+      } else {
+        hold down = dp[(i + 1) * w + j]
+        hold right = dp[at + 1]
+        hold best = down
+        when right > best {
+          best = right
+        }
+        dp[at] = best
+      }
+      j = j - 1
+    }
+    i = i - 1
+  }
+  give dp
+}
+
+// Edit script as a flat list of `2*n` numbers: `kinds` (0 keep, 1 delete,
+// 2 insert) and `lines` (the source line index for keep/delete, the target line
+// index for insert) interleaved, because a list holds numbers only.
+make tl_script(a: str, sa: list, b: str, sb: list, dp: list) -> list {
+  hold na = len(sa) - 1
+  hold nb = len(sb) - 1
+  hold w = nb + 1
+  hold out = []
+  hold i = 0
+  hold j = 0
+  while i < na or j < nb {
+    when i < na {
+      when j < nb {
+        when tl_line_same(a, sa, i, b, sb, j) == 1 {
+          out = push(out, 0)
+          out = push(out, i)
+          i = i + 1
+          j = j + 1
+        } else {
+          hold down = dp[(i + 1) * w + j]
+          hold right = dp[i * w + j + 1]
+          when down >= right {
+            out = push(out, 1)
+            out = push(out, i)
+            i = i + 1
+          } else {
+            out = push(out, 2)
+            out = push(out, j)
+            j = j + 1
+          }
+        }
+      } else {
+        out = push(out, 1)
+        out = push(out, i)
+        i = i + 1
+      }
+    } else {
+      out = push(out, 2)
+      out = push(out, j)
+      j = j + 1
+    }
+  }
+  give out
+}
+
+// Source and target line cursor before each op, as a flat `2*(n+1)` list:
+// `aof[i]` is `st[2*i]`, `bof[i]` is `st[2*i+1]`.
+make tl_op_starts(kinds: list) -> list {
+  hold out = []
+  hold ai = 0
+  hold bi = 0
+  hold n = len(kinds)
+  hold i = 0
+  while i < n {
+    out = push(out, ai)
+    out = push(out, bi)
+    hold k = kinds[i]
+    when k != 2 {
+      ai = ai + 1
+    }
+    when k != 1 {
+      bi = bi + 1
+    }
+    i = i + 1
+  }
+  out = push(out, ai)
+  out = push(out, bi)
+  give out
+}
+
+// Hunk header text for one range.
+make tl_hunk_head(a_start: num, a_count: num, b_start: num, b_count: num) -> str {
+  hold out = "@@ -"
+  out = concat(out, tl_istr(a_start))
+  when a_count != 1 {
+    out = concat(out, concat(",", tl_istr(a_count)))
+  }
+  out = concat(out, " +")
+  out = concat(out, tl_istr(b_start))
+  when b_count != 1 {
+    out = concat(out, concat(",", tl_istr(b_count)))
+  }
+  out = concat(out, " @@")
+  give out
+}
+
+// Unified diff of two newline-terminated texts, or "" when a precondition
+// fails (not newline terminated, or more than 512 lines on either side).
+make tl_diff_text(a: str, b: str) -> str {
+  when tl_lines_ok(a) != 1 {
+    give ""
+  }
+  when tl_lines_ok(b) != 1 {
+    give ""
+  }
+  hold sa = tl_line_starts(a)
+  hold sb = tl_line_starts(b)
+  hold na = len(sa) - 1
+  hold nb = len(sb) - 1
+  when na > 512 {
+    give ""
+  }
+  when nb > 512 {
+    give ""
+  }
+  hold dp = tl_lcs_dp(a, sa, b, sb)
+  hold script = tl_script(a, sa, b, sb, dp)
+  hold n = len(script) / 2
+  hold kinds = []
+  hold i0 = 0
+  while i0 < n {
+    kinds = push(kinds, script[2 * i0])
+    i0 = i0 + 1
+  }
+  hold st = tl_op_starts(kinds)
+  hold mark = []
+  hold i = 0
+  while i < n {
+    mark = push(mark, 0)
+    i = i + 1
+  }
+  i = 0
+  hold changes = 0
+  while i < n {
+    when kinds[i] != 0 {
+      changes = changes + 1
+      hold d = 0 - 3
+      while d <= 3 {
+        hold at = i + d
+        when at >= 0 {
+          when at < n {
+            mark[at] = 1
+          }
+        }
+        d = d + 1
+      }
+    }
+    i = i + 1
+  }
+  when changes == 0 {
+    give ""
+  }
+  hold hs = []
+  hold he = []
+  hold run = 0
+  hold s0 = 0
+  i = 0
+  while i < n {
+    when mark[i] == 1 {
+      when run == 0 {
+        s0 = i
+        run = 1
+      }
+    } else {
+      when run == 1 {
+        hs = push(hs, s0)
+        he = push(he, i)
+        run = 0
+      }
+    }
+    i = i + 1
+  }
+  when run == 1 {
+    hs = push(hs, s0)
+    he = push(he, n)
+  }
+  hold out = "--- a\n"
+  out = concat(out, "+++ b\n")
+  hold h = 0
+  hold hn = len(hs)
+  while h < hn {
+    hold s = hs[h]
+    hold e2 = he[h]
+    hold ac = 0
+    hold bc = 0
+    hold k = s
+    while k < e2 {
+      when kinds[k] != 2 {
+        ac = ac + 1
+      }
+      when kinds[k] != 1 {
+        bc = bc + 1
+      }
+      k = k + 1
+    }
+    hold as = st[2 * s] + 1
+    when ac == 0 {
+      as = st[2 * s]
+    }
+    hold bs = st[2 * s + 1] + 1
+    when bc == 0 {
+      bs = st[2 * s + 1]
+    }
+    out = concat(out, tl_hunk_head(as, ac, bs, bc))
+    out = concat(out, "\n")
+    k = s
+    while k < e2 {
+      hold kind = kinds[k]
+      hold li = script[2 * k + 1]
+      when kind == 0 {
+        out = concat(out, " ")
+        out = concat(out, tl_line_text(a, sa, li))
+      }
+      when kind == 1 {
+        out = concat(out, "-")
+        out = concat(out, tl_line_text(a, sa, li))
+      }
+      when kind == 2 {
+        out = concat(out, "+")
+        out = concat(out, tl_line_text(b, sb, li))
+      }
+      out = concat(out, "\n")
+      k = k + 1
+    }
+    h = h + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Patch parsing and application
+// ---------------------------------------------------------------------------
+
+// The refusal sentinel: byte 1 followed by "refused". Real documents do not
+// start with byte 1, and the byte is not NUL so the text survives C strings.
+make tl_refuse() -> str {
+  give concat(chr(1), "refused")
+}
+
+// 1 when a patch result is the refusal sentinel.
+make tl_refused(t: str) -> num {
+  when len(t) == 0 {
+    give 0
+  }
+  when sx_index(t, 0) == 1 {
+    give 1
+  }
+  give 0
+}
+
+// Parse one unsigned decimal at `at`; flat result `[value, next]`, or `[-1, at]`
+// when there is no digit.
+make tl_parse_num(s: str, at: num) -> list {
+  hold n = len(s)
+  hold v = 0
+  hold i = at
+  hold got = 0
+  hold go = 1
+  while go == 1 {
+    when i < n {
+      hold c = sx_index(s, i)
+      hold dig = 0
+      when c >= 48 {
+        when c <= 57 {
+          dig = 1
+        }
+      }
+      when dig == 1 {
+        hold d = c - 48
+        v = v * 10 + d
+        got = got + 1
+        i = i + 1
+      } else {
+        go = 0
+      }
+    } else {
+      go = 0
+    }
+  }
+  when got == 0 {
+    give [0 - 1, at]
+  }
+  give [v, i]
+}
+
+// Parse `@@ -A[,CA] +B[,CB] @@`; flat result
+// `[ok, a_start, a_count, b_start, b_count]`.
+make tl_parse_hunk_head(line: str) -> list {
+  hold fail = [0, 0, 0, 0, 0]
+  when tl_starts(line, "@@ -") != 1 {
+    give fail
+  }
+  hold p = tl_parse_num(line, 4)
+  when p[0] < 0 {
+    give fail
+  }
+  hold a_start = p[0]
+  hold i = p[1]
+  hold a_count = 1
+  when i < len(line) {
+    when sx_index(line, i) == 44 {
+      hold q = tl_parse_num(line, i + 1)
+      when q[0] < 0 {
+        give fail
+      }
+      a_count = q[0]
+      i = q[1]
+    }
+  }
+  when tl_starts(tl_slice(line, i, len(line)), " +") != 1 {
+    give fail
+  }
+  hold r = tl_parse_num(line, i + 2)
+  when r[0] < 0 {
+    give fail
+  }
+  hold b_start = r[0]
+  hold j = r[1]
+  hold b_count = 1
+  when j < len(line) {
+    when sx_index(line, j) == 44 {
+      hold t2 = tl_parse_num(line, j + 1)
+      when t2[0] < 0 {
+        give fail
+      }
+      b_count = t2[0]
+      j = t2[1]
+    }
+  }
+  when tl_slice(line, j, len(line)) != " @@" {
+    give fail
+  }
+  give [1, a_start, a_count, b_start, b_count]
+}
+
+// Number of hunks in a patch.
+make tl_hunk_count(patch: str) -> num {
+  when tl_lines_ok(patch) != 1 {
+    give 0
+  }
+  hold sp = tl_line_starts(patch)
+  hold n = len(sp) - 1
+  hold out = 0
+  hold i = 0
+  while i < n {
+    when tl_starts(tl_line_text(patch, sp, i), "@@ ") == 1 {
+      out = out + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Apply a unified patch to `orig`, verifying every context line. A patch that
+// does not apply yields `tl_refuse()`; check it with `tl_refused`.
+make tl_patch_apply(orig: str, patch: str) -> str {
+  when tl_lines_ok(orig) != 1 {
+    give tl_refuse()
+  }
+  when tl_lines_ok(patch) != 1 {
+    give tl_refuse()
+  }
+  hold so = tl_line_starts(orig)
+  hold nlo = len(so) - 1
+  hold sp = tl_line_starts(patch)
+  hold np = len(sp) - 1
+  when np < 2 {
+    give tl_refuse()
+  }
+  when tl_starts(tl_line_text(patch, sp, 0), "--- ") != 1 {
+    give tl_refuse()
+  }
+  when tl_starts(tl_line_text(patch, sp, 1), "+++ ") != 1 {
+    give tl_refuse()
+  }
+  hold at = 0
+  hold out = ""
+  hold seen = 0
+  hold ac = 0
+  hold bc = 0
+  hold nea = 0
+  hold neb = 0
+  hold li = 2
+  while li < np {
+    hold line = tl_line_text(patch, sp, li)
+    when tl_starts(line, "@@ ") == 1 {
+      when seen == 1 {
+        when ac != nea {
+          give tl_refuse()
+        }
+        when bc != neb {
+          give tl_refuse()
+        }
+      }
+      hold h = tl_parse_hunk_head(line)
+      when h[0] != 1 {
+        give tl_refuse()
+      }
+      hold want = h[1] - 1
+      when h[2] == 0 {
+        want = h[1]
+      }
+      when want < at {
+        give tl_refuse()
+      }
+      when want + h[2] > nlo {
+        give tl_refuse()
+      }
+      while at < want {
+        out = concat(out, tl_line_text(orig, so, at))
+        out = concat(out, "\n")
+        at = at + 1
+      }
+      nea = h[2]
+      neb = h[4]
+      ac = 0
+      bc = 0
+      seen = 1
+    } else {
+      when seen != 1 {
+        give tl_refuse()
+      }
+      hold body = tl_slice(line, 1, len(line))
+      hold mark = tl_slice(line, 0, 1)
+      when mark == " " {
+        when at >= nlo {
+          give tl_refuse()
+        }
+        when tl_text_cmp(tl_line_text(orig, so, at), body) != 0 {
+          give tl_refuse()
+        }
+        out = concat(out, body)
+        out = concat(out, "\n")
+        ac = ac + 1
+        bc = bc + 1
+        at = at + 1
+      } else {
+        when mark == "-" {
+          when at >= nlo {
+            give tl_refuse()
+          }
+          when tl_text_cmp(tl_line_text(orig, so, at), body) != 0 {
+            give tl_refuse()
+          }
+          ac = ac + 1
+          at = at + 1
+        } else {
+          when mark != "+" {
+            give tl_refuse()
+          }
+          out = concat(out, body)
+          out = concat(out, "\n")
+          bc = bc + 1
+        }
+      }
+    }
+    li = li + 1
+  }
+  when seen != 1 {
+    give tl_refuse()
+  }
+  when ac != nea {
+    give tl_refuse()
+  }
+  when bc != neb {
+    give tl_refuse()
+  }
+  while at < nlo {
+    out = concat(out, tl_line_text(orig, so, at))
+    out = concat(out, "\n")
+    at = at + 1
+  }
+  give out
+}
+
+// 1 when the patch applies cleanly to `orig`.
+make tl_patch_ok(orig: str, patch: str) -> num {
+  hold r = tl_patch_apply(orig, patch)
+  when tl_refused(r) == 1 {
+    give 0
+  }
+  give 1
+}
+
+// Manifest text restricted to paths matching a glob pattern.
+make tl_manifest_select(m: str, pat: str) -> str {
+  when tl_glob_ok(pat) != 1 {
+    give m
+  }
+  hold n = tl_manifest_count(m)
+  hold out = ""
+  hold i = 0
+  while i < n {
+    when tl_glob_match(pat, tl_manifest_path(m, i)) == 1 {
+      out = concat(out, tl_manifest_line(m, i))
+      out = concat(out, chr(10))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// ---------------------------------------------------------------------------
+// Gate summaries
+// ---------------------------------------------------------------------------
+
+// "s" for any count other than one.
+make tl_plural(n: num) -> str {
+  when n == 1 {
+    give ""
+  }
+  give "s"
+}
+
+// `n label[s]`, e.g. "1 check", "3 checks".
+make tl_count_label(n: num, label: str) -> str {
+  hold out = tl_istr(n)
+  out = concat(out, " ")
+  out = concat(out, label)
+  out = concat(out, tl_plural(n))
+  give out
+}
+
+// "[OK] <total> check(s)" or "[FAIL] <failed> of <total> checks".
+make tl_status_line(ok: num, fail: num) -> str {
+  hold total = ok + fail
+  when fail == 0 {
+    give concat("[OK] ", tl_count_label(total, "check"))
+  }
+  hold out = "[FAIL] "
+  out = concat(out, tl_istr(fail))
+  out = concat(out, " of ")
+  out = concat(out, tl_count_label(total, "check"))
+  give out
+}
+
+// 0 when nothing failed, otherwise 1.
+make tl_exit_code(fail: num) -> num {
+  when fail == 0 {
+    give 0
+  }
+  give 1
+}
+
+// "OK" or "FAIL" for a gate verdict.
+make tl_verdict(fail: num) -> str {
+  when fail == 0 {
+    give "OK"
+  }
+  give "FAIL"
+}
+
+// 1 when a used budget stays inside its limit.
+make tl_budget_ok(used: num, limit: num) -> num {
+  when used <= limit {
+    give 1
+  }
+  give 0
+}

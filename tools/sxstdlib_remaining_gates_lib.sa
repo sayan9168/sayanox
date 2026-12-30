@@ -303,7 +303,11 @@ make xq_test_platform(d: str) -> num {
   when windows != 0 {
     give windows
   }
-  give xr_three("selfhost/stdlib_ui_test.sa", concat(d, "/ui"), read_file("selfhost/stdlib_ui.want"))
+  hold ui = xr_three("selfhost/stdlib_ui_test.sa", concat(d, "/ui"), read_file("selfhost/stdlib_ui.want"))
+  when ui != 0 {
+    give ui
+  }
+  give xr_three("selfhost/stdlib_tooling_test.sa", concat(d, "/tooling"), read_file("selfhost/stdlib_tooling.want"))
 }
 
 make xq_dispatch(name: str) -> num {

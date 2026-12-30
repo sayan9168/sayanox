@@ -1,0 +1,294 @@
+// Self-host test: stdlib/tooling.sa (glob matching, checksum manifests,
+// unified diffs and patch application, gate summaries).
+// Pure: no process spawn, no filesystem, no clock.
+use "stdlib/tooling.sa"
+
+make tt_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+// 1 when two strings are equal byte for byte.
+make tt_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when two number lists hold the same elements.
+make tt_same(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), tl_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+hold fails = 0
+
+// --- byte helpers ---------------------------------------------------------
+fails = fails + rep("istr.zero", tt_str(tl_istr(0), "0"))
+fails = fails + rep("istr.neg", tt_str(tl_istr(0 - 12), "-12"))
+fails = fails + rep("istr.big", tt_str(tl_istr(123456), "123456"))
+fails = fails + rep("bytes.round", tt_str(tl_str(tl_bytes("Patch")), "Patch"))
+fails = fails + rep("bytes.len", tt_eq(len(tl_bytes("abc")), 3))
+fails = fails + rep("slice.mid", tt_str(tl_slice("abcdef", 1, 4), "bcd"))
+fails = fails + rep("slice.past", tt_str(tl_slice("abc", 1, 9), "bc"))
+fails = fails + rep("slice.empty", tt_str(tl_slice("abc", 5, 6), ""))
+fails = fails + rep("starts.yes", tt_eq(tl_starts("main.sa", "ma"), 1))
+fails = fails + rep("starts.no", tt_eq(tl_starts("main.sa", "sa"), 0))
+fails = fails + rep("starts.long", tt_eq(tl_starts("a", "ab"), 0))
+fails = fails + rep("ends.yes", tt_eq(tl_ends("main.sa", ".sa"), 1))
+fails = fails + rep("ends.no", tt_eq(tl_ends("main.sa", "ma"), 0))
+fails = fails + rep("range.eq", tt_eq(tl_range_eq("abcd", 1, 3, "xbc", 1, 3), 1))
+fails = fails + rep("range.ne", tt_eq(tl_range_eq("abcd", 1, 3, "xbd", 1, 3), 0))
+fails = fails + rep("range.len", tt_eq(tl_range_eq("abcd", 1, 3, "xbc", 1, 2), 0))
+fails = fails + rep("min", tt_eq(tl_min(3, 5), 3))
+fails = fails + rep("max", tt_eq(tl_max(3, 5), 5))
+fails = fails + rep("find.hit", tt_eq(tl_find("a/b", 47, 0), 1))
+fails = fails + rep("find.miss", tt_eq(tl_find("a/b", 47, 2), 0 - 1))
+fails = fails + rep("lines.empty", tt_eq(tl_line_count(""), 0))
+fails = fails + rep("lines.one", tt_eq(tl_line_count("a\n"), 1))
+fails = fails + rep("lines.two", tt_eq(tl_line_count("a\nb\n"), 2))
+fails = fails + rep("lines.tail", tt_eq(tl_line_count("a\nb"), 2))
+fails = fails + rep("starts.empty", tt_eq(len(tl_line_starts("")), 1))
+fails = fails + rep("starts.two", tt_same(tl_line_starts("a\nb\n"), [0, 2, 3]))
+fails = fails + rep("starts.plain", tt_same(tl_line_starts("ab"), [0, 2]))
+fails = fails + rep("line.text", tt_str(tl_line_text("a\nb\n", tl_line_starts("a\nb\n"), 1), "b"))
+fails = fails + rep("line.oob", tt_str(tl_line_text("a\n", tl_line_starts("a\n"), 4), ""))
+fails = fails + rep("line.same", tt_eq(tl_line_same("a\nb\n", tl_line_starts("a\nb\n"), 1, "x\nb\n", tl_line_starts("x\nb\n"), 1), 1))
+fails = fails + rep("lines_ok.empty", tt_eq(tl_lines_ok(""), 1))
+fails = fails + rep("lines_ok.nl", tt_eq(tl_lines_ok("a\n"), 1))
+fails = fails + rep("lines_ok.bare", tt_eq(tl_lines_ok("a"), 0))
+
+// --- hex ------------------------------------------------------------------
+fails = fails + rep("hexval.digit", tt_eq(tl_hexval(55), 7))
+fails = fails + rep("hexval.lower", tt_eq(tl_hexval(102), 15))
+fails = fails + rep("hexval.upper", tt_eq(tl_hexval(70), 0 - 1))
+fails = fails + rep("hexval.bad", tt_eq(tl_hexval(122), 0 - 1))
+fails = fails + rep("hex2.zero", tt_str(tl_hex2(0), "00"))
+fails = fails + rep("hex2.max", tt_str(tl_hex2(255), "ff"))
+fails = fails + rep("hex2.wrap", tt_str(tl_hex2(272), "10"))
+
+hold h1 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+hold h2 = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+fails = fails + rep("hex_ok.good", tt_eq(tl_hex_ok(h1, 0), 1))
+fails = fails + rep("hex_ok.short", tt_eq(tl_hex_ok("abc", 0), 0))
+fails = fails + rep("hex_ok.upper", tt_eq(tl_hex_ok("ABC", 0), 0))
+fails = fails + rep("hex_ok.offset", tt_eq(tl_hex_ok(concat("xx", h2), 2), 1))
+fails = fails + rep("text_cmp.lt", tt_eq(tl_text_cmp("ab", "b"), 0 - 1))
+fails = fails + rep("text_cmp.eq", tt_eq(tl_text_cmp("ab", "ab"), 0))
+fails = fails + rep("text_cmp.gt", tt_eq(tl_text_cmp("b", "ab"), 1))
+
+// --- manifests ------------------------------------------------------------
+hold m0 = ""
+fails = fails + rep("man.empty.ok", tt_eq(tl_manifest_ok(m0), 1))
+fails = fails + rep("man.empty.count", tt_eq(tl_manifest_count(m0), 0))
+hold m1 = tl_manifest_put(m0, h1, "b.txt")
+m1 = tl_manifest_put(m1, h2, "a.txt")
+m1 = tl_manifest_put(m1, h1, "src/c.sa")
+fails = fails + rep("man.put.count", tt_eq(tl_manifest_count(m1), 3))
+fails = fails + rep("man.put.ok", tt_eq(tl_manifest_ok(m1), 1))
+fails = fails + rep("man.put.sorted", tt_str(tl_manifest_path(m1, 0), "a.txt"))
+fails = fails + rep("man.put.sorted2", tt_str(tl_manifest_path(m1, 1), "b.txt"))
+fails = fails + rep("man.put.sorted3", tt_str(tl_manifest_path(m1, 2), "src/c.sa"))
+fails = fails + rep("man.put.hex", tt_str(tl_manifest_hex(m1, 0), h2))
+fails = fails + rep("man.find.hit", tt_eq(tl_manifest_find(m1, "b.txt"), 1))
+fails = fails + rep("man.find.miss", tt_eq(tl_manifest_find(m1, "zzz"), 0 - 1))
+fails = fails + rep("man.get.hit", tt_str(tl_manifest_get(m1, "b.txt"), h1))
+fails = fails + rep("man.get.miss", tt_str(tl_manifest_get(m1, "zzz"), ""))
+hold m2 = tl_manifest_put(m1, h2, "b.txt")
+fails = fails + rep("man.replace.count", tt_eq(tl_manifest_count(m2), 3))
+fails = fails + rep("man.replace.hex", tt_str(tl_manifest_get(m2, "b.txt"), h2))
+hold m3 = tl_manifest_drop(m2, "a.txt")
+fails = fails + rep("man.drop.count", tt_eq(tl_manifest_count(m3), 2))
+fails = fails + rep("man.drop.ok", tt_eq(tl_manifest_ok(m3), 1))
+fails = fails + rep("man.drop.gone", tt_eq(tl_manifest_find(m3, "a.txt"), 0 - 1))
+fails = fails + rep("man.changed.same", tt_eq(tl_manifest_changed(m2, m2), 0))
+fails = fails + rep("man.changed.one", tt_eq(tl_manifest_changed(m2, m3), 1))
+fails = fails + rep("man.changed.put", tt_eq(tl_manifest_changed(m1, m2), 1))
+fails = fails + rep("man.line", tt_str(tl_manifest_line(m2, 0), concat(concat(h2, "  "), "a.txt")))
+fails = fails + rep("man.line.oob", tt_str(tl_manifest_line(m2, 9), ""))
+fails = fails + rep("man.path.oob", tt_str(tl_manifest_path(m2, 9), ""))
+fails = fails + rep("man.put.badhex", tt_eq(tl_manifest_count(tl_manifest_put(m2, "abc", "q.txt")), 3))
+fails = fails + rep("man.put.newline", tt_eq(tl_manifest_count(tl_manifest_put(m2, h1, "a\nb")), 3))
+fails = fails + rep("man.put.emptypath", tt_eq(tl_manifest_count(tl_manifest_put(m2, h1, "")), 3))
+fails = fails + rep("man.ok.unsorted", tt_eq(tl_manifest_ok(concat(tl_manifest_line(m2, 0), concat("\n", concat(tl_manifest_line(m2, 1), "\n")))), 1))
+fails = fails + rep("man.ok.noterm", tt_eq(tl_manifest_ok(tl_slice(m2, 0, len(m2) - 1)), 0))
+fails = fails + rep("man.ok.onespace", tt_eq(tl_manifest_ok(concat(h1, concat(" b.txt", "\n"))), 0))
+fails = fails + rep("man.ok.shorthex", tt_eq(tl_manifest_ok(concat("abc", concat("  b.txt", "\n"))), 0))
+fails = fails + rep("man.sel.txt", tt_eq(tl_manifest_count(tl_manifest_select(m2, "*.txt")), 2))
+fails = fails + rep("man.sel.src", tt_eq(tl_manifest_count(tl_manifest_select(m2, "src/*")), 1))
+fails = fails + rep("man.sel.none", tt_eq(tl_manifest_count(tl_manifest_select(m2, "*.rs")), 0))
+fails = fails + rep("man.sel.badglob", tt_eq(tl_manifest_count(tl_manifest_select(m2, "[a")), 3))
+fails = fails + rep("stale.same", tt_eq(tl_stale(h1, h1), 0))
+fails = fails + rep("stale.diff", tt_eq(tl_stale(h1, h2), 1))
+
+// --- globbing -------------------------------------------------------------
+fails = fails + rep("glob.ok.star", tt_eq(tl_glob_ok("*.sa"), 1))
+fails = fails + rep("glob.ok.class", tt_eq(tl_glob_ok("[a-c]x"), 1))
+fails = fails + rep("glob.ok.open", tt_eq(tl_glob_ok("[abc"), 0))
+fails = fails + rep("glob.ok.empty.class", tt_eq(tl_glob_ok("[]"), 0))
+fails = fails + rep("glob.ok.neg", tt_eq(tl_glob_ok("[!a]"), 1))
+fails = fails + rep("glob.ok.slash.class", tt_eq(tl_glob_ok("[/]"), 0))
+fails = fails + rep("glob.match.star", tt_eq(tl_glob_match("*.sa", "main.sa"), 1))
+fails = fails + rep("glob.match.star.slash", tt_eq(tl_glob_match("*.sa", "a/b.sa"), 0))
+fails = fails + rep("glob.match.star.empty", tt_eq(tl_glob_match("*.sa", ".sa"), 1))
+fails = fails + rep("glob.match.dstar", tt_eq(tl_glob_match("**", "a/b"), 1))
+fails = fails + rep("glob.match.dstar.path", tt_eq(tl_glob_match("src/**", "src/a/b.sa"), 1))
+fails = fails + rep("glob.match.dstar.prefix", tt_eq(tl_glob_match("**/*.sa", "a/b/c.sa"), 1))
+fails = fails + rep("glob.match.dstar.nodir", tt_eq(tl_glob_match("**/*.sa", "c.sa"), 0))
+fails = fails + rep("glob.match.dstar.inner", tt_eq(tl_glob_match("a/**/b", "a/b"), 0))
+fails = fails + rep("glob.match.q", tt_eq(tl_glob_match("?.sa", "a.sa"), 1))
+fails = fails + rep("glob.match.q.two", tt_eq(tl_glob_match("?.sa", "ab.sa"), 0))
+fails = fails + rep("glob.match.q.slash", tt_eq(tl_glob_match("?", "/"), 0))
+fails = fails + rep("glob.match.class", tt_eq(tl_glob_match("[abc].sa", "b.sa"), 1))
+fails = fails + rep("glob.match.class.miss", tt_eq(tl_glob_match("[abc].sa", "d.sa"), 0))
+fails = fails + rep("glob.match.range", tt_eq(tl_glob_match("[a-c]x", "cx"), 1))
+fails = fails + rep("glob.match.range.miss", tt_eq(tl_glob_match("[a-c]x", "dx"), 0))
+fails = fails + rep("glob.match.neg", tt_eq(tl_glob_match("[!a].sa", "b.sa"), 1))
+fails = fails + rep("glob.match.neg.hit", tt_eq(tl_glob_match("[!a].sa", "a.sa"), 0))
+fails = fails + rep("glob.match.neg.caret", tt_eq(tl_glob_match("[^a].sa", "b.sa"), 1))
+fails = fails + rep("glob.match.mid", tt_eq(tl_glob_match("a*b", "axxb"), 1))
+fails = fails + rep("glob.match.mid.slash", tt_eq(tl_glob_match("a*b", "ax/xb"), 0))
+fails = fails + rep("glob.match.literal", tt_eq(tl_glob_match("main.sa", "main.sa"), 1))
+fails = fails + rep("glob.match.literal.len", tt_eq(tl_glob_match("main.sa", "main.sa.bak"), 0))
+fails = fails + rep("glob.match.badpat", tt_eq(tl_glob_match("[abc", "abc"), 0))
+
+// --- diffs ----------------------------------------------------------------
+hold a1 = "one\ntwo\nthree\n"
+hold b1 = "one\nTWO\nthree\n"
+hold d1 = tl_diff_text(a1, b1)
+fails = fails + rep("diff.len", tt_eq(len(d1), 50))
+fails = fails + rep("diff.exact", tt_str(d1, "--- a\n+++ b\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"))
+fails = fails + rep("diff.hunks", tt_eq(tl_hunk_count(d1), 1))
+fails = fails + rep("diff.same", tt_eq(len(tl_diff_text(a1, a1)), 0))
+fails = fails + rep("diff.noterm", tt_eq(len(tl_diff_text("a", b1)), 0))
+fails = fails + rep("diff.empty.side", tt_eq(len(tl_diff_text("", "x\n")), 29))
+hold d2 = tl_diff_text("a\nb\n", "a\nb\nc\n")
+fails = fails + rep("diff.append.exact", tt_str(d2, "--- a\n+++ b\n@@ -1,2 +1,3 @@\n a\n b\n+c\n"))
+hold d3 = tl_diff_text("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n", "A\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\nP\n")
+fails = fails + rep("diff.far.hunks", tt_eq(tl_hunk_count(d3), 2))
+fails = fails + rep("diff.far.has-", tt_str(tl_slice(tl_line_text(d3, tl_line_starts(d3), 3), 0, 1), "-"))
+fails = fails + rep("diff.far.has+", tt_str(tl_slice(tl_line_text(d3, tl_line_starts(d3), len(tl_line_starts(d3)) - 2), 0, 1), "+"))
+
+// --- patch application ----------------------------------------------------
+fails = fails + rep("patch.round1", tt_str(tl_patch_apply(a1, d1), b1))
+fails = fails + rep("patch.ok1", tt_eq(tl_patch_ok(a1, d1), 1))
+fails = fails + rep("patch.round2", tt_str(tl_patch_apply("a\nb\n", d2), "a\nb\nc\n"))
+fails = fails + rep("patch.delete.all", tt_str(tl_patch_apply("x\n", tl_diff_text("x\n", "")), ""))
+fails = fails + rep("patch.insert.all", tt_str(tl_patch_apply("", tl_diff_text("", "q\n")), "q\n"))
+fails = fails + rep("patch.context.bad", tt_eq(tl_patch_ok("one\nXXX\nthree\n", d1), 0))
+fails = fails + rep("patch.context.bad.refused", tt_eq(tl_refused(tl_patch_apply("one\nXXX\nthree\n", d1)), 1))
+fails = fails + rep("patch.truncated", tt_eq(tl_patch_ok(a1, tl_slice(d1, 0, len(d1) - 2)), 0))
+fails = fails + rep("patch.noheader", tt_eq(tl_patch_ok(a1, "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"), 0))
+fails = fails + rep("patch.badhunk", tt_eq(tl_patch_ok(a1, "--- a\n+++ b\n@@ x\n"), 0))
+fails = fails + rep("patch.counts", tt_eq(tl_patch_ok(a1, "--- a\n+++ b\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n"), 0))
+fails = fails + rep("patch.garbage", tt_eq(tl_patch_ok(a1, "not a patch\n"), 0))
+fails = fails + rep("patch.noterm", tt_eq(tl_patch_ok("a", d1), 0))
+fails = fails + rep("patch.refuse.detect", tt_eq(tl_refused(tl_refuse()), 1))
+fails = fails + rep("patch.refuse.plain", tt_eq(tl_refused("x\n"), 0))
+
+hold hn = tl_parse_hunk_head("@@ -12,3 +45,0 @@")
+fails = fails + rep("hunkhead.ok", tt_eq(hn[0], 1))
+fails = fails + rep("hunkhead.a", tt_eq(hn[1], 12))
+fails = fails + rep("hunkhead.ac", tt_eq(hn[2], 3))
+fails = fails + rep("hunkhead.b", tt_eq(hn[3], 45))
+fails = fails + rep("hunkhead.bc", tt_eq(hn[4], 0))
+hold hn2 = tl_parse_hunk_head("@@ -7 +9 @@")
+fails = fails + rep("hunkhead.nocount", tt_eq(hn2[2], 1))
+fails = fails + rep("hunkhead.nocount.b", tt_eq(hn2[4], 1))
+fails = fails + rep("hunkhead.bad", tt_eq(tl_parse_hunk_head("@@ -x")[0], 0))
+fails = fails + rep("parse.num", tt_same(tl_parse_num("a123b", 1), [123, 4]))
+fails = fails + rep("parse.num.none", tt_same(tl_parse_num("abc", 0), [-1, 0]))
+
+// --- summaries ------------------------------------------------------------
+fails = fails + rep("plural.zero", tt_str(tl_plural(0), "s"))
+fails = fails + rep("plural.one", tt_str(tl_plural(1), ""))
+fails = fails + rep("count.label", tt_str(tl_count_label(3, "check"), "3 checks"))
+fails = fails + rep("count.label.one", tt_str(tl_count_label(1, "check"), "1 check"))
+fails = fails + rep("status.ok", tt_str(tl_status_line(4, 0), "[OK] 4 checks"))
+fails = fails + rep("status.one", tt_str(tl_status_line(1, 0), "[OK] 1 check"))
+fails = fails + rep("status.fail", tt_str(tl_status_line(3, 1), "[FAIL] 1 of 4 checks"))
+fails = fails + rep("exit.ok", tt_eq(tl_exit_code(0), 0))
+fails = fails + rep("exit.fail", tt_eq(tl_exit_code(2), 1))
+fails = fails + rep("verdict.ok", tt_str(tl_verdict(0), "OK"))
+fails = fails + rep("verdict.fail", tt_str(tl_verdict(1), "FAIL"))
+fails = fails + rep("budget.in", tt_eq(tl_budget_ok(10, 10), 1))
+fails = fails + rep("budget.out", tt_eq(tl_budget_ok(11, 10), 0))
+
+// --- dumped glob matrix for the independent reader ------------------------
+make gdump(pat: str, path: str) -> num {
+  show concat(concat(concat("GLOB ", pat), concat(" ", path)), concat(" = ", tl_istr(tl_glob_match(pat, path))))
+  give 0
+}
+
+hold g = 0
+g = g + gdump("*.sa", "main.sa")
+g = g + gdump("*.sa", "a/b.sa")
+g = g + gdump("**", "a/b/c.sa")
+g = g + gdump("**/*.sa", "a/b/c.sa")
+g = g + gdump("**/*.sa", "c.sa")
+g = g + gdump("src/**", "src/a/b.sa")
+g = g + gdump("src/**", "srcx/a.sa")
+g = g + gdump("a/**/b", "a/x/y/b")
+g = g + gdump("a/**/b", "a/b")
+g = g + gdump("?.sa", "a.sa")
+g = g + gdump("?.sa", "ab.sa")
+g = g + gdump("[abc].sa", "b.sa")
+g = g + gdump("[abc].sa", "d.sa")
+g = g + gdump("[a-c]x", "cx")
+g = g + gdump("[a-c]x", "dx")
+g = g + gdump("[!a].sa", "b.sa")
+g = g + gdump("[!a].sa", "a.sa")
+g = g + gdump("[^a].sa", "b.sa")
+g = g + gdump("[!a-c]x", "dx")
+g = g + gdump("[!a-c]x", "bx")
+g = g + gdump("a*b", "axxb")
+g = g + gdump("a*b", "ax/xb")
+g = g + gdump("a*b", "ab")
+g = g + gdump("*", "")
+g = g + gdump("**", "")
+g = g + gdump("x*y*z", "xaybzc")
+g = g + gdump("x*y*z", "xaybz")
+g = g + gdump("file-*.tar.gz", "file-2024.tar.gz")
+g = g + gdump("file-*.tar.gz", "file-2024.zip")
+show concat("GLOBCOUNT ", tl_istr(g))
+
+// --- dumped artifacts for the independent reader --------------------------
+show "DIFF1"
+show d1
+show "DIFF2"
+show d2
+show "DIFF3"
+show d3
+show "MANIFEST"
+show m2
+
+when fails == 0 {
+  show "tooling-done"
+}
