@@ -339,7 +339,11 @@ make xq_test_platform(d: str) -> num {
   when hmac_sha3 != 0 {
     give hmac_sha3
   }
-  give xr_three("selfhost/stdlib_x25519_test.sa", concat(d, "/x25519"), read_file("selfhost/stdlib_x25519.want"))
+  hold x25519 = xr_three("selfhost/stdlib_x25519_test.sa", concat(d, "/x25519"), read_file("selfhost/stdlib_x25519.want"))
+  when x25519 != 0 {
+    give x25519
+  }
+  give xr_three("selfhost/stdlib_sha512_test.sa", concat(d, "/sha512"), read_file("selfhost/stdlib_sha512.want"))
 }
 
 make xq_dispatch(name: str) -> num {
