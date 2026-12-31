@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **158** Sayanox files directly under `stdlib/`:
-**117 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **159** Sayanox files directly under `stdlib/`:
+**118 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -85,6 +85,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/semver.sa` | Semantic Versioning 2.0.0 (`sv_valid`, `sv_major`, `sv_minor`, `sv_patch`, `sv_prerelease`, `sv_build`, `sv_cmp`, `sv_eq`, `sv_lt`, `sv_gt`, `sv_lte`, `sv_gte`, `sv_to_str`; prerelease precedence, numeric identifiers without leading zeros, build metadata ignored, 128-byte cap, 2147483647 field cap) | `selfhost/stdlib_semver_test.sa` |
 | `stdlib/set.sa` | persistent strictly-ascending numeric set (`set_*`): membership by binary search, add/remove, union/intersect/difference/symmetric difference, subset/equality, min/max; cap 4096, invalid input returns `[]` | `selfhost/stdlib_library_pack_set_test.sa` |
 | `stdlib/sha3.sa` | Keccak-f[1600] sponge (`sha3_*`), FIPS 202: `sha3_256`/`sha3_512`, `shake128`/`shake256`, hex forms (`sha3_256_hex`, `sha3_512_hex`, `shake128_hex`), the 200-byte flat state with 8-byte lanes, `sha3_permute` (theta/rho/pi/chi/iota) and `sha3_sponge`; round constants generated from the FIPS 202 LFSR, rho/pi tables from the spec walk, all byte/bit arithmetic with no `bit_*` builtins, SHAKE output capped by `sha3_max_out()` (1024); pinned against `hashlib.sha3_256`/`sha3_512`/`shake_128`/`shake_256` across rate boundaries; no HMAC-SHA3, no pre-standard Keccak-256 padding, no cSHAKE/KMAC, no incremental API, no I/O | `selfhost/stdlib_sha3_test.sa` |
+| `stdlib/sha512.sa` | SHA-512 and SHA-384 (FIPS 180-4, `sha512_*`): `sha512`/`sha512_hex`/`sha512_text` and `sha512_384`/`sha512_384_hex`/`sha512_384_text`, with every 64-bit word carried as a two-element `[hi, lo]` list of 32-bit halves so all arithmetic stays below 2^53 and is exact on every backend (seed-min included); the 64-bit building blocks are published too (`sha512_add64`, `sha512_xor64`, `sha512_rotr64`, `sha512_shr64`, `sha512_and32`/`sha512_xor32`/`sha512_not32`, `sha512_mk64`/`sha512_get64`), xor/and/not are arithmetic bit loops and rotations are power-of-two multiplications because seed-min refuses the bit builtins; the round constants are the first 64 bits of the cube roots of the first 80 primes and the IVs the square roots of the first 8/16 primes (both re-derived in the fixture generator); padding writes the full 128-bit big-endian length field with the top 64 bits zero; digests are pinned against Python `hashlib` for the empty string, `abc`, the 896-bit FIPS vector, the lengths 1/55/56/111/112/127/128/129/239/240/255/256 that straddle both padding and block boundaries, and 10,000 `a` bytes, for SHA-512 and SHA-384 alike, and the dumped digests are re-derived independently; one-shot only, no streaming/incremental API, no HMAC, no HKDF, no SHA-512/224, no SHA-512/256, no hardware acceleration, no I/O and no constant-time claim | `selfhost/stdlib_sha512_test.sa` |
 | `stdlib/signal.sa` | trap-backed signal registration (`signal_set`, `signal_ignore`) for signals 1..64 (SIGKILL/SIGSTOP refused): shell trap markers with fractional-signal refusal; handlers run via the shell, not in-process C | `selfhost/stdlib_signal_test.sa` |
 | `stdlib/sqlite.sa` | SQLite CLI bridge (`sqlite_open`, `sqlite_exec`, `sqlite_query`, `sqlite_close`): `command -v sqlite3` capability gate, single-quoted SQL shell escaping, `-csv` query output; requires the sqlite3 CLI, absent-branch stubbed | `selfhost/stdlib_sqlite_test.sa` |
 | `stdlib/sort.sa` | stable bottom-up mergesort, binary search, lower/upper bounds, deduplication and order statistics (`sort_*`) | `selfhost/stdlib_extended_test.sa` |
@@ -1978,6 +1979,41 @@ Scope: HMAC only. No KMAC (the SHA-3-native MAC of NIST SP 800-185), no
 cSHAKE, no HKDF-over-SHA-3, no key storage or key policy, no randomness, no
 streaming or incremental API, no I/O. A key that is not a list of 0..255
 values returns `[]`.
+
+## SHA-512 and SHA-384 (2026-12-30)
+
+`stdlib/sha512.sa` (`sha512_*`) is FIPS 180-4 SHA-512 plus SHA-384 sharing one
+compression function.
+
+```sayanox
+use "stdlib/sha512.sa"
+
+show sha512_text("abc")
+// ddaf35a193617aba...a9ac94fa54ca49f
+show sha512_384_text("abc")
+// cb00753f45a35e8b...ca134c825a7
+show sha512_istr(sha512_block_len())     // 128
+show sha512_istr(len(sha512([])))        // 64
+show sha512_istr(len(sha512_384([])))    // 48
+```
+
+Every 64-bit word is a two-element `[hi, lo]` list of 32-bit halves, so no
+intermediate ever leaves the exact-integer window. The constants are not
+transcribed from the standard by hand: the round constants fall out of the cube
+roots of the first 80 primes and the IVs out of the square roots of the first 8
+(SHA-512) and next 8 (SHA-384) primes, and the fixture generator re-derives both
+before emitting the tables.
+
+Rotation helpers are power-of-two arithmetic and `xor`/`and`/`not` are bit
+loops, because seed-min refuses the bit builtins. One bug the oracle caught: the
+closing `state + working` addition must be a real 64-bit addition per word.
+Adding the two 32-bit halves independently gives the right low half and silently
+drops the carry into the high half, which turned SHA-512("") from `cf83e135...`
+into `cf83e134...` -- a one-bit error in the first digest byte.
+
+Scope: one-shot hashing only. No streaming or incremental update, no HMAC, no
+HKDF, no SHA-512/224, no SHA-512/256, no hardware acceleration, no I/O and no
+constant-time claim. Input values are masked to a byte.
 
 ## X25519 (2026-12-30)
 

@@ -1,0 +1,582 @@
+// stdlib/sha512.sa -- SHA-512 and SHA-384 (FIPS 180-4), prefix `sha512_`.
+//
+// API:
+//   * sha512(data) / sha512_hex(data) / sha512_text(s) -> SHA-512 of a list of
+//     bytes (or of a string's bytes): 64 bytes, 128 hex characters.
+//   * sha512_384(data) / sha512_384_hex(data) / sha512_384_text(s) -> SHA-384,
+//     the same compression function with the SHA-384 IV and a 48-byte output.
+//   * sha512_block_len() (128), sha512_bytes(s), sha512_hex/sha512_unhex,
+//     sha512_slice/sha512_cat, and the 64-bit building blocks the compression
+//     function is written with: sha512_add64, sha512_xor64, sha512_rotr64,
+//     sha512_shr64, sha512_and32/sha512_xor32/sha512_not32, sha512_pack.
+//
+// Every 64-bit word is a two-element list `[hi, lo]` of 32-bit halves, so all
+// arithmetic stays below 2^53 and is exact on every backend, seed-min included.
+// There are no `bit_*`/`shl`/`shr` builtins: xor/and/not are arithmetic loops
+// and rotations are multiply/divide by powers of two, because seed-min refuses
+// the bit builtins.
+//
+// Scope, honestly: a one-shot function over a whole message. No streaming or
+// incremental API, no HMAC (see stdlib/hmac_sha3.sa for the SHA-3 shape), no
+// HKDF, no key material of any kind, no SHA-512/224, no SHA-512/256, no
+// hardware acceleration, no I/O and no timing/constant-time claim. Every value
+// fed to the hasher is masked to a byte, so a caller's out-of-range number
+// cannot corrupt the state; the message length is bounded by the backend's
+// exact-integer window (2^53 bits), and the padding writes the full 128-bit
+// length field with the top 64 bits zero.
+
+// Round constants: the first 64 bits of the fractional parts of the cube roots
+// of the first 80 primes, as 80 (hi, lo) 32-bit pairs.
+make sha512_k() -> list {
+  give [1116352408, 3609767458, 1899447441, 602891725, 3049323471, 3964484399, 3921009573, 2173295548, 961987163, 4081628472, 1508970993, 3053834265, 2453635748, 2937671579, 2870763221, 3664609560, 3624381080, 2734883394, 310598401, 1164996542, 607225278, 1323610764, 1426881987, 3590304994, 1925078388, 4068182383, 2162078206, 991336113, 2614888103, 633803317, 3248222580, 3479774868, 3835390401, 2666613458, 4022224774, 944711139, 264347078, 2341262773, 604807628, 2007800933, 770255983, 1495990901, 1249150122, 1856431235, 1555081692, 3175218132, 1996064986, 2198950837, 2554220882, 3999719339, 2821834349, 766784016, 2952996808, 2566594879, 3210313671, 3203337956, 3336571891, 1034457026, 3584528711, 2466948901, 113926993, 3758326383, 338241895, 168717936, 666307205, 1188179964, 773529912, 1546045734, 1294757372, 1522805485, 1396182291, 2643833823, 1695183700, 2343527390, 1986661051, 1014477480, 2177026350, 1206759142, 2456956037, 344077627, 2730485921, 1290863460, 2820302411, 3158454273, 3259730800, 3505952657, 3345764771, 106217008, 3516065817, 3606008344, 3600352804, 1432725776, 4094571909, 1467031594, 275423344, 851169720, 430227734, 3100823752, 506948616, 1363258195, 659060556, 3750685593, 883997877, 3785050280, 958139571, 3318307427, 1322822218, 3812723403, 1537002063, 2003034995, 1747873779, 3602036899, 1955562222, 1575990012, 2024104815, 1125592928, 2227730452, 2716904306, 2361852424, 442776044, 2428436474, 593698344, 2756734187, 3733110249, 3204031479, 2999351573, 3329325298, 3815920427, 3391569614, 3928383900, 3515267271, 566280711, 3940187606, 3454069534, 4118630271, 4000239992, 116418474, 1914138554, 174292421, 2731055270, 289380356, 3203993006, 460393269, 320620315, 685471733, 587496836, 852142971, 1086792851, 1017036298, 365543100, 1126000580, 2618297676, 1288033470, 3409855158, 1501505948, 4234509866, 1607167915, 987167468, 1816402316, 1246189591]
+}
+
+// SHA-512 initial hash value (fractional square roots of the first 8 primes).
+make sha512_iv() -> list {
+  give [1779033703, 4089235720, 3144134277, 2227873595, 1013904242, 4271175723, 2773480762, 1595750129, 1359893119, 2917565137, 2600822924, 725511199, 528734635, 4215389547, 1541459225, 327033209]
+}
+
+// SHA-384 initial hash value (primes 9..16).
+make sha512_iv384() -> list {
+  give [3418070365, 3238371032, 1654270250, 914150663, 2438529370, 812702999, 355462360, 4144912697, 1731405415, 4290775857, 2394180231, 1750603025, 3675008525, 1694076839, 1203062813, 3204075428]
+}
+
+// --- text / bytes helpers -------------------------------------------------
+
+// Decimal text for a non-negative number.
+make sha512_istr(n: num) -> str {
+  hold out = ""
+  hold v = n
+  when v == 0 {
+    give "0"
+  }
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+// Bytes of a string.
+make sha512_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+// Decimal value of one hex digit, or -1.
+make sha512_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  give 0 - 1
+}
+
+// Bytes for even-length hex text.
+make sha512_unhex(h: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(h) {
+    hold hi = sha512_hexval(sx_index(h, i))
+    hold lo = sha512_hexval(sx_index(h, i + 1))
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+// One lowercase hex digit.
+make sha512_nib(v: num) -> str {
+  when v < 10 {
+    give chr(48 + v)
+  }
+  give chr(87 + v)
+}
+
+// Lowercase hex text for bytes.
+make sha512_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    out = concat(out, sha512_nib(hi))
+    out = concat(out, sha512_nib(b % 16))
+    i = i + 1
+  }
+  give out
+}
+
+// A copy of bs[a..b).
+make sha512_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Appends bs onto out (a copy, so the caller's list is untouched).
+make sha512_cat(out: list, bs: list) -> list {
+  hold acc = sha512_slice(out, 0, len(out))
+  hold i = 0
+  while i < len(bs) {
+    acc = push(acc, bs[i])
+    i = i + 1
+  }
+  give acc
+}
+
+// 2^n for small n.
+make sha512_pow2(n: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < n {
+    out = out * 2
+    i = i + 1
+  }
+  give out
+}
+
+// A 64-bit word from two 32-bit halves. Built with push rather than a list
+// literal so seed-min accepts it (it refuses list literals with computed
+// elements).
+make sha512_mk64(hi: num, lo: num) -> list {
+  hold out = []
+  out = push(out, hi % 4294967296)
+  out = push(out, lo % 4294967296)
+  give out
+}
+
+// The 64-bit word at index i of a flat (hi, lo) array.
+make sha512_get64(bs: list, i: num) -> list {
+  hold out = []
+  out = push(out, bs[2 * i])
+  out = push(out, bs[2 * i + 1])
+  give out
+}
+
+// Alias kept for callers that think in words, not half-arrays.
+make sha512_pack(hi: num, lo: num) -> list {
+  give sha512_mk64(hi, lo)
+}
+
+// --- 32-bit bitwise helpers (no bit builtins anywhere) --------------------
+
+make sha512_xor32(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+make sha512_and32(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb == 1 {
+      when yb == 1 {
+        out = out + place
+      }
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+make sha512_not32(a: num) -> num {
+  give 4294967295 - a
+}
+
+make sha512_add32(a: num, b: num) -> num {
+  give (a + b) % 4294967296
+}
+
+// --- 64-bit word helpers --------------------------------------------------
+
+// a + b modulo 2^64, per half.
+make sha512_add64(a: list, b: list) -> list {
+  hold ah = a[0]
+  hold al = a[1]
+  hold bh = b[0]
+  hold bl = b[1]
+  hold s = al + bl
+  hold lo = s % 4294967296
+  hold carry = (s - lo) / 4294967296
+  hold hi = (ah + bh + carry) % 4294967296
+  give sha512_mk64(hi, lo)
+}
+
+make sha512_xor64(a: list, b: list) -> list {
+  hold hi = sha512_xor32(a[0], b[0])
+  hold lo = sha512_xor32(a[1], b[1])
+  give sha512_mk64(hi, lo)
+}
+
+// Rotate right by n bits, 0 < n < 64.
+make sha512_rotr64(a: list, n: num) -> list {
+  hold hi = a[0]
+  hold lo = a[1]
+  hold m = n
+  when m >= 32 {
+    hi = a[1]
+    lo = a[0]
+    m = n - 32
+  }
+  when m == 0 {
+    hold rh = hi % 4294967296
+    hold rl = lo % 4294967296
+    give sha512_mk64(rh, rl)
+  }
+  hold p = sha512_pow2(m)
+  hold q = sha512_pow2(32 - m)
+  hold nhi = (hi - hi % p) / p + (lo % p) * q
+  hold nlo = (lo - lo % p) / p + (hi % p) * q
+  hold ohi = nhi % 4294967296
+  hold olo = nlo % 4294967296
+  give sha512_mk64(ohi, olo)
+}
+
+// Shift right by n bits, 0 < n < 64.
+make sha512_shr64(a: list, n: num) -> list {
+  hold ah = a[0]
+  hold al = a[1]
+  when n >= 32 {
+    hold p0 = sha512_pow2(n - 32)
+    hold lo0 = (ah - ah % p0) / p0
+    give sha512_mk64(0, lo0)
+  }
+  hold p = sha512_pow2(n)
+  hold q = sha512_pow2(32 - n)
+  hold lo = (al - al % p) / p + (ah % p) * q
+  hold hi = (ah - ah % p) / p
+  hold olo = lo % 4294967296
+  give sha512_mk64(hi, olo)
+}
+
+// Capital Sigma_0(a) = rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39).
+make sha512_big0(a: list) -> list {
+  hold r1 = sha512_rotr64(a, 28)
+  hold r2 = sha512_rotr64(a, 34)
+  hold r3 = sha512_rotr64(a, 39)
+  hold x = sha512_xor64(r1, r2)
+  give sha512_xor64(x, r3)
+}
+
+// Capital Sigma_1(e) = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41).
+make sha512_big1(e: list) -> list {
+  hold r1 = sha512_rotr64(e, 14)
+  hold r2 = sha512_rotr64(e, 18)
+  hold r3 = sha512_rotr64(e, 41)
+  hold x = sha512_xor64(r1, r2)
+  give sha512_xor64(x, r3)
+}
+
+// sigma_0(w) = rotr(w, 1) ^ rotr(w, 8) ^ shr(w, 7).
+make sha512_small0(w: list) -> list {
+  hold r1 = sha512_rotr64(w, 1)
+  hold r2 = sha512_rotr64(w, 8)
+  hold s3 = sha512_shr64(w, 7)
+  hold x = sha512_xor64(r1, r2)
+  give sha512_xor64(x, s3)
+}
+
+// sigma_1(w) = rotr(w, 19) ^ rotr(w, 61) ^ shr(w, 6).
+make sha512_small1(w: list) -> list {
+  hold r1 = sha512_rotr64(w, 19)
+  hold r2 = sha512_rotr64(w, 61)
+  hold s3 = sha512_shr64(w, 6)
+  hold x = sha512_xor64(r1, r2)
+  give sha512_xor64(x, s3)
+}
+
+// Ch(x, y, z) = (x & y) ^ (~x & z).
+make sha512_ch(x: list, y: list, z: list) -> list {
+  hold xh_yh = sha512_and32(x[0], y[0])
+  hold nxh_zh = sha512_and32(sha512_not32(x[0]), z[0])
+  hold xl_yl = sha512_and32(x[1], y[1])
+  hold nxl_zl = sha512_and32(sha512_not32(x[1]), z[1])
+  hold hi = sha512_xor32(xh_yh, nxh_zh)
+  hold lo = sha512_xor32(xl_yl, nxl_zl)
+  give sha512_mk64(hi, lo)
+}
+
+// Maj(x, y, z) = (x & y) ^ (x & z) ^ (y & z).
+make sha512_maj(x: list, y: list, z: list) -> list {
+  hold hi1 = sha512_and32(x[0], y[0])
+  hold hi2 = sha512_and32(x[0], z[0])
+  hold hi3 = sha512_and32(y[0], z[0])
+  hold lo1 = sha512_and32(x[1], y[1])
+  hold lo2 = sha512_and32(x[1], z[1])
+  hold lo3 = sha512_and32(y[1], z[1])
+  hold hi = sha512_xor32(sha512_xor32(hi1, hi2), hi3)
+  hold lo = sha512_xor32(sha512_xor32(lo1, lo2), lo3)
+  give sha512_mk64(hi, lo)
+}
+
+// --- compression ----------------------------------------------------------
+
+// One 128-byte block into the 16-number state.
+make sha512_compress(state: list, block: list) -> list {
+  hold w = []
+  hold i = 0
+  while i < 16 {
+    hold j = i * 8
+    hold b0 = block[j]
+    hold b1 = block[j + 1]
+    hold b2 = block[j + 2]
+    hold b3 = block[j + 3]
+    hold b4 = block[j + 4]
+    hold b5 = block[j + 5]
+    hold b6 = block[j + 6]
+    hold b7 = block[j + 7]
+    hold q1 = (b0 * 256 + b1) * 256
+    hold q2 = q1 + b2
+    hold hi = q2 * 256 + b3
+    hold q3 = (b4 * 256 + b5) * 256
+    hold q4 = q3 + b6
+    hold lo = q4 * 256 + b7
+    w = push(w, hi)
+    w = push(w, lo)
+    i = i + 1
+  }
+  hold t = 16
+  while t < 80 {
+    hold p2 = sha512_get64(w, t - 2)
+    hold p7 = sha512_get64(w, t - 7)
+    hold p15 = sha512_get64(w, t - 15)
+    hold p16 = sha512_get64(w, t - 16)
+    hold s1 = sha512_small1(p2)
+    hold s0 = sha512_small0(p15)
+    hold part = sha512_add64(s1, p7)
+    hold sum = sha512_add64(part, sha512_add64(s0, p16))
+    w = push(w, sum[0])
+    w = push(w, sum[1])
+    t = t + 1
+  }
+  hold a = sha512_get64(state, 0)
+  hold b = sha512_get64(state, 1)
+  hold c = sha512_get64(state, 2)
+  hold d = sha512_get64(state, 3)
+  hold e = sha512_get64(state, 4)
+  hold f = sha512_get64(state, 5)
+  hold g = sha512_get64(state, 6)
+  hold h = sha512_get64(state, 7)
+  hold konst = sha512_k()
+  hold r = 0
+  while r < 80 {
+    hold wt = sha512_get64(w, r)
+    hold kt = sha512_get64(konst, r)
+    hold big1 = sha512_big1(e)
+    hold chv = sha512_ch(e, f, g)
+    hold kw = sha512_add64(kt, wt)
+    hold sum1 = sha512_add64(h, big1)
+    hold sum2 = sha512_add64(sum1, chv)
+    hold t1 = sha512_add64(sum2, kw)
+    hold big0 = sha512_big0(a)
+    hold majv = sha512_maj(a, b, c)
+    hold t2 = sha512_add64(big0, majv)
+    h = g
+    g = f
+    f = e
+    e = sha512_add64(d, t1)
+    d = c
+    c = b
+    b = a
+    a = sha512_add64(t1, t2)
+    r = r + 1
+  }
+  hold hv = []
+  hold z0 = 0
+  while z0 < 16 {
+    when z0 == 0 { hv = push(hv, a[0]) }
+    when z0 == 1 { hv = push(hv, a[1]) }
+    when z0 == 2 { hv = push(hv, b[0]) }
+    when z0 == 3 { hv = push(hv, b[1]) }
+    when z0 == 4 { hv = push(hv, c[0]) }
+    when z0 == 5 { hv = push(hv, c[1]) }
+    when z0 == 6 { hv = push(hv, d[0]) }
+    when z0 == 7 { hv = push(hv, d[1]) }
+    when z0 == 8 { hv = push(hv, e[0]) }
+    when z0 == 9 { hv = push(hv, e[1]) }
+    when z0 == 10 { hv = push(hv, f[0]) }
+    when z0 == 11 { hv = push(hv, f[1]) }
+    when z0 == 12 { hv = push(hv, g[0]) }
+    when z0 == 13 { hv = push(hv, g[1]) }
+    when z0 == 14 { hv = push(hv, h[0]) }
+    when z0 == 15 { hv = push(hv, h[1]) }
+    z0 = z0 + 1
+  }
+  // state + working variables, as a real 64-bit addition per word: adding the
+  // two 32-bit halves independently would drop the carry from the low half.
+  hold out = []
+  hold z = 0
+  while z < 8 {
+    hold sw = sha512_get64(state, z)
+    hold hw = sha512_get64(hv, z)
+    hold nw = sha512_add64(sw, hw)
+    out = push(out, nw[0])
+    out = push(out, nw[1])
+    z = z + 1
+  }
+  give out
+}
+
+// --- message padding ------------------------------------------------------
+
+// 10* padding with the 128-bit big-endian bit length.
+make sha512_pad(data: list) -> list {
+  hold msg = sha512_slice(data, 0, len(data))
+  msg = push(msg, 128)
+  while len(msg) % 128 != 112 {
+    msg = push(msg, 0)
+  }
+  hold bits = len(data) * 8
+  hold lo = bits % 4294967296
+  hold hi = (bits - lo) / 4294967296
+  hold i = 0
+  while i < 8 {
+    msg = push(msg, 0)
+    i = i + 1
+  }
+  hold h3 = (hi - hi % 16777216) / 16777216
+  hold rh = hi - h3 * 16777216
+  hold h2 = (rh - rh % 65536) / 65536
+  rh = rh - h2 * 65536
+  hold h1 = (rh - rh % 256) / 256
+  msg = push(msg, h3)
+  msg = push(msg, h2)
+  msg = push(msg, h1)
+  msg = push(msg, rh % 256)
+  hold l3 = (lo - lo % 16777216) / 16777216
+  hold rl = lo - l3 * 16777216
+  hold l2 = (rl - rl % 65536) / 65536
+  rl = rl - l2 * 65536
+  hold l1 = (rl - rl % 256) / 256
+  msg = push(msg, l3)
+  msg = push(msg, l2)
+  msg = push(msg, l1)
+  msg = push(msg, rl % 256)
+  give msg
+}
+
+// --- the digest -----------------------------------------------------------
+
+// Hash with an explicit IV and output length (64 for SHA-512, 48 for SHA-384).
+make sha512_digest(data: list, iv: list, out_len: num) -> list {
+  hold clean = []
+  hold ci = 0
+  while ci < len(data) {
+    clean = push(clean, data[ci] % 256)
+    ci = ci + 1
+  }
+  hold msg = sha512_pad(clean)
+  hold state = sha512_slice(iv, 0, 16)
+  hold off = 0
+  while off < len(msg) {
+    hold block = sha512_slice(msg, off, off + 128)
+    state = sha512_compress(state, block)
+    off = off + 128
+  }
+  hold out = []
+  hold w = 0
+  while w < 8 {
+    hold hi = state[2 * w]
+    hold lo = state[2 * w + 1]
+    hold h3 = (hi - hi % 16777216) / 16777216
+    hold rh = hi - h3 * 16777216
+    hold h2 = (rh - rh % 65536) / 65536
+    rh = rh - h2 * 65536
+    hold h1 = (rh - rh % 256) / 256
+    out = push(out, h3)
+    out = push(out, h2)
+    out = push(out, h1)
+    out = push(out, rh % 256)
+    hold l3 = (lo - lo % 16777216) / 16777216
+    hold rl = lo - l3 * 16777216
+    hold l2 = (rl - rl % 65536) / 65536
+    rl = rl - l2 * 65536
+    hold l1 = (rl - rl % 256) / 256
+    out = push(out, l3)
+    out = push(out, l2)
+    out = push(out, l1)
+    out = push(out, rl % 256)
+    w = w + 1
+  }
+  give sha512_slice(out, 0, out_len)
+}
+
+// SHA-512 of a list of bytes.
+make sha512(data: list) -> list {
+  give sha512_digest(data, sha512_iv(), 64)
+}
+
+// SHA-384 of a list of bytes.
+make sha512_384(data: list) -> list {
+  give sha512_digest(data, sha512_iv384(), 48)
+}
+
+// SHA-512 hex text of a list of bytes.
+make sha512_hex_of(data: list) -> str {
+  give sha512_hex(sha512(data))
+}
+
+// SHA-384 hex text of a list of bytes.
+make sha512_384_hex(data: list) -> str {
+  give sha512_hex(sha512_384(data))
+}
+
+// SHA-512 hex text of a string's bytes.
+make sha512_text(s: str) -> str {
+  give sha512_hex(sha512(sha512_bytes(s)))
+}
+
+// SHA-384 hex text of a string's bytes.
+make sha512_384_text(s: str) -> str {
+  give sha512_hex(sha512_384(sha512_bytes(s)))
+}
+
+// The block size in bytes, for callers that need to know.
+make sha512_block_len() -> num {
+  give 128
+}
