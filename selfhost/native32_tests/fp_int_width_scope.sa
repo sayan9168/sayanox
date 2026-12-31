@@ -10,7 +10,9 @@
 // mixed gives and first-operand recursive sites widen
 // (fp_int_width_index_calls.sa); this fixture pins the remaining
 // boundaries: bare-name/literal elements, a recursive give whose
-// reaching call follows a pending non-literal operand, an in-body site
+// reaching call follows a pending non-literal operand (a held variable
+// bound once to a numeric literal widens like a literal; the computed
+// holds below stay integer; fp_int_width_held_literal.sa), an in-body site
 // whose callee chain reaches back into the containing body behind a
 // pending non-literal operand, and a nested struct's list field (only
 // a direct field widens; see fp_int_width_struct_list.sa).
@@ -23,7 +25,7 @@ make grow(n: num) -> num {
   when n <= 0 {
     give 46341
   }
-  hold k = 46341
+  hold k = 46341 + 0
   give k * grow(n - 1)
 }
 show grow(1)
@@ -31,7 +33,7 @@ make host(n: num) -> num {
   when n <= 0 {
     give 0
   }
-  hold k = 46341
+  hold k = 46341 + 0
   hold y = k * callee(n)
   give y
 }

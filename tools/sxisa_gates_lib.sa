@@ -939,6 +939,12 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { iw_struct_size = 8988 }
   when string_eq(arch, "riscv64") == 1 { iw_struct_size = 25256 }
   hold iw_struct = xc_native_width_store("fp_int_width_struct_list", "fp-int-width-struct-list", iw_struct_size, d, arch, can_run)
+  // A held variable bound once to a numeric literal prefixes a reaching
+  // recursive call like a literal operand (fp_int_width_held_literal).
+  hold iw_held_size = 22868
+  when string_eq(arch, "i386") == 1 { iw_held_size = 8632 }
+  when string_eq(arch, "riscv64") == 1 { iw_held_size = 25256 }
+  hold iw_held = xc_native_width_store("fp_int_width_held_literal", "fp-int-width-held-literal", iw_held_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")

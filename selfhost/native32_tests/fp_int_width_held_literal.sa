@@ -1,0 +1,37 @@
+// Held-literal recursive prefixes: a local bound once by a top-level
+// `hold k = <number literal>` and never assigned materializes the
+// identical bits in every activation, so a reaching recursive or
+// mutually recursive call behind it publishes double exactly like a
+// literal prefix. A computed or reassigned hold keeps the 32-bit
+// kind (fp_int_width_scope.sa pins those shapes).
+make recw(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  hold k = 2
+  give k * recw(n - 1)
+}
+show recw(40)
+make evenw(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  hold k = 2
+  give k * oddw(n - 1)
+}
+make oddw(n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  hold k = 2
+  give k * evenw(n - 1)
+}
+show evenw(40)
+make rech(n: num) -> num {
+  when n <= 0 {
+    give 2
+  }
+  hold k = 1.5
+  give k * rech(n - 1)
+}
+show rech(10)
