@@ -2,8 +2,9 @@
 // trigger (a decimal, guarded run-time arithmetic, or a widened call)
 // is a double list under its `name.field` key -- 8-byte elements
 // stored through the pair path like a named double literal, at top
-// level and in a body, positional or named. An untriggered field (and
-// a nested struct's list field) keeps the one-word elements.
+// level and in a body, positional or named, at any nesting depth: a
+// nested struct's list field widens under its full `a.b.xs` key the
+// same way. An untriggered field keeps the one-word elements.
 make big(n: num) -> num {
   give n * n
 }
@@ -26,3 +27,29 @@ make use(n: num) -> num {
   give after + len(r.xs)
 }
 show use(46341)
+struct A { xs }
+struct B { inner }
+struct C { mid }
+hold nb = B { A { [1.5, 2.5] } }
+show nb.inner.xs[0]
+show nb.inner.xs[1]
+show len(nb.inner.xs)
+hold nc = B { inner: A { xs: [9, 10] } }
+show nc.inner.xs[0]
+hold nd = C { B { A { [7, 1.5] } } }
+show nd.mid.inner.xs[0]
+show nd.mid.inner.xs[1]
+make usen(n: num) -> num {
+  hold r = B { A { [n * n, 1.5, 3] } }
+  hold after = 7
+  show r.inner.xs[0]
+  show r.inner.xs[1]
+  show r.inner.xs[2]
+  give after + len(r.inner.xs)
+}
+show usen(46341)
+make mg(n: num) -> num {
+  hold bb = B { A { [n * n, 1.5] } }
+  give bb.inner.xs[0] * 2
+}
+show mg(46341)

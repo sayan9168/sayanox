@@ -932,8 +932,9 @@ compiler slice, not a claim of complete language or ABI coverage.
   (`give rec(n - 1) * 2` computes the C lane's 2^40 at depth 40),
   while the same call behind a pending non-literal operand (a name,
   string or call before it) stays integer, pinned in
-  `fp_int_width_scope.sa`; a literal-only prefix widens too (next
-  bullet). An `exit(...)`
+  `fp_int_width_scope.sa`; a literal-only prefix widens too, as does
+  a parameter the direct recursive call passes back unchanged (see
+  the 2026-12-31 bullet below). An `exit(...)`
   argument consumes the call through the existing FP-truncation exit
   path, with no `home_bad` guard (the value never reaches a give).
   `fp_int_width_index_calls.sa` checks the index, nested-give and
@@ -952,22 +953,41 @@ compiler slice, not a claim of complete language or ABI coverage.
   string or another call before the reaching call still materializes
   a value the nested evaluation may change, so those shapes (pinned
   in `fp_int_width_scope.sa` with a held-variable prefix) stay
-  integer. A struct's direct list field widens the same way a named
-  list does: the scan marks `name.field` double when an element
-  carries a double trigger (decimal, guarded run-time arithmetic, a
-  widened call -- the named-literal shapes), positionally or by name,
-  and the initializer stores 8-byte elements through the pair path at
-  top level and in a frame (frame pairs descend exactly like a named
-  double literal's); `text_has_dbl_name` recognizes the dotted
-  `p.xs[i]` read, so gives over a widened field publish double
-  instead of refusing. Decimal struct lists therefore compile, and a
-  widened call as a field element no longer refuses. A nested
-  struct's list field keeps the one-word elements (pinned in
-  `fp_int_width_scope.sa`). `fp_int_width_struct_list.sa` checks the
+  integer -- with one exception (next bullet). A struct's direct
+  list field widens the same way a named list does: the scan marks
+  `name.field` double when an element carries a double trigger
+  (decimal, guarded run-time arithmetic, a widened call -- the
+  named-literal shapes), positionally or by name, and the initializer
+  stores 8-byte elements through the pair path at top level and in a
+  frame (frame pairs descend exactly like a named double literal's);
+  `text_has_dbl_name` recognizes the dotted `p.xs[i]` read, so gives
+  over a widened field publish double instead of refusing. Decimal
+  struct lists therefore compile, and a widened call as a field
+  element no longer refuses. `fp_int_width_struct_list.sa` checks the
   field forms against the C oracle on all three targets (i386 8712;
   the seed_min frontend refuses arithmetic over a struct-field read,
   so the fixture shows elements one by one). See
   [the gate log](gate-logs/2026-12-28-r02-int-width-struct-lists.md).
+- **Run-time integer width, nested struct-field lists and
+  invariant-parameter recursive sites (2026-12-31, all three
+  targets).** The struct-list scan recurses into nested struct
+  literals under the full dotted prefix (`dbl_scan_struct_expr`), so
+  a list field at any depth -- `B { A { [1.5] } }` under `bb.inner.xs`,
+  positional or named -- widens exactly like a direct field, and
+  `text_has_dbl_name` accumulates the whole dotted path when it
+  recognizes a field read. The re-entrancy guard also accepts a bare
+  parameter operand before a DIRECT recursive call when the call
+  passes that parameter back unchanged at its own position (`give k *
+  rec(k, n - 1)`): the operand is read from the activation's own
+  frame, and the unchanged argument makes every nested activation
+  rewrite the pending slot with the identical bits (the check also
+  refuses when another argument re-enters the host). A parameter
+  passed changed (`rec(k + 1, ...)`) or prefixed on a mutually
+  recursive call keeps the integer kind (both pinned in
+  `fp_int_width_scope.sa`). `fp_int_width_struct_list.sa` grew the
+  nested forms (i386 8988) and `fp_int_width_index_calls.sa` the
+  invariant-parameter pin (i386 9119). See
+  [the gate log](gate-logs/2026-12-31-r02-int-width-nested-params.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
