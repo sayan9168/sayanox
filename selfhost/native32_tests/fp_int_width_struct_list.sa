@@ -1,0 +1,28 @@
+// Struct-field lists: a list field whose elements carry a double
+// trigger (a decimal, guarded run-time arithmetic, or a widened call)
+// is a double list under its `name.field` key -- 8-byte elements
+// stored through the pair path like a named double literal, at top
+// level and in a body, positional or named. An untriggered field (and
+// a nested struct's list field) keeps the one-word elements.
+make big(n: num) -> num {
+  give n * n
+}
+show big(2)
+struct P { xs }
+hold a = 46341
+hold p = P { [a * a, 1.5] }
+show p.xs[0]
+show p.xs[1]
+show len(p.xs)
+hold q = P { xs: [big(46341), 2.5] }
+show q.xs[0]
+show q.xs[1]
+make use(n: num) -> num {
+  hold r = P { [n * n, 1.5, 3] }
+  hold after = 7
+  show r.xs[0]
+  show r.xs[1]
+  show r.xs[2]
+  give after + len(r.xs)
+}
+show use(46341)
