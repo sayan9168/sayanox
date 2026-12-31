@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **164** Sayanox files directly under `stdlib/`:
-**123 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **170** Sayanox files directly under `stdlib/`:
+**129 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -27,6 +27,12 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/canvas.sa` | RGBA raster canvas, drawing and image output (`cv_*`): `cv_new`/`cv_ok`/`cv_get`/`cv_set`, `cv_fill`, `cv_hline`/`cv_vline`, `cv_rect`/`cv_rect_outline`, Bresenham `cv_line`, `cv_circle`/`cv_circle_outline`, `cv_blend`, `cv_blit`, `cv_gradient_v`, `cv_invert`/`cv_gray`, `cv_flip_h`, `cv_scale`, `cv_crc32`/`cv_adler32`, and `cv_png` (8-bit RGBA, stored-DEFLATE zlib) plus `cv_ppm` (P6); 256x256 cap, integer-only pixels, PNG bytes pinned against an independent encoder that decodes back to the same pixels | `selfhost/stdlib_canvas_test.sa` |
 | `stdlib/base58.sa` | Base58 / Base58Check (Bitcoin alphabet) and unpadded base64url (`b58_*`, `b64u_*`): `b58_encode`/`b58_decode` by schoolbook long division of the byte string by 58 (exact integers only, leading zero bytes become leading `1`s, an out-of-alphabet character returns `[]`), `b58check_encode`/`b58check_decode` with the four-byte double-SHA-256 checksum, and the RFC 4648 section 5 `b64u_encode`/`b64u_decode`; pinned against an independent Python base58 implementation and `base64.urlsafe_b64encode` including leading zeros, empty input, checksum failure and invalid characters; no address semantics or network validation, no RIPEMD-160, no XRP alphabet, no BIP-39, no key handling, no I/O | `selfhost/stdlib_base58_test.sa` |
 | `stdlib/blake2.sa` | BLAKE2b and BLAKE2s (RFC 7693, `blake2_*`): `blake2b`/`blake2b_hex`/`blake2b_out(data, len)`/`blake2b_keyed(key, data)` and the `blake2s` family, with 64-bit words carried as `[hi, lo]` 32-bit halves (reusing `sha512_add64`/`sha512_xor64`/`sha512_rotr64`) and the 32-bit helpers written locally; the IVs and the sigma permutation are the RFC tables, the parameter block mixes the digest length, the key length and the final-block flag, and the counter is 64-bit for BLAKE2b and 32-bit for BLAKE2s; pinned against Python `hashlib.blake2b`/`blake2s` for empty, `abc`, 128/129/256-byte messages, 1..64/1..32 byte output lengths and the keyed forms; no BLAKE3, no tree/parallel mode, no streaming, no salt/personalisation, no I/O | `selfhost/stdlib_blake2_test.sa` |
+| `stdlib/aes_gcm.sa` | AES-GCM authenticated encryption (NIST SP 800-38D, `gcm_*`) on `stdlib/aes.sa`: 96-bit nonces give `J0 = nonce \|\| 0^31 \|\| 1`, the ciphertext is AES-CTR (inc32) from J0, and the 128-bit tag is `AES_K(J0) XOR GHASH_H(A, C)` with `H = AES_K(0^128)` and the x^128+x^7+x^2+x+1 reduction; `gcm_encrypt`/`gcm_decrypt` seal and open `ciphertext \|\| tag`, `gcm_tag`/`gcm_ghash`/`gcm_mul` expose the pieces, and `gcm_sealed_ok` tells an empty plaintext from a rejection; pinned against Python `cryptography` `AESGCM` (empty, one block, 100-byte plaintext, 16/20-byte AAD, 128/192/256-bit keys) plus tamper, AAD-mismatch and short-input refusals; no general-length nonces, no truncated tags, no nonce generation or misuse resistance, no key wrapping, no GCM-SIV, no constant-time claim (bit-by-bit GHASH multiply, not a table), no I/O | `selfhost/stdlib_aes_gcm_test.sa` |
+| `stdlib/bech32.sa` | Bech32 (BIP-173) and Bech32m (BIP-350) encodings (`bech32_*`): the 32-character alphabet, `bech32_polymod` over the five BCH generators, `bech32_hrp_expand`, `bech32_checksum`, `bech32_encode`/`bech32m_encode`, `bech32_decode`/`bech32m_decode`, `bech32_variant` (1 = Bech32, 2 = Bech32m, 0 = invalid), `bech32_hrp` and 5-bit regrouping `bech32_convert_bits`; all-upper and all-lower input accepted with mixed case refused, the 83-character HRP and 90-character total limits enforced; pinned against the BIP-173/BIP-350 vectors (valid, invalid and the Bech32/Bech32m cross-checks) and a reference Python polymod; no SegWit address policy, no witness-version rules, no Lightning invoices, no signature verification, no I/O | `selfhost/stdlib_bech32_test.sa` |
+| `stdlib/hmac_sha256.sa` | HMAC (RFC 2104) over SHA-256 (`hmac_*`, `hmac256_*`) on `stdlib/crypto.sa`'s `cx_sha256_raw`: the 64-byte block, a key longer than the block replaced by its SHA-256 digest, the 0x36/0x5c pads XORed byte by byte without bit builtins, `hmac_sha256_hex`, `hmac256_ct_eq` accumulating every byte difference, `hmac256_block` and `hmac256_istr`; pinned against Python `hmac`/`hashlib.sha256` for empty, exact-block, over-block and 300-byte keys; no HMAC-SHA-1, no CMAC/GMAC, no PBKDF2/HKDF/TOTP here, no key storage, no randomness, no streaming, no I/O | `selfhost/stdlib_hmac_sha256_test.sa` |
+| `stdlib/jwt.sa` | JWS compact serialisation and JWT claims (RFC 7515 section 7.1, RFC 7519, `jwt_*`): `jwt_hs256`/`jwt_hs384`/`jwt_hs512` build `BASE64URL(header) "." BASE64URL(payload) "." BASE64URL(sig)` over HMAC-SHA-256/384/512 with the header written by `jwt_header`, and `jwt_verify` re-derives the signature and compares it accumulating every difference; `jwt_payload`, `jwt_header_text`, `jwt_alg`, `jwt_typ`, `jwt_sig` and `jwt_signing_input` read a token back with a local unpadded base64url codec (`jwt_b64u_*`); pinned against Python `hmac`/`base64` for all three algorithms and against tampered keys, `alg: none`, malformed and cross-algorithm tokens; no RS256/ES256, no `none` (refused), no JWE, no JSON parser (the payload text is left to `stdlib/json.sa`), no `exp`/`nbf`/`iss`/`aud` validation, no key storage, no I/O | `selfhost/stdlib_jwt_test.sa` |
+| `stdlib/pbkdf2.sa` | PBKDF2 (RFC 8018 section 5.2, `pbkdf2_*`) over HMAC-SHA-256 and HMAC-SHA-512: `T(i) = U(1) xor ... xor U(c)` with `U(1) = PRF(P, S \|\| INT(i))`, four-byte big-endian `pbkdf2_index`, `pbkdf2_block_sha256`/`pbkdf2_block_sha512`, the combined `pbkdf2_sha256`/`pbkdf2_sha512` and hex forms; iterations capped at 200,000 and the derived key at 1,024 bytes, with zero/negative and bad-byte inputs refused; pinned against Python `hashlib.pbkdf2_hmac` across one to ten iterations, one to 128-byte outputs, 80-byte passwords and 300-byte salts; no SHA-1 PRF, no scrypt/Argon2/balloon (PBKDF2 is compute-hard only, not memory-hard), no salt generation, no password policy, no constant-time claim, no key storage, no I/O | `selfhost/stdlib_pbkdf2_test.sa` |
+| `stdlib/ripemd160.sa` | RIPEMD-160 (Dobbertin/Bosselaers/Preneel 1996, `rmd_*`): the two parallel five-word lines over 80 rounds with the f1..f5 Boolean functions, the left/right word orders and shift tables and the 0x5a827999/0x6ed9eba1/0x8f1bbcdc/0xa953fd4e and reversed constant sets, little-endian message words, MD-style padding and a little-endian 20-byte digest; 32-bit arithmetic goes through `stdlib/crypto.sa`'s `cx_add32`/`cx_xor32`/`cx_and32`/`cx_or32`/`cx_not32`/`cx_rotr32` because the dialect has no bit operators; pinned against OpenSSL's `ripemd160` through Python `hashlib` (empty, one byte, `abc`, the standard sentences, and 56/64/65/1000-byte padding boundaries) plus bad-byte and oversized refusals; no RIPEMD-128/256/320, no HMAC-RIPEMD-160, no RIPEMD-based address derivation, no password hashing, no streaming, no I/O | `selfhost/stdlib_ripemd160_test.sa` |
 | `stdlib/bluetooth.sa` | BLE wire helpers (`ble_*`): six-octet device addresses (`ble_addr_ok`, `ble_addr_str`/`ble_addr_of` in either case), canonical 128-bit text for 16-bit SIG UUIDs, the link-layer CRC-24 (init 0x555555, poly 0x00065B, pinned vectors), legacy advertising payloads as AD structures (`ble_ad_flags`/`ble_ad_name`/`ble_ad_service`/`ble_ad_tx`, `ble_adv_build`, strict `ble_adv_ok` with padding only at the end, `ble_ad_find`/`ble_ad_count`), ATT MTU fragmentation (`ble_mtu_ok`, `ble_chunk_size`, `ble_chunk_count`, `ble_chunk`), connection-parameter validation including the 2x(1+latency) supervision rule (`ble_params_ok`), an integer RSSI path-loss distance in centimetres with a pinned Q8 fractional table, a six-digit passkey derivation and flat GATT handle tables (`ble_gatt_lookup`, `ble_gatt_table_ok`); no HCI transport, no GAP/GATT state machine, no pairing protocol, no L2CAP or extended advertising | `selfhost/stdlib_bluetooth_test.sa` |
 | `stdlib/bytes.sa` | byte buffers, hex/Base64 codecs, endian integer packing and CRC-16/CCITT-FALSE (`sbytes_*`) | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/chacha.sa` | RFC 8439 ChaCha20 + Poly1305 + the AEAD built from them (`chacha_*`) over `stdlib/bytes.sa`: the 32-bit word helpers (`chacha_add32`/`chacha_xor32`/`chacha_rotl32`, all arithmetic, no `bit_*`), `chacha_state`/`chacha_rounds`/`chacha_block`/`chacha_xor`, Poly1305 with 13-bit limbs (`chacha_clamp`, `chacha_poly1305`, `chacha_poly_tag`), and `chacha_aead_seal`/`chacha_aead_open`/`chacha_aead_tag` with the RFC mac data; RFC 8439 sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 pinned and re-derived by Python `cryptography`; no nonce generation or reuse protection, no XChaCha20, no key derivation or storage, no side-channel timing claim, no I/O | `selfhost/stdlib_chacha_test.sa` |
@@ -2705,3 +2711,55 @@ default section: members written before any header, which `configparser` refuses
 with `MissingSectionHeaderError` and rule 6 reads. Both `.sa` and `.want` are
 frozen — nothing regenerates them at gate time — and `test-stdlib-next` requires
 all four backends to produce those exact bytes and to agree with each other.
+
+## PBKDF2, HMAC-SHA256, AES-GCM, Bech32, JWT and RIPEMD-160 (2026-12-31)
+
+Six more crypto modules, all pure `.sa` with no file, socket, clock or process
+builtin, each with a `selfhost/stdlib_<name>_test.sa` oracle whose `.want` is a
+byte-exact copy of a verified native run. Seed-min, gen2 and native_aot must
+produce those exact bytes.
+
+* `stdlib/hmac_sha256.sa` (`hmac_sha256`, `hmac256_*`) -- RFC 2104 HMAC over
+  SHA-256: 64-byte block, over-long keys hashed first, pads XORed byte by byte.
+  PBKDF2 and JWT both build on it.
+* `stdlib/pbkdf2.sa` (`pbkdf2_*`) -- RFC 8018 section 5.2 over HMAC-SHA-256 and
+  HMAC-SHA-512. Iterations are capped at 200,000 and the derived key at 1,024
+  bytes; the fixture stays inside a gate budget by pinning one-to-ten-iteration
+  vectors rather than the 4,096-iteration convention. PBKDF2 is compute-hard
+  only: no scrypt, no Argon2, no memory-hard option, and none is claimed.
+* `stdlib/aes_gcm.sa` (`gcm_*`) -- NIST SP 800-38D AEAD on top of
+  `stdlib/aes.sa`. Only 96-bit nonces and 128-bit tags are supported; the
+  general-nonce and truncated-tag modes are refused rather than guessed. GHASH
+  is a straightforward bit-by-bit GF(2^128) multiply: correct and short, not
+  table-based and not constant time.
+* `stdlib/bech32.sa` (`bech32_*`) -- BIP-173 Bech32 and BIP-350 Bech32m. The
+  two differ only in the constant the BCH checksum is XORed with, so one
+  `bech32_assemble` serves both. Address policy (witness versions, program
+  lengths, chain validation) is explicitly out of scope.
+* `stdlib/jwt.sa` (`jwt_*`) -- JWS compact serialisation with HS256/HS384/HS512.
+  The header is written by the module, the payload is opaque text (JSON parsing
+  is `stdlib/json.sa`'s job), and `alg: none` is refused. No asymmetric
+  algorithm, no JWE, no claim validation.
+* `stdlib/ripemd160.sa` (`rmd_*`) -- RIPEMD-160, the hash Base58Check addresses
+  in the wider Bitcoin ecosystem are built on. It is a legacy 160-bit hash;
+  nothing here recommends it for new designs.
+
+Bugs found while pinning these fixtures, all fixed before this landed:
+
+* **PBKDF2 fixtures vs. `push` aliasing**: `rmd_pad` read `len(msg)` *after*
+  padding the caller's list in place, so the length field described the padded
+  buffer (448 bits instead of 0) and every RIPEMD-160 digest was wrong. The byte
+  count is now read before padding.
+* **AES-GCM bit extraction**: `gcm_bit` divided a byte down to a place value
+  without taking it modulo 2, so a byte with several bits set answered its
+  quotient instead of one bit; single-bit test vectors passed while every real
+  ciphertext failed. The module now takes the bit modulo 2.
+* **AES-GCM GHASH shift direction**: the halving step carried the low bit of
+  byte `j+1` into byte `j`, which is the little-endian convention; GCM numbers
+  bits big-endian, so the carry has to come from byte `j-1`.
+* **Bech32 regrouping**: `bech32_convert_bits` extracted `(acc >> bits)` without
+  masking to the target width, and its no-padding check tested divisibility
+  instead of requiring the leftover bits to be zero.
+* **Bech32 validation**: the decoder accepted a control-character HRP because
+  only the encoder checked the 33..126 range, and the total-length check counted
+  the six checksum groups twice. Both are pinned now.

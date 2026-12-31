@@ -363,7 +363,31 @@ make xq_test_platform(d: str) -> num {
   when blake2 != 0 {
     give blake2
   }
-  give xr_three("selfhost/stdlib_base58_test.sa", concat(d, "/base58"), read_file("selfhost/stdlib_base58.want"))
+  hold base58 = xr_three("selfhost/stdlib_base58_test.sa", concat(d, "/base58"), read_file("selfhost/stdlib_base58.want"))
+  when base58 != 0 {
+    give base58
+  }
+  hold hmac_sha256 = xr_three("selfhost/stdlib_hmac_sha256_test.sa", concat(d, "/hmac_sha256"), read_file("selfhost/stdlib_hmac_sha256.want"))
+  when hmac_sha256 != 0 {
+    give hmac_sha256
+  }
+  hold pbkdf2 = xr_three("selfhost/stdlib_pbkdf2_test.sa", concat(d, "/pbkdf2"), read_file("selfhost/stdlib_pbkdf2.want"))
+  when pbkdf2 != 0 {
+    give pbkdf2
+  }
+  hold aes_gcm = xr_three("selfhost/stdlib_aes_gcm_test.sa", concat(d, "/aes_gcm"), read_file("selfhost/stdlib_aes_gcm.want"))
+  when aes_gcm != 0 {
+    give aes_gcm
+  }
+  hold bech32 = xr_three("selfhost/stdlib_bech32_test.sa", concat(d, "/bech32"), read_file("selfhost/stdlib_bech32.want"))
+  when bech32 != 0 {
+    give bech32
+  }
+  hold jwt = xr_three("selfhost/stdlib_jwt_test.sa", concat(d, "/jwt"), read_file("selfhost/stdlib_jwt.want"))
+  when jwt != 0 {
+    give jwt
+  }
+  give xr_three("selfhost/stdlib_ripemd160_test.sa", concat(d, "/ripemd160"), read_file("selfhost/stdlib_ripemd160.want"))
 }
 
 make xq_dispatch(name: str) -> num {

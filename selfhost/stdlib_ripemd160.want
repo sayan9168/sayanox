@@ -1,0 +1,16 @@
+empty=1
+a=1
+abc=1
+digest=1
+alnum=1
+mix=1
+digits=1
+n56=1
+n64=1
+n65=1
+n1000=1
+len=1
+refuse.byte=1
+refuse.range=1
+istr=1
+ripemd160-done

@@ -1,0 +1,211 @@
+// stdlib/hmac_sha256.sa -- HMAC (RFC 2104) instantiated with FIPS 180-4
+// SHA-256, prefix `hmac256_`. Built on `stdlib/crypto.sa` (`cx_sha256_raw`),
+// byte lists in and out.
+//
+// HMAC(K, m) = H((K' ^ opad) || H((K' ^ ipad) || m)), where K' is the key
+// padded with zeros to the 64-byte SHA-256 block, or H(K) padded to that size
+// when the key is longer. The pads are the repeated bytes 0x36 and 0x5c; they
+// are formed arithmetically because this dialect has no bit builtins.
+//
+// Scope, honestly: HMAC-SHA-256 only. No HMAC-SHA-1, no AES-CMAC or GMAC, no
+// PBKDF2/HKDF/TOTP (PBKDF2 lives in `stdlib/pbkdf2.sa`), no key storage and no
+// key policy, no randomness, no streaming API (each call takes the whole
+// message) and no I/O -- no file, socket, clock or process builtin is used.
+// `hmac256_ct_eq` accumulates every difference instead of returning at the
+// first mismatch, but no claim is made beyond that control-flow property.
+
+use "stdlib/crypto.sa"
+
+// 1 when `x` is a byte list of 0..255 values.
+make hmac256_bytes_ok(x: list) -> num {
+  hold i = 0
+  while i < len(x) {
+    hold v = x[i]
+    when v < 0 {
+      give 0
+    }
+    when v > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The key reduced to exactly `block` bytes.
+make hmac256_pad(key: list, block: num) -> list {
+  hold k = key
+  when len(key) > block {
+    k = cx_sha256_raw(key)
+  }
+  hold out = []
+  hold i = 0
+  while i < len(k) {
+    out = push(out, k[i])
+    i = i + 1
+  }
+  while len(out) < block {
+    out = push(out, 0)
+  }
+  give out
+}
+
+// Concatenate two byte lists.
+make hmac256_cat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  hold j = 0
+  while j < len(b) {
+    out = push(out, b[j])
+    j = j + 1
+  }
+  give out
+}
+
+// One byte XOR without bit builtins.
+make hmac256_xor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold bit = 0
+  while bit < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    bit = bit + 1
+  }
+  give out
+}
+
+// XOR a padded key with a repeated pad byte.
+make hmac256_pad_xor(padded: list, byte: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(padded) {
+    out = push(out, hmac256_xor8(padded[i], byte))
+    i = i + 1
+  }
+  give out
+}
+
+// HMAC-SHA-256 of `msg` under `key`.
+make hmac_sha256(key: list, msg: list) -> list {
+  when hmac256_bytes_ok(key) == 0 {
+    give []
+  }
+  when hmac256_bytes_ok(msg) == 0 {
+    give []
+  }
+  hold block = 64
+  hold padded = hmac256_pad(key, block)
+  hold inner_pad = hmac256_pad_xor(padded, 54)
+  hold outer_pad = hmac256_pad_xor(padded, 92)
+  hold inner = hmac256_cat(inner_pad, msg)
+  hold ih = cx_sha256_raw(inner)
+  hold outer = hmac256_cat(outer_pad, ih)
+  give cx_sha256_raw(outer)
+}
+
+// Hex form of `hmac_sha256`, lowercase.
+make hmac_sha256_hex(key: list, msg: list) -> str {
+  give cx_hex(hmac_sha256(key, msg))
+}
+
+// 1 when the two tags are byte-identical, comparing every byte either way.
+make hmac256_ct_eq(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold diff = 0
+  hold i = 0
+  while i < len(a) {
+    hold x = a[i]
+    hold y = b[i]
+    hold j = 0
+    while j < 8 {
+      hold xb = x % 2
+      hold yb = y % 2
+      when xb != yb {
+        diff = diff + 1
+      }
+      x = (x - xb) / 2
+      y = (y - yb) / 2
+      j = j + 1
+    }
+    i = i + 1
+  }
+  when diff == 0 {
+    give 1
+  }
+  give 0
+}
+
+// The SHA-256 block size HMAC uses here.
+make hmac256_block() -> num {
+  give 64
+}
+
+// Decimal rendering of a number, used by the fixtures.
+make hmac256_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when n < 0 {
+    neg = 1
+    v = 0 - n
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(hmac256_digit(d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    give concat("-", out)
+  }
+  give out
+}
+
+// One decimal digit as a one-character string.
+make hmac256_digit(d: num) -> str {
+  when d == 0 {
+    give "0"
+  }
+  when d == 1 {
+    give "1"
+  }
+  when d == 2 {
+    give "2"
+  }
+  when d == 3 {
+    give "3"
+  }
+  when d == 4 {
+    give "4"
+  }
+  when d == 5 {
+    give "5"
+  }
+  when d == 6 {
+    give "6"
+  }
+  when d == 7 {
+    give "7"
+  }
+  when d == 8 {
+    give "8"
+  }
+  give "9"
+}

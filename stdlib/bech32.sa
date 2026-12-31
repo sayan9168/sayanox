@@ -1,0 +1,505 @@
+// stdlib/bech32.sa -- Bech32 (BIP-173) and Bech32m (BIP-350) address
+// encodings, prefix `bech32_`. Byte lists and 5-bit groups in, strings out;
+// pure computation on plain strings and numbers.
+//
+// Bech32 spells a human-readable part (HRP), a separator `1`, a data part of
+// 5-bit groups and a six-group BCH checksum, all mapped through the 32-character
+// alphabet `qpzry9x8gf2tvdw0s3jn54khce6mua7l` (which deliberately omits the
+// visually ambiguous `1`, `b`, `i` and `o`). The checksum is the BCH code over
+// GF(32) with the five constant generators below; Bech32 XORs the result with
+// 1 and Bech32m with 0x2bc830a3, the only difference between the two versions.
+//
+// Scope, honestly: the encoding and its checksum only. No SegWit address rules
+// (no witness version or program-length policy, no address validation against
+// a chain), no Lightning invoice parsing, no ECDSA/Ed25519 verification of
+// anything this module encodes, no Base58 or hex conversion beyond the
+// 5-bit regrouping helpers, no streaming API and no I/O -- no file, socket,
+// clock or process builtin is used. `bech32_decode` and `bech32m_decode` return
+// an empty list both for malformed strings and for a valid encoding with an
+// empty data part; use `bech32_variant` to tell those cases apart.
+
+use "stdlib/crypto.sa"
+
+// The 32-character Bech32 alphabet.
+make bech32_charset() -> str {
+  give "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+}
+
+// 2 to the power `n` for 0 <= n <= 30, built without shift operators.
+make bech32_pow2(n: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < n {
+    out = out * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Index of `c` (a character code) in the alphabet, or -1.
+make bech32_index(c: num) -> num {
+  hold cs = bech32_charset()
+  hold i = 0
+  while i < len(cs) {
+    when sx_index(cs, i) == c {
+      give i
+    }
+    i = i + 1
+  }
+  give -1
+}
+
+// The five BCH generators of the Bech32 checksum.
+make bech32_gen() -> list {
+  give [996825010, 642813549, 513874426, 1027748829, 705979059]
+}
+
+// The value the Bech32 checksum is XORed with.
+make bech32_const() -> num {
+  give 1
+}
+
+// The value the Bech32m checksum is XORed with.
+make bech32m_const() -> num {
+  give 734539939
+}
+
+// BCH polymod over 5-bit groups (the BIP-173 reference loop).
+make bech32_polymod(values: list) -> num {
+  hold gen = bech32_gen()
+  hold chk = 1
+  hold i = 0
+  while i < len(values) {
+    hold top = (chk - chk % 33554432) / 33554432
+    hold low = (chk % 33554432) * 32
+    chk = low + values[i]
+    hold bit = 0
+    while bit < 5 {
+      hold b = (top - top % 2) / 2
+      when top % 2 == 1 {
+        chk = cx_xor32(chk, gen[bit])
+      }
+      top = b
+      bit = bit + 1
+    }
+    i = i + 1
+  }
+  give chk
+}
+
+// The expanded HRP: high bits, a zero, then low bits (BIP-173 section 2).
+make bech32_hrp_expand(hrp: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(hrp) {
+    hold c = sx_index(hrp, i)
+    out = push(out, (c - c % 32) / 32)
+    i = i + 1
+  }
+  out = push(out, 0)
+  hold j = 0
+  while j < len(hrp) {
+    hold c = sx_index(hrp, j)
+    out = push(out, c % 32)
+    j = j + 1
+  }
+  give out
+}
+
+// The six checksum groups for `data` under `constant`.
+make bech32_checksum(hrp: str, data: list, constant: num) -> list {
+  hold values = bech32_hrp_expand(hrp)
+  hold i = 0
+  while i < len(data) {
+    values = push(values, data[i])
+    i = i + 1
+  }
+  hold z = 0
+  while z < 6 {
+    values = push(values, 0)
+    z = z + 1
+  }
+  hold mod = cx_xor32(bech32_polymod(values), constant)
+  hold out = []
+  hold k = 5
+  while k >= 0 {
+    hold place = bech32_pow2(5 * k)
+    out = push(out, (mod - mod % place) / place)
+    mod = mod % place
+    k = k - 1
+  }
+  give out
+}
+
+// 1 when `hrp` is 1..83 printable ASCII characters (BIP-173 section 2).
+make bech32_hrp_ok(hrp: str) -> num {
+  when len(hrp) < 1 {
+    give 0
+  }
+  when len(hrp) > 83 {
+    give 0
+  }
+  hold i = 0
+  while i < len(hrp) {
+    hold c = sx_index(hrp, i)
+    when c < 33 {
+      give 0
+    }
+    when c > 126 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 1 when `hrp` and a data part of `n` groups fit the 90-character limit.
+make bech32_ok(hrp: str, n: num) -> num {
+  when bech32_hrp_ok(hrp) == 0 {
+    give 0
+  }
+  when n < 0 {
+    give 0
+  }
+  when len(hrp) + 1 + n + 6 > 90 {
+    give 0
+  }
+  give 1
+}
+
+// 1 when every member of `data` is a 5-bit group.
+make bech32_data_ok(data: list) -> num {
+  hold i = 0
+  while i < len(data) {
+    when data[i] < 0 {
+      give 0
+    }
+    when data[i] > 31 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The assembled string, or "" when the parts are not encodable.
+make bech32_assemble(hrp: str, data: list, constant: num) -> str {
+  when bech32_ok(hrp, len(data)) == 0 {
+    give ""
+  }
+  when bech32_data_ok(data) == 0 {
+    give ""
+  }
+  hold sum = bech32_checksum(hrp, data, constant)
+  hold cs = bech32_charset()
+  hold out = hrp
+  out = concat(out, "1")
+  hold i = 0
+  while i < len(data) {
+    out = concat(out, bech32_char(cs, data[i]))
+    i = i + 1
+  }
+  hold j = 0
+  while j < len(sum) {
+    out = concat(out, bech32_char(cs, sum[j]))
+    j = j + 1
+  }
+  give out
+}
+
+// Alphabet character `v` as a one-character string.
+make bech32_char(cs: str, v: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(cs) {
+    when i == v {
+      give bech32_slice1(cs, i)
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// One character of `s` at `i` as a string.
+make bech32_slice1(s: str, i: num) -> str {
+  hold out = ""
+  hold k = 0
+  while k < len(s) {
+    when k == i {
+      out = concat(out, chr(sx_index(s, k)))
+    }
+    k = k + 1
+  }
+  give out
+}
+
+// Encode `data` (5-bit groups) with the Bech32 constant.
+make bech32_encode(hrp: str, data: list) -> str {
+  give bech32_assemble(hrp, data, bech32_const())
+}
+
+// Encode `data` (5-bit groups) with the Bech32m constant.
+make bech32m_encode(hrp: str, data: list) -> str {
+  give bech32_assemble(hrp, data, bech32m_const())
+}
+
+// ASCII lower-case of `s`.
+make bech32_lower(s: str) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 65 {
+      when c <= 90 {
+        c = c + 32
+      }
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when `s` contains at least one lower-case ASCII letter.
+make bech32_has_lower(s: str) -> num {
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 97 {
+      when c <= 122 {
+        give 1
+      }
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// 1 when `s` contains at least one upper-case ASCII letter.
+make bech32_has_upper(s: str) -> num {
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 65 {
+      when c <= 90 {
+        give 1
+      }
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// Position of the last `1` separator, or -1.
+make bech32_sep(text: str) -> num {
+  hold pos = -1
+  hold i = 0
+  while i < len(text) {
+    when sx_index(text, i) == 49 {
+      pos = i
+    }
+    i = i + 1
+  }
+  give pos
+}
+
+// The HRP of an encoded string, or "" when it has no separator.
+make bech32_hrp(text: str) -> str {
+  hold pos = bech32_sep(text)
+  when pos < 0 {
+    give ""
+  }
+  give bech32_lower(bech32_slice(text, 0, pos))
+}
+
+// Characters [from, to) of `s` as a string.
+make bech32_slice(s: str, from: num, to: num) -> str {
+  hold out = ""
+  hold i = from
+  while i < to {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// The 5-bit groups after the separator, checksum included.
+make bech32_values(text: str) -> list {
+  hold pos = bech32_sep(text)
+  when pos < 0 {
+    give []
+  }
+  hold out = []
+  hold i = pos + 1
+  while i < len(text) {
+    hold v = bech32_index(sx_index(bech32_lower(chr(sx_index(text, i))), 0))
+    when v < 0 {
+      give []
+    }
+    out = push(out, v)
+    i = i + 1
+  }
+  give out
+}
+
+// 1 for a valid Bech32 string, 2 for a valid Bech32m string, 0 otherwise.
+make bech32_variant(text: str) -> num {
+  hold pos = bech32_sep(text)
+  when pos < 1 {
+    give 0
+  }
+  when len(text) > 90 {
+    give 0
+  }
+  // BIP-173: all upper-case or all lower-case, never a mixture.
+  when bech32_has_lower(text) == 1 && bech32_has_upper(text) == 1 {
+    give 0
+  }
+  hold hrp = bech32_hrp(text)
+  when bech32_hrp_ok(hrp) == 0 {
+    give 0
+  }
+  hold values = bech32_values(text)
+  when len(values) < 6 {
+    give 0
+  }
+  hold all = bech32_hrp_expand(hrp)
+  hold i = 0
+  while i < len(values) {
+    all = push(all, values[i])
+    i = i + 1
+  }
+  hold mod = bech32_polymod(all)
+  when mod == bech32_const() {
+    give 1
+  }
+  when mod == bech32m_const() {
+    give 2
+  }
+  give 0
+}
+
+// The data groups of a valid Bech32 string, checksum removed; else [].
+make bech32_decode(text: str) -> list {
+  when bech32_variant(text) != 1 {
+    give []
+  }
+  hold values = bech32_values(text)
+  hold out = []
+  hold i = 0
+  while i + 6 < len(values) {
+    out = push(out, values[i])
+    i = i + 1
+  }
+  give out
+}
+
+// The data groups of a valid Bech32m string, checksum removed; else [].
+make bech32m_decode(text: str) -> list {
+  when bech32_variant(text) != 2 {
+    give []
+  }
+  hold values = bech32_values(text)
+  hold out = []
+  hold i = 0
+  while i + 6 < len(values) {
+    out = push(out, values[i])
+    i = i + 1
+  }
+  give out
+}
+
+// Regroup `data` from `from`-bit to `to`-bit groups, padding only when `pad` is 1.
+make bech32_convert_bits(data: list, from: num, to: num, pad: num) -> list {
+  when from < 1 || from > 8 || to < 1 || to > 8 {
+    give []
+  }
+  hold acc = 0
+  hold bits = 0
+  hold out = []
+  hold i = 0
+  while i < len(data) {
+    hold v = data[i]
+    when v < 0 || v >= bech32_pow2(from) {
+      give []
+    }
+    acc = acc * bech32_pow2(from) + v
+    bits = bits + from
+    while bits >= to {
+      bits = bits - to
+      hold place = bech32_pow2(bits)
+      out = push(out, ((acc - acc % place) / place) % bech32_pow2(to))
+      acc = acc % place
+    }
+    i = i + 1
+  }
+  when pad == 1 {
+    when bits > 0 {
+      out = push(out, (acc * bech32_pow2(to - bits)))
+    }
+  } otherwise {
+    // Unpadded regrouping must not leave a partial group or stray bits behind.
+    when bits >= from {
+      give []
+    }
+    when acc != 0 {
+      give []
+    }
+  }
+  give out
+}
+
+// Decimal rendering of a number, used by the fixtures.
+make bech32_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when n < 0 {
+    neg = 1
+    v = 0 - n
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(bech32_digit(d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    give concat("-", out)
+  }
+  give out
+}
+
+// One decimal digit as a one-character string.
+make bech32_digit(d: num) -> str {
+  when d == 0 {
+    give "0"
+  }
+  when d == 1 {
+    give "1"
+  }
+  when d == 2 {
+    give "2"
+  }
+  when d == 3 {
+    give "3"
+  }
+  when d == 4 {
+    give "4"
+  }
+  when d == 5 {
+    give "5"
+  }
+  when d == 6 {
+    give "6"
+  }
+  when d == 7 {
+    give "7"
+  }
+  when d == 8 {
+    give "8"
+  }
+  give "9"
+}

@@ -1,0 +1,71 @@
+// Self-host test: stdlib/pbkdf2.sa (PBKDF2 over HMAC-SHA-256 and HMAC-SHA-512).
+// Every pin was produced by Python `hashlib.pbkdf2_hmac`.
+use "stdlib/pbkdf2.sa"
+
+make t_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make t_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make t_rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), pbkdf2_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+make t_bytes(n: num, mul: num, add: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, (i * mul + add) % 256)
+    i = i + 1
+  }
+  give out
+}
+
+hold fails = 0
+
+fails = fails + t_rep("v0.sha256", t_str(pbkdf2_sha256_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 1, 32), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"))
+fails = fails + t_rep("v1.sha256", t_str(pbkdf2_sha256_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 2, 32), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"))
+fails = fails + t_rep("v2.sha256", t_str(pbkdf2_sha256_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 10, 32), "653cc888d937efe22810a5cbdb25a5bd82e2ebb27a800f85cfa360a6d925198e"))
+fails = fails + t_rep("v3.sha256", t_str(pbkdf2_sha256_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 5, 64), "65cc4b332e89aa90252ddca8fd3641d5b830f2216a6ab2669c15f30e652f542c1d55596e5443a6b5cd644c445bb9577fdfe74eab5c3c594b96956c228363c7e9"))
+fails = fails + t_rep("v4.sha256", t_str(pbkdf2_sha256_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 3, 1), "ad"))
+fails = fails + t_rep("v5.sha256", t_str(pbkdf2_sha256_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 3, 20), "ad35240ac683febfaf3cd49d845473fbbbaa2437"))
+fails = fails + t_rep("v6.sha256", t_str(pbkdf2_sha256_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 3, 100), "ad35240ac683febfaf3cd49d845473fbbbaa2437f5f82d5a415ae00ac76c6bfccf9a9b8d6d2fe4a1e700c4460b040dbed692c1cb85a747f35588c08930fcfc41ac48082086069b111a9c752f1856237f3af8adc86757f26c60870d3eb52a7c2060c3749b"))
+fails = fails + t_rep("v7.sha256", t_str(pbkdf2_sha256_hex([112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112, 112], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39], 2, 48), "74f51b4459c6fba27e723f63d3a86f5e6d87b745bac94a3ade577f5337c1f85a0ce1ed06747d88e632795279cc90086c"))
+fails = fails + t_rep("v8.sha512", t_str(pbkdf2_sha512_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 1, 64), "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce"))
+fails = fails + t_rep("v9.sha512", t_str(pbkdf2_sha512_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 4, 64), "a3e4e33fc661f01e0a0824950576713fca8c6c27971aff4c3088b3d41442e723d4b603f204e07129f54e7f9a26456eab8ed8406b7a7a0c7917a7635abde2b1b7"))
+fails = fails + t_rep("v10.sha512", t_str(pbkdf2_sha512_hex([112, 97, 115, 115, 119, 111, 114, 100], [115, 97, 108, 116], 2, 128), "e1d9c16aa681708a45f5c7c4e215ceb66e011a2e9f0040713f18aefdb866d53cf76cab2868a39b9f7840edce4fef5a82be67335c77a6068e04112754f27ccf4e473e311ad827b68945f4e2dddb204c78e40e2495141e411cd272d020640d673cd34aa29f1e03c579d247bf63f041156031e0bf2e841c553c530933b48c40c865"))
+fails = fails + t_rep("v11.sha512", t_str(pbkdf2_sha512_hex([112, 119], [78, 97, 67, 108], 7, 32), "965e4287b9cdc62f240136cedc6fa3a50a53ea6d2511d81ef8148f17efefb365"))
+fails = fails + t_rep("v12.sha256", t_str(pbkdf2_sha256_hex([], [], 1, 16), "f7ce0b653d2d72a4108cf5abe912ffdd"))
+fails = fails + t_rep("refuse.zero-it", t_eq(len(pbkdf2_sha256([1], [2], 0, 16)), 0))
+fails = fails + t_rep("refuse.big-it", t_eq(len(pbkdf2_sha256([1], [2], 200001, 16)), 0))
+fails = fails + t_rep("refuse.zero-len", t_eq(len(pbkdf2_sha512([1], [2], 1, 0)), 0))
+fails = fails + t_rep("refuse.cap", t_eq(len(pbkdf2_sha512([1], [2], 1, 1025)), 0))
+fails = fails + t_rep("refuse.byte", t_eq(len(pbkdf2_sha256([999], [2], 1, 16)), 0))
+fails = fails + t_rep("cap.ok", t_eq(len(pbkdf2_sha256([1], [2], 1, 1024)), 1024))
+fails = fails + t_rep("index", t_str(pbkdf2_hex(pbkdf2_index(66051)), "00010203"))
+fails = fails + t_rep("index.big", t_str(pbkdf2_hex(pbkdf2_index(4294967295)), "ffffffff"))
+fails = fails + t_rep("istr", t_str(pbkdf2_istr(4321), "4321"))
+
+when fails == 0 {
+  show "pbkdf2-done"
+}

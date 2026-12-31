@@ -1,0 +1,372 @@
+// stdlib/ripemd160.sa -- RIPEMD-160 (Dobbertin, Bosselaers and Preneel, 1996),
+// prefix `rmd_`. Byte lists in and out, 32-bit words carried as plain numbers
+// reduced modulo 2^32 by `stdlib/crypto.sa`'s `cx_*` helpers.
+//
+// The compression function runs two parallel five-word lines over 80 rounds:
+// the left line applies f1..f5 with constants 0, 0x5a827999, 0x6ed9eba1,
+// 0x8f1bbcdc, 0xa953fd4e and the right line applies the same functions in
+// reverse with 0x50a28be6, 0x5c4dd124, 0x6d703ef3, 0x7a6d76e9, 0. Message
+// words are little-endian 32-bit values; the digest is the five state words in
+// little-endian order after MD-style padding (0x80, zeros, 64-bit bit length).
+//
+// Scope, honestly: RIPEMD-160 only. No RIPEMD-128/256/320, no HMAC-RIPEMD-160,
+// no Base58Check-with-RIPEMD address derivation (see `stdlib/base58.sa` for the
+// double-SHA-256 checksum form), no password hashing, no streaming API and no
+// I/O -- no file, socket, clock or process builtin is used. RIPEMD-160 is a
+// legacy 160-bit hash: this module makes no collision-resistance claim for new
+// designs beyond noting that the algorithm's own security margin is 80-bit.
+
+use "stdlib/crypto.sa"
+
+// 1 when `x` is a byte list of 0..255 values, else 0.
+make rmd_bytes_ok(x: list) -> num {
+  hold i = 0
+  while i < len(x) {
+    hold v = x[i]
+    when v < 0 {
+      give 0
+    }
+    when v > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Rotate a 32-bit word left by `n` (1..31).
+make rmd_rotl(x: num, n: num) -> num {
+  when n == 0 {
+    give cx_add32(x, 0)
+  }
+  give cx_rotr32(x, 32 - n)
+}
+
+// Little-endian 32-bit word at `off` in `bs`.
+make rmd_le32(bs: list, off: num) -> num {
+  hold out = bs[off]
+  out = out + bs[off + 1] * 256
+  out = out + bs[off + 2] * 65536
+  out = out + bs[off + 3] * 16777216
+  give out
+}
+
+// One 32-bit word as four little-endian bytes.
+make rmd_put32(bs: list, w: num) -> list {
+  hold out = bs
+  hold w0 = w % 256
+  hold r1 = (w - w0) / 256
+  hold w1 = r1 % 256
+  hold r2 = (r1 - w1) / 256
+  hold w2 = r2 % 256
+  hold r3 = (r2 - w2) / 256
+  out = push(out, w0)
+  out = push(out, w1)
+  out = push(out, w2)
+  out = push(out, r3 % 256)
+  give out
+}
+
+// The five-word initial state.
+make rmd_iv() -> list {
+  give [1732584193, 4023233417, 2562383102, 271733878, 3285377520]
+}
+
+// The f1..f5 Boolean function selected by round block `j / 16`.
+make rmd_f(j: num, x: num, y: num, z: num) -> num {
+  hold block = (j - j % 16) / 16
+  when block == 0 {
+    give cx_xor32(cx_xor32(x, y), z)
+  }
+  when block == 1 {
+    give cx_or32(cx_and32(x, y), cx_and32(cx_not32(x), z))
+  }
+  when block == 2 {
+    give cx_xor32(cx_or32(x, cx_not32(y)), z)
+  }
+  when block == 3 {
+    give cx_or32(cx_and32(x, z), cx_and32(y, cx_not32(z)))
+  }
+  give cx_xor32(x, cx_or32(y, cx_not32(z)))
+}
+
+// The left-line round constant for rounds 0..79.
+make rmd_k(j: num) -> num {
+  hold block = (j - j % 16) / 16
+  when block == 0 {
+    give 0
+  }
+  when block == 1 {
+    give 1518500249
+  }
+  when block == 2 {
+    give 1859775393
+  }
+  when block == 3 {
+    give 2400959708
+  }
+  give 2840853838
+}
+
+// The right-line round constant for rounds 0..79.
+make rmd_k2(j: num) -> num {
+  hold block = (j - j % 16) / 16
+  when block == 0 {
+    give 1352829926
+  }
+  when block == 1 {
+    give 1548603684
+  }
+  when block == 2 {
+    give 1836072691
+  }
+  when block == 3 {
+    give 2053994217
+  }
+  give 0
+}
+
+make rmd_r() -> list {
+  give [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 7, 4, 13, 1, 10, 6, 15, 3, 12, 0, 9, 5, 2, 14, 11, 8, 3, 10, 14, 4, 9, 15, 8, 1, 2, 7, 0, 6, 13, 11, 5, 12, 1, 9, 11, 10, 0, 8, 12, 4, 13, 3, 7, 15, 14, 5, 6, 2, 4, 0, 5, 9, 7, 12, 2, 10, 14, 1, 3, 8, 11, 6, 15, 13]
+}
+
+make rmd_r2() -> list {
+  give [5, 14, 7, 0, 9, 2, 11, 4, 13, 6, 15, 8, 1, 10, 3, 12, 6, 11, 3, 7, 0, 13, 5, 10, 14, 15, 8, 12, 4, 9, 1, 2, 15, 5, 1, 3, 7, 14, 6, 9, 11, 8, 12, 2, 10, 0, 4, 13, 8, 6, 4, 1, 3, 11, 15, 0, 5, 12, 2, 13, 9, 7, 10, 14, 12, 15, 10, 4, 1, 5, 8, 7, 6, 2, 13, 14, 0, 3, 9, 11]
+}
+
+make rmd_s() -> list {
+  give [11, 14, 15, 12, 5, 8, 7, 9, 11, 13, 14, 15, 6, 7, 9, 8, 7, 6, 8, 13, 11, 9, 7, 15, 7, 12, 15, 9, 11, 7, 13, 12, 11, 13, 6, 7, 14, 9, 13, 15, 14, 8, 13, 6, 5, 12, 7, 5, 11, 12, 14, 15, 14, 15, 9, 8, 9, 14, 5, 6, 8, 6, 5, 12, 9, 15, 5, 11, 6, 8, 13, 12, 5, 12, 13, 14, 11, 8, 5, 6]
+}
+
+make rmd_s2() -> list {
+  give [8, 9, 9, 11, 13, 15, 15, 5, 7, 7, 8, 11, 14, 14, 12, 6, 9, 13, 15, 7, 12, 8, 9, 11, 7, 7, 12, 7, 6, 15, 13, 11, 9, 7, 15, 11, 8, 6, 6, 14, 12, 13, 5, 14, 13, 13, 7, 5, 15, 5, 8, 11, 14, 14, 6, 14, 6, 9, 12, 9, 12, 5, 15, 8, 8, 5, 12, 9, 12, 5, 14, 6, 8, 13, 6, 5, 15, 13, 11, 11]
+}
+
+// One 64-byte block into the five-word state.
+make rmd_compress(h: list, block: list) -> list {
+  hold x = []
+  hold i = 0
+  while i < 16 {
+    x = push(x, rmd_le32(block, i * 4))
+    i = i + 1
+  }
+  hold r = rmd_r()
+  hold r2 = rmd_r2()
+  hold s = rmd_s()
+  hold s2 = rmd_s2()
+  hold al = h[0]
+  hold bl = h[1]
+  hold cl = h[2]
+  hold dl = h[3]
+  hold el = h[4]
+  hold ar = h[0]
+  hold br = h[1]
+  hold cr = h[2]
+  hold dr = h[3]
+  hold er = h[4]
+  hold j = 0
+  while j < 80 {
+    hold t = cx_add32(al, rmd_f(j, bl, cl, dl))
+    t = cx_add32(t, x[r[j]])
+    t = cx_add32(t, rmd_k(j))
+    t = cx_add32(rmd_rotl(t, s[j]), el)
+    al = el
+    el = dl
+    dl = rmd_rotl(cl, 10)
+    cl = bl
+    bl = t
+    hold t2 = cx_add32(ar, rmd_f(79 - j, br, cr, dr))
+    t2 = cx_add32(t2, x[r2[j]])
+    t2 = cx_add32(t2, rmd_k2(j))
+    t2 = cx_add32(rmd_rotl(t2, s2[j]), er)
+    ar = er
+    er = dr
+    dr = rmd_rotl(cr, 10)
+    cr = br
+    br = t2
+    j = j + 1
+  }
+  hold out = []
+  out = push(out, cx_add32(h[1], cx_add32(cl, dr)))
+  out = push(out, cx_add32(h[2], cx_add32(dl, er)))
+  out = push(out, cx_add32(h[3], cx_add32(el, ar)))
+  out = push(out, cx_add32(h[4], cx_add32(al, br)))
+  out = push(out, cx_add32(h[0], cx_add32(bl, cr)))
+  give out
+}
+
+// Append the MD-style padding for a message of `n` bytes reaching a multiple
+// of 64 with the 64-bit little-endian bit length last.
+make rmd_pad(msg: list) -> list {
+  // `push` grows the list in place, so the byte count is read before padding:
+  // reading it afterwards would measure the padded buffer instead.
+  hold count = len(msg)
+  hold out = []
+  hold i = 0
+  while i < count {
+    out = push(out, msg[i])
+    i = i + 1
+  }
+  out = push(out, 128)
+  while len(out) % 64 != 56 {
+    out = push(out, 0)
+  }
+  hold bits = count * 8
+  hold lo = bits % 4294967296
+  hold hi = (bits - lo) / 4294967296
+  out = rmd_put32(out, lo)
+  out = rmd_put32(out, hi)
+  give out
+}
+
+// The 20-byte RIPEMD-160 digest of `msg`.
+make rmd160(msg: list) -> list {
+  when rmd_bytes_ok(msg) == 0 {
+    give []
+  }
+  when len(msg) > 1000000 {
+    give []
+  }
+  hold padded = rmd_pad(msg)
+  hold h = rmd_iv()
+  hold off = 0
+  while off < len(padded) {
+    hold block = []
+    hold i = 0
+    while i < 64 {
+      block = push(block, padded[off + i])
+      i = i + 1
+    }
+    h = rmd_compress(h, block)
+    off = off + 64
+  }
+  hold out = []
+  hold k = 0
+  while k < 5 {
+    out = rmd_put32(out, h[k])
+    k = k + 1
+  }
+  give out
+}
+
+// Lowercase hex of a byte list.
+make rmd_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    out = concat(out, concat(rmd_hexval((v - v % 16) / 16), rmd_hexval(v % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// One lowercase hex digit as a one-character string.
+make rmd_hexval(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  when v == 1 {
+    give "1"
+  }
+  when v == 2 {
+    give "2"
+  }
+  when v == 3 {
+    give "3"
+  }
+  when v == 4 {
+    give "4"
+  }
+  when v == 5 {
+    give "5"
+  }
+  when v == 6 {
+    give "6"
+  }
+  when v == 7 {
+    give "7"
+  }
+  when v == 8 {
+    give "8"
+  }
+  when v == 9 {
+    give "9"
+  }
+  when v == 10 {
+    give "a"
+  }
+  when v == 11 {
+    give "b"
+  }
+  when v == 12 {
+    give "c"
+  }
+  when v == 13 {
+    give "d"
+  }
+  when v == 14 {
+    give "e"
+  }
+  give "f"
+}
+
+// Hex form of `rmd160`.
+make rmd160_hex(msg: list) -> str {
+  give rmd_hex(rmd160(msg))
+}
+
+// Decimal rendering of a number, used by the fixtures.
+make rmd_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when n < 0 {
+    neg = 1
+    v = 0 - n
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(rmd_digit(d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    give concat("-", out)
+  }
+  give out
+}
+
+// One decimal digit as a one-character string.
+make rmd_digit(d: num) -> str {
+  when d == 0 {
+    give "0"
+  }
+  when d == 1 {
+    give "1"
+  }
+  when d == 2 {
+    give "2"
+  }
+  when d == 3 {
+    give "3"
+  }
+  when d == 4 {
+    give "4"
+  }
+  when d == 5 {
+    give "5"
+  }
+  when d == 6 {
+    give "6"
+  }
+  when d == 7 {
+    give "7"
+  }
+  when d == 8 {
+    give "8"
+  }
+  give "9"
+}
