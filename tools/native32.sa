@@ -19987,17 +19987,26 @@ make text_has_dbl_name(text: str, dv: str) -> num {
             while q < n && sx_index(text, q) == 32 { q = q + 1 }
             when q < n && sx_index(text, q) == 91 { give 1 }
           }
-          // A double list FIELD read `p.xs[i]`: the full dotted name
-          // carries the double-list kind in dv, under the struct
-          // variable's own name token.
+          // A double list FIELD read `p.xs[i]` (nested: `bb.inner.xs[i]`):
+          // the full dotted name carries the double-list kind in dv,
+          // under the struct variable's own name token.
           when j < n && sx_index(text, j) == 46 {
-            hold nm2 = ""
-            hold j2 = j + 1
-            while j2 < n && is_name_char(sx_index(text, j2)) == 1 {
-              nm2 = concat(nm2, chr(sx_index(text, j2)))
-              j2 = j2 + 1
+            hold full2 = nm
+            hold j2 = j
+            while j2 < n && sx_index(text, j2) == 46 {
+              hold seg2 = ""
+              hold k2 = j2 + 1
+              while k2 < n && is_name_char(sx_index(text, k2)) == 1 {
+                seg2 = concat(seg2, chr(sx_index(text, k2)))
+                k2 = k2 + 1
+              }
+              when len(seg2) == 0 { j2 = n }
+              otherwise {
+                full2 = concat(concat(full2, "."), seg2)
+                j2 = k2
+              }
             }
-            when len(nm2) > 0 && slot_of(dv, concat(concat(nm, "."), nm2)) == 2 {
+            when slot_of(dv, full2) == 2 {
               hold q2 = j2
               while q2 < n && sx_index(text, q2) == 32 { q2 = q2 + 1 }
               when q2 < n && sx_index(text, q2) == 91 { give 1 }
@@ -20223,6 +20232,67 @@ make dbl_scan_holdlist(line: str, dv: str, sidx: num) -> num {
 // and every `p.xs[i]` read takes the pair path. Positional fields map
 // by position, named fields (`xs: [...]`) by name. Nested struct
 // fields keep the integer path, like the field kinds they already had.
+// Walk one nested struct literal under a dotted prefix (`bb.inner`), marking
+// any list field whose elements carry a double trigger under its full
+// `prefix.field` key -- the same key the recursive emission registers the
+// field under, so arbitrarily deep nesting widens level by level.
+make dbl_scan_struct_expr(expr: str, prefix: str, dv: str, sidx: num) -> num {
+  hold changed = 0
+  when len(expr) < 2 || sx_index(expr, len(expr) - 1) != 125 { give 0 }
+  hold ti = struct_type_index(first_word(expr))
+  when ti < 0 { give 0 }
+  hold brace = 0
+  while brace < len(expr) && sx_index(expr, brace) != 123 { brace = brace + 1 }
+  when brace >= len(expr) { give 0 }
+  hold body = sub(expr, brace + 1, len(expr) - 1)
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold pos = 0
+  hold supplied = 0
+  hold bn = len(body)
+  while pos < bn {
+    hold end = list_element_end(body, pos)
+    hold part = trim(sub(body, pos, end))
+    when len(part) > 0 {
+      hold fnm = first_word(part)
+      hold prest = trim(sub(part, len(fnm), len(part)))
+      hold fidx = supplied
+      hold fexpr = part
+      when starts(prest, ":") == 1 {
+        fidx = slot_of(row, fnm)
+        when fidx >= 0 { fidx = fidx % 32 }
+        fexpr = trim(sub(prest, 1, len(prest)))
+      }
+      when fidx >= 0 && fidx < count {
+        hold fname = struct_field_name(row, fidx)
+        hold full = concat(concat(prefix, "."), fname)
+        when len(fexpr) > 1 && sx_index(fexpr, 0) == 91 && sx_index(fexpr, len(fexpr) - 1) == 93 {
+          when slot_of(dv, full) < 0 {
+            hold lb = sub(fexpr, 1, len(fexpr) - 1)
+            hold ln = len(lb)
+            hold li = 0
+            while li < ln {
+              hold lj = list_element_end(lb, li)
+              hold el = trim(sub(lb, li, lj))
+              when len(el) > 0 && (dbl_expr_is_double(el, dv) == 1 || dbl_elem_wide(el) == 1) {
+                dv = concat(dv, concat(concat("|", full), "=2|"))
+                hold smark = dbl_scope_mark(sidx, full, 2)
+                changed = 1
+              }
+              li = lj + 1
+            }
+          }
+        } otherwise {
+          when dbl_scan_struct_expr(fexpr, full, dv, sidx) == 1 { changed = 1 }
+        }
+      }
+      supplied = supplied + 1
+    }
+    pos = end + 1
+  }
+  give changed
+}
+
 make dbl_scan_structlist(line: str, dv: str, sidx: num) -> num {
   hold changed = 0
   hold nm = ""
@@ -20283,6 +20353,12 @@ make dbl_scan_structlist(line: str, dv: str, sidx: num) -> num {
               li = lj + 1
             }
           }
+        }
+      }
+      when fidx >= 0 && fidx < count {
+        when len(expr) == 0 || sx_index(expr, 0) != 91 {
+          hold fname3 = struct_field_name(row, fidx)
+          when dbl_scan_struct_expr(expr, concat(concat(nm, "."), fname3), dv, sidx) == 1 { changed = 1 }
         }
       }
       supplied = supplied + 1
@@ -20898,6 +20974,105 @@ make fn_reaches(from_fi: num, to_fi: num) -> num {
 // a value the nested evaluation may change, so anything else -- a
 // reaching call behind a non-literal operand, or two reaching calls
 // -- keeps the integer kind.
+// Index of a parameter name in a make's parameter row, or -1. The row is the
+// `|p=0|q=0|` segment stored per make in fn_paramtbl (the same shape
+// body_parm_names parses).
+make dbl_param_index_of(host: num, nm: str) -> num {
+  when host < 0 { give 0 - 1 }
+  hold row = nth_field(fn_paramtbl, host)
+  hold n = len(row)
+  hold idx = 0
+  hold i = 0
+  while i < n {
+    when sx_index(row, i) == 124 {
+      hold j = i + 1
+      hold pname = ""
+      while j < n && sx_index(row, j) != 61 && sx_index(row, j) != 124 {
+        pname = concat(pname, chr(sx_index(row, j)))
+        j = j + 1
+      }
+      when len(pname) > 0 {
+        when string_eq(pname, nm) == 1 { give idx }
+        idx = idx + 1
+      }
+      i = j
+    } otherwise {
+      i = i + 1
+    }
+  }
+  give 0 - 1
+}
+
+// Is argument `aidx` of the call whose name token sits at `callk` exactly the
+// bare name `nm` (wrapping groups aside), and does no argument of that call
+// itself call a make reaching `host`? Both are read off the token stream.
+make dbl_call_arg_ok(toks: str, callk: num, host: num, aidx: num, nm: str) -> num {
+  hold tn = tok_count(toks)
+  hold depth = 0
+  hold argi = 0
+  hold names = 0
+  hold bad = 0
+  hold k = callk + 1
+  while k < tn {
+    hold tk = tok_at(toks, k)
+    hold t0 = sx_index(tk, 0)
+    when string_eq(tk, "(") == 1 || string_eq(tk, "[") == 1 || string_eq(tk, "{") == 1 {
+      depth = depth + 1
+    } otherwise when string_eq(tk, ")") == 1 || string_eq(tk, "]") == 1 || string_eq(tk, "}") == 1 {
+      depth = depth - 1
+      when depth == 0 { k = tn }
+    } otherwise when depth == 1 && string_eq(tk, "o,") == 1 {
+      argi = argi + 1
+    } otherwise {
+      hold iscall = 0
+      when k + 1 < tn && string_eq(tok_at(toks, k + 1), "(") == 1 {
+        iscall = 1
+        hold cfi2 = slot_of(fn_names, sub(tk, 1, len(tk)))
+        when cfi2 >= 0 && fn_reaches(cfi2, host) == 1 { bad = 1 }
+      }
+      when argi == aidx && depth >= 1 {
+        when t0 == 118 && iscall == 0 {
+          names = names + 1
+          when string_eq(sub(tk, 1, len(tk)), nm) == 0 { bad = 1 }
+        } otherwise {
+          bad = 1
+        }
+      }
+    }
+    k = k + 1
+  }
+  when bad == 1 { give 0 }
+  when names != 1 { give 0 }
+  give 1
+}
+
+// Every parameter name materialized before a direct recursive call must be
+// passed back unchanged at its own position, so each nested activation
+// rewrites the pending slot with the identical bits.
+make dbl_pend_ok(toks: str, callk: num, host: num, pend: str) -> num {
+  hold n = len(pend)
+  hold i = 0
+  while i < n {
+    when sx_index(pend, i) == 124 {
+      hold j = i + 1
+      hold nm = ""
+      while j < n && sx_index(pend, j) != 124 {
+        nm = concat(nm, chr(sx_index(pend, j)))
+        j = j + 1
+      }
+      when len(nm) > 0 {
+        hold pidx = dbl_param_index_of(host, nm)
+        when pidx < 0 { give 0 }
+        when dbl_call_arg_ok(toks, callk, host, pidx, nm) == 0 { give 0 }
+      }
+      i = j
+    } otherwise {
+      i = i + 1
+    }
+  }
+  give 1
+}
+
 make dbl_reach_first_ok(text: str, host: num) -> num {
   when host < 0 { give 1 }
   hold toks = tokenize(text)
@@ -20905,6 +21080,7 @@ make dbl_reach_first_ok(text: str, host: num) -> num {
   hold tn = tok_count(toks)
   hold firstfree = 1
   hold cleanlit = 1
+  hold pend = ""
   hold k = 0
   while k < tn {
     hold tk = tok_at(toks, k)
@@ -20914,10 +21090,30 @@ make dbl_reach_first_ok(text: str, host: num) -> num {
       hold cfi = slot_of(fn_names, nm)
       when cfi >= 0 && fn_reaches(cfi, host) == 1 {
         when firstfree == 0 && cleanlit == 0 { give 0 }
+        // Materialized parameter operands stay safe on a DIRECT recursive
+        // call when the call passes each back unchanged at its position
+        // (`give k * rec(k, n - 1)`): every nested activation rewrites the
+        // pending slot with the same parameter bits. Any other reaching
+        // call behind a pending parameter stays integer.
+        when firstfree == 0 && len(pend) > 0 {
+          when cfi != host { give 0 }
+          when dbl_pend_ok(toks, k, host, pend) == 0 { give 0 }
+        }
       }
       firstfree = 0
       cleanlit = 0
-    } otherwise when t0 == 118 || t0 == 108 {
+    } otherwise when t0 == 118 {
+      firstfree = 0
+      // A bare parameter name materializes this activation's own frame
+      // value; a direct recursive call that passes it back unchanged
+      // rewrites the identical bits (checked at the call token).
+      hold vnm = sub(tk, 1, len(tk))
+      when dbl_param_index_of(host, vnm) >= 0 {
+        pend = concat(pend, concat(concat("|", vnm), "|"))
+      } otherwise {
+        cleanlit = 0
+      }
+    } otherwise when t0 == 108 {
       firstfree = 0
       cleanlit = 0
     } otherwise when t0 == 100 || t0 == 110 {

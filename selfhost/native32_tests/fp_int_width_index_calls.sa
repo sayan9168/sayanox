@@ -55,3 +55,10 @@ make recp(n: num) -> num {
   give 2 * recp(n - 1)
 }
 show recp(40)
+make recpp(k: num, n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give k * recpp(k, n - 1)
+}
+show recpp(2, 40)

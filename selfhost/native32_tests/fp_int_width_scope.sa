@@ -42,8 +42,23 @@ make callee(n: num) -> num {
   give host(n - 1) + 1
 }
 show host(2)
-struct A { xs }
-struct B { inner }
-hold a2 = 46341
-hold bb = B { A { [a2 * a2] } }
-show bb.inner.xs[0]
+make recm(k: num, n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give k * recm(k + 1, n - 1)
+}
+show recm(2, 40)
+make evenp(k: num, n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give k * oddp(k, n - 1)
+}
+make oddp(k: num, n: num) -> num {
+  when n <= 0 {
+    give 1
+  }
+  give k * evenp(k, n - 1)
+}
+show evenp(2, 40)

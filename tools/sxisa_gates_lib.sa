@@ -887,7 +887,7 @@ make xc_containers(d: str, arch: str) -> num {
   // (fp_int_width_call_give, wired through the store checker below), as do
   // the scalar/direct and eligible make-return cases above.
   hold iw_scope_size = 22868
-  when string_eq(arch, "i386") == 1 { iw_scope_size = 8516 }
+  when string_eq(arch, "i386") == 1 { iw_scope_size = 8500 }
   when string_eq(arch, "riscv64") == 1 { iw_scope_size = 25256 }
   hold iw_scope = xc_native_width_boundary("fp_int_width_scope", "fp-int-width-scope", iw_scope_size, d, arch, can_run)
   hold iw_cg_size = 22868
@@ -930,14 +930,13 @@ make xc_containers(d: str, arch: str) -> num {
   // (fp_int_width_index_calls); the non-first recursive shape stays
   // pinned in fp_int_width_scope above.
   hold iw_index_size = 22868
-  when string_eq(arch, "i386") == 1 { iw_index_size = 9079 }
+  when string_eq(arch, "i386") == 1 { iw_index_size = 9119 }
   when string_eq(arch, "riscv64") == 1 { iw_index_size = 25256 }
   hold iw_index = xc_native_width_store("fp_int_width_index_calls", "fp-int-width-index-calls", iw_index_size, d, arch, can_run)
   // A struct's list field widens the same way when an element carries a
-  // double trigger (fp_int_width_struct_list); nested fields stay pinned
-  // in fp_int_width_scope above.
+  // double trigger (fp_int_width_struct_list), at any nesting depth.
   hold iw_struct_size = 22868
-  when string_eq(arch, "i386") == 1 { iw_struct_size = 8712 }
+  when string_eq(arch, "i386") == 1 { iw_struct_size = 8988 }
   when string_eq(arch, "riscv64") == 1 { iw_struct_size = 25256 }
   hold iw_struct = xc_native_width_store("fp_int_width_struct_list", "fp-int-width-struct-list", iw_struct_size, d, arch, can_run)
 
