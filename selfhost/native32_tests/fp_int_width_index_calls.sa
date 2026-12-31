@@ -8,8 +8,11 @@
 // (nothing is pending while it runs). The same call behind a pending
 // operand stays 32-bit (fp_int_width_scope.sa); a literal prefix
 // before the reaching call publishes double too (a re-entrant
-// evaluation rewrites the identical literal bits), and `exit(...)`
-// contexts widen the same way (fp_int_width_exit.sa).
+// evaluation rewrites the identical literal bits), as does a parameter
+// operand a direct recursive call passes back unchanged at its own
+// position, and a held variable bound once to a numeric literal
+// (fp_int_width_held_literal.sa), and `exit(...)` contexts widen the
+// same way (fp_int_width_exit.sa).
 make big(n: num) -> num {
   give n * n
 }

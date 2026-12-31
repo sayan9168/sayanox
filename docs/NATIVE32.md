@@ -988,6 +988,19 @@ compiler slice, not a claim of complete language or ABI coverage.
   nested forms (i386 8988) and `fp_int_width_index_calls.sa` the
   invariant-parameter pin (i386 9119). See
   [the gate log](gate-logs/2026-12-31-r02-int-width-nested-params.md).
+- **Run-time integer width, held-literal recursive prefixes
+  (2026-12-31, all three targets).** A variable bound once by a
+  top-level `hold k = <number literal>` and never assigned anywhere
+  in the body prefixes a reaching call exactly like a literal
+  operand (`dbl_held_literal` proves the single literal binding from
+  the body text): every activation materializes the identical bits
+  into the pending slot, so recursive and mutually recursive gives
+  behind it publish double. A computed hold or a reassigned one
+  keeps the integer kind (pinned in `fp_int_width_scope.sa`).
+  `fp_int_width_held_literal.sa` checks direct, mutual and decimal
+  held-literal prefixes against the C oracle on all three targets
+  (i386 8632). See
+  [the gate log](gate-logs/2026-12-31-r02-int-width-held-literal.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

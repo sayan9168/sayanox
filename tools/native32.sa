@@ -21073,6 +21073,67 @@ make dbl_pend_ok(toks: str, callk: num, host: num, pend: str) -> num {
   give 1
 }
 
+// Is `nm` a numeric local of `host` bound exactly once by a top-level
+// `hold nm = <number literal>` and never assigned anywhere in the body?
+// Every activation then materializes the identical literal bits for it, so
+// a reaching call behind it is as safe as one behind a literal operand.
+make dbl_held_literal(host: num, nm: str) -> num {
+  when host < 0 { give 0 }
+  hold body = nth_part(fn_bodytbl, host)
+  hold n = len(body)
+  hold pos = 0
+  hold depth = 0
+  hold found = 0
+  hold bad = 0
+  hold hpfx = concat("hold ", nm)
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(body, pos) != 10 {
+      raw = concat(raw, chr(sx_index(body, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    hold ishold = 0
+    when starts(line, hpfx) == 1 && len(line) > len(hpfx) {
+      hold ac = sx_index(line, len(hpfx))
+      when ac == 32 || ac == 61 { ishold = 1 }
+    }
+    when ishold == 1 {
+      when depth != 0 { bad = 1 }
+      when found == 1 { bad = 1 }
+      hold rest = trim(sub(line, len(hpfx), len(line)))
+      when starts(rest, "=") == 0 || starts(rest, "==") == 1 { bad = 1 }
+      otherwise {
+        hold rhs = trim(sub(rest, 1, len(rest)))
+        hold rn = len(rhs)
+        hold ri = 0
+        hold digits = 0
+        hold dots = 0
+        when ri < rn && sx_index(rhs, ri) == 45 { ri = ri + 1 }
+        while ri < rn {
+          hold rc = sx_index(rhs, ri)
+          when rc >= 48 && rc <= 57 { digits = digits + 1 }
+          otherwise when rc == 46 && dots == 0 { dots = 1 }
+          otherwise { digits = 0 - 1 }
+          ri = ri + 1
+        }
+        when digits <= 0 { bad = 1 }
+        otherwise { found = 1 }
+      }
+    } otherwise when starts(line, nm) == 1 && len(line) > len(nm) {
+      hold bc = sx_index(line, len(nm))
+      when bc == 32 || bc == 61 {
+        hold rest2 = trim(sub(line, len(nm), len(line)))
+        when starts(rest2, "=") == 1 && starts(rest2, "==") == 0 { bad = 1 }
+      }
+    }
+    depth = depth + brace_delta(raw)
+  }
+  when found == 1 && bad == 0 { give 1 }
+  give 0
+}
+
 make dbl_reach_first_ok(text: str, host: num) -> num {
   when host < 0 { give 1 }
   hold toks = tokenize(text)
@@ -21111,7 +21172,9 @@ make dbl_reach_first_ok(text: str, host: num) -> num {
       when dbl_param_index_of(host, vnm) >= 0 {
         pend = concat(pend, concat(concat("|", vnm), "|"))
       } otherwise {
-        cleanlit = 0
+        // A local bound once to a numeric literal materializes the same
+        // bits in every activation, so it keeps the clean prefix too.
+        when dbl_held_literal(host, vnm) == 0 { cleanlit = 0 }
       }
     } otherwise when t0 == 108 {
       firstfree = 0
