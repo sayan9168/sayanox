@@ -1,0 +1,195 @@
+// stdlib/hmac_sha512.sa -- HMAC (RFC 2104) over SHA-512 and SHA-384, prefix
+// `hmac_*`. Reuses the 64-bit limb SHA-512 of `stdlib/sha512.sa`.
+//
+// API:
+//   * hmac_sha512(key, msg) / hmac_sha512_hex(key, msg) -> 64 bytes / 128 hex.
+//   * hmac_sha384(key, msg) / hmac_sha384_hex(key, msg) -> 48 bytes / 96 hex.
+//   * hmac512_block() -> 128, the SHA-512/SHA-384 block size.
+//   * hmac512_pad(key, block, use384), hmac512_mask(padded, byte), hmac512_cat(a, b),
+//     hmac512_bytes_ok(bs), hmac512_ct_eq(a, b), hmac512_istr(n).
+//
+// A key longer than the block is replaced by its hash and then zero padded,
+// exactly as RFC 2104 requires; the inner and outer pads are the standard
+// 0x36 / 0x5c masks.
+//
+// Scope, honestly: HMAC only. No HKDF (see stdlib/hkdf.sa), no key storage or
+// key policy, no randomness, no streaming/incremental API, no I/O and no
+// constant-time claim beyond the accumulated comparison in hmac512_ct_eq.
+// A key that is not a list of 0..255 values returns [].
+
+use "stdlib/sha512.sa"
+
+// 1 when every value is a byte.
+make hmac512_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    when b < 0 {
+      give 0
+    }
+    when b > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The key, hashed when longer than the block, then zero padded to `block`.
+make hmac512_pad(key: list, block: num, use384: num) -> list {
+  hold k = key
+  when len(key) > block {
+    // A key longer than the block is replaced by its own hash: SHA-384 for
+    // the 384-bit variant, SHA-512 otherwise.
+    when use384 == 1 {
+      k = sha512_384(key)
+    } otherwise {
+      k = sha512(key)
+    }
+  }
+  hold out = []
+  hold i = 0
+  while i < len(k) {
+    out = push(out, k[i])
+    i = i + 1
+  }
+  while len(out) < block {
+    out = push(out, 0)
+  }
+  give out
+}
+
+// XOR every byte with a constant (ipad = 0x36, opad = 0x5c).
+make hmac512_mask(padded: list, byte: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(padded) {
+    hold b = padded[i]
+    hold lo = b % 2
+    hold hi = (b - lo) / 2
+    hold mlo = byte % 2
+    hold mhi = (byte - mlo) / 2
+    // byte-wise xor without the bit builtins: rebuild from the half bits.
+    hold out = push(out, hmac512_xor8(b, byte))
+    i = i + 1
+  }
+  give out
+}
+
+// xor of two bytes, arithmetically.
+make hmac512_xor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Concatenation of two byte lists.
+make hmac512_cat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  hold j = 0
+  while j < len(b) {
+    out = push(out, b[j])
+    j = j + 1
+  }
+  give out
+}
+
+// One HMAC instantiation over a 128-byte block with the given digest.
+make hmac512_raw(key: list, msg: list, use384: num) -> list {
+  when hmac512_bytes_ok(key) == 0 {
+    give []
+  }
+  when hmac512_bytes_ok(msg) == 0 {
+    give []
+  }
+  hold block = 128
+  hold padded = hmac512_pad(key, block, use384)
+  hold inner_pad = hmac512_mask(padded, 54)
+  hold outer_pad = hmac512_mask(padded, 92)
+  hold inner = hmac512_cat(inner_pad, msg)
+  // SHA-384 has its own IV, so the inner hash has to use it too.
+  when use384 == 1 {
+    hold ih384 = sha512_384(inner)
+    hold outer384 = hmac512_cat(outer_pad, ih384)
+    give sha512_384(outer384)
+  }
+  hold ih = sha512(inner)
+  hold outer = hmac512_cat(outer_pad, ih)
+  give sha512(outer)
+}
+
+// HMAC-SHA512 tag.
+make hmac_sha512(key: list, msg: list) -> list {
+  give hmac512_raw(key, msg, 0)
+}
+
+// HMAC-SHA384 tag.
+make hmac_sha384(key: list, msg: list) -> list {
+  give hmac512_raw(key, msg, 1)
+}
+
+make hmac_sha512_hex(key: list, msg: list) -> str {
+  give sha512_hex(hmac_sha512(key, msg))
+}
+
+make hmac_sha384_hex(key: list, msg: list) -> str {
+  give sha512_hex(hmac_sha384(key, msg))
+}
+
+// 1 when two tags are equal, without returning at the first mismatch.
+make hmac512_ct_eq(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold acc = 0
+  hold i = 0
+  while i < len(a) {
+    hold d = a[i] - b[i]
+    when d < 0 {
+      hold d = 0 - d
+    }
+    acc = acc + d
+    i = i + 1
+  }
+  when acc == 0 {
+    give 1
+  }
+  give 0
+}
+
+make hmac512_block() -> num {
+  give 128
+}
+
+make hmac512_istr(n: num) -> str {
+  hold out = ""
+  hold v = n
+  when v == 0 {
+    give "0"
+  }
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}

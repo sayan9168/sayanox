@@ -1,0 +1,98 @@
+// Self-host test: stdlib/base58.sa (Base58, Base58Check and base64url).
+// Every pin was produced by an independent Python base58 implementation and `base64.urlsafe_b64encode`.
+use "stdlib/base58.sa"
+
+make t_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make t_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make t_rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), b58_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+make t_bytes(n: num, mul: num, add: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, (i * mul + add) % 256)
+    i = i + 1
+  }
+  give out
+}
+
+make t_repeat(n: num, b: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, b)
+    i = i + 1
+  }
+  give out
+}
+
+hold fails = 0
+fails = fails + t_rep("enc.zero", t_str(b58_encode([0]), "1"))
+fails = fails + t_rep("dec.zero", t_str(b58_hex(b58_decode("1")), "00"))
+fails = fails + t_rep("enc.zeros3", t_str(b58_encode([0, 0, 0]), "111"))
+fails = fails + t_rep("dec.zeros3", t_str(b58_hex(b58_decode("111")), "000000"))
+fails = fails + t_rep("enc.one", t_str(b58_encode([1]), "2"))
+fails = fails + t_rep("dec.one", t_str(b58_hex(b58_decode("2")), "01"))
+fails = fails + t_rep("enc.abc", t_str(b58_encode([97, 98, 99]), "ZiCa"))
+fails = fails + t_rep("dec.abc", t_str(b58_hex(b58_decode("ZiCa")), "616263"))
+fails = fails + t_rep("enc.lead0", t_str(b58_encode([0, 0, 1, 2, 3]), "11Ldp"))
+fails = fails + t_rep("dec.lead0", t_str(b58_hex(b58_decode("11Ldp")), "0000010203"))
+fails = fails + t_rep("enc.addr", t_str(b58_encode([0, 1, 9, 102, 119, 96, 6, 149, 61, 85, 103, 67, 158, 94, 57, 248, 106, 13, 39, 59, 238]), "1qb3y62fmEEVTPySXPQ77WXok6H"))
+fails = fails + t_rep("dec.addr", t_str(b58_hex(b58_decode("1qb3y62fmEEVTPySXPQ77WXok6H")), "00010966776006953d5567439e5e39f86a0d273bee"))
+fails = fails + t_rep("enc.long", t_str(b58_encode([3, 20, 37, 54, 71, 88, 105, 122, 139, 156, 173, 190, 207, 224, 241, 2, 19, 36, 53, 70, 87, 104, 121, 138, 155, 172, 189, 206, 223, 240, 1, 18, 35, 52, 69, 86, 103, 120, 137, 154]), "9sbmduMpSkxMwojnVfxyM5n5uaYdGUjzNerWPKGfoqEZKmBNNB74dP"))
+fails = fails + t_rep("dec.long", t_str(b58_hex(b58_decode("9sbmduMpSkxMwojnVfxyM5n5uaYdGUjzNerWPKGfoqEZKmBNNB74dP")), "031425364758697a8b9cadbecfe0f102132435465768798a9bacbdcedff00112233445566778899a"))
+fails = fails + t_rep("check.enc", t_str(b58check_encode([0, 1, 9, 102, 119, 96, 6, 149, 61, 85, 103, 67, 158, 94, 57, 248, 106, 13, 39, 59, 238]), "16UwLL9Risc3QfPqBUvKofHmBQ7wMtjvM"))
+fails = fails + t_rep("check.dec", t_str(b58_hex(b58check_decode("16UwLL9Risc3QfPqBUvKofHmBQ7wMtjvM")), "00010966776006953d5567439e5e39f86a0d273bee"))
+fails = fails + t_rep("check.bad", t_eq(len(b58check_decode("16UwLL9Risc3QfPqBUvKofHmBQ7wMtjv2")), 0))
+fails = fails + t_rep("dec.invalid", t_eq(len(b58_decode("0OIl")), 0))
+fails = fails + t_rep("dec.empty", t_eq(len(b58_decode("")), 0))
+fails = fails + t_rep("enc.empty", t_str(b58_encode([]), ""))
+fails = fails + t_rep("alpha", t_str(b58_alphabet(), "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"))
+fails = fails + t_rep("istr", t_str(b58_istr(4321), "4321"))
+fails = fails + t_rep("b64u.empty", t_str(b64u_encode([]), ""))
+fails = fails + t_rep("b64ud.empty", t_str(b58_hex(b64u_decode("")), ""))
+fails = fails + t_rep("b64u.one", t_str(b64u_encode([49]), "MQ"))
+fails = fails + t_rep("b64ud.one", t_str(b58_hex(b64u_decode("MQ")), "31"))
+fails = fails + t_rep("b64u.two", t_str(b64u_encode([97, 98]), "YWI"))
+fails = fails + t_rep("b64ud.two", t_str(b58_hex(b64u_decode("YWI")), "6162"))
+fails = fails + t_rep("b64u.three", t_str(b64u_encode([97, 98, 99]), "YWJj"))
+fails = fails + t_rep("b64ud.three", t_str(b58_hex(b64u_decode("YWJj")), "616263"))
+fails = fails + t_rep("b64u.zeros", t_str(b64u_encode([0, 0, 0]), "AAAA"))
+fails = fails + t_rep("b64ud.zeros", t_str(b58_hex(b64u_decode("AAAA")), "000000"))
+fails = fails + t_rep("b64u.long", t_str(b64u_encode([3, 20, 37, 54, 71, 88, 105, 122, 139, 156, 173, 190, 207, 224, 241, 2, 19, 36, 53, 70, 87, 104, 121, 138, 155, 172, 189, 206, 223, 240, 1, 18, 35, 52, 69, 86, 103, 120, 137, 154]), "AxQlNkdYaXqLnK2-z-DxAhMkNUZXaHmKm6y9zt_wARIjNEVWZ3iJmg"))
+fails = fails + t_rep("b64ud.long", t_str(b58_hex(b64u_decode("AxQlNkdYaXqLnK2-z-DxAhMkNUZXaHmKm6y9zt_wARIjNEVWZ3iJmg")), "031425364758697a8b9cadbecfe0f102132435465768798a9bacbdcedff00112233445566778899a"))
+fails = fails + t_rep("b64u.bad", t_eq(len(b64u_decode("a+b/")), 0))
+fails = fails + t_rep("b64u.badlen", t_eq(len(b64u_decode("aaaaa")), 0))
+show "DUMPB58"
+show b58_encode(t_bytes(25, 7, 1))
+show "DUMPB58CHECK"
+show b58check_encode(t_bytes(21, 3, 0))
+
+when fails == 0 {
+  show "base58-done"
+}

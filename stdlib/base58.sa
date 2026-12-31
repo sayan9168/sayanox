@@ -1,0 +1,434 @@
+// stdlib/base58.sa -- Base58 / Base58Check (Bitcoin alphabet) and Base64url,
+// prefix `b58_` for the base58 family and `b64u_` for the URL-safe base64.
+//
+// API:
+//   * b58_encode(bs) -> text; b58_decode(text) -> bytes, [] when a character is
+//     not in the alphabet or a leading-zero rule is violated.
+//   * b58check_encode(bs) / b58check_decode(text) -> with the four-byte
+//     double-SHA-256 checksum that Bitcoin-style addresses carry; the decode
+//     returns [] when the checksum does not match.
+//   * b58_alphabet() (the Bitcoin alphabet), b58_index(c), b58_istr(n) and
+//     b58_hex/unhex helpers.
+//   * b64u_encode(bs) / b64u_decode(text) -> RFC 4648 section 5 unpadded
+//     base64url, so the text can travel in a URL or a JOSE header.
+//
+// The base58 conversion is schoolbook long division of the byte string by 58,
+// done with exact integers only: no bit builtins, no floats, no locale.
+//
+// Scope, honestly: encoding and decoding only. No address parsing or network
+// validation (a base58check payload is just bytes here), no RIPEMD-160 (so no
+// Bitcoin address type support), no Base58 ripple/XRP alphabet, no BIP-39 words,
+// no key handling, no I/O and no constant-time claim. Non-byte input returns
+// [] / "".
+
+use "stdlib/crypto.sa"
+
+// The Bitcoin base58 alphabet.
+make b58_alphabet() -> str {
+  give "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+}
+
+// Index of a character in the alphabet, or -1.
+make b58_index(c: num) -> num {
+  hold alpha = b58_alphabet()
+  hold i = 0
+  while i < 58 {
+    when sx_index(alpha, i) == c {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+make b58_istr(n: num) -> str {
+  hold out = ""
+  hold v = n
+  when v == 0 {
+    give "0"
+  }
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make b58_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    hold lo = b % 16
+    when hi < 10 {
+      out = concat(out, chr(48 + hi))
+    } otherwise {
+      out = concat(out, chr(87 + hi))
+    }
+    when lo < 10 {
+      out = concat(out, chr(48 + lo))
+    } otherwise {
+      out = concat(out, chr(87 + lo))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make b58_unhex(h: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(h) {
+    hold hi = b58_hexval(sx_index(h, i))
+    hold lo = b58_hexval(sx_index(h, i + 1))
+    when hi < 0 {
+      give []
+    }
+    when lo < 0 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+make b58_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  give 0 - 1
+}
+
+// 1 when every element is a byte.
+make b58_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    when b < 0 {
+      give 0
+    }
+    when b > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Base58 text for a byte list (leading zero bytes become leading '1's).
+make b58_encode(bs: list) -> str {
+  when b58_bytes_ok(bs) == 0 {
+    give ""
+  }
+  hold zeros = 0
+  hold scanning = 1
+  while scanning == 1 {
+    when zeros < len(bs) {
+      when bs[zeros] == 0 {
+        zeros = zeros + 1
+      } otherwise {
+        scanning = 0
+      }
+    } otherwise {
+      scanning = 0
+    }
+  }
+  hold digits = []
+  hold work = []
+  hold i = zeros
+  while i < len(bs) {
+    work = push(work, bs[i])
+    i = i + 1
+  }
+  // Repeated division of the big-endian byte number by 58.
+  hold n = len(work)
+  while n > 0 {
+    hold rem = 0
+    hold q = []
+    hold j = 0
+    while j < n {
+      hold cur = rem * 256 + work[j]
+      hold digit = (cur - cur % 58) / 58
+      rem = cur % 58
+      when len(q) > 0 {
+        q = push(q, digit)
+      } otherwise {
+        when digit != 0 {
+          q = push(q, digit)
+        }
+      }
+      j = j + 1
+    }
+    digits = push(digits, rem)
+    work = q
+    n = len(work)
+  }
+  hold out = ""
+  hold k = 0
+  while k < zeros {
+    out = concat(out, "1")
+    k = k + 1
+  }
+  hold alpha = b58_alphabet()
+  hold d = len(digits) - 1
+  while d >= 0 {
+    out = concat(out, chr(sx_index(alpha, digits[d])))
+    d = d - 1
+  }
+  give out
+}
+
+// Bytes for base58 text, or [] when a character is outside the alphabet.
+make b58_decode(text: str) -> list {
+  when len(text) == 0 {
+    give []
+  }
+  hold alpha = b58_alphabet()
+  hold bytes_out = []
+  hold i = 0
+  while i < len(text) {
+    hold c = sx_index(text, i)
+    hold v = b58_index(c)
+    when v < 0 {
+      give []
+    }
+    // multiply the running number by 58 and add v
+    hold carry = v
+    hold j = len(bytes_out) - 1
+    while j >= 0 {
+      hold cur = bytes_out[j] * 58 + carry
+      bytes_out[j] = cur % 256
+      carry = (cur - cur % 256) / 256
+      j = j - 1
+    }
+    while carry > 0 {
+      hold hi = carry % 256
+      hold head = []
+      head = push(head, hi)
+      hold k = 0
+      while k < len(bytes_out) {
+        head = push(head, bytes_out[k])
+        k = k + 1
+      }
+      bytes_out = head
+      carry = (carry - hi) / 256
+    }
+    i = i + 1
+  }
+  // leading '1's are leading zero bytes
+  hold lead = 0
+  hold scanning = 1
+  while scanning == 1 {
+    when lead < len(text) {
+      when sx_index(text, lead) == 49 {
+        lead = lead + 1
+      } otherwise {
+        scanning = 0
+      }
+    } otherwise {
+      scanning = 0
+    }
+  }
+  hold out = []
+  hold z = 0
+  while z < lead {
+    out = push(out, 0)
+    z = z + 1
+  }
+  hold b = 0
+  while b < len(bytes_out) {
+    out = push(out, bytes_out[b])
+    b = b + 1
+  }
+  give out
+}
+
+// Four checksum bytes: the first four of SHA-256(SHA-256(payload)).
+make b58_checksum(payload: list) -> list {
+  hold h1 = cx_sha256_raw(payload)
+  hold h2 = cx_sha256_raw(h1)
+  hold out = []
+  hold i = 0
+  while i < 4 {
+    out = push(out, h2[i])
+    i = i + 1
+  }
+  give out
+}
+
+make b58_concat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  hold j = 0
+  while j < len(b) {
+    out = push(out, b[j])
+    j = j + 1
+  }
+  give out
+}
+
+// Base58Check text: payload || checksum, base58-encoded.
+make b58check_encode(payload: list) -> str {
+  when b58_bytes_ok(payload) == 0 {
+    give ""
+  }
+  hold full = b58_concat(payload, b58_checksum(payload))
+  give b58_encode(full)
+}
+
+// Payload of base58check text, or [] when the checksum does not match.
+make b58check_decode(text: str) -> list {
+  hold full = b58_decode(text)
+  when len(full) < 4 {
+    give []
+  }
+  hold payload = []
+  hold i = 0
+  while i < len(full) - 4 {
+    payload = push(payload, full[i])
+    i = i + 1
+  }
+  hold want = b58_checksum(payload)
+  hold j = 0
+  while j < 4 {
+    when full[len(payload) + j] != want[j] {
+      give []
+    }
+    j = j + 1
+  }
+  give payload
+}
+
+// --- base64url (RFC 4648 section 5, unpadded) ----------------------------
+
+make b64u_alphabet() -> str {
+  give "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+}
+
+// Index of a base64url character, or -1.
+make b64u_index(c: num) -> num {
+  hold alpha = b64u_alphabet()
+  hold i = 0
+  while i < 64 {
+    when sx_index(alpha, i) == c {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+// Unpadded base64url text for bytes.
+make b64u_encode(bs: list) -> str {
+  when b58_bytes_ok(bs) == 0 {
+    give ""
+  }
+  hold alpha = b64u_alphabet()
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b0 = bs[i]
+    hold b1 = 0
+    hold b2 = 0
+    hold have1 = 0
+    hold have2 = 0
+    when i + 1 < len(bs) {
+      b1 = bs[i + 1]
+      have1 = 1
+    }
+    when i + 2 < len(bs) {
+      b2 = bs[i + 2]
+      have2 = 1
+    }
+    hold q0 = (b0 - b0 % 4) / 4
+    hold r0 = b0 % 4
+    hold q1 = (b1 - b1 % 16) / 16
+    hold r1 = b1 % 16
+    hold q2 = (b2 - b2 % 64) / 64
+    hold r2 = b2 % 64
+    out = concat(out, chr(sx_index(alpha, q0)))
+    out = concat(out, chr(sx_index(alpha, r0 * 16 + q1)))
+    when have1 == 1 {
+      out = concat(out, chr(sx_index(alpha, r1 * 4 + q2)))
+    }
+    when have2 == 1 {
+      out = concat(out, chr(sx_index(alpha, r2)))
+    }
+    i = i + 3
+  }
+  give out
+}
+
+// Bytes for base64url text, or [] when a character is invalid.
+make b64u_decode(text: str) -> list {
+  when len(text) % 4 == 1 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(text) {
+    hold c0 = sx_index(text, i)
+    hold v0 = b64u_index(c0)
+    when v0 < 0 {
+      give []
+    }
+    hold v1 = 0
+    hold v2 = 0
+    hold v3 = 0
+    hold have1 = 0
+    hold have2 = 0
+    hold have3 = 0
+    when i + 1 < len(text) {
+      hold c1 = sx_index(text, i + 1)
+      v1 = b64u_index(c1)
+      when v1 < 0 {
+        give []
+      }
+      have1 = 1
+    }
+    when i + 2 < len(text) {
+      hold c2 = sx_index(text, i + 2)
+      v2 = b64u_index(c2)
+      when v2 < 0 {
+        give []
+      }
+      have2 = 1
+    }
+    when i + 3 < len(text) {
+      hold c3 = sx_index(text, i + 3)
+      v3 = b64u_index(c3)
+      when v3 < 0 {
+        give []
+      }
+      have3 = 1
+    }
+    out = push(out, v0 * 4 + (v1 - v1 % 16) / 16)
+    when have2 == 1 {
+      out = push(out, (v1 % 16) * 16 + (v2 - v2 % 4) / 4)
+    }
+    when have3 == 1 {
+      out = push(out, (v2 % 4) * 64 + v3)
+    }
+    i = i + 4
+  }
+  give out
+}

@@ -1,0 +1,555 @@
+// stdlib/blake2.sa -- BLAKE2b and BLAKE2s (RFC 7693), prefix `blake2_`.
+//
+// API:
+//   * blake2b(data) / blake2b_hex(data) -> 64-byte digest of a byte list.
+//   * blake2s(data) / blake2s_hex(data) -> 32-byte digest.
+//   * blake2b_keyed(key, data) / blake2s_keyed(key, data) -> the keyed variants
+//     (key up to 64 / 32 bytes).
+//   * blake2b_out(data, out_len) / blake2s_out(data, out_len) -> truncated
+//     digests of 1..64 / 1..32 bytes, as the RFC's parameter block allows.
+//   * The 64-bit word helpers are shared with stdlib/sha512.sa
+//     (sha512_add64, sha512_xor64, sha512_rotr64); the 32-bit ones come from
+//     the local blake2_add32 / blake2_rotr32 / blake2_xor32.
+//
+// Words are held as 32-bit halves in flat [hi, lo] pairs, so every product and
+// sum stays inside the exact-integer window on every backend, seed-min
+// included. No bit builtins are used anywhere (seed-min refuses them).
+//
+// Scope, honestly: BLAKE2b and BLAKE2s only. No BLAKE3, no tree/parallel
+// hashing modes, no streaming or incremental API, no HMAC construction (use
+// the keyed mode), no salt/personalisation parameters, no I/O and no
+// constant-time claim.
+
+use "stdlib/sha512.sa"
+
+make blake2_istr(n: num) -> str {
+  hold out = ""
+  hold v = n
+  when v == 0 {
+    give "0"
+  }
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make blake2_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    hold lo = b % 16
+    when hi < 10 {
+      out = concat(out, chr(48 + hi))
+    } otherwise {
+      out = concat(out, chr(87 + hi))
+    }
+    when lo < 10 {
+      out = concat(out, chr(48 + lo))
+    } otherwise {
+      out = concat(out, chr(87 + lo))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make blake2_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// --- shared little helpers ------------------------------------------------
+
+make blake2_add32(a: num, b: num) -> num {
+  give (a + b) % 4294967296
+}
+
+make blake2_xor32(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Rotate a 32-bit word right by n bits (0 < n < 32).
+make blake2_rotr32(a: num, n: num) -> num {
+  hold p = sha512_pow2(n)
+  hold q = sha512_pow2(32 - n)
+  hold hi = (a - a % p) / p
+  hold lo = (a % p) * q
+  give (hi + lo) % 4294967296
+}
+
+// 2^n, exposed so callers of the 32-bit helpers do not need sha512 internals.
+make blake2_pow2(n: num) -> num {
+  give sha512_pow2(n)
+}
+
+// --- BLAKE2b (64-bit words as [hi, lo]) -----------------------------------
+
+// The BLAKE2b IV.
+make blake2b_iv() -> list {
+  give [1779033703, 4089235720, 3144134277, 2227873595, 1013904242, 4271175723, 2773480762, 1595750129, 1359893119, 2917565137, 2600822924, 725511199, 528734635, 4215389547, 1541459225, 327033209]
+}
+
+// The BLAKE2b sigma permutation (10 rows of 16).
+make blake2b_sigma() -> list {
+  give [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3, 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4, 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8, 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13, 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9, 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11, 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10, 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5, 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
+}
+
+// The BLAKE2b G mixing function on the working vector v (32 nums) and message
+// words m (32 nums), indices a..d and message indices x, y.
+make blake2b_g(v: list, m: list, a: num, b: num, c: num, d: num, x: num, y: num) -> list {
+  hold va = sha512_get64(v, a)
+  hold vb = sha512_get64(v, b)
+  hold vc = sha512_get64(v, c)
+  hold vd = sha512_get64(v, d)
+  hold mx = sha512_get64(m, x)
+  hold my = sha512_get64(m, y)
+
+  hold va2 = sha512_add64(sha512_add64(va, vb), mx)
+  hold vd1 = sha512_rotr64(sha512_xor64(vd, va2), 32)
+  hold vc2 = sha512_add64(vc, vd1)
+  hold vb1 = sha512_rotr64(sha512_xor64(vb, vc2), 24)
+  hold va3 = sha512_add64(sha512_add64(va2, vb1), my)
+  hold vd2 = sha512_rotr64(sha512_xor64(vd1, va3), 16)
+  hold vc3 = sha512_add64(vc2, vd2)
+  hold vb2 = sha512_rotr64(sha512_xor64(vb1, vc3), 63)
+
+  hold out = blake2_slice(v, 0, len(v))
+  out = blake2_put64(out, a, va3)
+  out = blake2_put64(out, b, vb2)
+  out = blake2_put64(out, c, vc3)
+  out = blake2_put64(out, d, vd2)
+  give out
+}
+
+make blake2_put64(bs: list, i: num, w: list) -> list {
+  hold out = blake2_slice(bs, 0, len(bs))
+  out[2 * i] = w[0]
+  out[2 * i + 1] = w[1]
+  give out
+}
+
+// One BLAKE2b compression of a 128-byte block.
+make blake2b_compress(h: list, block: list, t_lo: num, t_hi: num, last: num, out_len: num) -> list {
+  hold iv = blake2b_iv()
+  hold v = blake2_slice(h, 0, 16)
+  hold i = 0
+  while i < 16 {
+    v = push(v, iv[i])
+    i = i + 1
+  }
+  // v[12] ^= t_lo, v[13] ^= t_hi, v[14] ^= 0xffff...ff when final
+  hold v24 = sha512_get64(v, 12)
+  hold tlo = sha512_mk64(0, t_lo)
+  hold nhi = sha512_xor64(v24, tlo)
+  v = blake2_put64(v, 12, nhi)
+  hold v26 = sha512_get64(v, 13)
+  hold thi = sha512_mk64(0, t_hi)
+  hold nhi2 = sha512_xor64(v26, thi)
+  v = blake2_put64(v, 13, nhi2)
+  when last == 1 {
+    hold v28 = sha512_get64(v, 14)
+    hold ff = sha512_mk64(4294967295, 4294967295)
+    hold nhi3 = sha512_xor64(v28, ff)
+    v = blake2_put64(v, 14, nhi3)
+  }
+
+  // Message words m[0..15] as [hi, lo] pairs, little endian.
+  hold m = []
+  hold k = 0
+  while k < 16 {
+    hold j = k * 8
+    hold b0 = block[j]
+    hold b1 = block[j + 1]
+    hold b2 = block[j + 2]
+    hold b3 = block[j + 3]
+    hold b4 = block[j + 4]
+    hold b5 = block[j + 5]
+    hold b6 = block[j + 6]
+    hold b7 = block[j + 7]
+    hold wlo = ((b3 * 256 + b2) * 256 + b1) * 256 + b0
+    hold whi = ((b7 * 256 + b6) * 256 + b5) * 256 + b4
+    m = push(m, whi)
+    m = push(m, wlo)
+    k = k + 1
+  }
+
+  hold sigma = blake2b_sigma()
+  hold r = 0
+  while r < 12 {
+    hold s = r % 10
+    hold row = s * 16
+    v = blake2b_g(v, m, 0, 4, 8, 12, sigma[row], sigma[row + 1])
+    v = blake2b_g(v, m, 1, 5, 9, 13, sigma[row + 2], sigma[row + 3])
+    v = blake2b_g(v, m, 2, 6, 10, 14, sigma[row + 4], sigma[row + 5])
+    v = blake2b_g(v, m, 3, 7, 11, 15, sigma[row + 6], sigma[row + 7])
+    v = blake2b_g(v, m, 0, 5, 10, 15, sigma[row + 8], sigma[row + 9])
+    v = blake2b_g(v, m, 1, 6, 11, 12, sigma[row + 10], sigma[row + 11])
+    v = blake2b_g(v, m, 2, 7, 8, 13, sigma[row + 12], sigma[row + 13])
+    v = blake2b_g(v, m, 3, 4, 9, 14, sigma[row + 14], sigma[row + 15])
+    r = r + 1
+  }
+
+  hold out = []
+  hold z = 0
+  while z < 8 {
+    hold hi1 = sha512_get64(h, z)
+    hold lo1 = sha512_get64(v, z)
+    hold hi2 = sha512_get64(v, z + 8)
+    hold s1 = sha512_xor64(hi1, lo1)
+    hold s2 = sha512_xor64(s1, hi2)
+    out = push(out, s2[0])
+    out = push(out, s2[1])
+    z = z + 1
+  }
+  give out
+}
+
+// Little-endian bytes for a 16-number (8 word) state.
+make blake2b_state_bytes(state: list, out_len: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < 8 {
+    hold hi = state[2 * i]
+    hold lo = state[2 * i + 1]
+    hold lo0 = lo % 256
+    hold lo1 = (lo - lo0) / 256 % 256
+    hold lo2 = (lo - lo % 65536) / 65536 % 256
+    hold lo3 = (lo - lo % 16777216) / 16777216
+    hold hi0 = hi % 256
+    hold hi1 = (hi - hi0) / 256 % 256
+    hold hi2 = (hi - hi % 65536) / 65536 % 256
+    hold hi3 = (hi - hi % 16777216) / 16777216
+    out = push(out, lo0)
+    out = push(out, lo1)
+    out = push(out, lo2)
+    out = push(out, lo3)
+    out = push(out, hi0)
+    out = push(out, hi1)
+    out = push(out, hi2)
+    out = push(out, hi3)
+    i = i + 1
+  }
+  give blake2_slice(out, 0, out_len)
+}
+
+// BLAKE2b with an explicit output length and optional key ([] for unkeyed).
+make blake2b_full(key: list, data: list, out_len: num) -> list {
+  when out_len <= 0 {
+    give []
+  }
+  when out_len > 64 {
+    give []
+  }
+  when len(key) > 64 {
+    give []
+  }
+  hold h = blake2b_iv()
+  hold p0 = sha512_get64(h, 0)
+  // Parameter word: digest length, key length, fanout 1, depth 1. The bit
+  // ranges are disjoint, so addition is the same as bitwise or here.
+  hold param = sha512_mk64(0, 16842752 + out_len)
+  when len(key) > 0 {
+    param = sha512_mk64(0, 16842752 + out_len + len(key) * 256)
+  }
+  hold p0x = sha512_xor64(p0, param)
+  h = blake2_put64(h, 0, p0x)
+
+  hold msg = data
+  when len(key) > 0 {
+    hold kb = []
+    hold i = 0
+    while i < len(key) {
+      kb = push(kb, key[i])
+      i = i + 1
+    }
+    while len(kb) < 128 {
+      kb = push(kb, 0)
+    }
+    hold joined = kb
+    hold j = 0
+    while j < len(data) {
+      joined = push(joined, data[j])
+      j = j + 1
+    }
+    msg = joined
+  }
+
+  hold total = len(msg)
+  hold off = 0
+  hold t_lo = 0
+  hold t_hi = 0
+  when total == 0 {
+    hold zero = []
+    hold zi = 0
+    while zi < 128 {
+      zero = push(zero, 0)
+      zi = zi + 1
+    }
+    hold st0 = blake2b_compress(h, zero, 0, 0, 1, out_len)
+    give blake2b_state_bytes(st0, out_len)
+  }
+  while off < total {
+    hold take = total - off
+    when take > 128 {
+      take = 128
+    }
+    hold block = []
+    hold bi = 0
+    while bi < take {
+      block = push(block, msg[off + bi])
+      bi = bi + 1
+    }
+    while len(block) < 128 {
+      block = push(block, 0)
+    }
+    hold new_lo = t_lo + take
+    hold carry = (new_lo - new_lo % 4294967296) / 4294967296
+    hold lo32 = new_lo % 4294967296
+    hold new_hi = t_hi + carry
+    hold is_last = 0
+    when off + take >= total {
+      is_last = 1
+    }
+    h = blake2b_compress(h, block, lo32, new_hi, is_last, out_len)
+    t_lo = new_lo
+    t_hi = new_hi
+    off = off + take
+  }
+  give blake2b_state_bytes(h, out_len)
+}
+
+make blake2b(data: list) -> list {
+  give blake2b_full([], data, 64)
+}
+
+make blake2b_hex(data: list) -> str {
+  give blake2_hex(blake2b(data))
+}
+
+make blake2b_out(data: list, out_len: num) -> list {
+  give blake2b_full([], data, out_len)
+}
+
+make blake2b_keyed(key: list, data: list) -> list {
+  give blake2b_full(key, data, 64)
+}
+
+// --- BLAKE2s (32-bit words) ----------------------------------------------
+
+make blake2s_iv() -> list {
+  give [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+}
+
+make blake2s_sigma() -> list {
+  give [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3, 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4, 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8, 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13, 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9, 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11, 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10, 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5, 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
+}
+
+// G mixing function for BLAKE2s on the 16-word vector v.
+make blake2s_g(v: list, m: list, a: num, b: num, c: num, d: num, x: num, y: num) -> list {
+  hold va = v[a]
+  hold vb = v[b]
+  hold vc = v[c]
+  hold vd = v[d]
+  hold mx = m[x]
+  hold my = m[y]
+
+  hold va2 = blake2_add32(blake2_add32(va, vb), mx)
+  hold vd1 = blake2_rotr32(blake2_xor32(vd, va2), 16)
+  hold vc2 = blake2_add32(vc, vd1)
+  hold vb1 = blake2_rotr32(blake2_xor32(vb, vc2), 12)
+  hold va3 = blake2_add32(blake2_add32(va2, vb1), my)
+  hold vd2 = blake2_rotr32(blake2_xor32(vd1, va3), 8)
+  hold vc3 = blake2_add32(vc2, vd2)
+  hold vb2 = blake2_rotr32(blake2_xor32(vb1, vc3), 7)
+
+  hold out = blake2_slice(v, 0, 16)
+  out[a] = va3
+  out[b] = vb2
+  out[c] = vc3
+  out[d] = vd2
+  give out
+}
+
+// One BLAKE2s compression of a 64-byte block.
+make blake2s_compress(h: list, block: list, t_lo: num, last: num) -> list {
+  hold iv = blake2s_iv()
+  hold v = blake2_slice(h, 0, 8)
+  hold i = 0
+  while i < 8 {
+    v = push(v, iv[i])
+    i = i + 1
+  }
+  v[12] = blake2_xor32(v[12], t_lo)
+  when last == 1 {
+    v[14] = blake2_xor32(v[14], 4294967295)
+  }
+  hold m = []
+  hold k = 0
+  while k < 16 {
+    hold j = k * 4
+    hold b0 = block[j]
+    hold b1 = block[j + 1]
+    hold b2 = block[j + 2]
+    hold b3 = block[j + 3]
+    m = push(m, ((b3 * 256 + b2) * 256 + b1) * 256 + b0)
+    k = k + 1
+  }
+  hold sigma = blake2s_sigma()
+  hold r = 0
+  while r < 10 {
+    hold row = r * 16
+    v = blake2s_g(v, m, 0, 4, 8, 12, sigma[row], sigma[row + 1])
+    v = blake2s_g(v, m, 1, 5, 9, 13, sigma[row + 2], sigma[row + 3])
+    v = blake2s_g(v, m, 2, 6, 10, 14, sigma[row + 4], sigma[row + 5])
+    v = blake2s_g(v, m, 3, 7, 11, 15, sigma[row + 6], sigma[row + 7])
+    v = blake2s_g(v, m, 0, 5, 10, 15, sigma[row + 8], sigma[row + 9])
+    v = blake2s_g(v, m, 1, 6, 11, 12, sigma[row + 10], sigma[row + 11])
+    v = blake2s_g(v, m, 2, 7, 8, 13, sigma[row + 12], sigma[row + 13])
+    v = blake2s_g(v, m, 3, 4, 9, 14, sigma[row + 14], sigma[row + 15])
+    r = r + 1
+  }
+  hold out = []
+  hold z = 0
+  while z < 8 {
+    hold a1 = h[z]
+    hold b1 = v[z]
+    hold c1 = v[z + 8]
+    out = push(out, blake2_xor32(blake2_xor32(a1, b1), c1))
+    z = z + 1
+  }
+  give out
+}
+
+make blake2s_state_bytes(state: list, out_len: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < 8 {
+    hold w = state[i]
+    hold b0 = w % 256
+    hold b1 = (w - b0) / 256 % 256
+    hold b2 = (w - w % 65536) / 65536 % 256
+    hold b3 = (w - w % 16777216) / 16777216
+    out = push(out, b0)
+    out = push(out, b1)
+    out = push(out, b2)
+    out = push(out, b3)
+    i = i + 1
+  }
+  give blake2_slice(out, 0, out_len)
+}
+
+// BLAKE2s with an explicit output length and optional key.
+make blake2s_full(key: list, data: list, out_len: num) -> list {
+  when out_len <= 0 {
+    give []
+  }
+  when out_len > 32 {
+    give []
+  }
+  when len(key) > 32 {
+    give []
+  }
+  hold h = blake2s_iv()
+  // Parameter word: depth 1, fanout 1, key length, digest length. The bit
+  // ranges are disjoint, so addition is the same as bitwise or here.
+  h[0] = blake2_xor32(h[0], 16842752 + out_len + len(key) * 256)
+  hold msg = data
+  when len(key) > 0 {
+    hold kb = []
+    hold i = 0
+    while i < len(key) {
+      kb = push(kb, key[i])
+      i = i + 1
+    }
+    while len(kb) < 64 {
+      kb = push(kb, 0)
+    }
+    hold joined = kb
+    hold j = 0
+    while j < len(data) {
+      joined = push(joined, data[j])
+      j = j + 1
+    }
+    msg = joined
+  }
+  hold total = len(msg)
+  when total == 0 {
+    hold zero = []
+    hold zi = 0
+    while zi < 64 {
+      zero = push(zero, 0)
+      zi = zi + 1
+    }
+    hold st0 = blake2s_compress(h, zero, 0, 1)
+    give blake2s_state_bytes(st0, out_len)
+  }
+  hold off = 0
+  hold t_lo = 0
+  while off < total {
+    hold take = total - off
+    when take > 64 {
+      take = 64
+    }
+    hold block = []
+    hold bi = 0
+    while bi < take {
+      block = push(block, msg[off + bi])
+      bi = bi + 1
+    }
+    while len(block) < 64 {
+      block = push(block, 0)
+    }
+    hold new_lo = t_lo + take
+    hold lo32 = new_lo % 4294967296
+    hold is_last = 0
+    when off + take >= total {
+      is_last = 1
+    }
+    h = blake2s_compress(h, block, lo32, is_last)
+    t_lo = new_lo
+    off = off + take
+  }
+  give blake2s_state_bytes(h, out_len)
+}
+
+make blake2s(data: list) -> list {
+  give blake2s_full([], data, 32)
+}
+
+make blake2s_hex(data: list) -> str {
+  give blake2_hex(blake2s(data))
+}
+
+make blake2s_out(data: list, out_len: num) -> list {
+  give blake2s_full([], data, out_len)
+}
+
+make blake2s_keyed(key: list, data: list) -> list {
+  give blake2s_full(key, data, 32)
+}

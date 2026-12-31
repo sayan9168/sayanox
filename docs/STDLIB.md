@@ -2,8 +2,8 @@
 
 ## Coverage contract
 
-There are **159** Sayanox files directly under `stdlib/`:
-**118 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+There are **164** Sayanox files directly under `stdlib/`:
+**123 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -25,6 +25,8 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/base32.sa` | RFC 4648 base32 codec (`b32_*`) for byte lists and NUL-free strings; canonical padding/pad-bit validation, case-insensitive decode, `b32_valid` separates failure from empty text | `selfhost/stdlib_library_pack_base32_test.sa` |
 | `stdlib/camera.sa` | capture pipeline over `stdlib/canvas.sa` (`cm_*`): RAW Bayer planes with the four colour-filter arrangements (`cm_plane_ok`, `cm_at`, `cm_cell_colours`, `cm_cell_avg`) and honest 2x2 binning demosaic (`cm_demosaic`, one output pixel per cell), 8.8 fixed-point `cm_log2_q8`, exposure `cm_ev100_tenths`/`cm_ev100_whole` (f-number in tenths, shutter in microseconds, ISO), pinned Kelvin white-balance table `cm_kelvin_r`/`cm_kelvin_b` with `cm_white_balance`/`cm_balance_kelvin`, metering and one-step auto exposure (`cm_luma_mean`, `cm_ae_gain`, `cm_ae_step`) with a 0.25x-4.00x gain window, and letterbox framing (`cm_aspect_ok`, `cm_fit`); 256x256 plane cap, odd planes refused; no device I/O, no V4L2/DirectShow/AVFoundation, no JPEG/HEIF/RAW demux, no autofocus or rolling-shutter model | `selfhost/stdlib_camera_test.sa` |
 | `stdlib/canvas.sa` | RGBA raster canvas, drawing and image output (`cv_*`): `cv_new`/`cv_ok`/`cv_get`/`cv_set`, `cv_fill`, `cv_hline`/`cv_vline`, `cv_rect`/`cv_rect_outline`, Bresenham `cv_line`, `cv_circle`/`cv_circle_outline`, `cv_blend`, `cv_blit`, `cv_gradient_v`, `cv_invert`/`cv_gray`, `cv_flip_h`, `cv_scale`, `cv_crc32`/`cv_adler32`, and `cv_png` (8-bit RGBA, stored-DEFLATE zlib) plus `cv_ppm` (P6); 256x256 cap, integer-only pixels, PNG bytes pinned against an independent encoder that decodes back to the same pixels | `selfhost/stdlib_canvas_test.sa` |
+| `stdlib/base58.sa` | Base58 / Base58Check (Bitcoin alphabet) and unpadded base64url (`b58_*`, `b64u_*`): `b58_encode`/`b58_decode` by schoolbook long division of the byte string by 58 (exact integers only, leading zero bytes become leading `1`s, an out-of-alphabet character returns `[]`), `b58check_encode`/`b58check_decode` with the four-byte double-SHA-256 checksum, and the RFC 4648 section 5 `b64u_encode`/`b64u_decode`; pinned against an independent Python base58 implementation and `base64.urlsafe_b64encode` including leading zeros, empty input, checksum failure and invalid characters; no address semantics or network validation, no RIPEMD-160, no XRP alphabet, no BIP-39, no key handling, no I/O | `selfhost/stdlib_base58_test.sa` |
+| `stdlib/blake2.sa` | BLAKE2b and BLAKE2s (RFC 7693, `blake2_*`): `blake2b`/`blake2b_hex`/`blake2b_out(data, len)`/`blake2b_keyed(key, data)` and the `blake2s` family, with 64-bit words carried as `[hi, lo]` 32-bit halves (reusing `sha512_add64`/`sha512_xor64`/`sha512_rotr64`) and the 32-bit helpers written locally; the IVs and the sigma permutation are the RFC tables, the parameter block mixes the digest length, the key length and the final-block flag, and the counter is 64-bit for BLAKE2b and 32-bit for BLAKE2s; pinned against Python `hashlib.blake2b`/`blake2s` for empty, `abc`, 128/129/256-byte messages, 1..64/1..32 byte output lengths and the keyed forms; no BLAKE3, no tree/parallel mode, no streaming, no salt/personalisation, no I/O | `selfhost/stdlib_blake2_test.sa` |
 | `stdlib/bluetooth.sa` | BLE wire helpers (`ble_*`): six-octet device addresses (`ble_addr_ok`, `ble_addr_str`/`ble_addr_of` in either case), canonical 128-bit text for 16-bit SIG UUIDs, the link-layer CRC-24 (init 0x555555, poly 0x00065B, pinned vectors), legacy advertising payloads as AD structures (`ble_ad_flags`/`ble_ad_name`/`ble_ad_service`/`ble_ad_tx`, `ble_adv_build`, strict `ble_adv_ok` with padding only at the end, `ble_ad_find`/`ble_ad_count`), ATT MTU fragmentation (`ble_mtu_ok`, `ble_chunk_size`, `ble_chunk_count`, `ble_chunk`), connection-parameter validation including the 2x(1+latency) supervision rule (`ble_params_ok`), an integer RSSI path-loss distance in centimetres with a pinned Q8 fractional table, a six-digit passkey derivation and flat GATT handle tables (`ble_gatt_lookup`, `ble_gatt_table_ok`); no HCI transport, no GAP/GATT state machine, no pairing protocol, no L2CAP or extended advertising | `selfhost/stdlib_bluetooth_test.sa` |
 | `stdlib/bytes.sa` | byte buffers, hex/Base64 codecs, endian integer packing and CRC-16/CCITT-FALSE (`sbytes_*`) | `selfhost/stdlib_extended_test.sa` |
 | `stdlib/chacha.sa` | RFC 8439 ChaCha20 + Poly1305 + the AEAD built from them (`chacha_*`) over `stdlib/bytes.sa`: the 32-bit word helpers (`chacha_add32`/`chacha_xor32`/`chacha_rotl32`, all arithmetic, no `bit_*`), `chacha_state`/`chacha_rounds`/`chacha_block`/`chacha_xor`, Poly1305 with 13-bit limbs (`chacha_clamp`, `chacha_poly1305`, `chacha_poly_tag`), and `chacha_aead_seal`/`chacha_aead_open`/`chacha_aead_tag` with the RFC mac data; RFC 8439 sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 pinned and re-derived by Python `cryptography`; no nonce generation or reuse protection, no XChaCha20, no key derivation or storage, no side-channel timing claim, no I/O | `selfhost/stdlib_chacha_test.sa` |
@@ -41,6 +43,7 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/decimal.sa` | exact, bounded decimal-string arithmetic: validation, normalization, comparison predicates, add/sub/mul/div, rounding, `abs`/`sign`/`min`/`max`, `trunc`/`floor`/`ceil`, `mod`, integer `pow`, and fixed-point formatting (`dec_to_fixed`) | `selfhost/stdlib_decimal_mature_test.sa` |
 | `stdlib/deque.sa` | persistent fixed-capacity numeric ring deque (`Deque`, `DequePop`) | `selfhost/stdlib_vnext_test.sa` |
 | `stdlib/duration.sa` | elapsed whole seconds as hours, minutes, seconds or H:MM:SS | `selfhost/stdlib_text_test.sa` |
+| `stdlib/ed25519.sa` | Ed25519 signatures (RFC 8032, `ed25519_*`) on the twisted-Edwards point layer of `stdlib/pubkey.sa` plus `stdlib/sha512.sa`: `ed25519_public`/`ed25519_public_hex` (seed to 32-byte key, scalar = SHA-512(seed)[0..32] clamped with `b[31] % 64 + 64`), `ed25519_sign`/`ed25519_sign_hex` (deterministic nonce from SHA-512(prefix \|\| M) mod L, S = r + k*a mod L through `pk_scalar_muladd_L`), `ed25519_verify`/`ed25519_verify_hex` (strict: canonical point decoding, S < L, cofactorless [S]B - [k]A == R by encoding) and the `ed25519_scalar`/`ed25519_prefix`/`ed25519_reduce64`/`ed25519_negate` pieces; pinned against the RFC 8032 section 7.1 vectors and Python `cryptography` `Ed25519PrivateKey` for sign/verify, tamper and malformed-key refusals; no key generation, no key storage, no Ed25519ph/ctx prehash, no X25519 conversion, no RSA/ECDSA, no JOSE framing, no constant-time claim (double-and-add, not a ladder) | `selfhost/stdlib_ed25519_test.sa` |
 | `stdlib/fields.sa` | unquoted byte-delimited field count and indexed access | `selfhost/stdlib_text_test.sa` |
 | `stdlib/file_util.sa` | 5 `make` definitions: file helpers (`f_read`, `f_write`, `f_size`, `f_exists`, `f_lines`) | `tools/sxstdlib_remaining_fixtures_lib.sa` |
 | `stdlib/fs_safe.sa` | checked read/write/copy/ensure-dir and relative child join over the published filesystem builtins; no atomic replace | `selfhost/stdlib_vnext_io_test.sa` |
@@ -50,7 +53,9 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/hash.sa` | non-cryptographic checksums: `sh_sum_bytes`, `sh_is_digits`, `sh_poly`, `sh_djb2`, `sh_poly131`, `sh_sdbm`, `sh_adler32`, `sh_luhn_sum`, `sh_luhn_check_digit`, `sh_luhn_valid`, `sh_istr` | `selfhost/stdlib_hash_test.sa` |
 | `stdlib/heap.sa` | persistent binary min-heap (`heap_*`, `HeapPop`): push/peek/pop, heapify, heap sort, k-smallest/k-largest; cap 4096, pop refusal keeps the input heap | `selfhost/stdlib_library_pack_heap_test.sa` |
 | `stdlib/hex_text.sa` | hexadecimal codec for NUL-free byte strings, with explicit validation | `selfhost/stdlib_text_test.sa` |
+| `stdlib/hkdf.sa` | HKDF (RFC 5869, `hkdf_*`) over SHA-256 and SHA-512: `hkdf_extract_sha256`/`hkdf_extract_sha512` (HMAC(salt, ikm), an empty salt meaning the HashLen zero bytes), `hkdf_expand_sha256`/`hkdf_expand_sha512` (T(i) = HMAC(prk, T(i-1) \|\| info \|\| i), output capped at 255*HashLen with 0 or beyond the cap refused), the combined `hkdf_sha256`/`hkdf_sha512` and hex forms; pinned against the RFC 5869 appendix A vectors and Python `cryptography` `HKDF` across multi-block lengths, empty salt/info and the cap refusals; no scrypt or Argon2 here, no key storage or rotation, no randomness, no streaming, no I/O | `selfhost/stdlib_hkdf_test.sa` |
 | `stdlib/hmac_sha3.sa` | HMAC (RFC 2104) over SHA-3 (`hmac_*`) built on `stdlib/sha3.sa`: `hmac_sha3_256`/`hmac_sha3_512` with the SHA-3 block sizes (`hmac_block` = sponge rate, 136/72), hex forms, the padded-key/ipad/opad helpers and an accumulating `hmac_ct_eq`; the key is hashed first when it exceeds the block, and a non-byte key returns `[]`; pinned against Python `hmac` over `hashlib.sha3_256`/`sha3_512` including empty and over-block keys; no KMAC, no cSHAKE, no HKDF-over-SHA-3, no key storage, no streaming, no I/O | `selfhost/stdlib_hmac_sha3_test.sa` |
+| `stdlib/hmac_sha512.sa` | HMAC (RFC 2104) over SHA-512 and SHA-384 (`hmac_sha512`, `hmac_sha384`, hex forms) built on `stdlib/sha512.sa`: the 128-byte block size, a key longer than the block replaced by its hash then zero padded, the 0x36/0x5c pads derived arithmetically (no bit builtins), `hmac512_ct_eq` for an accumulating tag comparison; pinned against Python `hmac` over `hashlib.sha512`/`sha384` including empty, one-block, over-block and 300-byte keys; no HKDF, no key storage, no randomness, no streaming, no I/O | `selfhost/stdlib_hmac_sha512_test.sa` |
 | `stdlib/http_client.sa` | HTTP/1.0 client over `stdlib/net` sockets (`http_get_response`, `http_post_response`, `http_request`): URL parse (scheme/host/port/path), default port 80, `https` refused, header/body caps and status-line parse; no TLS | `selfhost/stdlib_http_test.sa` |
 | `stdlib/image_png.sa` | PNG reader (`png_read_header`, `png_read_pixels`, `png_free_pixels`): signature/IHDR parse, 8-bit RGB/RGBA non-interlaced IDAT decode with `stdlib/zlib` inflate and scanline unfilter (None/Sub/Up/Average/Paeth) | `selfhost/stdlib_image_png_test.sa` |
 | `stdlib/ini.sa` | INI and TOML-lite configuration text, read into a packed `csv_table.sa` table of (section, key, value) and written back canonical: `ini_parse`/`ini_valid`/`ini_get_text`, `ini_count`/`ini_has`/`ini_value`/`ini_find`/`ini_find_section`, `ini_section_count`/`ini_section_at`/`ini_key_count`/`ini_key_at`, `ini_new`/`ini_header_row`/`ini_default_section`/`ini_max_bytes`, functional `ini_set`/`ini_unset`/`ini_drop_section`/`ini_empty`, and `ini_write`/`ini_round_trips`; LF and CRLF alike, whole-line `;`/`#` comments and no inline comment, quoted values with the five escape pairs of rule 5, a repeated key or section refused instead of resolved, a 65536-byte input cap and the `csv_table.sa` caps on top, malformed text answered with chr(33) rather than a partly-parsed table; 53 `make` definitions (22 documented entry points and 31 additional helpers) | `selfhost/stdlib_ini_test.sa` |
@@ -1979,6 +1984,60 @@ Scope: HMAC only. No KMAC (the SHA-3-native MAC of NIST SP 800-185), no
 cSHAKE, no HKDF-over-SHA-3, no key storage or key policy, no randomness, no
 streaming or incremental API, no I/O. A key that is not a list of 0..255
 values returns `[]`.
+
+## Ed25519 signatures (2026-12-30)
+
+`stdlib/ed25519.sa` (`ed25519_*`) is RFC 8032 Ed25519: SHA-512 for the hashes,
+the twisted-Edwards point layer of `stdlib/pubkey.sa` for the group, and
+`pk_scalar_muladd_L` for the mod-L scalar arithmetic.
+
+```sayanox
+use "stdlib/ed25519.sa"
+
+hold seed = ed25519_unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+show ed25519_public_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+// d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+hold sig = ed25519_sign(seed, [])
+show ed25519_hex(sig)          // e5564300...0c00000000000000
+show ed25519_istr(ed25519_verify(ed25519_public(seed), [], sig))    // 1
+```
+
+The scalar comes out of SHA-512(seed) clamped with `b[0] &= 248` written as
+`b[0] - b[0] % 8` and `b[31] = b[31] % 64 + 64` -- the same
+clear-then-add shape that X25519's clamp bug taught us. The nonce is
+deterministic (SHA-512(prefix || M) mod L), so there is no randomness anywhere;
+verification rejects S >= L, non-canonical or off-curve points, and any
+signature whose recomputed [S]B - [k]A does not encode to exactly R.
+
+Scope: signing and verification only. No key generation, no key storage, no
+Ed25519ph/Ed25519ctx, no conversion to X25519, no RSA or ECDSA, no JOSE/JWT
+framing, no I/O. The scalar multiplication is a plain double-and-add, so no
+constant-time claim is made.
+
+## HKDF, HMAC-SHA512, BLAKE2 and Base58 (2026-12-30)
+
+Four smaller primitives landed together:
+
+* `stdlib/hkdf.sa` (`hkdf_*`) -- RFC 5869 extract/expand over SHA-256 and
+  SHA-512, output capped at 255*HashLen, an empty salt meaning the HashLen zero
+  bytes.
+* `stdlib/hmac_sha512.sa` (`hmac_sha512`, `hmac_sha384`) -- RFC 2104 over the
+  new SHA-512, with the 128-byte block size and hash-when-too-long keys.
+* `stdlib/blake2.sa` (`blake2_*`) -- RFC 7693 BLAKE2b and BLAKE2s, unkeyed,
+  keyed and truncated to any legal length.
+* `stdlib/base58.sa` (`b58_*`, `b64u_*`) -- Base58/Base58Check and unpadded
+  base64url.
+
+```sayanox
+use "stdlib/hkdf.sa"
+use "stdlib/blake2.sa"
+use "stdlib/base58.sa"
+
+hold prk = hkdf_extract_sha256([], [11, 11, 11])
+show hkdf_sha256_hex([], [11, 11, 11], [0, 1, 2, 3], 42)   // base vector
+show blake2b_hex([97, 98, 99])                             // ba80a53f...
+show b58_encode([0, 0, 1, 2, 3])                           // "11Ldp"
+```
 
 ## SHA-512 and SHA-384 (2026-12-30)
 

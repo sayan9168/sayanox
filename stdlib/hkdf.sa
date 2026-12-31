@@ -1,0 +1,231 @@
+// stdlib/hkdf.sa -- HKDF (RFC 5869) key derivation over SHA-256 and SHA-512,
+// prefix `hkdf_`.
+//
+// API:
+//   * hkdf_extract_sha256(salt, ikm) / hkdf_extract_sha512(salt, ikm) -> the
+//     pseudorandom key (32 / 64 bytes), i.e. HMAC(salt, ikm).
+//   * hkdf_expand_sha256(prk, info, len) / hkdf_expand_sha512(prk, info, len)
+//     -> len bytes built from T(1) = HMAC(prk, info || 0x01), T(i) =
+//     HMAC(prk, T(i-1) || info || i). `len` is capped at 255 * HashLen and a
+//     len of 0 or beyond the cap returns [].
+//   * hkdf_sha256(salt, ikm, info, len) / hkdf_sha512(...) -> extract then
+//     expand in one call, which is what most callers want.
+//   * hex forms hkdf_sha256_hex / hkdf_sha512_hex and the integer helper
+//     hkdf_istr.
+//
+// An empty salt is allowed and means the HashLen zero bytes RFC 5869 section
+// 2.2 describes; an empty info string is the usual case for a single derived
+// key.
+//
+// Scope, honestly: HKDF only. No scrypt or Argon2 (see the KDF notes), no key
+// storage, no key policy or rotation, no randomness (the caller supplies the
+// input keying material), no streaming API, no I/O and no constant-time claim.
+// Non-byte input returns [].
+
+use "stdlib/crypto.sa"
+use "stdlib/hmac_sha512.sa"
+
+// 1 when every value is a byte.
+make hkdf_bytes_ok(bs: list) -> num {
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    when b < 0 {
+      give 0
+    }
+    when b > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make hkdf_istr(n: num) -> str {
+  hold out = ""
+  hold v = n
+  when v == 0 {
+    give "0"
+  }
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make hkdf_cat2(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  hold j = 0
+  while j < len(b) {
+    out = push(out, b[j])
+    j = j + 1
+  }
+  give out
+}
+
+make hkdf_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+// --- SHA-256 variants -----------------------------------------------------
+
+// Extract: PRK = HMAC-SHA256(salt, ikm). An empty salt is HashLen zero bytes.
+make hkdf_extract_sha256(salt: list, ikm: list) -> list {
+  when hkdf_bytes_ok(salt) == 0 {
+    give []
+  }
+  when hkdf_bytes_ok(ikm) == 0 {
+    give []
+  }
+  hold s = salt
+  when len(salt) == 0 {
+    hold z = []
+    hold i = 0
+    while i < 32 {
+      z = push(z, 0)
+      i = i + 1
+    }
+    s = z
+  }
+  give cx_hmac_raw(s, ikm)
+}
+
+// Expand with HMAC-SHA256.
+make hkdf_expand_sha256(prk: list, info: list, len_wanted: num) -> list {
+  when hkdf_bytes_ok(prk) == 0 {
+    give []
+  }
+  when hkdf_bytes_ok(info) == 0 {
+    give []
+  }
+  when len_wanted <= 0 {
+    give []
+  }
+  when len_wanted > 255 * 32 {
+    give []
+  }
+  hold out = []
+  hold prev = []
+  hold counter = 1
+  while len(out) < len_wanted {
+    hold block = hkdf_cat2(prev, info)
+    hold with_counter = []
+    hold i = 0
+    while i < len(block) {
+      with_counter = push(with_counter, block[i])
+      i = i + 1
+    }
+    with_counter = push(with_counter, counter)
+    hold t = cx_hmac_raw(prk, with_counter)
+    hold j = 0
+    while j < len(t) {
+      when len(out) < len_wanted {
+        out = push(out, t[j])
+      }
+      j = j + 1
+    }
+    prev = t
+    counter = counter + 1
+  }
+  give hkdf_slice(out, 0, len_wanted)
+}
+
+make hkdf_sha256(salt: list, ikm: list, info: list, len_wanted: num) -> list {
+  hold prk = hkdf_extract_sha256(salt, ikm)
+  when len(prk) == 0 {
+    give []
+  }
+  give hkdf_expand_sha256(prk, info, len_wanted)
+}
+
+// --- SHA-512 variants -----------------------------------------------------
+
+make hkdf_extract_sha512(salt: list, ikm: list) -> list {
+  when hkdf_bytes_ok(salt) == 0 {
+    give []
+  }
+  when hkdf_bytes_ok(ikm) == 0 {
+    give []
+  }
+  hold s = salt
+  when len(salt) == 0 {
+    hold z = []
+    hold i = 0
+    while i < 64 {
+      z = push(z, 0)
+      i = i + 1
+    }
+    s = z
+  }
+  give hmac_sha512(s, ikm)
+}
+
+make hkdf_expand_sha512(prk: list, info: list, len_wanted: num) -> list {
+  when hkdf_bytes_ok(prk) == 0 {
+    give []
+  }
+  when hkdf_bytes_ok(info) == 0 {
+    give []
+  }
+  when len_wanted <= 0 {
+    give []
+  }
+  when len_wanted > 255 * 64 {
+    give []
+  }
+  hold out = []
+  hold prev = []
+  hold counter = 1
+  while len(out) < len_wanted {
+    hold block = hkdf_cat2(prev, info)
+    hold with_counter = []
+    hold i = 0
+    while i < len(block) {
+      with_counter = push(with_counter, block[i])
+      i = i + 1
+    }
+    with_counter = push(with_counter, counter)
+    hold t = hmac_sha512(prk, with_counter)
+    hold j = 0
+    while j < len(t) {
+      when len(out) < len_wanted {
+        out = push(out, t[j])
+      }
+      j = j + 1
+    }
+    prev = t
+    counter = counter + 1
+  }
+  give hkdf_slice(out, 0, len_wanted)
+}
+
+make hkdf_sha512(salt: list, ikm: list, info: list, len_wanted: num) -> list {
+  hold prk = hkdf_extract_sha512(salt, ikm)
+  when len(prk) == 0 {
+    give []
+  }
+  give hkdf_expand_sha512(prk, info, len_wanted)
+}
+
+// --- hex forms ------------------------------------------------------------
+
+make hkdf_sha256_hex(salt: list, ikm: list, info: list, len_wanted: num) -> str {
+  give cx_hex(hkdf_sha256(salt, ikm, info, len_wanted))
+}
+
+make hkdf_sha512_hex(salt: list, ikm: list, info: list, len_wanted: num) -> str {
+  give sha512_hex(hkdf_sha512(salt, ikm, info, len_wanted))
+}

@@ -1,0 +1,105 @@
+// Self-host test: stdlib/ed25519.sa (RFC 8032 signatures).
+// Every pin was produced by the RFC 8032 section 7.1 vectors and Python `cryptography` `Ed25519PrivateKey`.
+use "stdlib/ed25519.sa"
+
+make t_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make t_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make t_rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), ed25519_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+make t_bytes(n: num, mul: num, add: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, (i * mul + add) % 256)
+    i = i + 1
+  }
+  give out
+}
+
+make t_repeat(n: num, b: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, b)
+    i = i + 1
+  }
+  give out
+}
+
+hold fails = 0
+fails = fails + t_rep("t1.pub", t_str(ed25519_public_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"), "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
+hold k_t1 = ed25519_unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+hold m_t1 = []
+fails = fails + t_rep("t1.sign", t_str(ed25519_hex(ed25519_sign(k_t1, m_t1)), "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"))
+fails = fails + t_rep("t1.verify", t_eq(ed25519_verify_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", m_t1, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"), 1))
+fails = fails + t_rep("t2.pub", t_str(ed25519_public_hex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"), "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"))
+hold k_t2 = ed25519_unhex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
+hold m_t2 = ed25519_unhex("72")
+fails = fails + t_rep("t2.sign", t_str(ed25519_hex(ed25519_sign(k_t2, m_t2)), "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"))
+fails = fails + t_rep("t2.verify", t_eq(ed25519_verify_hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", m_t2, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"), 1))
+fails = fails + t_rep("t3.pub", t_str(ed25519_public_hex("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7"), "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"))
+hold k_t3 = ed25519_unhex("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7")
+hold m_t3 = ed25519_unhex("af82")
+fails = fails + t_rep("t3.sign", t_str(ed25519_hex(ed25519_sign(k_t3, m_t3)), "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"))
+fails = fails + t_rep("t3.verify", t_eq(ed25519_verify_hex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", m_t3, "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"), 1))
+fails = fails + t_rep("rand0.pub", t_str(ed25519_public_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a"), "6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326"))
+fails = fails + t_rep("rand0.sign", t_str(ed25519_sign_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a", t_bytes(0, 29, 5)), "b2032fa2363c34e1787b041fe9faa169a79a0628d272296630cac1b68fc3ddd1c5752bfe32f642389751ec59ea7ab8607cbc37e1788125bdf4fcb550dde57a0c"))
+fails = fails + t_rep("rand0.verify", t_eq(ed25519_verify_hex("6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326", t_bytes(0, 29, 5), "b2032fa2363c34e1787b041fe9faa169a79a0628d272296630cac1b68fc3ddd1c5752bfe32f642389751ec59ea7ab8607cbc37e1788125bdf4fcb550dde57a0c"), 1))
+fails = fails + t_rep("rand1.pub", t_str(ed25519_public_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a"), "6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326"))
+fails = fails + t_rep("rand1.sign", t_str(ed25519_sign_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a", t_bytes(1, 29, 5)), "bc2d9e69a17e0bad83f9bbb56ad632ffdc44b2b4282f1929144f2066d310cf4adc8736ed9a260e5192882b35f71680160a74e27b46cec26ed7efac6dbe387e03"))
+fails = fails + t_rep("rand1.verify", t_eq(ed25519_verify_hex("6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326", t_bytes(1, 29, 5), "bc2d9e69a17e0bad83f9bbb56ad632ffdc44b2b4282f1929144f2066d310cf4adc8736ed9a260e5192882b35f71680160a74e27b46cec26ed7efac6dbe387e03"), 1))
+fails = fails + t_rep("rand2.pub", t_str(ed25519_public_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a"), "6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326"))
+fails = fails + t_rep("rand2.sign", t_str(ed25519_sign_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a", t_bytes(32, 29, 5)), "07694dbf77d5b9204683717a3055becaa75d24c612943372501dfcafdc0556c1657429eacd67b55a5bce323fb050e84f87cf1f02c6e7b01f147101e200c63c0d"))
+fails = fails + t_rep("rand2.verify", t_eq(ed25519_verify_hex("6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326", t_bytes(32, 29, 5), "07694dbf77d5b9204683717a3055becaa75d24c612943372501dfcafdc0556c1657429eacd67b55a5bce323fb050e84f87cf1f02c6e7b01f147101e200c63c0d"), 1))
+fails = fails + t_rep("rand3.pub", t_str(ed25519_public_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a"), "6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326"))
+fails = fails + t_rep("rand3.sign", t_str(ed25519_sign_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a", t_bytes(64, 29, 5)), "f6d1309ad77609454b269b8eb524ca2e69f769ff632827e45e26f03429aef9675ee58e1a4ce839c2a3b3e5aac2bf391539bc21ded15044a993f2a054cb937a02"))
+fails = fails + t_rep("rand3.verify", t_eq(ed25519_verify_hex("6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326", t_bytes(64, 29, 5), "f6d1309ad77609454b269b8eb524ca2e69f769ff632827e45e26f03429aef9675ee58e1a4ce839c2a3b3e5aac2bf391539bc21ded15044a993f2a054cb937a02"), 1))
+fails = fails + t_rep("rand4.pub", t_str(ed25519_public_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a"), "6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326"))
+fails = fails + t_rep("rand4.sign", t_str(ed25519_sign_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a", t_bytes(100, 29, 5)), "78b4116dd41dab0b6425817564300f129f5c8b99d8811fbf8285d7e2f3aa8d464d9a4735867dbe3c52877e21ed0b718212eac7e2958eb514d5554b47ac4a9006"))
+fails = fails + t_rep("rand4.verify", t_eq(ed25519_verify_hex("6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326", t_bytes(100, 29, 5), "78b4116dd41dab0b6425817564300f129f5c8b99d8811fbf8285d7e2f3aa8d464d9a4735867dbe3c52877e21ed0b718212eac7e2958eb514d5554b47ac4a9006"), 1))
+fails = fails + t_rep("rand5.pub", t_str(ed25519_public_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a"), "6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326"))
+fails = fails + t_rep("rand5.sign", t_str(ed25519_sign_hex("0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9a", t_bytes(200, 29, 5)), "240171c04690c03580081b466f1ce009a21c426f473d85d84d86ccddbe0c1ab9d0704d7245b5f8781ff4aab99cb7be1d0a138490cc93031deb165a6da6278707"))
+fails = fails + t_rep("rand5.verify", t_eq(ed25519_verify_hex("6b80f36fa38d2942de85ff15bff2c62704c9fc9a4c1174a2dd5b8e1cd91f4326", t_bytes(200, 29, 5), "240171c04690c03580081b466f1ce009a21c426f473d85d84d86ccddbe0c1ab9d0704d7245b5f8781ff4aab99cb7be1d0a138490cc93031deb165a6da6278707"), 1))
+fails = fails + t_rep("neg.msg", t_eq(ed25519_verify_hex("03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8", ed25519_bytes("messagf"), "7bc0ea578290c8dcf6fc8a6e134a7f3e794ddd7e8922108bccd6202f95de532b92c2298dc8e161ac2b5e3653f92c5b0e12adf26b3d46e7bd2057715f25d3e205"), 0))
+fails = fails + t_rep("neg.sig", t_eq(ed25519_verify_hex("03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8", ed25519_bytes("message"), "00c0ea578290c8dcf6fc8a6e134a7f3e794ddd7e8922108bccd6202f95de532b92c2298dc8e161ac2b5e3653f92c5b0e12adf26b3d46e7bd2057715f25d3e205"), 0))
+fails = fails + t_rep("neg.pub", t_eq(ed25519_verify_hex("00a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8", ed25519_bytes("message"), "7bc0ea578290c8dcf6fc8a6e134a7f3e794ddd7e8922108bccd6202f95de532b92c2298dc8e161ac2b5e3653f92c5b0e12adf26b3d46e7bd2057715f25d3e205"), 0))
+fails = fails + t_rep("neg.shortpub", t_eq(len(ed25519_public([1, 2, 3])), 0))
+fails = fails + t_rep("neg.shortsig", t_eq(ed25519_verify_hex("03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8", ed25519_bytes("x"), "0000"), 0))
+fails = fails + t_rep("neg.badhex", t_eq(len(ed25519_unhex("zz")), 0))
+fails = fails + t_rep("neg.oddhex", t_eq(len(ed25519_unhex("abc")), 0))
+fails = fails + t_rep("istr", t_str(ed25519_istr(4321), "4321"))
+hold sc = ed25519_scalar(ed25519_unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
+fails = fails + t_rep("scalar.bit0", t_eq(sc[0] % 8, 0))
+fails = fails + t_rep("scalar.top", t_eq(sc[31] >= 64, 1))
+show "DUMPED25519"
+show ed25519_public_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+show ed25519_sign_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", t_bytes(50, 11, 2))
+
+when fails == 0 {
+  show "ed25519-done"
+}
