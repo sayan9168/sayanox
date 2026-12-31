@@ -1,0 +1,504 @@
+// stdlib/jwt.sa -- JWS compact serialisation and JWT claims access
+// (RFC 7515 section 7.1, RFC 7519), prefix `jwt_`. Strings in and out, with
+// HMAC signatures built on `stdlib/hmac_sha256.sa` and `stdlib/hmac_sha512.sa`.
+// The unpadded base64url codec is local (`jwt_b64u_encode`/`jwt_b64u_decode`)
+// because `stdlib/base58.sa` and `stdlib/hmac_sha256.sa` both pull in
+// `stdlib/crypto.sa`, and a module may not include the same dependency twice on
+// one import path.
+//
+// A token is `BASE64URL(header) "." BASE64URL(payload) "." BASE64URL(sig)`,
+// where the signature is HMAC-SHA-256/384/512 over the first two segments
+// joined by the dot, keyed with the shared secret. This module writes the
+// header itself (`{"alg":"HS256","typ":"JWT"}` and friends) and reads the
+// algorithm back out of a token to check it.
+//
+// Scope, honestly: the JWS *compact* form with HS256/HS384/HS512 only. No
+// RS256/ES256 (no asymmetric verification here), no `none` algorithm -- it is
+// refused rather than honoured, no JWE (no encryption of claims), no JSON
+// parser: `jwt_payload` returns the decoded payload text and leaves parsing to
+// `stdlib/json.sa`, while `jwt_alg` and `jwt_typ` are a documented scan for the
+// first `"alg"`/`"typ"` string, not a general JSON reader; no claim validation
+// (`exp`, `nbf`, `iss`, `aud` are the caller's job), no key storage, no
+// randomness, and no I/O -- no file, socket, clock or process builtin is used.
+// `jwt_verify` compares signatures by accumulating every difference, but no
+// constant-time claim is made beyond that control-flow property.
+
+use "stdlib/hmac_sha256.sa"
+use "stdlib/hmac_sha512.sa"
+
+// 1 when `alg` is one this module signs and verifies.
+make jwt_alg_ok(alg: str) -> num {
+  when jwt_eq(alg, "HS256") == 1 {
+    give 1
+  }
+  when jwt_eq(alg, "HS384") == 1 {
+    give 1
+  }
+  when jwt_eq(alg, "HS512") == 1 {
+    give 1
+  }
+  give 0
+}
+
+// 1 when the two strings are equal, comparing every byte either way.
+make jwt_eq(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The fixed header for `alg`, or "" when the algorithm is not supported.
+make jwt_header(alg: str) -> str {
+  when jwt_alg_ok(alg) == 0 {
+    give ""
+  }
+  give concat(concat("{\"alg\":\"", alg), "\",\"typ\":\"JWT\"}")
+}
+
+// The 64-character base64url alphabet (RFC 4648 section 5).
+make jwt_b64u_alphabet() -> str {
+  give "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+}
+
+// Index of character code `c` in the alphabet, or -1.
+make jwt_b64u_index(c: num) -> num {
+  hold a = jwt_b64u_alphabet()
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) == c {
+      give i
+    }
+    i = i + 1
+  }
+  give -1
+}
+
+// Unpadded base64url of a byte list.
+make jwt_b64u_encode(bs: list) -> str {
+  hold a = jwt_b64u_alphabet()
+  hold out = ""
+  hold off = 0
+  while off < len(bs) {
+    hold b0 = bs[off]
+    hold b1 = 0
+    when off + 1 < len(bs) {
+      b1 = bs[off + 1]
+    }
+    hold b2 = 0
+    when off + 2 < len(bs) {
+      b2 = bs[off + 2]
+    }
+    hold n = b0 * 65536 + b1 * 256 + b2
+    out = concat(out, jwt_char(a, (n - n % 262144) / 262144))
+    out = concat(out, jwt_char(a, (n - n % 4096) / 4096 % 64))
+    hold room = len(bs) - off
+    when room >= 2 {
+      out = concat(out, jwt_char(a, (n - n % 64) / 64 % 64))
+    }
+    when room >= 3 {
+      out = concat(out, jwt_char(a, n % 64))
+    }
+    off = off + 3
+  }
+  give out
+}
+
+// Character `v` of the alphabet as a one-character string.
+make jwt_char(a: str, v: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(a) {
+    when i == v {
+      give jwt_slice(a, i, i + 1)
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// Decode unpadded base64url, or [] when the text is not valid.
+make jwt_b64u_decode(text: str) -> list {
+  when len(text) == 0 {
+    give []
+  }
+  when len(text) % 4 == 1 {
+    give []
+  }
+  hold out = []
+  hold off = 0
+  while off < len(text) {
+    hold c0 = jwt_b64u_index(sx_index(text, off))
+    hold c1 = 0
+    when off + 1 < len(text) {
+      c1 = jwt_b64u_index(sx_index(text, off + 1))
+    }
+    hold c2 = 0
+    hold has2 = 0
+    when off + 2 < len(text) {
+      c2 = jwt_b64u_index(sx_index(text, off + 2))
+      has2 = 1
+    }
+    hold c3 = 0
+    hold has3 = 0
+    when off + 3 < len(text) {
+      c3 = jwt_b64u_index(sx_index(text, off + 3))
+      has3 = 1
+    }
+    when c0 < 0 || c1 < 0 {
+      give []
+    }
+    when has2 == 1 && c2 < 0 {
+      give []
+    }
+    when has3 == 1 && c3 < 0 {
+      give []
+    }
+    hold n = c0 * 262144 + c1 * 4096 + c2 * 64 + c3
+    out = push(out, (n - n % 65536) / 65536)
+    when has2 == 1 {
+      out = push(out, (n - n % 256) / 256 % 256)
+    }
+    when has3 == 1 {
+      out = push(out, n % 256)
+    }
+    off = off + 4
+  }
+  give out
+}
+
+// The signature bytes over `signing_input` under `key` for `alg`.
+make jwt_signature(alg: str, key: list, signing_input: str) -> list {
+  when jwt_alg_ok(alg) == 0 {
+    give []
+  }
+  hold input = cx_bytes(signing_input)
+  when jwt_eq(alg, "HS256") == 1 {
+    give hmac_sha256(key, input)
+  }
+  when jwt_eq(alg, "HS384") == 1 {
+    give hmac_sha384(key, input)
+  }
+  give hmac_sha512(key, input)
+}
+
+// Assemble a token from a header and payload text and the shared secret.
+make jwt_assemble(alg: str, header: str, payload: str, key: list) -> str {
+  when jwt_alg_ok(alg) == 0 {
+    give ""
+  }
+  when len(header) == 0 {
+    give ""
+  }
+  when len(payload) == 0 {
+    give ""
+  }
+  hold head = jwt_b64u_encode(cx_bytes(header))
+  hold body = jwt_b64u_encode(cx_bytes(payload))
+  hold signing_input = concat(concat(head, "."), body)
+  hold sig = jwt_signature(alg, key, signing_input)
+  give concat(concat(signing_input, "."), jwt_b64u_encode(sig))
+}
+
+// An HS256 token for `payload` (already JSON text) under `key`.
+make jwt_hs256(payload: str, key: list) -> str {
+  give jwt_assemble("HS256", jwt_header("HS256"), payload, key)
+}
+
+// An HS384 token for `payload` under `key`.
+make jwt_hs384(payload: str, key: list) -> str {
+  give jwt_assemble("HS384", jwt_header("HS384"), payload, key)
+}
+
+// An HS512 token for `payload` under `key`.
+make jwt_hs512(payload: str, key: list) -> str {
+  give jwt_assemble("HS512", jwt_header("HS512"), payload, key)
+}
+
+// Position of the `n`th dot in `token`, or -1.
+make jwt_dot(token: str, n: num) -> num {
+  hold seen = 0
+  hold i = 0
+  while i < len(token) {
+    when sx_index(token, i) == 46 {
+      seen = seen + 1
+      when seen == n {
+        give i
+      }
+    }
+    i = i + 1
+  }
+  give -1
+}
+
+// Characters [from, to) of `s` as a string.
+make jwt_slice(s: str, from: num, to: num) -> str {
+  hold out = ""
+  hold i = from
+  while i < to {
+    when i >= 0 && i < len(s) {
+      out = concat(out, chr(sx_index(s, i)))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Segment `n` (1-based) of a compact token, or "".
+make jwt_segment(token: str, n: num) -> str {
+  when n == 1 {
+    hold d = jwt_dot(token, 1)
+    when d < 0 {
+      give ""
+    }
+    give jwt_slice(token, 0, d)
+  }
+  when n == 2 {
+    hold a = jwt_dot(token, 1)
+    hold b = jwt_dot(token, 2)
+    when a < 0 || b <= a {
+      give ""
+    }
+    give jwt_slice(token, a + 1, b)
+  }
+  hold a2 = jwt_dot(token, 2)
+  when a2 < 0 {
+    give ""
+  }
+  give jwt_slice(token, a2 + 1, len(token))
+}
+
+// The decoded header text of a token, or "".
+make jwt_header_text(token: str) -> str {
+  hold seg = jwt_segment(token, 1)
+  when len(seg) == 0 {
+    give ""
+  }
+  give jwt_text(jwt_b64u_decode(seg))
+}
+
+// Byte list as text.
+make jwt_text(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    out = concat(out, chr(bs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// The decoded payload text of a token, or "".
+make jwt_payload(token: str) -> str {
+  hold seg = jwt_segment(token, 2)
+  when len(seg) == 0 {
+    give ""
+  }
+  give jwt_text(jwt_b64u_decode(seg))
+}
+
+// The raw signature bytes of a token, or [].
+make jwt_sig(token: str) -> list {
+  hold seg = jwt_segment(token, 3)
+  when len(seg) == 0 {
+    give []
+  }
+  give jwt_b64u_decode(seg)
+}
+
+// The signing input of a token (the first two segments), or "".
+make jwt_signing_input(token: str) -> str {
+  hold a = jwt_dot(token, 1)
+  hold b = jwt_dot(token, 2)
+  when a < 0 || b <= a {
+    give ""
+  }
+  give jwt_slice(token, 0, b)
+}
+
+// The first string value of `"name"` in `text`, or "" when absent or when the
+// value is not a JSON string. This is a scan for the documented claim names,
+// not a general JSON reader.
+make jwt_string_field(text: str, name: str) -> str {
+  hold key = concat(concat("\"", name), "\"")
+  hold at = jwt_find(text, key)
+  when at < 0 {
+    give ""
+  }
+  hold i = at + len(key)
+  hold open = -1
+  while i < len(text) {
+    hold c = sx_index(text, i)
+    when c == 34 {
+      give ""
+    }
+    when c == 58 {
+      open = i
+      i = len(text)
+    }
+    i = i + 1
+  }
+  when open < 0 {
+    give ""
+  }
+  hold j = open + 1
+  hold quote = -1
+  while j < len(text) {
+    hold d = sx_index(text, j)
+    when d != 32 {
+      when d == 34 {
+        quote = j
+      }
+      j = len(text)
+    }
+    j = j + 1
+  }
+  when quote < 0 {
+    give ""
+  }
+  hold k = quote + 1
+  while k < len(text) {
+    when sx_index(text, k) == 34 {
+      give jwt_slice(text, quote + 1, k)
+    }
+    k = k + 1
+  }
+  give ""
+}
+
+// Position of `needle` in `hay`, or -1.
+make jwt_find(hay: str, needle: str) -> num {
+  when len(needle) > len(hay) {
+    give -1
+  }
+  hold i = 0
+  while i + len(needle) <= len(hay) {
+    hold j = 0
+    hold same = 1
+    while j < len(needle) {
+      when sx_index(hay, i + j) != sx_index(needle, j) {
+        same = 0
+      }
+      j = j + 1
+    }
+    when same == 1 {
+      give i
+    }
+    i = i + 1
+  }
+  give -1
+}
+
+// The `alg` value claimed by the token header, or "".
+make jwt_alg(token: str) -> str {
+  give jwt_string_field(jwt_header_text(token), "alg")
+}
+
+// The `typ` value claimed by the token header, or "".
+make jwt_typ(token: str) -> str {
+  give jwt_string_field(jwt_header_text(token), "typ")
+}
+
+// 1 when the token's signature checks out under `key`.
+make jwt_verify(token: str, key: list) -> num {
+  hold signing_input = jwt_signing_input(token)
+  when len(signing_input) == 0 {
+    give 0
+  }
+  hold alg = jwt_alg(token)
+  when jwt_alg_ok(alg) == 0 {
+    give 0
+  }
+  hold given = jwt_sig(token)
+  when len(given) == 0 {
+    give 0
+  }
+  hold want = jwt_signature(alg, key, signing_input)
+  when len(want) != len(given) {
+    give 0
+  }
+  hold diff = 0
+  hold i = 0
+  while i < len(want) {
+    hold x = want[i]
+    hold y = given[i]
+    hold bit = 0
+    while bit < 8 {
+      hold xb = x % 2
+      hold yb = y % 2
+      when xb != yb {
+        diff = diff + 1
+      }
+      x = (x - xb) / 2
+      y = (y - yb) / 2
+      bit = bit + 1
+    }
+    i = i + 1
+  }
+  when diff == 0 {
+    give 1
+  }
+  give 0
+}
+
+// Decimal rendering of a number, used by the fixtures.
+make jwt_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when n < 0 {
+    neg = 1
+    v = 0 - n
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(jwt_digit(d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    give concat("-", out)
+  }
+  give out
+}
+
+// One decimal digit as a one-character string.
+make jwt_digit(d: num) -> str {
+  when d == 0 {
+    give "0"
+  }
+  when d == 1 {
+    give "1"
+  }
+  when d == 2 {
+    give "2"
+  }
+  when d == 3 {
+    give "3"
+  }
+  when d == 4 {
+    give "4"
+  }
+  when d == 5 {
+    give "5"
+  }
+  when d == 6 {
+    give "6"
+  }
+  when d == 7 {
+    give "7"
+  }
+  when d == 8 {
+    give "8"
+  }
+  give "9"
+}

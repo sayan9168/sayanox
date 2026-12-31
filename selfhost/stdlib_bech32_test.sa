@@ -1,0 +1,126 @@
+// Self-host test: stdlib/bech32.sa (Bech32 and Bech32m).
+// Every pin was produced by the BIP-173 and BIP-350 test vectors plus a reference Python polymod.
+use "stdlib/bech32.sa"
+
+make t_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make t_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+make t_rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), bech32_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+make t_bytes(n: num, mul: num, add: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < n {
+    out = push(out, (i * mul + add) % 256)
+    i = i + 1
+  }
+  give out
+}
+
+hold fails = 0
+
+make bech32_hex5(data: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(data) {
+    when i > 0 {
+      out = concat(out, " ")
+    }
+    out = concat(out, bech32_istr(data[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make bech32_hex(data: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(data) {
+    hold v = data[i]
+    out = concat(out, bech32_char2(digits, (v - v % 16) / 16))
+    out = concat(out, bech32_char2(digits, v % 16))
+    i = i + 1
+  }
+  give out
+}
+
+make bech32_char2(s: str, i: num) -> str {
+  hold out = ""
+  hold k = 0
+  while k < len(s) {
+    when k == i {
+      out = concat(out, chr(sx_index(s, k)))
+    }
+    k = k + 1
+  }
+  give out
+}
+
+fails = fails + t_rep("v.bech32.0", t_eq(bech32_variant("A12UEL5L"), 1))
+fails = fails + t_rep("v.bech32.1", t_eq(bech32_variant("a12uel5l"), 1))
+fails = fails + t_rep("v.bech32.2", t_eq(bech32_variant("an83characterlonghumanreadablepartthatcontainsthenumber1andtheexcludedcharactersbio1tt5tgs"), 1))
+fails = fails + t_rep("v.bech32.3", t_eq(bech32_variant("abcdef1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw"), 1))
+fails = fails + t_rep("v.bech32.4", t_eq(bech32_variant("11qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqc8247j"), 1))
+fails = fails + t_rep("v.bech32.5", t_eq(bech32_variant("split1checkupstagehandshakeupstreamerranterredcaperred2y9e3w"), 1))
+fails = fails + t_rep("v.bech32m.0", t_eq(bech32_variant("A1LQFN3A"), 2))
+fails = fails + t_rep("v.bech32m.1", t_eq(bech32_variant("a1lqfn3a"), 2))
+fails = fails + t_rep("v.bech32m.2", t_eq(bech32_variant("an83characterlonghumanreadablepartthatcontainsthetheexcludedcharactersbioandnumber11sg7hg6"), 2))
+fails = fails + t_rep("v.bech32m.3", t_eq(bech32_variant("abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx"), 2))
+fails = fails + t_rep("v.bech32m.4", t_eq(bech32_variant("?1v759aa"), 2))
+fails = fails + t_rep("v.invalid.0", t_eq(bech32_variant(" 1nwldj5"), 0))
+fails = fails + t_rep("v.invalid.1", t_eq(bech32_variant("1axkwrx"), 0))
+fails = fails + t_rep("v.invalid.2", t_eq(bech32_variant("1eym55h"), 0))
+fails = fails + t_rep("v.invalid.3", t_eq(bech32_variant("an84characterslonghumanreadablepartthatcontainsthenumber1andtheexcludedcharactersbio1569pvx"), 0))
+fails = fails + t_rep("v.invalid.4", t_eq(bech32_variant("pzry9x0s0muk"), 0))
+fails = fails + t_rep("v.invalid.5", t_eq(bech32_variant("1pzry9x0s0muk"), 0))
+fails = fails + t_rep("v.invalid.6", t_eq(bech32_variant("x1b4n0q5v"), 0))
+fails = fails + t_rep("v.invalid.7", t_eq(bech32_variant("li1dgmt3"), 0))
+fails = fails + t_rep("v.invalid.8", t_eq(bech32_variant("de1lg7wtÿ"), 0))
+fails = fails + t_rep("v.invalid.9", t_eq(bech32_variant("A1G7SGD8"), 0))
+fails = fails + t_rep("v.invalid.10", t_eq(bech32_variant("10a06t8"), 0))
+fails = fails + t_rep("v.invalid.11", t_eq(bech32_variant("1qzzfhee"), 0))
+fails = fails + t_rep("conv.8to5", t_str(bech32_hex5(bech32_convert_bits([117, 30, 118, 232, 25, 145, 150, 212, 84, 148, 28, 69, 209, 179, 163, 35, 241, 67, 59, 214], 8, 5, 1)), "14 20 15 7 13 26 0 25 18 6 11 13 8 21 4 20 3 17 2 29 3 12 29 3 4 15 24 20 6 14 30 22"))
+fails = fails + t_rep("conv.roundtrip", t_str(bech32_hex(bech32_convert_bits([14, 20, 15, 7, 13, 26, 0, 25, 18, 6, 11, 13, 8, 21, 4, 20, 3, 17, 2, 29, 3, 12, 29, 3, 4, 15, 24, 20, 6, 14, 30, 22], 5, 8, 0)), "751e76e8199196d454941c45d1b3a323f1433bd6"))
+fails = fails + t_rep("encode.segwit", t_str(bech32_encode("bc", [14, 20, 15, 7, 13, 26, 0, 25, 18, 6, 11, 13, 8, 21, 4, 20, 3, 17, 2, 29, 3, 12, 29, 3, 4, 15, 24, 20, 6, 14, 30, 22]), "bc1w508d6qejxtdg4y5r3zarvary0c5xw7kj7gz7z"))
+fails = fails + t_rep("decode.segwit", t_str(bech32_hex5(bech32_decode("bc1w508d6qejxtdg4y5r3zarvary0c5xw7kj7gz7z")), bech32_hex5([14, 20, 15, 7, 13, 26, 0, 25, 18, 6, 11, 13, 8, 21, 4, 20, 3, 17, 2, 29, 3, 12, 29, 3, 4, 15, 24, 20, 6, 14, 30, 22])))
+fails = fails + t_rep("encode.bech32m", t_str(bech32m_encode("tb", [1, 20, 15, 7, 13, 26, 0, 25, 18, 6, 11, 13, 8, 21, 4, 20, 3, 17, 2, 29, 3, 12, 29, 3, 4, 15, 24, 20, 6, 14, 30, 22]), "tb1p508d6qejxtdg4y5r3zarvary0c5xw7kkj8th2"))
+fails = fails + t_rep("decode.bech32m", t_str(bech32_hex5(bech32m_decode("tb1p508d6qejxtdg4y5r3zarvary0c5xw7kkj8th2")), bech32_hex5([1, 20, 15, 7, 13, 26, 0, 25, 18, 6, 11, 13, 8, 21, 4, 20, 3, 17, 2, 29, 3, 12, 29, 3, 4, 15, 24, 20, 6, 14, 30, 22])))
+fails = fails + t_rep("cross.decode", t_eq(len(bech32_decode("tb1p508d6qejxtdg4y5r3zarvary0c5xw7kkj8th2")), 0))
+fails = fails + t_rep("cross.decode.m", t_eq(len(bech32m_decode("bc1w508d6qejxtdg4y5r3zarvary0c5xw7kj7gz7z")), 0))
+fails = fails + t_rep("hrp", t_str(bech32_hrp("BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4"), "bc"))
+fails = fails + t_rep("charset", t_str(bech32_charset(), "qpzry9x8gf2tvdw0s3jn54khce6mua7l"))
+fails = fails + t_rep("refuse.empty-hrp", t_str(bech32_encode("", [1, 2]), ""))
+fails = fails + t_rep("refuse.long-hrp", t_str(bech32_encode("hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh", [1]), ""))
+fails = fails + t_rep("refuse.group", t_str(bech32_encode("bc", [32]), ""))
+fails = fails + t_rep("refuse.space-hrp", t_str(bech32_encode("a b", [1]), ""))
+fails = fails + t_rep("conv.refuse", t_eq(len(bech32_convert_bits([31, 31], 5, 8, 0)), 0))
+fails = fails + t_rep("istr", t_str(bech32_istr(4321), "4321"))
+
+when fails == 0 {
+  show "bech32-done"
+}

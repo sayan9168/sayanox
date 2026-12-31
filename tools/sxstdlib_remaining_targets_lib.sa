@@ -35,9 +35,15 @@ make xq_name(index: num) -> str {
   when index == 32 { give "test-stdlib-ed25519" }
   when index == 33 { give "test-stdlib-blake2" }
   when index == 34 { give "test-stdlib-base58" }
+  when index == 35 { give "test-stdlib-hmac-sha256" }
+  when index == 36 { give "test-stdlib-pbkdf2" }
+  when index == 37 { give "test-stdlib-aes-gcm" }
+  when index == 38 { give "test-stdlib-bech32" }
+  when index == 39 { give "test-stdlib-jwt" }
+  when index == 40 { give "test-stdlib-ripemd160" }
   give ""
 }
-make xq_count() -> num { give 35 }
+make xq_count() -> num { give 41 }
 make xq_known(name: str) -> num {
   hold i = 0
   while i < xq_count() {

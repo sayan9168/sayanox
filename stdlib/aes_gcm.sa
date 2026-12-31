@@ -1,0 +1,488 @@
+// stdlib/aes_gcm.sa -- AES-GCM authenticated encryption (NIST SP 800-38D),
+// prefix `gcm_`. Built on `stdlib/aes.sa` for the block cipher and a local
+// GHASH over GF(2^128); byte lists in and out.
+//
+// GCM turns AES into an AEAD: the 96-bit nonce gives J0 = nonce || 0^31 || 1,
+// the ciphertext is AES-CTR (inc32) from J0, and the 128-bit tag is
+// AES_K(J0) XOR GHASH_H(A, C) where GHASH is the polynomial hash with
+// H = AES_K(0^128) and the reduction polynomial x^128 + x^7 + x^2 + x + 1
+// (0xe1 in the top byte). AAD is hashed first, then the ciphertext, then a
+// 64-bit big-endian block of the two bit lengths.
+//
+// Scope, honestly: 96-bit nonces and 128-bit tags only -- the SP 800-38D
+// general nonce lengths and truncated tags are refused rather than guessed;
+// no nonce generation, no nonce-misuse resistance, no replay window, no
+// key wrapping, no GCM-SIV, no constant-time claim (GHASH here is a plain
+// bit-by-bit multiply, deliberately simple rather than table-based), no
+// streaming API and no I/O -- no file, socket, clock or process builtin is
+// used. `gcm_decrypt` returns an empty list for a tag mismatch, so an empty
+// plaintext and a rejection are told apart with `gcm_sealed_ok`.
+
+use "stdlib/aes.sa"
+
+// 1 when `x` is a byte list of 0..255 values.
+make gcm_bytes_ok(x: list) -> num {
+  hold i = 0
+  while i < len(x) {
+    hold v = x[i]
+    when v < 0 {
+      give 0
+    }
+    when v > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// 2 to the power `n`.
+make gcm_pow2(n: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < n {
+    out = out * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Concatenate two byte lists.
+make gcm_cat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  hold j = 0
+  while j < len(b) {
+    out = push(out, b[j])
+    j = j + 1
+  }
+  give out
+}
+
+// One byte XOR without bit builtins.
+make gcm_xor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold bit = 0
+  while bit < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    bit = bit + 1
+  }
+  give out
+}
+
+// XOR two equal-length byte lists.
+make gcm_xor(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, gcm_xor8(a[i], b[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// Byte `i` of a 16-byte block, or 0 past the end.
+make gcm_block_byte(block: list, i: num) -> num {
+  when i < len(block) {
+    give block[i]
+  }
+  give 0
+}
+
+// A 16-byte zero block.
+make gcm_zero() -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    out = push(out, 0)
+    i = i + 1
+  }
+  give out
+}
+
+// Copy `n` bytes of `block`, zero padded to 16.
+make gcm_pad16(block: list, off: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < 16 {
+    out = push(out, gcm_block_byte(block, off + i))
+    i = i + 1
+  }
+  give out
+}
+
+// Bit `k` (0 = most significant) of a 16-byte block.
+make gcm_bit(block: list, k: num) -> num {
+  hold byte = gcm_block_byte(block, (k - k % 8) / 8)
+  hold place = gcm_pow2(7 - k % 8)
+  // Divide down to the bit, then take it modulo 2: without the modulo a byte
+  // with several bits set answers its quotient rather than a single bit.
+  give ((byte - byte % place) / place) % 2
+}
+
+// Multiply two 16-byte blocks in GF(2^128) with the GCM reduction polynomial.
+make gcm_mul(x: list, y: list) -> list {
+  hold z = gcm_zero()
+  hold v = gcm_pad16(y, 0)
+  hold i = 0
+  while i < 128 {
+    when gcm_bit(x, i) == 1 {
+      z = gcm_xor(z, v)
+    }
+    hold lsb = v[15] % 2
+    hold nv = []
+    hold j = 0
+    while j < 16 {
+      hold cur = gcm_block_byte(v, j)
+      hold shifted = (cur - cur % 2) / 2
+      // Big-endian bit order: the bit that falls off the previous byte lands
+      // in the high bit of this one.
+      when j > 0 {
+        hold prev = gcm_block_byte(v, j - 1)
+        when prev % 2 == 1 {
+          shifted = shifted + 128
+        }
+      }
+      nv = push(nv, shifted)
+      j = j + 1
+    }
+    when lsb == 1 {
+      nv[0] = gcm_xor8(nv[0], 225)
+    }
+    v = nv
+    i = i + 1
+  }
+  give z
+}
+
+// H = AES_K(0^128), the GHASH key.
+make gcm_h(key: list) -> list {
+  hold rk = aes_expand(key)
+  give aes_enc_block(rk, gcm_zero())
+}
+
+// Hash `data` into `y` block by block (each block zero padded to 16 bytes).
+make gcm_hash_blocks(y: list, h: list, data: list) -> list {
+  hold off = 0
+  while off < len(data) {
+    hold block = gcm_pad16(data, off)
+    y = gcm_mul(gcm_xor(y, block), h)
+    off = off + 16
+  }
+  give y
+}
+
+// A 64-bit bit count as eight big-endian bytes.
+make gcm_len64(bits: num) -> list {
+  hold out = []
+  hold k = 7
+  while k >= 0 {
+    hold place = gcm_pow2(8 * k)
+    hold b = (bits - bits % place) / place
+    out = push(out, b % 256)
+    k = k - 1
+  }
+  give out
+}
+
+// GHASH_H(AAD, ciphertext).
+make gcm_ghash(h: list, aad: list, ct: list) -> list {
+  hold y = gcm_zero()
+  y = gcm_hash_blocks(y, h, aad)
+  y = gcm_hash_blocks(y, h, ct)
+  hold lenblock = gcm_cat(gcm_len64(len(aad) * 8), gcm_len64(len(ct) * 8))
+  give gcm_mul(gcm_xor(y, lenblock), h)
+}
+
+// The 96-bit J0 block for a 12-byte nonce.
+make gcm_j0(nonce: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < 12 {
+    out = push(out, nonce[i])
+    i = i + 1
+  }
+  out = push(out, 0)
+  out = push(out, 0)
+  out = push(out, 0)
+  out = push(out, 1)
+  give out
+}
+
+// Increment the low 32 bits of a counter block.
+make gcm_inc32(block: list) -> num {
+  give block[12] * 16777216 + block[13] * 65536 + block[14] * 256 + block[15]
+}
+
+// A counter block with the low 32 bits replaced.
+make gcm_set32(block: list, v: num) -> list {
+  hold out = []
+  hold i = 0
+  while i < 12 {
+    out = push(out, block[i])
+    i = i + 1
+  }
+  hold b3 = v % 256
+  hold r1 = (v - b3) / 256
+  hold b2 = r1 % 256
+  hold r2 = (r1 - b2) / 256
+  hold b1 = r2 % 256
+  hold r3 = (r2 - b1) / 256
+  out = push(out, r3 % 256)
+  out = push(out, b1)
+  out = push(out, b2)
+  out = push(out, b3)
+  give out
+}
+
+// AES-CTR from the block after J0, as GCM defines the keystream.
+make gcm_ctr(key: list, j0: list, data: list) -> list {
+  hold rk = aes_expand(key)
+  hold ctr = gcm_inc32(j0)
+  hold out = []
+  hold off = 0
+  while off < len(data) {
+    ctr = ctr + 1
+    hold stream = aes_enc_block(rk, gcm_set32(j0, ctr))
+    hold i = 0
+    while i < 16 {
+      when off + i < len(data) {
+        out = push(out, gcm_xor8(data[off + i], stream[i]))
+      }
+      i = i + 1
+    }
+    off = off + 16
+  }
+  give out
+}
+
+// The 16-byte tag for `ct` under `key`, `j0`, `aad`.
+make gcm_tag(key: list, j0: list, aad: list, ct: list) -> list {
+  hold h = gcm_h(key)
+  hold s = gcm_ghash(h, aad, ct)
+  hold rk = aes_expand(key)
+  give gcm_xor(aes_enc_block(rk, j0), s)
+}
+
+// Refuse keys, nonces and AAD this module does not support.
+make gcm_params_ok(key: list, nonce: list, aad: list) -> num {
+  when len(key) != 16 && len(key) != 24 && len(key) != 32 {
+    give 0
+  }
+  when gcm_bytes_ok(key) == 0 {
+    give 0
+  }
+  when len(nonce) != 12 {
+    give 0
+  }
+  when gcm_bytes_ok(nonce) == 0 {
+    give 0
+  }
+  when gcm_bytes_ok(aad) == 0 {
+    give 0
+  }
+  give 1
+}
+
+// Encrypt `plaintext` and append the tag: ciphertext || tag.
+make gcm_encrypt(key: list, nonce: list, aad: list, plaintext: list) -> list {
+  when gcm_params_ok(key, nonce, aad) == 0 {
+    give []
+  }
+  when gcm_bytes_ok(plaintext) == 0 {
+    give []
+  }
+  hold j0 = gcm_j0(nonce)
+  hold ct = gcm_ctr(key, j0, plaintext)
+  hold tag = gcm_tag(key, j0, aad, ct)
+  give gcm_cat(ct, tag)
+}
+
+// 1 when `sealed` is at least a 16-byte tag.
+make gcm_sealed_ok(sealed: list) -> num {
+  when len(sealed) < 16 {
+    give 0
+  }
+  give 1
+}
+
+// Decrypt ciphertext||tag, verifying the tag first; [] on any failure.
+make gcm_decrypt(key: list, nonce: list, aad: list, sealed: list) -> list {
+  when gcm_params_ok(key, nonce, aad) == 0 {
+    give []
+  }
+  when gcm_sealed_ok(sealed) == 0 {
+    give []
+  }
+  when gcm_bytes_ok(sealed) == 0 {
+    give []
+  }
+  hold ct = []
+  hold n = len(sealed) - 16
+  hold i = 0
+  while i < n {
+    ct = push(ct, sealed[i])
+    i = i + 1
+  }
+  hold given = []
+  hold k = n
+  while k < len(sealed) {
+    given = push(given, sealed[k])
+    k = k + 1
+  }
+  hold j0 = gcm_j0(nonce)
+  hold want = gcm_tag(key, j0, aad, ct)
+  hold same = 1
+  hold j = 0
+  while j < 16 {
+    when want[j] != given[j] {
+      same = 0
+    }
+    j = j + 1
+  }
+  when same == 0 {
+    give []
+  }
+  give gcm_ctr(key, j0, ct)
+}
+
+// Hex form of `gcm_encrypt`'s output.
+make gcm_encrypt_hex(key: list, nonce: list, aad: list, plaintext: list) -> str {
+  give gcm_hex(gcm_encrypt(key, nonce, aad, plaintext))
+}
+
+// Hex form of `gcm_decrypt`'s plaintext ("" when rejected).
+make gcm_decrypt_hex(key: list, nonce: list, aad: list, sealed: list) -> str {
+  give gcm_hex(gcm_decrypt(key, nonce, aad, sealed))
+}
+
+// Lowercase hex of a byte list.
+make gcm_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    out = concat(out, concat(gcm_hexval((v - v % 16) / 16), gcm_hexval(v % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// One lowercase hex digit as a one-character string.
+make gcm_hexval(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  when v == 1 {
+    give "1"
+  }
+  when v == 2 {
+    give "2"
+  }
+  when v == 3 {
+    give "3"
+  }
+  when v == 4 {
+    give "4"
+  }
+  when v == 5 {
+    give "5"
+  }
+  when v == 6 {
+    give "6"
+  }
+  when v == 7 {
+    give "7"
+  }
+  when v == 8 {
+    give "8"
+  }
+  when v == 9 {
+    give "9"
+  }
+  when v == 10 {
+    give "a"
+  }
+  when v == 11 {
+    give "b"
+  }
+  when v == 12 {
+    give "c"
+  }
+  when v == 13 {
+    give "d"
+  }
+  when v == 14 {
+    give "e"
+  }
+  give "f"
+}
+
+// Decimal rendering of a number, used by the fixtures.
+make gcm_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when n < 0 {
+    neg = 1
+    v = 0 - n
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(gcm_digit(d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    give concat("-", out)
+  }
+  give out
+}
+
+// One decimal digit as a one-character string.
+make gcm_digit(d: num) -> str {
+  when d == 0 {
+    give "0"
+  }
+  when d == 1 {
+    give "1"
+  }
+  when d == 2 {
+    give "2"
+  }
+  when d == 3 {
+    give "3"
+  }
+  when d == 4 {
+    give "4"
+  }
+  when d == 5 {
+    give "5"
+  }
+  when d == 6 {
+    give "6"
+  }
+  when d == 7 {
+    give "7"
+  }
+  when d == 8 {
+    give "8"
+  }
+  give "9"
+}

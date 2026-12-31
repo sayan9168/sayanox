@@ -1,0 +1,15 @@
+basic=1
+empty=1
+emptykey=1
+longkey=1
+k300=1
+block=1
+overblock=1
+len=1
+block.size=1
+refuse.key=1
+refuse.msg=1
+cteq.same=1
+cteq.len=1
+cteq.flip=1
+hmac256-done

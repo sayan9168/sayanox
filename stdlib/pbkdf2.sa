@@ -1,0 +1,319 @@
+// stdlib/pbkdf2.sa -- PBKDF2 (RFC 8018 section 5.2, formerly PKCS #5 v2.0),
+// prefix `pbkdf2_`. Password-based key derivation over HMAC-SHA-256 and
+// HMAC-SHA-512, byte lists in and out.
+//
+// PBKDF2 derives DK = T(1) || T(2) || ... truncated to dkLen, where
+// T(i) = U(1) xor U(2) xor ... xor U(c), U(1) = PRF(P, S || INT(i)) with INT(i)
+// the four-byte big-endian block index, and U(j) = PRF(P, U(j-1)). The PRF is
+// HMAC from `stdlib/hmac_sha256.sa` and `stdlib/hmac_sha512.sa`.
+//
+// Scope, honestly: PBKDF2 only, with SHA-256 and SHA-512 as PRFs. No SHA-1 PRF,
+// no memory-hard KDF (scrypt, Argon2, balloon) -- PBKDF2 is compute-hard only,
+// which is why it is not the modern default; no side-channel claim: the HMAC
+// layer walks the message byte by byte and this module makes no constant-time
+// guarantee; no password policy, no salts generated here (the caller supplies
+// them), no key storage, no randomness, no streaming API and no I/O -- no file,
+// socket, clock or process builtin is used.
+
+use "stdlib/hmac_sha256.sa"
+use "stdlib/hmac_sha512.sa"
+
+// 1 when `x` is a byte list of 0..255 values.
+make pbkdf2_bytes_ok(x: list) -> num {
+  hold i = 0
+  while i < len(x) {
+    hold v = x[i]
+    when v < 0 {
+      give 0
+    }
+    when v > 255 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Concatenate two byte lists.
+make pbkdf2_cat(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, a[i])
+    i = i + 1
+  }
+  hold j = 0
+  while j < len(b) {
+    out = push(out, b[j])
+    j = j + 1
+  }
+  give out
+}
+
+// One byte XOR without bit builtins.
+make pbkdf2_xor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold bit = 0
+  while bit < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    bit = bit + 1
+  }
+  give out
+}
+
+// XOR two equal-length byte lists.
+make pbkdf2_xor(a: list, b: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(a) {
+    out = push(out, pbkdf2_xor8(a[i], b[i]))
+    i = i + 1
+  }
+  give out
+}
+
+// The four-byte big-endian block index INT(i) for 1 <= i <= 2^32-1.
+make pbkdf2_index(i: num) -> list {
+  hold b3 = i % 256
+  hold rest = (i - b3) / 256
+  hold b2 = rest % 256
+  rest = (rest - b2) / 256
+  hold b1 = rest % 256
+  rest = (rest - b1) / 256
+  hold b0 = rest % 256
+  give [b0, b1, b2, b3]
+}
+
+// Refuse the derivation parameters this module does not support.
+make pbkdf2_check(iterations: num, dklen: num) -> num {
+  when iterations < 1 {
+    give 0
+  }
+  when iterations > 200000 {
+    give 0
+  }
+  when dklen < 1 {
+    give 0
+  }
+  when dklen > 1024 {
+    give 0
+  }
+  give 1
+}
+
+// T(i) for HMAC-SHA-256, without truncation (32 bytes).
+make pbkdf2_block_sha256(password: list, salt: list, iterations: num, i: num) -> list {
+  hold u = hmac_sha256(password, pbkdf2_cat(salt, pbkdf2_index(i)))
+  hold acc = u
+  hold j = 1
+  while j < iterations {
+    u = hmac_sha256(password, u)
+    acc = pbkdf2_xor(acc, u)
+    j = j + 1
+  }
+  give acc
+}
+
+// T(i) for HMAC-SHA-512, without truncation (64 bytes).
+make pbkdf2_block_sha512(password: list, salt: list, iterations: num, i: num) -> list {
+  hold u = hmac_sha512(password, pbkdf2_cat(salt, pbkdf2_index(i)))
+  hold acc = u
+  hold j = 1
+  while j < iterations {
+    u = hmac_sha512(password, u)
+    acc = pbkdf2_xor(acc, u)
+    j = j + 1
+  }
+  give acc
+}
+
+// Derive `dklen` bytes with HMAC-SHA-256 as the PRF.
+make pbkdf2_sha256(password: list, salt: list, iterations: num, dklen: num) -> list {
+  when pbkdf2_check(iterations, dklen) == 0 {
+    give []
+  }
+  when pbkdf2_bytes_ok(password) == 0 {
+    give []
+  }
+  when pbkdf2_bytes_ok(salt) == 0 {
+    give []
+  }
+  hold out = []
+  hold i = 1
+  while len(out) < dklen {
+    hold block = pbkdf2_block_sha256(password, salt, iterations, i)
+    hold k = 0
+    while k < len(block) {
+      when len(out) < dklen {
+        out = push(out, block[k])
+      }
+      k = k + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Derive `dklen` bytes with HMAC-SHA-512 as the PRF.
+make pbkdf2_sha512(password: list, salt: list, iterations: num, dklen: num) -> list {
+  when pbkdf2_check(iterations, dklen) == 0 {
+    give []
+  }
+  when pbkdf2_bytes_ok(password) == 0 {
+    give []
+  }
+  when pbkdf2_bytes_ok(salt) == 0 {
+    give []
+  }
+  hold out = []
+  hold i = 1
+  while len(out) < dklen {
+    hold block = pbkdf2_block_sha512(password, salt, iterations, i)
+    hold k = 0
+    while k < len(block) {
+      when len(out) < dklen {
+        out = push(out, block[k])
+      }
+      k = k + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Lowercase hex of a byte list.
+make pbkdf2_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold v = bs[i]
+    out = concat(out, concat(pbkdf2_hexval((v - v % 16) / 16), pbkdf2_hexval(v % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// One lowercase hex digit as a one-character string.
+make pbkdf2_hexval(v: num) -> str {
+  when v == 0 {
+    give "0"
+  }
+  when v == 1 {
+    give "1"
+  }
+  when v == 2 {
+    give "2"
+  }
+  when v == 3 {
+    give "3"
+  }
+  when v == 4 {
+    give "4"
+  }
+  when v == 5 {
+    give "5"
+  }
+  when v == 6 {
+    give "6"
+  }
+  when v == 7 {
+    give "7"
+  }
+  when v == 8 {
+    give "8"
+  }
+  when v == 9 {
+    give "9"
+  }
+  when v == 10 {
+    give "a"
+  }
+  when v == 11 {
+    give "b"
+  }
+  when v == 12 {
+    give "c"
+  }
+  when v == 13 {
+    give "d"
+  }
+  when v == 14 {
+    give "e"
+  }
+  give "f"
+}
+
+// Hex form of `pbkdf2_sha256`.
+make pbkdf2_sha256_hex(password: list, salt: list, iterations: num, dklen: num) -> str {
+  give pbkdf2_hex(pbkdf2_sha256(password, salt, iterations, dklen))
+}
+
+// Hex form of `pbkdf2_sha512`.
+make pbkdf2_sha512_hex(password: list, salt: list, iterations: num, dklen: num) -> str {
+  give pbkdf2_hex(pbkdf2_sha512(password, salt, iterations, dklen))
+}
+
+// Decimal rendering of a number, used by the fixtures.
+make pbkdf2_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when n < 0 {
+    neg = 1
+    v = 0 - n
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(pbkdf2_digit(d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    give concat("-", out)
+  }
+  give out
+}
+
+// One decimal digit as a one-character string.
+make pbkdf2_digit(d: num) -> str {
+  when d == 0 {
+    give "0"
+  }
+  when d == 1 {
+    give "1"
+  }
+  when d == 2 {
+    give "2"
+  }
+  when d == 3 {
+    give "3"
+  }
+  when d == 4 {
+    give "4"
+  }
+  when d == 5 {
+    give "5"
+  }
+  when d == 6 {
+    give "6"
+  }
+  when d == 7 {
+    give "7"
+  }
+  when d == 8 {
+    give "8"
+  }
+  give "9"
+}
