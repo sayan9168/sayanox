@@ -30,9 +30,14 @@ make xq_name(index: num) -> str {
   when index == 27 { give "test-stdlib-hmac-sha3" }
   when index == 28 { give "test-stdlib-x25519" }
   when index == 29 { give "test-stdlib-sha512" }
+  when index == 30 { give "test-stdlib-hmac-sha512" }
+  when index == 31 { give "test-stdlib-hkdf" }
+  when index == 32 { give "test-stdlib-ed25519" }
+  when index == 33 { give "test-stdlib-blake2" }
+  when index == 34 { give "test-stdlib-base58" }
   give ""
 }
-make xq_count() -> num { give 30 }
+make xq_count() -> num { give 35 }
 make xq_known(name: str) -> num {
   hold i = 0
   while i < xq_count() {

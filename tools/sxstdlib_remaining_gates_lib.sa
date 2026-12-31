@@ -343,7 +343,27 @@ make xq_test_platform(d: str) -> num {
   when x25519 != 0 {
     give x25519
   }
-  give xr_three("selfhost/stdlib_sha512_test.sa", concat(d, "/sha512"), read_file("selfhost/stdlib_sha512.want"))
+  hold sha512 = xr_three("selfhost/stdlib_sha512_test.sa", concat(d, "/sha512"), read_file("selfhost/stdlib_sha512.want"))
+  when sha512 != 0 {
+    give sha512
+  }
+  hold hmac_sha512 = xr_three("selfhost/stdlib_hmac_sha512_test.sa", concat(d, "/hmac_sha512"), read_file("selfhost/stdlib_hmac_sha512.want"))
+  when hmac_sha512 != 0 {
+    give hmac_sha512
+  }
+  hold hkdf = xr_three("selfhost/stdlib_hkdf_test.sa", concat(d, "/hkdf"), read_file("selfhost/stdlib_hkdf.want"))
+  when hkdf != 0 {
+    give hkdf
+  }
+  hold ed25519 = xr_three("selfhost/stdlib_ed25519_test.sa", concat(d, "/ed25519"), read_file("selfhost/stdlib_ed25519.want"))
+  when ed25519 != 0 {
+    give ed25519
+  }
+  hold blake2 = xr_three("selfhost/stdlib_blake2_test.sa", concat(d, "/blake2"), read_file("selfhost/stdlib_blake2.want"))
+  when blake2 != 0 {
+    give blake2
+  }
+  give xr_three("selfhost/stdlib_base58_test.sa", concat(d, "/base58"), read_file("selfhost/stdlib_base58.want"))
 }
 
 make xq_dispatch(name: str) -> num {

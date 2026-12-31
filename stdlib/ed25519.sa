@@ -1,0 +1,305 @@
+// stdlib/ed25519.sa -- Ed25519 signatures (RFC 8032), prefix `ed25519_`.
+// Built on the twisted-Edwards point layer and the exact mod-L scalar
+// arithmetic that `stdlib/pubkey.sa` already publishes, plus the SHA-512 of
+// `stdlib/sha512.sa` (RFC 8032 hashes with SHA-512, not SHA-256).
+//
+// API:
+//   * ed25519_public(seed) -> 32-byte public key for a 32-byte secret seed.
+//   * ed25519_public_hex(seed_hex) -> 64 hex characters.
+//   * ed25519_sign(seed, msg) -> 64-byte signature (R || S).
+//   * ed25519_sign_hex(seed_hex, msg) -> 128 hex characters.
+//   * ed25519_verify(public, msg, sig) -> 1/0; ed25519_verify_hex(pub_hex,
+//     msg, sig_hex) -> 1/0.
+//   * The pieces are published too: ed25519_expand(seed) (the clamped scalar
+//     and the nonce prefix from SHA-512(seed)), ed25519_scalar(seed), and
+//     ed25519_hex/unhex/bytes/istr/slice/cat helpers.
+//
+// Verification is the strict RFC 8032 section 5.1.7 check: S must be < L, the
+// public key and R must decode to curve points and be canonical, and
+// [S]B == R + [k]A is checked through the encoded forms. Nothing is
+// randomised: the nonce is derived from the seed exactly as the RFC says.
+//
+// Scope, honestly: Ed25519 signing and verification only. No key generation
+// (there is no randomness here; the caller supplies the seed), no key storage
+// or policy, no Ed25519ph/Ed25519ctx prehash variants, no X25519 conversion (see
+// stdlib/x25519.sa), no RSA or ECDSA, no JOSE/JWT framing, no I/O, and no
+// constant-time claim -- the scalar multiplication is a plain double-and-add
+// over bits, not a constant-flow ladder.
+
+use "stdlib/crypto.sa"
+use "stdlib/sha512.sa"
+use "stdlib/pubkey.sa"
+
+// Bytes of a hex string, or [] when the text is not even-length hex.
+make ed25519_hexval(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  give 0 - 1
+}
+
+make ed25519_unhex(h: str) -> list {
+  when len(h) % 2 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(h) {
+    hold hi = ed25519_hexval(sx_index(h, i))
+    hold lo = ed25519_hexval(sx_index(h, i + 1))
+    when hi < 0 {
+      give []
+    }
+    when lo < 0 {
+      give []
+    }
+    out = push(out, hi * 16 + lo)
+    i = i + 2
+  }
+  give out
+}
+
+make ed25519_hex(bs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    hold lo = b % 16
+    when hi < 10 {
+      out = concat(out, chr(48 + hi))
+    } otherwise {
+      out = concat(out, chr(87 + hi))
+    }
+    when lo < 10 {
+      out = concat(out, chr(48 + lo))
+    } otherwise {
+      out = concat(out, chr(87 + lo))
+    }
+    i = i + 1
+  }
+  give out
+}
+
+make ed25519_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    out = push(out, sx_index(s, i))
+    i = i + 1
+  }
+  give out
+}
+
+make ed25519_istr(n: num) -> str {
+  hold out = ""
+  hold v = n
+  when v == 0 {
+    give "0"
+  }
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  give out
+}
+
+make ed25519_slice(bs: list, a: num, b: num) -> list {
+  hold out = []
+  hold i = a
+  while i < b {
+    out = push(out, bs[i])
+    i = i + 1
+  }
+  give out
+}
+
+make ed25519_cat(a: list, b: list) -> list {
+  hold out = ed25519_slice(a, 0, len(a))
+  hold i = 0
+  while i < len(b) {
+    out = push(out, b[i])
+    i = i + 1
+  }
+  give out
+}
+
+// The first 32 bytes of SHA-512(seed), clamped as RFC 8032 section 5.1.5 says:
+// clear the low three bits of b[0] and set/clear the top bits of b[31]
+// (b[31] = (b[31] & 63) | 64).
+make ed25519_scalar(seed: list) -> list {
+  hold h = sha512(seed)
+  hold out = ed25519_slice(h, 0, 32)
+  out[0] = out[0] - out[0] % 8
+  out[31] = out[31] % 64 + 64
+  give out
+}
+
+// The 32-byte nonce prefix: the second half of SHA-512(seed).
+make ed25519_prefix(seed: list) -> list {
+  hold h = sha512(seed)
+  give ed25519_slice(h, 32, 64)
+}
+
+// Reduce a 64-byte little-endian value modulo L, giving 32 bytes.
+make ed25519_reduce64(bs: list) -> list {
+  hold limbs = pk_bytes32_to_limbs16(bs)
+  hold hi = pk_bytes32_to_limbs16(ed25519_slice(bs, 32, 64))
+  hold all = []
+  hold i = 0
+  while i < 16 {
+    all = push(all, limbs[i])
+    i = i + 1
+  }
+  hold j = 0
+  while j < 16 {
+    all = push(all, hi[j])
+    j = j + 1
+  }
+  hold red = pk_limbs_mod_L(all)
+  give pk_limbs16_to_bytes32(red)
+}
+
+// The public key for a 32-byte seed.
+make ed25519_public(seed: list) -> list {
+  when len(seed) != 32 {
+    give []
+  }
+  hold s = ed25519_scalar(seed)
+  hold s_limbs = pk_bytes32_to_limbs16(s)
+  hold pt = pk_pt_scalarmult(pk_pt_base(), s_limbs)
+  give pk_encode_point(pt)
+}
+
+make ed25519_public_hex(seed_hex: str) -> str {
+  hold seed = ed25519_unhex(seed_hex)
+  hold pub = ed25519_public(seed)
+  give ed25519_hex(pub)
+}
+
+// The 64-byte signature R || S for a message.
+make ed25519_sign(seed: list, msg: list) -> list {
+  when len(seed) != 32 {
+    give []
+  }
+  hold s = ed25519_scalar(seed)
+  hold s_limbs = pk_bytes32_to_limbs16(s)
+  hold pub = pk_encode_point(pk_pt_scalarmult(pk_pt_base(), s_limbs))
+  hold prefix = ed25519_prefix(seed)
+
+  // r = SHA-512(prefix || M) mod L
+  hold rh = sha512(ed25519_cat(prefix, msg))
+  hold r = ed25519_reduce64(rh)
+  hold r_limbs = pk_bytes32_to_limbs16(r)
+  hold r_pt = pk_pt_scalarmult(pk_pt_base(), r_limbs)
+  hold r_bs = pk_encode_point(r_pt)
+
+  // k = SHA-512(R || A || M) mod L
+  hold kh = sha512(ed25519_cat(ed25519_cat(r_bs, pub), msg))
+  hold k = ed25519_reduce64(kh)
+  hold k_limbs = pk_bytes32_to_limbs16(k)
+
+  // S = (r + k * s) mod L
+  hold sig_s = pk_scalar_muladd_L(r_limbs, k_limbs, s_limbs)
+  hold s_bs = pk_limbs16_to_bytes32(sig_s)
+  give ed25519_cat(r_bs, s_bs)
+}
+
+make ed25519_sign_hex(seed_hex: str, msg: list) -> str {
+  hold seed = ed25519_unhex(seed_hex)
+  hold sig = ed25519_sign(seed, msg)
+  give ed25519_hex(sig)
+}
+
+// 1 when the signature is valid for the public key and message.
+make ed25519_verify(public: list, msg: list, sig: list) -> num {
+  when len(public) != 32 {
+    give 0
+  }
+  when len(sig) != 64 {
+    give 0
+  }
+  hold r_bs = ed25519_slice(sig, 0, 32)
+  hold s_bs = ed25519_slice(sig, 32, 64)
+
+  // S must be a canonical scalar below L.
+  hold s_limbs = pk_bytes32_to_limbs16(s_bs)
+  when pk_u256_ge(s_limbs, pk_const_L()) == 1 {
+    give 0
+  }
+
+  hold a_pt = pk_decode_point(public)
+  when len(a_pt) != 64 {
+    give 0
+  }
+  hold r_pt = pk_decode_point(r_bs)
+  when len(r_pt) != 64 {
+    give 0
+  }
+
+  hold kh = sha512(ed25519_cat(ed25519_cat(r_bs, public), msg))
+  hold k = ed25519_reduce64(kh)
+  hold k_limbs = pk_bytes32_to_limbs16(k)
+
+  // [S]B - [k]A, then compare the encoding with R (the standard cofactorless
+  // check: the encodings must agree exactly).
+  hold sb = pk_pt_scalarmult(pk_pt_base(), s_limbs)
+  hold ka = pk_pt_scalarmult(a_pt, k_limbs)
+  hold neg_ka = ed25519_negate(ka)
+  hold check = pk_pt_add(sb, neg_ka)
+  hold enc = pk_encode_point(check)
+  hold same = ed25519_eq_bytes(enc, r_bs)
+  give same
+}
+
+// 1 when two byte lists are equal.
+make ed25519_eq_bytes(a: list, b: list) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when a[i] != b[i] {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// The additive inverse of a point: (-x, y, z, -t).
+make ed25519_negate(p: list) -> list {
+  hold x = pk_pt_coord(p, 0)
+  hold y = pk_pt_coord(p, 1)
+  hold z = pk_pt_coord(p, 2)
+  hold t = pk_pt_coord(p, 3)
+  hold zero = pk_fe_zero()
+  hold nx = pk_fe_canon(pk_fe_sub(zero, x))
+  hold nt = pk_fe_canon(pk_fe_sub(zero, t))
+  give pk_pt_pack4(nx, y, z, nt)
+}
+
+make ed25519_verify_hex(public_hex: str, msg: list, sig_hex: str) -> num {
+  hold public = ed25519_unhex(public_hex)
+  hold sig = ed25519_unhex(sig_hex)
+  when len(public) != 32 {
+    give 0
+  }
+  when len(sig) != 64 {
+    give 0
+  }
+  give ed25519_verify(public, msg, sig)
+}
