@@ -1,0 +1,7 @@
+make rec(n: num) -> num {
+  when n <= 0 {
+    give 1.5
+  }
+  give n * rec(n - 1)
+}
+show rec(3)

@@ -762,8 +762,11 @@ make xc_containers(d: str, arch: str) -> num {
   // 154 -> 156: FP terms inside && / || chains are supported on all three
   // targets (fp_logic.sa); a string term and len() of a double inside a
   // chain stay refused by name.
+  // 156 -> 157: a bare double give in a make whose other gives keep the
+  // integer result shape (fp_recursive_pending_give) is refused by name
+  // instead of publishing half a double pair as the result.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 156)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 157)
   when string_eq(arch, "i386") == 0 {
   }
   // The eight legacy double-list controls now build on every target: the
@@ -974,6 +977,15 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { scr_size = 8404 }
   when string_eq(arch, "riscv64") == 1 { scr_size = 16596 }
   hold scr_copy = xc_native_width_store("struct_copy_return", "struct-copy-return", scr_size, d, arch, can_run)
+  // A recursive double give is sound only when nothing activation-owned is
+  // pending across the re-entering call: the recursive call first
+  // (fp_recursive_first), or a pending parameter the call passes back
+  // unchanged at its own position. The pending-operand shape itself is a
+  // refusal fixture (refuse/fp_recursive_pending_give).
+  hold fpr_size = 22868
+  when string_eq(arch, "i386") == 1 { fpr_size = 8576 }
+  when string_eq(arch, "riscv64") == 1 { fpr_size = 25256 }
+  hold fpr_first = xc_native_width_store("fp_recursive_first", "fp-recursive-first", fpr_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")

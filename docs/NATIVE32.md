@@ -889,6 +889,17 @@ compiler slice, not a claim of complete language or ABI coverage.
   recursive and mutually recursive sites stay pinned in
   `fp_int_width_scope.sa`. See
   [the gate log](gate-logs/2026-12-28-r02-int-width-body-calls.md).
+  Emission re-checks the same predicate in `emit_fp_arith`: an
+  FP-classified expression inside a body whose result stays on the
+  integer shape never passes the scan-side guard, so a pending operand
+  across a re-entering call refuses there instead of evaluating with
+  the nested activation's bits. A bare double give (decimal literal or
+  stored double) in such a make refuses by name as well -- the integer
+  emitter would publish half a pair -- so every give in one make
+  publishes one shape (`fp_recursive_first.sa` pins the sound
+  call-first and invariant-parameter forms;
+  `refuse/fp_recursive_pending_give.sa` the pending form). See
+  [the gate log](gate-logs/2027-01-01-r02-recursive-pending-guard.md).
 - **Run-time integer width, push contexts and grouped mixed gives
   (2026-12-28, all three targets).** A push of a guarded run-time
   arithmetic value -- the same trigger shapes a literal element uses --
