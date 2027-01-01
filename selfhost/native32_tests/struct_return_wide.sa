@@ -1,0 +1,32 @@
+struct P7 { a b c d e f g }
+struct P12 { a b c d e f g h i j k l }
+make mk7(x: num) -> P7 {
+  hold r = P7 { x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6 }
+  give r
+}
+make mk12(x: num) -> P12 {
+  hold r = P12 { x, 1.5, "hi", x + 1, 2.5, "yo", x + 2, 3.5, 4.5, "zz", x + 3, 5.5 }
+  give r
+}
+make wrap(x: num) -> num {
+  hold w = mk7(x)
+  give w.g
+}
+hold a = mk7(10)
+show a.a
+show a.d
+show a.g
+hold b = mk12(10)
+show b.a
+show b.b
+show b.c
+show b.d
+show b.e
+show b.f
+show b.g
+show b.h
+show b.i
+show b.j
+show b.k
+show b.l
+show wrap(20)
