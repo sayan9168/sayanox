@@ -1,0 +1,73 @@
+// A make may declare `-> P` for a struct type P and give a variable built
+// by a P literal. The giving side publishes the field words into one
+// shared return area and the caller copies them into its own binding at
+// once, field by field, with string and double fields taking their pairs.
+// Every give site of the body must produce the same field kinds; a struct
+// variable of another type, a direct literal give, or a differing kind
+// refuses. A held result is required: `mk(5).x` is refused, as on the C
+// lanes. String fields may come from a literal, a string parameter
+// (directly or through a local hold), or another string-valued hold.
+struct P { x, y }
+struct S { a, b }
+struct R { v }
+struct T { a, b }
+make mk(k: num) -> P {
+  hold r = P { k, k + 1 }
+  give r
+}
+make mkd(k: num) -> P {
+  hold r = P { 1.5, k }
+  give r
+}
+make mks(k: num) -> S {
+  hold r = S { "hi", k }
+  give r
+}
+make mkr(k: num) -> R {
+  hold r = R { k }
+  give r
+}
+make wrap(k: num) -> R {
+  hold s = mkr(k + 1)
+  hold r = R { s.v + 1 }
+  give r
+}
+make pick(k: num) -> P {
+  when k > 0 {
+    hold r = P { 1.5, k }
+    give r
+  }
+  hold r2 = P { 2.5, 9 }
+  give r2
+}
+hold a = mk(5)
+show a.x + a.y
+hold b = mkd(5)
+show b.x
+show b.y
+hold c = mks(7)
+show c.a
+show c.b
+hold z = wrap(10)
+show z.v
+hold p1 = pick(3)
+show p1.x
+show p1.y
+hold p0 = pick(0 - 1)
+show p0.x
+make mkp(s: str, k: num) -> T {
+  hold t = s
+  hold r = T { t, k }
+  give r
+}
+make mkl(k: num) -> T {
+  hold t = "loc"
+  hold r = T { t, k }
+  give r
+}
+hold q = mkp("yo", 4)
+show q.a
+show q.b
+hold w = mkl(9)
+show w.a
+show w.b

@@ -2724,7 +2724,23 @@ make lift_functions() -> str {
           retstr = 3
         } otherwise {
           when string_eq(rest, "-> num {") != 1 {
-            hold badret = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a make returns `-> num`, `-> str` or `-> list`"))
+            // `-> P {`: a struct return, packed as 10 + ti*4096 + kindmask;
+            // the scan fills the mask from the body's give sites.
+            when starts(rest, "-> ") == 1 && len(rest) > 5 && sx_index(rest, len(rest) - 1) == 123 && sx_index(rest, len(rest) - 2) == 32 {
+              hold rtnm = trim(sub(rest, 3, len(rest) - 2))
+              hold rti = struct_type_index(rtnm)
+              when rti >= 0 && is_bare_name(rtnm) == 1 {
+                when struct_field_count(struct_type_row(rti)) <= 6 {
+                  retstr = 10 + rti * 4096
+                } otherwise {
+                  hold badret6 = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a struct-returning make supports at most 6 fields in v1"))
+                }
+              } otherwise {
+                hold badret = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a make returns `-> num`, `-> str`, `-> list` or a struct type"))
+              }
+            } otherwise {
+              hold badret2 = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a make returns `-> num`, `-> str`, `-> list` or a struct type"))
+            }
           }
         }
       }
@@ -2789,6 +2805,11 @@ make lift_functions() -> str {
       when retstr == 3 && fn_retlist < 0 {
         fn_retlist = len(data)
         data = put_zeros(data, 12)
+      }
+      when retstr >= 10 && slot_of(fn_names, "$retstruct") < 0 {
+        hold sarea = len(data)
+        data = put_zeros(data, 160)
+        fn_names = concat(fn_names, concat(concat("|$retstruct=", numstr(sarea)), "|"))
       }
       fn_arity = push(fn_arity, arity)
       fn_line = push(fn_line, lineno + 1)
@@ -11753,6 +11774,140 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
   give 0
 }
 
+// Struct returns (`-> P`): the givingside publishes the field words into
+// one shared area (its address rides in fn_names under `$retstruct`, the
+// way scope kinds ride under `!` keys), laid out field by field with
+// numeric fields taking one word and string/double fields two. The kind
+// mask (2 bits per field: 0 numeric, 1 string, 2 double) is packed into
+// fn_retstr as 10 + ti*4096 + mask, filled by the scan from the body's
+// first struct give and verified against the actual bindings at every
+// give, so the caller can register the result's fields soundly.
+make struct_ret_area() -> num {
+  give slot_of(fn_names, "$retstruct")
+}
+
+make struct_call_index(text: str) -> num {
+  hold paren = find_byte(text, 40)
+  when paren < 0 { give 0 - 1 }
+  hold nm = trim(sub(text, 0, paren))
+  when is_bare_name(nm) == 0 { give 0 - 1 }
+  hold fi = slot_of(fn_names, nm)
+  when fi >= 0 && fn_retstr[fi] >= 10 { give fi }
+  give 0 - 1
+}
+
+make emit_struct_call_result(name: str, fi: num, calltext: str) -> num {
+  when slot_of(names, name) >= 0 || slot_of(listnames, concat("$", name)) >= 0 { hold e = fail(1, "struct name is already bound") }
+  hold ret = fn_retstr[fi]
+  hold ti = (ret - 10 - (ret - 10) % 4096) / 4096
+  hold mask = (ret - 10) % 4096
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold ctoks = tokenize(calltext)
+  hold cclose = paren_close(ctoks, 1, tok_count(ctoks))
+  hold cfname = trim(sub(calltext, 0, find_byte(calltext, 40)))
+  hold cdone = emit_call_tokens(ctoks, 1, cclose, fi, cfname, calltext)
+  hold area = struct_ret_area()
+  hold base = len(data)
+  when fn_active >= 0 {
+    base = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
+    fn_frame_words[fn_active] = fn_frame_words[fn_active] + count
+    when fn_frame_words[fn_active] > 60 { hold e2 = fail(1, "a make body keeps at most 60 words of locals in a frame") }
+  } otherwise { data = put_zeros(data, 4 * count) }
+  hold targets = []
+  hold kinds = []
+  hold off = 0
+  hold m = mask
+  hold i = 0
+  while i < count {
+    hold kind = m % 4
+    m = (m - kind) / 4
+    kinds = push(kinds, kind)
+    hold target = base + 4 * i
+    when fn_active >= 0 { target = base - 4 * i }
+    when kind == 0 {
+      code = emit_load_abs_word(code, arch, dva_of(area + 4 * off))
+      code = emit_store_var(code, arch, target)
+      off = off + 1
+    } otherwise {
+      hold ts = temp_pair_slot()
+      hold cp = abs_pair_to_frame(area + 4 * off, ts)
+      target = ts
+      off = off + 2
+    }
+    targets = push(targets, target)
+    i = i + 1
+  }
+  i = 0
+  while i < count {
+    hold field = struct_field_name(row, i)
+    hold full_name = concat(concat(name, "."), field)
+    names = concat(names, concat(concat(concat("|", full_name), "="), concat(numstr(targets[i]), "|")))
+    when kinds[i] == 1 {
+      strnames = concat(strnames, concat(concat(concat("|", full_name), "=1"), "|"))
+    }
+    when kinds[i] == 2 {
+      strnames = concat(strnames, concat(concat(concat("|", full_name), "=2"), "|"))
+    }
+    i = i + 1
+  }
+  listnames = concat(listnames, concat(concat(concat("|$", name), "="), concat(numstr(ti), "|")))
+  give 0
+}
+
+make emit_struct_give(gv: str) -> num {
+  hold ret = fn_retstr[fn_active]
+  hold ti = (ret - 10 - (ret - 10) % 4096) / 4096
+  hold mask = (ret - 10) % 4096
+  when is_bare_name(gv) == 0 || slot_of(listnames, concat("$", gv)) != ti {
+    hold badsg = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns a struct, so give needs a struct variable of the returned type"))
+  }
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold actual = 0
+  hold place = 1
+  hold i = 0
+  while i < count {
+    hold field = struct_field_name(row, i)
+    hold full = concat(concat(gv, "."), field)
+    when slot_of(listnames, concat("$", full)) >= 0 {
+      hold badnest = fail(1, concat(concat("line ", numstr(lineno)), ": giving a struct with a nested struct field is not supported yet"))
+    }
+    when slot_of(listnames, full) > 0 {
+      hold badlf = fail(1, concat(concat("line ", numstr(lineno)), ": giving a struct with a list field is not supported yet"))
+    }
+    hold fk = slot_of(strnames, full)
+    when fk < 0 { fk = 0 }
+    actual = actual + fk * place
+    place = place * 4
+    i = i + 1
+  }
+  when actual != mask {
+    hold badmask = fail(1, concat(concat("line ", numstr(lineno)), ": struct return field kinds differ between give sites"))
+  }
+  hold area = struct_ret_area()
+  hold off = 0
+  hold m = mask
+  i = 0
+  while i < count {
+    hold kind = m % 4
+    m = (m - kind) / 4
+    hold full2 = concat(concat(gv, "."), struct_field_name(row, i))
+    hold src = slot_of(names, full2)
+    code = emit_load_var(code, arch, src)
+    code = io_st_acc(code, arch, dva_of(area + 4 * off))
+    when kind > 0 {
+      code = emit_load_var(code, arch, src + 4)
+      code = io_st_acc(code, arch, dva_of(area + 4 * off + 4))
+      off = off + 2
+    } otherwise {
+      off = off + 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
 // The statement walk over one program text. It is a function, not a block
 // inside run(), because a `make` body is walked by this same code: user
 // functions are emitted after the main program, each body separately.
@@ -12028,6 +12183,14 @@ make emit_statements() -> num {
           hold struct_done = emit_struct_value(nm, st_index, st_tail)
           extext = ""
           act = 19
+        }
+        when act == 0 {
+          hold sfi = struct_call_index(extext)
+          when sfi >= 0 {
+            hold sres = emit_struct_call_result(nm, sfi, extext)
+            extext = ""
+            act = 19
+          }
         }
         when act == 0 {
         when slot_of(listnames, concat("$", nm)) >= 0 {
@@ -12909,11 +13072,11 @@ make emit_statements() -> num {
           }
           when act == 0 && (is_empty_list_literal(arhs) == 1 || (len(arhs) > 1 && sx_index(arhs, 0) == 91 && sx_index(arhs, len(arhs) - 1) == 93)) {
             hold rbody = sub(arhs, 1, len(arhs) - 1)
-            when is_empty_list_literal(arhs) == 0 && list_has_decimal(rbody) == 1 {
+            // A triggered literal retypes the name double at scan time;
+            // the appends below then store pair elements through the
+            // ordinary push path. An unmarked decimal still refuses.
+            when is_empty_list_literal(arhs) == 0 && list_has_decimal(rbody) == 1 && dbl_list_marked(word) == 0 {
               hold rdbllit = fail(1, concat(concat("line ", numstr(lineno)), ": a list of doubles is not supported, because a list element is one 32-bit word"))
-            }
-            when dbl_list_marked(word) == 1 {
-              hold rdblkind = fail(1, concat(concat("line ", numstr(lineno)), ": rebinding a double list to a literal is not supported"))
             }
             when is_empty_list_literal(arhs) == 0 && list_initializer_mentions(rbody, word) == 1 {
               hold rselfinit = fail(1, concat(concat("line ", numstr(lineno)), ": a list initializer cannot reference its own binding"))
@@ -13161,6 +13324,11 @@ make emit_statements() -> num {
           // high) instead of (pointer, length).
           strcall_text = gv
           act = 27
+        } otherwise when fn_retstr[fn_active] >= 10 {
+          // A struct result: act 39 publishes the field words into the
+          // shared return area (validated there against the packed mask).
+          strcall_text = gv
+          act = 39
         } otherwise when fn_retstr[fn_active] == 3 {
           // A `-> list` result. Only a list value is accepted; the shapes
           // are validated here and act 37 publishes the triple.
@@ -13571,6 +13739,14 @@ make emit_statements() -> num {
       listnames = concat(listnames, concat(concat(concat("|@", nm), "="), concat(numstr(slot + 4), "|")))
       listnames = concat(listnames, concat(concat(concat("|#", nm), "="), concat(numstr(slot + 8), "|")))
       listnames = concat(listnames, concat(concat(concat("|!", nm), "="), concat(numstr(slot), "|")))
+    }
+    // act 39: a struct-returning body publishes its field words into the
+    // shared return area and returns; the caller copies them out at once.
+    when act == 39 {
+      hold sgv = emit_struct_give(strcall_text)
+      code = emit_fn_ret(code, arch)
+      fn_gave = 1
+      fn_last_give = 1
     }
     when act == 29 {
       hold dscall = emit_dbl_call(strcall_text)
@@ -21419,6 +21595,147 @@ make dbl_call_uses_show_or_top_level_store(fi: num) -> num {
   give 0
 }
 
+// Does the body bind `nm` by a `hold nm = <string value>` line? The
+// struct-return scan uses this next to the parameter-kind table so a
+// string field built from a local hold, a string parameter, a `chr(...)`
+// or a `-> str` call classifies exactly as emit_struct_value will.
+make dbl_body_str_hold(text: str, nm: str, fi: num, depth: num) -> num {
+  hold n = len(text)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "hold ") == 1 {
+      hold rest = trim(sub(line, 5, len(line)))
+      hold hn = first_word(rest)
+      hold after = trim(sub(rest, len(hn), len(rest)))
+      when string_eq(hn, nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+        hold val = trim(sub(after, 1, len(after)))
+        when sx_index(val, 0) == 34 || text_has_string_value(val) == 1 || starts(val, "chr(") == 1 || str_call_index(val) >= 0 {
+          give 1
+        }
+        // A hold of a string parameter, or of another string hold, is a
+        // string value too (the emitter registers it from the source
+        // pair); the depth guard keeps a cyclic text from recursing.
+        when depth < 8 && is_bare_name(val) == 1 {
+          when slot_of(nth_field(fn_ptypetbl, fi), val) == 1 { give 1 }
+          when dbl_body_str_hold(text, val, fi, depth + 1) == 1 { give 1 }
+        }
+      }
+    }
+  }
+  give 0
+}
+
+// The packed fn_retstr for a struct-returning body (10 + ti*4096 + mask),
+// or -1 when no bare-name struct give is visible. The mask comes from the
+// first `give NAME` whose `hold NAME = P { ... }` literal is in the body;
+// every give is re-verified against its actual bindings at emission, so a
+// later give of a different shape refuses instead of miscompiling.
+make dbl_struct_ret_mask(text: str, fi: num, dv: str) -> num {
+  hold ret = fn_retstr[fi]
+  hold ti = (ret - 10 - (ret - 10) % 4096) / 4096
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold n = len(text)
+  hold pos = 0
+  hold gvname = ""
+  hold found = 0
+  while pos <= n && found == 0 {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "give ") == 1 {
+      hold gv = trim(sub(line, 5, len(line)))
+      when is_bare_name(gv) == 1 {
+        gvname = gv
+        found = 1
+      }
+    }
+  }
+  when found == 0 { give 0 - 1 }
+  pos = 0
+  while pos <= n && found == 1 {
+    hold raw2 = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw2 = concat(raw2, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line2 = trim(dbl_strip_comment(raw2))
+    when starts(line2, "hold ") == 1 {
+      hold rest2 = trim(sub(line2, 5, len(line2)))
+      hold nm2 = first_word(rest2)
+      hold after2 = trim(sub(rest2, len(nm2), len(rest2)))
+      when string_eq(nm2, gvname) == 1 && starts(after2, "=") == 1 && starts(after2, "==") == 0 {
+        hold ex2 = trim(sub(after2, 1, len(after2)))
+        hold ti2 = struct_type_index(first_word(ex2))
+        when ti2 == ti && len(ex2) > 1 && sx_index(ex2, len(ex2) - 1) == 125 {
+          hold brace2 = 0
+          while brace2 < len(ex2) && sx_index(ex2, brace2) != 123 { brace2 = brace2 + 1 }
+          when brace2 < len(ex2) {
+            hold body2 = sub(ex2, brace2 + 1, len(ex2) - 1)
+            hold mask = 0
+            hold place = 1
+            hold supplied = 0
+            hold ppos = 0
+            hold bn = len(body2)
+            while ppos < bn {
+              hold pend = list_element_end(body2, ppos)
+              hold part2 = trim(sub(body2, ppos, pend))
+              when len(part2) > 0 {
+                hold fnm2 = first_word(part2)
+                hold prest2 = trim(sub(part2, len(fnm2), len(part2)))
+                hold fidx = supplied
+                hold fexpr = part2
+                when starts(prest2, ":") == 1 {
+                  fidx = slot_of(row, fnm2)
+                  when fidx >= 0 { fidx = fidx % 32 }
+                  fexpr = trim(sub(prest2, 1, len(prest2)))
+                }
+                when fidx >= 0 && fidx < count {
+                  hold kind = 0
+                  // Kind 2 mirrors the emitter's own double-field test
+                  // (expr_fp_walk), not the list wide-arith trigger: a
+                  // run-time `k + 1` field stays numeric at emission, and
+                  // the give site re-verifies the packed mask anyway.
+                  // Kind 2 mirrors the emitter's double-field test; kind 1
+                  // mirrors its string-field test (literal, string-valued
+                  // text, chr(...), a `-> str` call, a string parameter, or
+                  // a local string hold). A numstr field keeps the numeric
+                  // verdict and refuses at the give, as the seed lane does.
+                  when dbl_expr_is_double(fexpr, dv) == 1 || expr_fp_walk(fexpr) != 0 { kind = 2 }
+                  otherwise when sx_index(fexpr, 0) == 34 || text_has_string_value(fexpr) == 1 || starts(fexpr, "chr(") == 1 || str_call_index(fexpr) >= 0 || slot_of(nth_field(fn_ptypetbl, fi), fexpr) == 1 || dbl_body_str_hold(text, fexpr, fi, 0) == 1 { kind = 1 }
+                  hold pw = 1
+                  hold pj = 0
+                  while pj < fidx {
+                    pw = pw * 4
+                    pj = pj + 1
+                  }
+                  mask = mask + kind * pw
+                }
+                supplied = supplied + 1
+              }
+              ppos = pend + 1
+            }
+            give 10 + ti * 4096 + mask
+          }
+        }
+      }
+    }
+  }
+  give 0 - 1
+}
+
 // Walk one scope's source lines in order: remember which `hold` names take a
 // double and which names are ASSIGNED one, mark the parameters of every call
 // site, and -- inside a body -- mark the function double-returning when a
@@ -21435,6 +21752,10 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
         dv = concat(dv, concat(concat("|", ptype_name(prow, pk)), "=1|"))
       }
       pk = pk + 1
+    }
+    when fn_retstr[fi] >= 10 {
+      hold srpack = dbl_struct_ret_mask(text, fi, dv)
+      when srpack >= 0 { fn_retstr[fi] = srpack }
     }
   }
   hold n = len(text)
@@ -21531,6 +21852,24 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
               dv = concat(dv, concat(concat("|", aw2), "=2|"))
               hold amark3 = dbl_scope_mark(sidx, aw2, 2)
               changed = 1
+            }
+            // A whole-list rebinding to a literal is a fresh declaration
+            // for element-kind purposes: a triggered element retypes the
+            // name double, exactly like the `hold` literal rule above.
+            when len(aex2) > 1 && sx_index(aex2, 0) == 91 && sx_index(aex2, len(aex2) - 1) == 93 && slot_of(dv, aw2) < 0 {
+              hold alb = sub(aex2, 1, len(aex2) - 1)
+              hold aln = len(alb)
+              hold ali = 0
+              while ali < aln {
+                hold alj = list_element_end(alb, ali)
+                hold alpiece = trim(sub(alb, ali, alj))
+                when len(alpiece) > 0 && (dbl_expr_is_double(alpiece, dv) == 1 || dbl_elem_wide(alpiece) == 1) && slot_of(dv, aw2) < 0 {
+                  dv = concat(dv, concat(concat("|", aw2), "=2|"))
+                  hold almark = dbl_scope_mark(sidx, aw2, 2)
+                  changed = 1
+                }
+                ali = alj + 1
+              }
             }
             when is_bare_name(aex2) == 1 && slot_of(dv, aw2) == 2 && slot_of(dv, aex2) < 0 {
               dv = concat(dv, concat(concat("|", aex2), "=2|"))
@@ -23681,9 +24020,12 @@ make run() -> num {
   // base word are allocated after the main walk, only when the program has
   // functions, so function-free programs keep a byte-identical data image.
   lineno = 0
+  // Struct declarations are lifted first so a make header can name a
+  // struct return type (`-> P {`); lift_structs blanks each declaration
+  // line, so lift_functions then never sees the declaration braces.
+  src = lift_structs()
   hold main_only = lift_functions()
   src = main_only
-  src = lift_structs()
   // Which `num` parameters and `-> num` results are doubles is decided by the
   // whole program before anything is emitted. Scalar double calls use the
   // target-specific ABI; unsupported double-list/index contexts fail at their

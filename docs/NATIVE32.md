@@ -1001,6 +1001,39 @@ compiler slice, not a claim of complete language or ABI coverage.
   held-literal prefixes against the C oracle on all three targets
   (i386 8632). See
   [the gate log](gate-logs/2026-12-31-r02-int-width-held-literal.md).
+- **Run-time integer width, whole-list rebinding (2027-01-01, all three
+  targets).** Reassigning a list variable to a fresh literal re-kinds
+  the variable by the new literal's elements, the C lanes'
+  whole-program inference: an integer list rebound to decimal or
+  wide-arithmetic elements becomes a double list (and pushes after the
+  rebind take the double path), an integer rebind stays integer, and
+  an empty rebind followed by a double push widens at the push. The
+  scan (`dbl_scan_scope`) marks a whole-list rebinding when any
+  element carries a double trigger (decimal literal, guarded
+  run-time arithmetic), and the emission decimal refusal now fires
+  only for unmarked lists. `fp_int_width_rebind.sa` checks top-level
+  and in-body rebinds against the C oracle on all three targets
+  (i386 9556). See
+  [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md).
+- **Struct-typed returns (2027-01-01, all three targets).** A make
+  may declare `-> P` for a struct type `P` with at most 6 fields and
+  give a variable built by a P literal. The giving side publishes
+  the field words into one shared return area (its address rides in
+  `fn_names` under `$retstruct`); the caller copies them into its
+  own binding at once -- numeric fields one word, string and double
+  fields their pairs -- so the result is an ordinary struct variable
+  at the call site. The field-kind mask (2 bits per field) is packed
+  into `fn_retstr` by the scan from the body's first struct give and
+  re-verified against the actual bindings at every give, so give
+  sites that disagree on a field's kind refuse instead of
+  miscompiling. The result must be held in a variable (`mk(5).x`
+  refuses, as on the C lanes), a direct literal give refuses, and a
+  struct field holding a nested struct or a list refuses at the
+  give. `struct_return.sa` checks numeric, double and string fields,
+  a struct result consumed by another struct-returning make, and
+  multi-give bodies against the C oracle on all three targets
+  (i386 8826). See
+  [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -1516,13 +1549,19 @@ recursive first-operand sites and `exit(...)` contexts widen too
 (`fp_int_width_index_calls.sa`, `fp_int_width_exit.sa`); a literal
 prefix before a recursive call and a struct's direct list field widen
 too (`fp_int_width_struct_list.sa`), while
-bare-name/literal/comparison list elements, nested struct-field lists and
-recursive sites behind a pending non-literal operand stay 32-bit. Other
+bare-name/literal/comparison list elements and recursive sites behind a
+pending operand that is neither a literal, a held literal, nor a parameter
+passed back unchanged stay 32-bit. Whole-list rebinding re-kinds a list by
+its new literal (`fp_int_width_rebind.sa`). Other
 call-site forms and broader expression contexts remain open. The eight `refuse_no_x87/` controls build and run on every target as positive
 double-list fixtures. A list larger than the
 131072-element list-heap bound,
-struct-typed function returns, list parameters/results, a native32 collector and broader
-end-to-end ISA parity remain open. Native file I/O reads files that fit the
+list parameters/results, a native32 collector and broader
+end-to-end ISA parity remain open. Struct-typed returns are supported in
+held form since 2027-01-01 (`struct_return.sa`): the giving side publishes
+the field words into a shared area and the caller copies them out at once;
+direct `mk(...).field` reads and struct fields holding a nested struct or
+a list at the give remain refused. Native file I/O reads files that fit the
 separate 60 KiB concat/read heap; appending, directory listing and larger files
 remain outside the subset. The 1 MiB `brk` grant is the distinct list heap. Do
 not count emulator-only FP probes as compiler support.
