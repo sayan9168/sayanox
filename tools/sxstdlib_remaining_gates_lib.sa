@@ -394,7 +394,8 @@ make xq_test_platform(d: str) -> num {
 make xq_test_standalone(d: str) -> num {
   // The 41 modules that used to be "standalone / example-only" are now covered
   // by one fixture each, and the four encoding modules added later (base85,
-  // punycode, utf16, varint) are gated the same way. Every fixture pins its
+  // punycode, utf16, varint, base45, quoted_printable, utf32, uuencode) are
+  // gated the same way. Every fixture pins its
   // values against an oracle worked out by hand or with an independent Python
   // model, and all three lanes (seed-min, gen2, native_aot) must reproduce the
   // same bytes.
@@ -577,6 +578,22 @@ make xq_test_standalone(d: str) -> num {
   hold varint = xr_three("selfhost/stdlib_varint_test.sa", concat(d, "/varint"), read_file("selfhost/stdlib_varint.want"))
   when varint != 0 {
     give varint
+  }
+  hold base45 = xr_three("selfhost/stdlib_base45_test.sa", concat(d, "/base45"), read_file("selfhost/stdlib_base45.want"))
+  when base45 != 0 {
+    give base45
+  }
+  hold quoted_printable = xr_three("selfhost/stdlib_quoted_printable_test.sa", concat(d, "/quoted_printable"), read_file("selfhost/stdlib_quoted_printable.want"))
+  when quoted_printable != 0 {
+    give quoted_printable
+  }
+  hold utf32 = xr_three("selfhost/stdlib_utf32_test.sa", concat(d, "/utf32"), read_file("selfhost/stdlib_utf32.want"))
+  when utf32 != 0 {
+    give utf32
+  }
+  hold uuencode = xr_three("selfhost/stdlib_uuencode_test.sa", concat(d, "/uuencode"), read_file("selfhost/stdlib_uuencode.want"))
+  when uuencode != 0 {
+    give uuencode
   }
   give 0
 }

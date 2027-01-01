@@ -1,0 +1,58 @@
+// Self-host test: stdlib/base45.sa (RFC 9285 base45 over byte lists).
+// The text pins are the RFC 9285 section 4 examples, which were also reproduced
+// with an independent Python model of the same RFC: "AB" -> "BB8",
+// "Hello!!" -> "%69 VD92EX0", "base-45" -> "UJCLQE7W581", "ietf!" -> "QED8WEX0".
+// The decoder pins are the refusals the RFC requires: a one-character tail, a
+// group above 65535, a two-character group above 255 and a character outside the
+// 45-character alphabet. The alphabet contains a space, so nothing here trims.
+use "stdlib/base45.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold empty = []
+hold ab = [65, 66]
+hold hello = [72, 101, 108, 108, 111, 33, 33]
+hold base45 = [98, 97, 115, 101, 45, 52, 53]
+hold ietf = [105, 101, 116, 102, 33]
+hold nul = [0]
+hold seq = [0, 1, 2, 3, 4, 5]
+hold fails = 0
+fails = fails + fx_rep("alphabet.len", fx_eq(len(b45_alphabet()), 45))
+fails = fails + fx_rep("alphabet.first", fx_eq(sx_index(b45_alphabet(), 0), 48))
+fails = fails + fx_rep("alphabet.last", fx_eq(sx_index(b45_alphabet(), 44), 58))
+fails = fails + fx_rep("alphabet.space", fx_eq(sx_index(b45_alphabet(), 36), 32))
+fails = fails + fx_rep("value.0", fx_eq(b45_value(48), 0))
+fails = fails + fx_rep("value.A", fx_eq(b45_value(65), 10))
+fails = fails + fx_rep("value.Z", fx_eq(b45_value(90), 35))
+fails = fails + fx_rep("value.space", fx_eq(b45_value(32), 36))
+fails = fails + fx_rep("value.colon", fx_eq(b45_value(58), 44))
+fails = fails + fx_rep("value.lower", fx_eq(b45_value(97), 0 - 1))
+fails = fails + fx_rep("value.bang", fx_eq(b45_value(33), 0 - 1))
+fails = fails + fx_rep("char.0", fx_str(b45_char(0), "0"))
+fails = fails + fx_rep("char.44", fx_str(b45_char(44), ":"))
+fails = fails + fx_rep("char.45", fx_str(b45_char(45), ""))
+fails = fails + fx_rep("enc.empty", fx_str(b45_encode(empty), ""))
+fails = fails + fx_rep("enc.ab", fx_str(b45_encode(ab), "BB8"))
+fails = fails + fx_rep("enc.hello", fx_str(b45_encode(hello), "%69 VD92EX0"))
+fails = fails + fx_rep("enc.base45", fx_str(b45_encode(base45), "UJCLQE7W581"))
+fails = fails + fx_rep("enc.ietf", fx_str(b45_encode(ietf), "QED8WEX0"))
+fails = fails + fx_rep("enc.nul", fx_str(b45_encode(nul), "00"))
+fails = fails + fx_rep("enc.seq", fx_str(b45_encode(seq), "100KB0*M0"))
+hold text = b45_encode(base45)
+fails = fails + fx_rep("dec.base45", fx_str(fx_list(b45_decode(text)), "98 97 115 101 45 52 53"))
+fails = fails + fx_rep("dec.ietf", fx_str(fx_list(b45_decode("QED8WEX0")), "105 101 116 102 33"))
+fails = fails + fx_rep("dec.nul", fx_str(fx_list(b45_decode("00")), "0"))
+fails = fails + fx_rep("dec.roundtrip", fx_str(fx_list(b45_decode(b45_encode(seq))), "0 1 2 3 4 5"))
+fails = fails + fx_rep("dec.empty", fx_eq(len(b45_decode("")), 0))
+fails = fails + fx_rep("dec.tail-1", fx_eq(len(b45_decode("0")), 0))
+fails = fails + fx_rep("dec.tail-4", fx_eq(len(b45_decode("0000")), 0))
+fails = fails + fx_rep("dec.group-overflow", fx_eq(len(b45_decode(":::")), 0))
+fails = fails + fx_rep("dec.pair-overflow", fx_eq(len(b45_decode("::")), 0))
+fails = fails + fx_rep("dec.bad-char", fx_eq(len(b45_decode("0a0")), 0))
+fails = fails + fx_rep("str.roundtrip", fx_str(b45_decode_str(b45_encode_str("sayanox")), "sayanox"))
+fails = fails + fx_rep("str.encode", fx_str(b45_encode_str("AB"), "BB8"))
+fails = fails + fx_rep("str.bad-char", fx_str(b45_decode_str("0a0"), ""))
+fails = fails + fx_rep("valid.base45", fx_eq(b45_valid("UJCLQE7W581"), 1))
+fails = fails + fx_rep("valid.seq", fx_eq(b45_valid("100KB0*M0"), 1))
+fails = fails + fx_rep("valid.tail-1", fx_eq(b45_valid("0"), 0))
+fails = fails + fx_rep("valid.bad-char", fx_eq(b45_valid("0a0"), 0))
+fails = fx_done("base45", fails)

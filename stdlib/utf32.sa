@@ -1,0 +1,235 @@
+// stdlib/utf32.sa -- UTF-32 code points of UTF-8 text in both byte orders.
+// Prefix: u32_. Built on stdlib/utf8.sa.
+//
+// UTF-32 is one 4-byte code point per unit, so it is the simplest way to look at
+// text as scalar values, and the most wasteful: every ASCII character costs four
+// bytes and three of them are 0x00. Byte output is therefore a list of bytes and
+// never a string, because a Sayanox string cannot carry byte 0x00.
+//
+// Limits: no UTF-32 stream reader, no endianness guessing beyond u32_bom_kind,
+// no encoding of surrogates or values above 0x10FFFF (those are refused), and no
+// normalisation. Text input must be valid UTF-8; otherwise the byte-list
+// functions return [] and the string functions return "".
+
+use "stdlib/utf8.sa"
+
+// 0x10FFFF: the last Unicode scalar value.
+make u32_max_cp() -> num {
+  give 1114111
+}
+
+// Bytes per UTF-32 unit.
+make u32_width() -> num {
+  give 4
+}
+
+// 0xD800: first high surrogate code point (never a valid scalar value).
+make u32_sur_lo() -> num {
+  give 55296
+}
+
+// 0xDFFF: last low surrogate code point.
+make u32_sur_hi() -> num {
+  give 57343
+}
+
+// UTF-32LE BOM: FF FE 00 00.
+make u32_bom_le() -> list {
+  give [255, 254, 0, 0]
+}
+
+// UTF-32BE BOM: 00 00 FE FF.
+make u32_bom_be() -> list {
+  give [0, 0, 254, 255]
+}
+
+// 1 for a little-endian BOM, 2 for a big-endian BOM, 0 for neither.
+make u32_bom_kind(xs: list) -> num {
+  when len(xs) < 4 {
+    give 0
+  }
+  when xs[0] == 255 {
+    when xs[1] == 254 {
+      when xs[2] == 0 {
+        when xs[3] == 0 {
+          give 1
+        }
+      }
+    }
+  }
+  when xs[0] == 0 {
+    when xs[1] == 0 {
+      when xs[2] == 254 {
+        when xs[3] == 255 {
+          give 2
+        }
+      }
+    }
+  }
+  give 0
+}
+
+// 1 when `cp` is a Unicode scalar value this module will encode.
+make u32_cp_ok(cp: num) -> num {
+  when cp < 0 {
+    give 0
+  }
+  when cp > 1114111 {
+    give 0
+  }
+  when cp >= 55296 {
+    when cp <= 57343 {
+      give 0
+    }
+  }
+  give 1
+}
+
+// Code points of `s` in order; [] when `s` is not valid UTF-8.
+make u32_codes(s: str) -> list {
+  give u8_to_list(s)
+}
+
+// UTF-8 text for a list of code points; "" when one of them is not a scalar
+// value or the list contains a negative entry.
+make u32_from_codes(xs: list) -> str {
+  hold i = 0
+  while i < len(xs) {
+    when u32_cp_ok(xs[i]) == 0 {
+      give ""
+    }
+    i = i + 1
+  }
+  give u8_from(xs)
+}
+
+// Little-endian 4-byte units for `s`; [] when `s` is not valid UTF-8.
+make u32_le_bytes(s: str) -> list {
+  hold cps = u8_to_list(s)
+  hold out = []
+  hold i = 0
+  while i < len(cps) {
+    hold cp = cps[i]
+    hold b0 = cp % 256
+    hold t0 = (cp - b0) / 256
+    hold b1 = t0 % 256
+    hold t1 = (t0 - b1) / 256
+    hold b2 = t1 % 256
+    hold b3 = (t1 - b2) / 256
+    out = push(out, b0)
+    out = push(out, b1)
+    out = push(out, b2)
+    out = push(out, b3)
+    i = i + 1
+  }
+  give out
+}
+
+// Big-endian 4-byte units for `s`; [] when `s` is not valid UTF-8.
+make u32_be_bytes(s: str) -> list {
+  hold cps = u8_to_list(s)
+  hold out = []
+  hold i = 0
+  while i < len(cps) {
+    hold cp = cps[i]
+    hold b0 = cp % 256
+    hold t0 = (cp - b0) / 256
+    hold b1 = t0 % 256
+    hold t1 = (t0 - b1) / 256
+    hold b2 = t1 % 256
+    hold b3 = (t1 - b2) / 256
+    out = push(out, b3)
+    out = push(out, b2)
+    out = push(out, b1)
+    out = push(out, b0)
+    i = i + 1
+  }
+  give out
+}
+
+// Code point stored at unit index `i` (0-based) of a byte list; -1 when the
+// bytes are missing or out of range.
+make u32_code_at(xs: list, i: num, big: num) -> num {
+  when i < 0 {
+    give 0 - 1
+  }
+  hold at = i * 4
+  when at + 4 > len(xs) {
+    give 0 - 1
+  }
+  hold a = xs[at]
+  hold b = xs[at + 1]
+  hold c = xs[at + 2]
+  hold d = xs[at + 3]
+  when a < 0 {
+    give 0 - 1
+  }
+  when b < 0 {
+    give 0 - 1
+  }
+  when c < 0 {
+    give 0 - 1
+  }
+  when d < 0 {
+    give 0 - 1
+  }
+  when big == 1 {
+    give a * 16777216 + b * 65536 + c * 256 + d
+  }
+  give d * 16777216 + c * 65536 + b * 256 + a
+}
+
+// Code points of a byte list; [] when the byte count is not a multiple of four.
+make u32_decode(xs: list, big: num) -> list {
+  when len(xs) % 4 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i * 4 < len(xs) {
+    hold cp = u32_code_at(xs, i, big)
+    when cp < 0 {
+      give []
+    }
+    out = push(out, cp)
+    i = i + 1
+  }
+  give out
+}
+
+// UTF-8 text from little-endian units; "" when the bytes are malformed.
+make u32_from_le(xs: list) -> str {
+  give u32_from_codes(u32_decode(xs, 0))
+}
+
+// UTF-8 text from big-endian units; "" when the bytes are malformed.
+make u32_from_be(xs: list) -> str {
+  give u32_from_codes(u32_decode(xs, 1))
+}
+
+// 1 when the byte list is a well-formed UTF-32 sequence: a multiple of four
+// bytes, every unit a scalar value, and no stray bytes.
+make u32_valid(xs: list, big: num) -> num {
+  when len(xs) % 4 != 0 {
+    give 0
+  }
+  hold i = 0
+  while i * 4 < len(xs) {
+    hold cp = u32_code_at(xs, i, big)
+    when u32_cp_ok(cp) == 0 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Big-endian form of u32_valid.
+make u32_valid_le(xs: list) -> num {
+  give u32_valid(xs, 0)
+}
+
+// Big-endian form of u32_valid.
+make u32_valid_be(xs: list) -> num {
+  give u32_valid(xs, 1)
+}

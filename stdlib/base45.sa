@@ -1,0 +1,200 @@
+// stdlib/base45.sa -- RFC 9285 base45 over byte lists.
+// Prefix: b45_. The encoding is the one used by EU Digital COVID Certificates
+// and by QR codes that want the alphanumeric mode: two bytes become three
+// characters (value = b0 * 256 + b1, little-endian in base 45) and one trailing
+// byte becomes two characters.
+//
+// The alphabet is 45 characters: 0-9, A-Z, space, $, %, *, +, -, ., / and :.
+// Because it contains a space, callers that trim text will corrupt the payload;
+// the decoder here never trims.
+//
+// The byte-list API is primary because the payload can contain 0x00, which a
+// Sayanox string cannot carry. The `_str` wrappers exist for NUL-free text and
+// refuse (give "") rather than truncate.
+//
+// Limits: no QR framing, no compression, no CRC, no streaming; the decoder
+// refuses characters outside the alphabet, a trailing group of length 1, a
+// three-character group above 65535 and a two-character group above 255.
+
+// The RFC 9285 alphabet, 45 characters, in value order 0..44.
+make b45_alphabet() -> str {
+  give "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
+}
+
+// Value of one character code in the base45 alphabet, or -1.
+make b45_value(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 65 {
+    when c <= 90 {
+      give c - 55
+    }
+  }
+  when c == 32 {
+    give 36
+  }
+  when c == 36 {
+    give 37
+  }
+  when c == 37 {
+    give 38
+  }
+  when c == 42 {
+    give 39
+  }
+  when c == 43 {
+    give 40
+  }
+  when c == 45 {
+    give 41
+  }
+  when c == 46 {
+    give 42
+  }
+  when c == 47 {
+    give 43
+  }
+  when c == 58 {
+    give 44
+  }
+  give 0 - 1
+}
+
+// Character for a value 0..44, or "" outside that range.
+make b45_char(v: num) -> str {
+  hold alphabet = b45_alphabet()
+  when v < 0 {
+    give ""
+  }
+  when v > 44 {
+    give ""
+  }
+  give chr(sx_index(alphabet, v))
+}
+
+// Base45 text for a byte list; [] bytes never fail, so this always succeeds.
+make b45_encode(bs: list) -> str {
+  hold out = ""
+  hold n = len(bs)
+  hold i = 0
+  while i + 1 < n {
+    hold a = bs[i]
+    hold b = bs[i + 1]
+    hold v = a * 256 + b
+    hold c0 = v % 45
+    hold t0 = (v - c0) / 45
+    hold c1 = t0 % 45
+    hold c2 = (t0 - c1) / 45
+    out = concat(out, b45_char(c0))
+    out = concat(out, b45_char(c1))
+    out = concat(out, b45_char(c2))
+    i = i + 2
+  }
+  when i < n {
+    hold v = bs[i]
+    hold c0 = v % 45
+    hold c1 = (v - c0) / 45
+    out = concat(out, b45_char(c0))
+    out = concat(out, b45_char(c1))
+  }
+  give out
+}
+
+// Bytes for base45 text; [] when the text is out of the alphabet, has a
+// one-character tail, or carries a group value that cannot fit.
+make b45_decode(s: str) -> list {
+  hold n = len(s)
+  when n % 3 == 1 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i + 2 < n {
+    hold v0 = b45_value(sx_index(s, i))
+    hold v1 = b45_value(sx_index(s, i + 1))
+    hold v2 = b45_value(sx_index(s, i + 2))
+    when v0 < 0 {
+      give []
+    }
+    when v1 < 0 {
+      give []
+    }
+    when v2 < 0 {
+      give []
+    }
+    hold v = v0 + v1 * 45 + v2 * 2025
+    when v > 65535 {
+      give []
+    }
+    hold hi = (v - v % 256) / 256
+    out = push(out, hi)
+    out = push(out, v % 256)
+    i = i + 3
+  }
+  when i + 1 < n {
+    hold w0 = b45_value(sx_index(s, i))
+    hold w1 = b45_value(sx_index(s, i + 1))
+    when w0 < 0 {
+      give []
+    }
+    when w1 < 0 {
+      give []
+    }
+    hold w = w0 + w1 * 45
+    when w > 255 {
+      give []
+    }
+    out = push(out, w)
+    i = i + 2
+  }
+  give out
+}
+
+// Base45 text for a NUL-free string; "" when a byte would be 0x00.
+make b45_encode_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give b45_encode(bs)
+}
+
+// String for base45 text; "" when the text is invalid or a byte is 0x00.
+make b45_decode_str(s: str) -> str {
+  hold bs = b45_decode(s)
+  when len(bs) == 0 {
+    when len(s) != 0 {
+      give ""
+    }
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold c = bs[i]
+    when c == 0 {
+      give ""
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when `s` re-encodes to itself, i.e. it is canonical base45 text.
+make b45_valid(s: str) -> num {
+  hold bs = b45_decode(s)
+  hold back = b45_encode(bs)
+  when string_eq(back, s) == 1 {
+    give 1
+  }
+  give 0
+}

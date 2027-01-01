@@ -1,0 +1,196 @@
+// stdlib/uuencode.sa -- classic uuencode text for byte lists (RFC 3548 ancestor,
+// the format of `uuencode`/`uudecode` and Python's `binascii.b2a_uu`).
+// Prefix: uu_. Each output line starts with a length character (32 + number of
+// data bytes, at most 45) and encodes the bytes three at a time as four 6-bit
+// characters, each written as value + 32. A short final group is zero-padded to
+// three bytes but the length character still reports the true byte count.
+//
+// Two conventions matter and this module takes the `binascii` one, which is what
+// the fixture oracle uses: a 6-bit value 0 is written as a space (0x20), not as
+// the historical backtick (0x60). The decoder accepts both, so historical text
+// still decodes, and it never trims: uuencoded payloads contain spaces.
+//
+// Byte lists are primary because the payload can contain 0x00; the `_str`
+// wrappers refuse with "" instead of truncating. Limits: no `begin`/`end`
+// framing lines, no file mode or file name field, no base64 alternative and no
+// streaming encoder.
+
+// Bytes per encoded line, the classic 45.
+make uu_line_len() -> num {
+  give 45
+}
+
+// Length character for a data-byte count 0..45, or "" outside that range.
+make uu_len_char(n: num) -> str {
+  when n < 0 {
+    give ""
+  }
+  when n > 45 {
+    give ""
+  }
+  give chr(32 + n)
+}
+
+// 6-bit value for one character code, accepting both the space and the backtick
+// spelling of zero, or -1 outside 0x20..0x5F and 0x60.
+make uu_char_value(c: num) -> num {
+  when c == 96 {
+    give 0
+  }
+  when c < 32 {
+    give 0 - 1
+  }
+  when c > 95 {
+    give 0 - 1
+  }
+  give c - 32
+}
+
+// Data-byte count announced by a length character, or -1.
+make uu_line_bytes(c: num) -> num {
+  hold v = uu_char_value(c)
+  when v < 0 {
+    give 0 - 1
+  }
+  give v
+}
+
+// uuencoded text for a byte list, one line per 45 bytes, each ending in "\n".
+// The empty list encodes to a single length-0 line.
+make uu_encode(bs: list) -> str {
+  hold width = 45
+  hold out = ""
+  hold at = 0
+  hold n = len(bs)
+  hold lines = 0
+  while at < n {
+    hold have = n - at
+    when have > width {
+      have = width
+    }
+    out = concat(out, uu_len_char(have))
+    hold k = 0
+    while k < have {
+      hold b0 = bs[at + k]
+      hold b1 = 0
+      hold b2 = 0
+      when k + 1 < have {
+        hold b1 = bs[at + k + 1]
+      }
+      when k + 2 < have {
+        hold b2 = bs[at + k + 2]
+      }
+      hold v = b0 * 65536 + b1 * 256 + b2
+      hold q3 = v % 64
+      hold t3 = (v - q3) / 64
+      hold q2 = t3 % 64
+      hold t2 = (t3 - q2) / 64
+      hold q1 = t2 % 64
+      hold q0 = (t2 - q1) / 64
+      out = concat(out, chr(32 + q0))
+      out = concat(out, chr(32 + q1))
+      out = concat(out, chr(32 + q2))
+      out = concat(out, chr(32 + q3))
+      k = k + 3
+    }
+    out = concat(out, "\n")
+    at = at + width
+    lines = lines + 1
+  }
+  when lines == 0 {
+    out = concat(out, " \n")
+  }
+  give out
+}
+
+// Bytes for uuencoded text. Lines are split on "\n" and a trailing empty line is
+// ignored. [] is returned when a line is too short, has a bad character or
+// announces more bytes than it carries.
+make uu_decode(s: str) -> list {
+  hold out = []
+  hold n = len(s)
+  hold at = 0
+  while at < n {
+    when sx_index(s, at) == 10 {
+      at = at + 1
+    } otherwise {
+      hold want = uu_line_bytes(sx_index(s, at))
+      when want < 0 {
+        give []
+      }
+      at = at + 1
+      hold k = 0
+      while k < want {
+        when at + 4 > n {
+          give []
+        }
+        hold q0 = uu_char_value(sx_index(s, at))
+        hold q1 = uu_char_value(sx_index(s, at + 1))
+        hold q2 = uu_char_value(sx_index(s, at + 2))
+        hold q3 = uu_char_value(sx_index(s, at + 3))
+        when q0 < 0 {
+          give []
+        }
+        when q1 < 0 {
+          give []
+        }
+        when q2 < 0 {
+          give []
+        }
+        when q3 < 0 {
+          give []
+        }
+        hold v = q0 * 262144 + q1 * 4096 + q2 * 64 + q3
+        hold b0 = (v - v % 65536) / 65536
+        hold rest = v % 65536
+        hold b1 = (rest - rest % 256) / 256
+        out = push(out, b0)
+        when k + 1 < want {
+          out = push(out, b1)
+        }
+        when k + 2 < want {
+          out = push(out, rest % 256)
+        }
+        at = at + 4
+        k = k + 3
+      }
+    }
+  }
+  give out
+}
+
+// uuencoded text for a NUL-free string; "" when a byte is 0x00.
+make uu_encode_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give uu_encode(bs)
+}
+
+// String for uuencoded text; "" when the text is malformed or yields a 0x00.
+make uu_decode_str(s: str) -> str {
+  hold bs = uu_decode(s)
+  when len(bs) == 0 {
+    when len(s) != 0 {
+      give ""
+    }
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold c = bs[i]
+    when c == 0 {
+      give ""
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
+  give out
+}
