@@ -13,6 +13,13 @@ property is exhaustively tested. Consult the named fixture/tool and the detailed
 notes for the actual oracle and backend matrix. A standalone file or a successful
 one-off demo is not counted as maintained standard-library acceptance (R07).
 
+Known toolchain limitation: `use` is not idempotent. Loading the same module
+twice — directly, or through a diamond where two modules both `use
+"stdlib/utf8.sa"` — makes the frontend declare the shared helpers twice and
+refuse the program. Keep one `use` per module path in a program, and load at most
+one UTF-8-dependent module (`punycode`, `utf16`, `uca`, `ucase`, ...) at a time
+until the loader grows include guards.
+
 ## Modules referenced by maintained acceptance sources
 
 | Module | Contract | One exact maintained reference |
