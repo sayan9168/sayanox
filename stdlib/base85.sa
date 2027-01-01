@@ -1,0 +1,219 @@
+// stdlib/base85.sa -- RFC 1924 base85 (the "IPv6" alphabet) over byte lists.
+// Prefix: b85_.
+//
+// Four input bytes become five printable characters, and the last partial group
+// is padded with zero bytes but printed only for the bytes that exist: n bytes
+// give n+1 characters (RFC 1924 section 4). Every value here is below 2^32, so
+// a Sayanox number holds it exactly.
+//
+// The byte-list API is the primary one because binary data contains 0x00 and a
+// Sayanox string cannot. The `_str` wrappers exist for NUL-free text and refuse
+// (give "") when a decoded byte would be 0x00.
+//
+// Limits: no Ascii85/Z85 alphabet option, no line wrapping, no streaming; the
+// decoder refuses characters outside the alphabet, wrong trailing lengths and
+// values that do not fit in 32 bits.
+
+// The RFC 1924 alphabet, 85 characters, in value order 0..84.
+make b85_alphabet() -> str {
+  give "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~"
+}
+
+// Value of one character code in the RFC 1924 alphabet, or -1.
+make b85_value(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 65 {
+    when c <= 90 {
+      give c - 55
+    }
+  }
+  when c >= 97 {
+    when c <= 122 {
+      give c - 61
+    }
+  }
+  hold rest = "!#$%&()*+-;<=>?@^_`{|}~"
+  hold i = 0
+  while i < len(rest) {
+    hold d = sx_index(rest, i)
+    when d == c {
+      give 62 + i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+// Base85 text for a byte list; bytes are taken modulo 256.
+make b85_encode(bs: list) -> str {
+  hold alpha = b85_alphabet()
+  hold n = len(bs)
+  hold out = ""
+  hold i = 0
+  while i < n {
+    hold b0 = bs[i] % 256
+    hold b1 = 0
+    hold b2 = 0
+    hold b3 = 0
+    hold have = 1
+    hold rem = n - i
+    when rem > 1 {
+      hold b1 = bs[i + 1] % 256
+      hold have = 2
+    }
+    when rem > 2 {
+      hold b2 = bs[i + 2] % 256
+      hold have = 3
+    }
+    when rem > 3 {
+      hold b3 = bs[i + 3] % 256
+      hold have = 4
+    }
+    hold v = b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+    hold g0 = 0
+    hold g1 = 0
+    hold g2 = 0
+    hold g3 = 0
+    hold g4 = 0
+    hold d4 = v % 85
+    hold g4 = sx_index(alpha, d4)
+    hold t4 = (v - d4) / 85
+    hold d3 = t4 % 85
+    hold g3 = sx_index(alpha, d3)
+    hold t3 = (t4 - d3) / 85
+    hold d2 = t3 % 85
+    hold g2 = sx_index(alpha, d2)
+    hold t2 = (t3 - d2) / 85
+    hold d1 = t2 % 85
+    hold g1 = sx_index(alpha, d1)
+    hold t1 = (t2 - d1) / 85
+    hold g0 = sx_index(alpha, t1)
+    hold take = 5
+    when have < 4 {
+      hold take = have + 1
+    }
+    hold j = 0
+    while j < take {
+      hold code = g0
+      when j == 1 {
+        hold code = g1
+      }
+      when j == 2 {
+        hold code = g2
+      }
+      when j == 3 {
+        hold code = g3
+      }
+      when j == 4 {
+        hold code = g4
+      }
+      out = concat(out, chr(code))
+      j = j + 1
+    }
+    i = i + 4
+  }
+  give out
+}
+
+// Byte list for base85 text; [] for a bad character, a length of 1 mod 5, or a
+// group that does not fit in 32 bits.
+make b85_decode(s: str) -> list {
+  hold out = []
+  hold n = len(s)
+  when n % 5 == 1 {
+    give out
+  }
+  hold i = 0
+  while i < n {
+    hold rem = n - i
+    hold have = 5
+    when rem < 5 {
+      hold have = rem
+    }
+    hold v = 0
+    hold k = 0
+    while k < 5 {
+      hold d = 84
+      when k < have {
+        hold d = b85_value(sx_index(s, i + k))
+      }
+      when d < 0 {
+        give []
+      }
+      v = v * 85 + d
+      k = k + 1
+    }
+    when v > 4294967295 {
+      give []
+    }
+    hold want = 4
+    when have < 5 {
+      hold want = have - 1
+    }
+    hold b3 = v % 256
+    hold t3 = (v - b3) / 256
+    hold b2 = t3 % 256
+    hold t2 = (t3 - b2) / 256
+    hold b1 = t2 % 256
+    hold b0 = (t2 - b1) / 256
+    hold j = 0
+    while j < want {
+      hold byte = b0
+      when j == 1 {
+        hold byte = b1
+      }
+      when j == 2 {
+        hold byte = b2
+      }
+      when j == 3 {
+        hold byte = b3
+      }
+      out = push(out, byte)
+      j = j + 1
+    }
+    i = i + have
+  }
+  give out
+}
+
+// Base85 text for a NUL-free string's UTF-8 bytes.
+make b85_encode_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    bs = push(bs, sx_index(s, i))
+    i = i + 1
+  }
+  give b85_encode(bs)
+}
+
+// String for base85 text; "" when the text is invalid or a decoded byte is NUL
+// (a Sayanox string cannot carry byte 0 -- use b85_decode for those payloads).
+make b85_decode_str(s: str) -> str {
+  hold bs = b85_decode(s)
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i]
+    when b == 0 {
+      give ""
+    }
+    out = concat(out, chr(b))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when `s` is canonical base85 text (re-encoding its bytes reproduces it).
+make b85_valid(s: str) -> num {
+  hold bs = b85_decode(s)
+  hold back = b85_encode(bs)
+  when string_eq(back, s) == 1 {
+    give 1
+  }
+  give 0
+}

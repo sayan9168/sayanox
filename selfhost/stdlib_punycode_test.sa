@@ -1,0 +1,38 @@
+// Self-host test: stdlib/punycode.sa (RFC 3492 Bootstring / IDNA label form).
+// Every text pin is what Python's "punycode" codec produces for the same input,
+// and every decode pin is Python's inverse, so the oracle is independent of this
+// implementation. Only the label layer is covered: no "xn--" prefix, no IDNA
+// mapping or normalisation, no domain validation.
+use "stdlib/punycode.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("base", fx_eq(pc_base(), 36))
+fails = fails + fx_rep("bias.initial", fx_eq(pc_initial_bias(), 72))
+fails = fails + fx_rep("n.initial", fx_eq(pc_initial_n(), 128))
+fails = fails + fx_rep("digit.0", fx_str(pc_digit_char(0), "a"))
+fails = fails + fx_rep("digit.25", fx_str(pc_digit_char(25), "z"))
+fails = fails + fx_rep("digit.26", fx_str(pc_digit_char(26), "0"))
+fails = fails + fx_rep("digit.35", fx_str(pc_digit_char(35), "9"))
+fails = fails + fx_rep("value.A", fx_eq(pc_digit_value(65), 0))
+fails = fails + fx_rep("value.z", fx_eq(pc_digit_value(122), 25))
+fails = fails + fx_rep("value.0", fx_eq(pc_digit_value(48), 26))
+fails = fails + fx_rep("value.dash", fx_eq(pc_digit_value(45), 0 - 1))
+fails = fails + fx_rep("encode.empty", fx_str(pc_encode(""), ""))
+fails = fails + fx_rep("encode.ascii", fx_str(pc_encode("abc"), "abc-"))
+fails = fails + fx_rep("encode.umlaut", fx_str(pc_encode("ü"), "tda"))
+fails = fails + fx_rep("encode.muenchen", fx_str(pc_encode("münchen"), "mnchen-3ya"))
+fails = fails + fx_rep("encode.buecher", fx_str(pc_encode("bücher"), "bcher-kva"))
+fails = fails + fx_rep("encode.cjk", fx_str(pc_encode("日本語"), "wgv71a119e"))
+fails = fails + fx_rep("decode.empty", fx_str(pc_decode(""), ""))
+fails = fails + fx_rep("decode.basic", fx_str(pc_decode("abc-"), "abc"))
+fails = fails + fx_rep("decode.muenchen", fx_str(pc_decode("mnchen-3ya"), "münchen"))
+fails = fails + fx_rep("decode.buecher", fx_str(pc_decode("bcher-kva"), "bücher"))
+fails = fails + fx_rep("decode.cjk", fx_str(pc_decode("wgv71a119e"), "日本語"))
+fails = fails + fx_rep("decode.roundtrip", fx_str(pc_decode(pc_encode("ünïcodé")), "ünïcodé"))
+fails = fails + fx_rep("decode.non-basic", fx_str(pc_decode("mnchen-3yä"), ""))
+fails = fails + fx_rep("valid.umuenchen", fx_eq(pc_valid("mnchen-3ya"), 1))
+fails = fails + fx_rep("valid.cjk", fx_eq(pc_valid("wgv71a119e"), 1))
+fails = fails + fx_rep("valid.upper", fx_eq(pc_valid("MNCHEN-3YA"), 0))
+fails = fails + fx_rep("valid.truncated", fx_eq(pc_valid("mnchen-3y"), 0))
+fails = fx_done("punycode", fails)

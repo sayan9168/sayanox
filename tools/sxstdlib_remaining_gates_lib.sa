@@ -393,9 +393,11 @@ make xq_test_platform(d: str) -> num {
 
 make xq_test_standalone(d: str) -> num {
   // The 41 modules that used to be "standalone / example-only" are now covered
-  // by one fixture each. Every fixture pins its values against an oracle worked
-  // out by hand or with an independent Python model, and all three lanes
-  // (seed-min, gen2, native_aot) must reproduce the same bytes.
+  // by one fixture each, and the four encoding modules added later (base85,
+  // punycode, utf16, varint) are gated the same way. Every fixture pins its
+  // values against an oracle worked out by hand or with an independent Python
+  // model, and all three lanes (seed-min, gen2, native_aot) must reproduce the
+  // same bytes.
   hold adv_calendar = xr_three("selfhost/stdlib_adv_calendar_test.sa", concat(d, "/adv_calendar"), read_file("selfhost/stdlib_adv_calendar.want"))
   when adv_calendar != 0 {
     give adv_calendar
@@ -559,6 +561,22 @@ make xq_test_standalone(d: str) -> num {
   hold web_real = xr_three("selfhost/stdlib_web_real_test.sa", concat(d, "/web_real"), read_file("selfhost/stdlib_web_real.want"))
   when web_real != 0 {
     give web_real
+  }
+  hold base85 = xr_three("selfhost/stdlib_base85_test.sa", concat(d, "/base85"), read_file("selfhost/stdlib_base85.want"))
+  when base85 != 0 {
+    give base85
+  }
+  hold punycode = xr_three("selfhost/stdlib_punycode_test.sa", concat(d, "/punycode"), read_file("selfhost/stdlib_punycode.want"))
+  when punycode != 0 {
+    give punycode
+  }
+  hold utf16 = xr_three("selfhost/stdlib_utf16_test.sa", concat(d, "/utf16"), read_file("selfhost/stdlib_utf16.want"))
+  when utf16 != 0 {
+    give utf16
+  }
+  hold varint = xr_three("selfhost/stdlib_varint_test.sa", concat(d, "/varint"), read_file("selfhost/stdlib_varint.want"))
+  when varint != 0 {
+    give varint
   }
   give 0
 }

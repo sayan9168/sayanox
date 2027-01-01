@@ -1,0 +1,352 @@
+// stdlib/utf16.sa -- UTF-8 <-> UTF-16 code units and bytes.
+// Prefix: u16_. Built on stdlib/utf8.sa, so every entry point rejects
+// malformed UTF-8 instead of guessing.
+//
+// Why this exists: editor protocols (LSP) and many file formats count UTF-16
+// code units, not bytes and not code points. A code point above U+FFFF costs
+// two units (a surrogate pair), so byte length, character count and unit count
+// are three different numbers.
+//
+// Byte-level entry points use a **list of bytes**, not a string: UTF-16 is full
+// of 0x00 bytes and a Sayanox string cannot carry byte 0. Text-level entry
+// points take and give UTF-8 strings.
+//
+// Limits, stated rather than hidden: surrogate code points are not scalars, so
+// encoding them directly is refused and decoding a lone surrogate yields ""
+// (use u16_valid_* to tell "invalid" from "empty"); odd byte counts are
+// refused; byte values outside 0..255 are refused.
+
+use "stdlib/utf8.sa"
+
+// 0xD800: first high (leading) surrogate code unit.
+make u16_hi_base() -> num {
+  give 55296
+}
+
+// 0xDC00: first low (trailing) surrogate code unit.
+make u16_lo_base() -> num {
+  give 56320
+}
+
+// 0x10000: first code point that needs a surrogate pair.
+make u16_plane() -> num {
+  give 65536
+}
+
+// Number of UTF-16 code units needed for `s`, or -1 when `s` is not UTF-8.
+make u16_units(s: str) -> num {
+  hold n = len(s)
+  hold i = 0
+  hold count = 0
+  while i < n {
+    hold span = u8_span(s, i)
+    when span == 0 {
+      give 0 - 1
+    }
+    hold cp = u8_decode_at(s, i)
+    when cp >= 65536 {
+      count = count + 2
+    } otherwise {
+      count = count + 1
+    }
+    i = i + span
+  }
+  give count
+}
+
+// UTF-16 code units before the `idx`-th code point, or -1 when `s` is not
+// UTF-8 or `idx` is past the last code point. This is the number an editor
+// protocol uses for "character `idx`" of a line.
+make u16_units_before(s: str, idx: num) -> num {
+  when idx < 0 {
+    give 0 - 1
+  }
+  hold n = len(s)
+  hold i = 0
+  hold seen = 0
+  hold count = 0
+  while i < n {
+    hold span = u8_span(s, i)
+    when span == 0 {
+      give 0 - 1
+    }
+    when seen == idx {
+      give count
+    }
+    hold cp = u8_decode_at(s, i)
+    when cp >= 65536 {
+      count = count + 2
+    } otherwise {
+      count = count + 1
+    }
+    seen = seen + 1
+    i = i + span
+  }
+  when seen == idx {
+    give count
+  }
+  give 0 - 1
+}
+
+// Code-unit list for `s`, or [] when `s` is not UTF-8. Surrogate pairs are
+// emitted as two units, high unit first.
+make u16_units_of(s: str) -> list {
+  hold out = []
+  hold n = len(s)
+  hold i = 0
+  while i < n {
+    hold span = u8_span(s, i)
+    when span == 0 {
+      give []
+    }
+    hold cp = u8_decode_at(s, i)
+    when cp >= 65536 {
+      hold v = cp - 65536
+      hold hi = 55296 + (v - v % 1024) / 1024
+      hold lo = 56320 + v % 1024
+      out = push(out, hi)
+      out = push(out, lo)
+    } otherwise {
+      out = push(out, cp)
+    }
+    i = i + span
+  }
+  give out
+}
+
+// UTF-8 text for a code-unit list; [] maps to "". A lone or misordered
+// surrogate pair gives "", because it is not a scalar value.
+make u16_from_units(xs: list) -> str {
+  hold out = ""
+  hold i = 0
+  hold n = len(xs)
+  while i < n {
+    hold u = xs[i]
+    when u < 0 {
+      give ""
+    }
+    when u >= 57344 {
+      out = concat(out, u8_encode(u))
+      i = i + 1
+    } otherwise {
+      when u >= 56320 {
+        give ""
+      }
+      when u >= 55296 {
+        when i + 1 >= n {
+          give ""
+        }
+        hold lo = xs[i + 1]
+        when lo < 56320 {
+          give ""
+        }
+        when lo >= 57344 {
+          give ""
+        }
+        hold cp = 65536 + (u - 55296) * 1024 + lo - 56320
+        out = concat(out, u8_encode(cp))
+        i = i + 2
+      } otherwise {
+        out = concat(out, u8_encode(u))
+        i = i + 1
+      }
+    }
+  }
+  give out
+}
+
+// Little-endian byte list for `s`; [] when `s` is not UTF-8.
+make u16_le_bytes(s: str) -> list {
+  hold units = u16_units_of(s)
+  hold out = []
+  hold i = 0
+  while i < len(units) {
+    hold u = units[i]
+    hold lo = u % 256
+    hold hi = (u - lo) / 256
+    out = push(out, lo)
+    out = push(out, hi)
+    i = i + 1
+  }
+  give out
+}
+
+// Big-endian byte list for `s`; [] when `s` is not UTF-8.
+make u16_be_bytes(s: str) -> list {
+  hold units = u16_units_of(s)
+  hold out = []
+  hold i = 0
+  while i < len(units) {
+    hold u = units[i]
+    hold lo = u % 256
+    hold hi = (u - lo) / 256
+    out = push(out, hi)
+    out = push(out, lo)
+    i = i + 1
+  }
+  give out
+}
+
+// Code unit at byte offset `i` of a byte list; -1 when the pair is incomplete.
+make u16_unit_at(xs: list, i: num, big: num) -> num {
+  when i + 1 >= len(xs) {
+    give 0 - 1
+  }
+  hold a = xs[i]
+  hold b = xs[i + 1]
+  when a < 0 {
+    give 0 - 1
+  }
+  when b < 0 {
+    give 0 - 1
+  }
+  when a > 255 {
+    give 0 - 1
+  }
+  when b > 255 {
+    give 0 - 1
+  }
+  when big == 1 {
+    give a * 256 + b
+  }
+  give b * 256 + a
+}
+
+// Code-unit list for a little-endian byte list; [] for an odd byte count or a
+// byte value outside 0..255.
+make u16_units_from_le(xs: list) -> list {
+  when len(xs) % 2 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold u = u16_unit_at(xs, i, 0)
+    when u < 0 {
+      give []
+    }
+    out = push(out, u)
+    i = i + 2
+  }
+  give out
+}
+
+// Code-unit list for a big-endian byte list; [] under the same refusals.
+make u16_units_from_be(xs: list) -> list {
+  when len(xs) % 2 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold u = u16_unit_at(xs, i, 1)
+    when u < 0 {
+      give []
+    }
+    out = push(out, u)
+    i = i + 2
+  }
+  give out
+}
+
+// UTF-8 text for a little-endian byte list; "" for an odd count, a bad byte
+// value or a lone surrogate.
+make u16_from_le(xs: list) -> str {
+  give u16_from_units(u16_units_from_le(xs))
+}
+
+// UTF-8 text for a big-endian byte list; same refusals as u16_from_le.
+make u16_from_be(xs: list) -> str {
+  give u16_from_units(u16_units_from_be(xs))
+}
+
+// 1 when a code-unit list is well-formed UTF-16 (no lone or misordered
+// surrogates), else 0.
+make u16_valid_units(xs: list) -> num {
+  hold i = 0
+  hold n = len(xs)
+  while i < n {
+    hold u = xs[i]
+    when u < 0 {
+      give 0
+    }
+    when u > 65535 {
+      give 0
+    }
+    when u >= 57344 {
+      i = i + 1
+    } otherwise {
+      when u >= 56320 {
+        give 0
+      }
+      when u >= 55296 {
+        when i + 1 >= n {
+          give 0
+        }
+        hold lo = xs[i + 1]
+        when lo < 56320 {
+          give 0
+        }
+        when lo >= 57344 {
+          give 0
+        }
+        i = i + 2
+      } otherwise {
+        i = i + 1
+      }
+    }
+  }
+  give 1
+}
+
+// 1 when a little-endian byte list is well-formed UTF-16, else 0.
+make u16_valid_le(xs: list) -> num {
+  when len(xs) % 2 != 0 {
+    give 0
+  }
+  hold units = u16_units_from_le(xs)
+  when len(units) != len(xs) / 2 {
+    give 0
+  }
+  give u16_valid_units(units)
+}
+
+// 1 when a big-endian byte list is well-formed UTF-16, else 0.
+make u16_valid_be(xs: list) -> num {
+  when len(xs) % 2 != 0 {
+    give 0
+  }
+  hold units = u16_units_from_be(xs)
+  when len(units) != len(xs) / 2 {
+    give 0
+  }
+  give u16_valid_units(units)
+}
+
+// Byte-order mark as a byte list: FF FE (little endian).
+make u16_bom_le() -> list {
+  give [255, 254]
+}
+
+// Byte-order mark as a byte list: FE FF (big endian).
+make u16_bom_be() -> list {
+  give [254, 255]
+}
+
+// Byte-order mark of a byte list: 0 none, 1 little endian, 2 big endian.
+make u16_bom_kind(xs: list) -> num {
+  when len(xs) < 2 {
+    give 0
+  }
+  when xs[0] == 255 {
+    when xs[1] == 254 {
+      give 1
+    }
+  }
+  when xs[0] == 254 {
+    when xs[1] == 255 {
+      give 2
+    }
+  }
+  give 0
+}

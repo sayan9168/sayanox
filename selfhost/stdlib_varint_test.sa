@@ -1,0 +1,60 @@
+// Self-host test: stdlib/varint.sa (LEB128 unsigned and zig-zag signed).
+// The unsigned pins are the canonical 7-bit little-endian groupings (300 =
+// 0xAC 0x02, 3000000 = 0xC0 0x8D 0xB7 0x01) and the signed pins use zig-zag
+// (0 -> 0, -1 -> 1, 1 -> 2, so zig-zag(300) = 600 = 0xAC 0x04 and
+// unzig-zag(600) = -300). Values are byte lists because an encoding can contain
+// 0x00, which a Sayanox string cannot carry.
+use "stdlib/varint.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold zero = vi_bytes(0)
+hold one = vi_bytes(127)
+hold two = vi_bytes(128)
+hold threehundred = vi_bytes(300)
+hold big = vi_bytes(3000000)
+hold neg = vi_bytes(0 - 1)
+hold tail = [1, 2]
+hold trunc = [128]
+hold nothing = []
+hold signed_one = vi_bytes_signed(0 - 1)
+hold signed_m150 = vi_bytes_signed(0 - 150)
+hold pair = vi_encode_list([1, 300])
+hold fails = 0
+fails = fails + fx_rep("max", fx_eq(vi_max(), 9007199254740992))
+fails = fails + fx_rep("bytes.0", fx_str(fx_list(zero), "0"))
+fails = fails + fx_rep("bytes.127", fx_str(fx_list(one), "127"))
+fails = fails + fx_rep("bytes.128", fx_str(fx_list(two), "128 1"))
+fails = fails + fx_rep("bytes.300", fx_str(fx_list(threehundred), "172 2"))
+fails = fails + fx_rep("bytes.3m", fx_str(fx_list(big), "192 141 183 1"))
+fails = fails + fx_rep("bytes.negative", fx_str(fx_list(neg), ""))
+fails = fails + fx_rep("decode.300", fx_eq(vi_decode(threehundred), 300))
+fails = fails + fx_rep("decode.3m", fx_eq(vi_decode(big), 3000000))
+fails = fails + fx_rep("decode.0", fx_eq(vi_decode(zero), 0))
+fails = fails + fx_rep("decode.truncated", fx_eq(vi_decode(trunc), 0 - 1))
+fails = fails + fx_rep("decode.trailing", fx_eq(vi_decode(tail), 0 - 1))
+fails = fails + fx_rep("decode.empty", fx_eq(vi_decode(nothing), 0 - 1))
+fails = fails + fx_rep("next.300", fx_eq(vi_next(threehundred, 0), 2))
+fails = fails + fx_rep("next.truncated", fx_eq(vi_next(trunc, 0), 0 - 1))
+fails = fails + fx_rep("size.300", fx_eq(vi_size(threehundred, 0), 2))
+fails = fails + fx_rep("size.truncated", fx_eq(vi_size(trunc, 0), 0 - 1))
+fails = fails + fx_rep("decode-at.1", fx_eq(vi_decode_at(pair, 1), 300))
+fails = fails + fx_rep("decode-at.0", fx_eq(vi_decode_at(pair, 0), 1))
+fails = fails + fx_rep("zigzag.0", fx_eq(vi_zigzag(0), 0))
+fails = fails + fx_rep("zigzag.neg1", fx_eq(vi_zigzag(0 - 1), 1))
+fails = fails + fx_rep("zigzag.pos1", fx_eq(vi_zigzag(1), 2))
+fails = fails + fx_rep("zigzag.neg300", fx_eq(vi_zigzag(0 - 300), 599))
+fails = fails + fx_rep("zigzag.300", fx_eq(vi_zigzag(300), 600))
+fails = fails + fx_rep("unzigzag.600", fx_eq(vi_unzigzag(600), 300))
+fails = fails + fx_rep("unzigzag.599", fx_eq(vi_unzigzag(599), 0 - 300))
+fails = fails + fx_rep("unzigzag.0", fx_eq(vi_unzigzag(0), 0))
+fails = fails + fx_rep("signed.neg1", fx_str(fx_list(signed_one), "1"))
+fails = fails + fx_rep("signed.m150", fx_str(fx_list(signed_m150), "171 2"))
+fails = fails + fx_rep("signed.decode.neg1", fx_eq(vi_decode_signed(signed_one), 0 - 1))
+fails = fails + fx_rep("signed.decode.m150", fx_eq(vi_decode_signed(signed_m150), 0 - 150))
+fails = fails + fx_rep("signed.decode-at", fx_eq(vi_decode_signed_at(signed_m150, 0), 0 - 150))
+fails = fails + fx_rep("signed.truncated", fx_eq(vi_decode_signed(trunc), 0 - 1))
+fails = fails + fx_rep("list.encode", fx_str(fx_list(pair), "1 172 2"))
+fails = fails + fx_rep("list.decode", fx_str(fx_list(vi_decode_list(pair)), "1 300"))
+fails = fails + fx_rep("list.decode.bad", fx_str(fx_list(vi_decode_list(trunc)), ""))
+fails = fails + fx_rep("list.decode.empty", fx_str(fx_list(vi_decode_list(nothing)), ""))
+fails = fx_done("varint", fails)
