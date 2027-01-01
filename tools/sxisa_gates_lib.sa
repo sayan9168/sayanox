@@ -767,6 +767,10 @@ make xc_containers(d: str, arch: str) -> num {
   // instead of publishing half a double pair as the result.
   // 157 -> 158: a struct-returning make over the 12-field packing cap
   // (struct_return_too_many_fields) is refused by name.
+  // 158 stays: struct_slot_assign and struct_nested_chained_assign became
+  // legal programs (list-field element writes, deep field writes) and
+  // struct_assign_kind_mismatch / struct_assign_call_kind_mismatch took
+  // their places (whole-value assignments whose field kinds differ).
   // Alias/type/arity guards and frame-budget overflows stay refused.
   hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 158)
   when string_eq(arch, "i386") == 0 {
@@ -987,6 +991,18 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { srw_size = 8865 }
   when string_eq(arch, "riscv64") == 1 { srw_size = 25256 }
   hold sr_wide = xc_native_width_store("struct_return_wide", "struct-return-wide", srw_size, d, arch, can_run)
+  // Assignment through dotted paths: deep scalar fields at any depth,
+  // whole nested fields from a variable or a struct-returning call, a
+  // call result assigned at the top level, and element writes through a
+  // list field (struct_assign_flow, struct_assign_list_elem).
+  hold saf_size = 16650
+  when string_eq(arch, "i386") == 1 { saf_size = 8458 }
+  when string_eq(arch, "riscv64") == 1 { saf_size = 16650 }
+  hold saf_flow = xc_native_width_store("struct_assign_flow", "struct-assign-flow", saf_size, d, arch, can_run)
+  hold sale_size = 22868
+  when string_eq(arch, "i386") == 1 { sale_size = 8508 }
+  when string_eq(arch, "riscv64") == 1 { sale_size = 25256 }
+  hold sale_elem = xc_native_width_store("struct_assign_list_elem", "struct-assign-list-elem", sale_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back

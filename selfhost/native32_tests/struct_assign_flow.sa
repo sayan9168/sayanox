@@ -1,0 +1,32 @@
+struct A { n }
+struct B { inner x }
+struct P { s d }
+make mkA(v: num) -> A {
+  hold r = A { v }
+  give r
+}
+make bump(v: num) -> num {
+  hold b = B { A { v }, 0 }
+  b.inner.n = v + 1
+  hold a = A { 0 }
+  a = mkA(v + 2)
+  give b.inner.n + a.n
+}
+hold b = B { A { 1 }, 2 }
+b.inner.n = 42
+show b.inner.n
+hold a2 = A { 7 }
+b.inner = a2
+show b.inner.n
+b.inner = mkA(9)
+show b.inner.n
+hold p = P { "hi", 1 }
+p.s = "yo"
+show p.s
+hold a3 = A { 0 }
+a3 = mkA(5)
+show a3.n
+hold a4 = A { 1 }
+a4 = a2
+show a4.n
+show bump(40)

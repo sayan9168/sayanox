@@ -501,6 +501,23 @@ their pinned sizes byte-for-byte. The refusal matrix grows
 [the gate log](gate-logs/2027-01-01-r02-struct-return-wide.md). R02
 remains open.
 
+**2027-01-01 struct assignment through dotted paths.** Assignment now
+covers the rest of the C-lane surface: deep scalar field writes at any
+depth (`b.inner.n = v`), whole nested-field assignment from a variable
+or a struct-returning call (`b.inner = a`, `b.inner = mk(...)`, and
+`a = mk(...)` at the top level), and element writes through a list
+field (`r.xs[i] = v`), which retired the `struct_slot_assign` and
+`struct_nested_chained_assign` refusals
+(`struct_assign_flow.sa`, i386 8458; `struct_assign_list_elem.sa`,
+i386 8508). A nested field assigned from a literal still refuses, as
+does reassigning a whole list field. Whole-value assignment now
+verifies per-field kind agreement before copying: a kind-mismatched
+assignment previously published half a pair silently, and now refuses
+by name (`struct_assign_kind_mismatch.sa` takes the retired fixture's
+place, so the matrix stays 158). See
+[the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md). R02
+remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

@@ -1,0 +1,10 @@
+struct L { xs }
+hold l = L { [10, 20] }
+l.xs[1] = 99
+show l.xs[1]
+show l.xs[0]
+struct D { ys }
+hold d = D { [1.5, 2.5] }
+d.ys[0] = 9.5
+show d.ys[0]
+show d.ys[1]

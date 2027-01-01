@@ -12014,6 +12014,12 @@ make emit_struct_assign(dst: str, src: str) -> num {
       hold badlist = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment with a list field is not supported in native32"))
     } otherwise {
       hold sk = slot_of(strnames, sfull)
+      when sk < 0 { sk = 0 }
+      hold dk = slot_of(strnames, dfull)
+      when dk < 0 { dk = 0 }
+      when dk != sk {
+        hold badkind = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment field kinds differ in native32 (hold a fresh copy instead)"))
+      }
       hold dslot = slot_of(names, dfull)
       when sk == 1 || sk == 2 {
         hold off = 0
@@ -12026,6 +12032,56 @@ make emit_struct_assign(dst: str, src: str) -> num {
         code = emit_load_var(code, arch, slot_of(names, sfull))
         code = emit_store_var(code, arch, dslot)
       }
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// `dst = mk(...)` where the call returns a struct: the callee published
+// the field words into the shared return area; copy them into the
+// destination's existing field slots. Field kinds must match the
+// destination slots exactly (a kind change would need a fresh slot the
+// append-only name tables cannot reseat -- the same boundary as a
+// kind-mismatched variable assignment).
+make emit_struct_call_assign(dst: str, calltext: str) -> num {
+  hold fi = struct_call_index(calltext)
+  when fi < 0 { hold badca0 = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment needs a struct-returning call")) }
+  hold ret = fn_retstr[fi]
+  hold ti = (ret - 10 - (ret - 10) % 16777216) / 16777216
+  hold mask = (ret - 10) % 16777216
+  when slot_of(listnames, concat("$", dst)) != ti {
+    hold badca1 = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment needs two struct variables of the same type"))
+  }
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold ctoks = tokenize(calltext)
+  hold cclose = paren_close(ctoks, 1, tok_count(ctoks))
+  hold cfname = trim(sub(calltext, 0, find_byte(calltext, 40)))
+  hold cdone = emit_call_tokens(ctoks, 1, cclose, fi, cfname, calltext)
+  hold area = struct_ret_area()
+  hold off = 0
+  hold m = mask
+  hold i = 0
+  while i < count {
+    hold kind = m % 4
+    m = (m - kind) / 4
+    hold dfull = concat(concat(dst, "."), struct_field_name(row, i))
+    hold dk = slot_of(strnames, dfull)
+    when dk < 0 { dk = 0 }
+    when dk != kind {
+      hold badca2 = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment field kinds differ in native32 (hold a fresh copy instead)"))
+    }
+    hold dslot = slot_of(names, dfull)
+    when dslot < 0 { hold badca3 = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
+    code = emit_load_abs_word(code, arch, dva_of(area + 4 * off))
+    code = emit_store_var(code, arch, dslot)
+    when kind > 0 {
+      code = emit_load_abs_word(code, arch, dva_of(area + 4 * off + 4))
+      code = emit_store_var(code, arch, dslot + 4)
+      off = off + 2
+    } otherwise {
+      off = off + 1
     }
     i = i + 1
   }
@@ -13086,80 +13142,133 @@ make emit_statements() -> num {
           hold set_done = emit_list_set(word, tail)
           act = 19
         }
-        // A numeric struct field is an ordinary word slot, with the same
-        // frame/global store path as a numeric variable. Whole-struct assignment
-        // remains a refusal; this supports only field = numeric expression.
+        // A struct field is an ordinary word slot (or pair), with the same
+        // frame/global store path as a variable. The dotted path may run
+        // through nested struct fields (`b.inner.n = v`): intermediate
+        // segments must be nested fields, and the final segment may be a
+        // scalar field (stored by the scalar block below), a nested struct
+        // field (whole-value assignment from a variable or a
+        // struct-returning call), or a list field (element assignment
+        // `r.xs[i] = v`). Whole-list-field reassignment stays a refusal.
         when slot_of(listnames, concat("$", word)) >= 0 && starts(tail, ".") == 1 {
           hold field_tail = trim(sub(tail, 1, len(tail)))
-          hold field = first_word(field_tail)
-          hold rest = trim(sub(field_tail, len(field), len(field_tail)))
-          when len(field) == 0 || starts(rest, "=") == 0 || starts(rest, "==") == 1 {
+          hold path_name = word
+          hold path_rest = field_tail
+          hold path_kind = 0 - 1
+          hold path_stop = 0
+          hold path_bad = 0
+          while path_stop == 0 {
+            hold seg = first_word(path_rest)
+            when len(seg) == 0 {
+              path_bad = 1
+              path_stop = 1
+            } otherwise {
+              hold pti = slot_of(listnames, concat("$", path_name))
+              hold penc = 0 - 1
+              when pti >= 0 { penc = slot_of(struct_type_row(pti), seg) }
+              when penc < 0 {
+                path_bad = 1
+                path_stop = 1
+              } otherwise {
+                hold pkind = (penc - penc % 32) / 32
+                path_name = concat(concat(path_name, "."), seg)
+                hold after_seg = trim(sub(path_rest, len(seg), len(path_rest)))
+                when starts(after_seg, ".") == 1 {
+                  when pkind != 3 {
+                    path_bad = 1
+                    path_stop = 1
+                  } otherwise {
+                    path_rest = trim(sub(after_seg, 1, len(after_seg)))
+                  }
+                } otherwise {
+                  path_kind = pkind
+                  path_rest = after_seg
+                  path_stop = 1
+                }
+              }
+            }
+          }
+          when path_bad == 1 || (starts(path_rest, "=") == 0 && starts(path_rest, "[") == 0) || starts(path_rest, "==") == 1 {
             hold bad_field_assign = fail(1, concat(concat("line ", numstr(lineno)), ": expected a numeric struct field assignment"))
           }
-          hold field_name = concat(concat(word, "."), field)
-          // Nested and list fields are read-only in this subset: the C lanes
-          // that accept a struct-valued or list-valued field assignment are
-          // not the common denominator (native_aot refuses both), so native32
-          // refuses them by kind with their own diagnostics.
-          hold fa_enc = slot_of(struct_type_row(slot_of(listnames, concat("$", word))), field)
-          when fa_enc >= 0 {
-            hold fa_kind = (fa_enc - fa_enc % 32) / 32
-            when fa_kind == 3 {
+          hold field_name = path_name
+          hold rest = path_rest
+          when starts(path_rest, "[") == 1 {
+            // `r.xs[i] = v`: an element write through a list field, routed
+            // to the ordinary indexed assignment on the field's list name.
+            when path_kind != 4 {
+              hold badlf2 = fail(1, concat(concat("line ", numstr(lineno)), ": expected a numeric struct field assignment"))
+            }
+            hold set_done2 = emit_list_set(field_name, path_rest)
+            act = 19
+          } otherwise when path_kind == 3 {
+            // `b.inner = other` / `b.inner = mk(...)`: whole-value copy into
+            // the nested field's existing slots. A literal keeps the refusal.
+            hold nrhs = trim(sub(path_rest, 1, len(path_rest)))
+            hold nti = slot_of(listnames, concat("$", field_name))
+            when nti >= 0 && slot_of(listnames, concat("$", nrhs)) == nti {
+              hold ncopy = emit_struct_assign(field_name, nrhs)
+              act = 19
+            } otherwise when struct_call_index(nrhs) >= 0 {
+              hold nca = emit_struct_call_assign(field_name, nrhs)
+              act = 19
+            } otherwise {
               hold bad_nested_assign = fail(1, concat(concat("line ", numstr(lineno)), ": a nested struct field cannot be assigned"))
             }
-            when fa_kind == 4 {
-              hold bad_list_assign = fail(1, concat(concat("line ", numstr(lineno)), ": a list struct field cannot be reassigned"))
-            }
+          } otherwise when path_kind == 4 {
+            hold bad_list_assign = fail(1, concat(concat("line ", numstr(lineno)), ": a list struct field cannot be reassigned"))
           }
-          slot = slot_of(names, field_name)
-          when slot < 0 { hold bad_field = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
-          extext = trim(sub(rest, 1, len(rest)))
-          when slot_of(strnames, field_name) == 1 {
-            // `p.text = a + b` is the concat call it means.
-            extext = str_plus_rewrite_value(extext)
-            // A string field holds a (pointer, length) pair, so the value is
-            // materialized and both words are stored. A number is refused: the
-            // C lanes reject it as a type error rather than coercing it.
-            when slot_of(strnames, extext) == 2 {
-              hold bad_dbl_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a double"))
-            }
-            when is_text_literal(extext) == 0 && slot_of(strnames, extext) != 1 && starts(extext, "concat(") == 0 && starts(extext, "chr(") == 0 && starts(extext, "numstr(") == 0 && str_call_index(extext) < 0 {
-              hold bad_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a number"))
-            }
-            // The expression block before the action emits whatever is left in
-            // extext, so the value moves to the shared text the other string
-            // acts use and extext is emptied.
-            strcall_text = extext
-            extext = ""
-            act = 33
-          } otherwise {
-            // A string chain is not a number, so only a chain inside a
-            // len/string_eq/concat argument is rewritten. A double on the
-            // right stores the field's 8-byte pair: a field still on its
-            // one-word storage upgrades to a pair slot and records the
-            // double kind, and a field already upgraded keeps its pair.
-            extext = str_plus_rewrite_numeric(extext)
-            when expr_fp_walk(extext) != 0 {
-              when slot_of(strnames, field_name) != 2 {
-                hold dbl_target = temp_pair_slot()
-                hold dbl_rebind = name_set_slot(field_name, dbl_target)
-                slot = dbl_target
-                strnames = concat(strnames, concat(concat(concat("|", field_name), "=2"), "|"))
+          when act == 0 {
+            slot = slot_of(names, field_name)
+            when slot < 0 { hold bad_field = fail(1, concat(concat("line ", numstr(lineno)), ": unknown struct field")) }
+            extext = trim(sub(rest, 1, len(rest)))
+            when slot_of(strnames, field_name) == 1 {
+              // `p.text = a + b` is the concat call it means.
+              extext = str_plus_rewrite_value(extext)
+              // A string field holds a (pointer, length) pair, so the value is
+              // materialized and both words are stored. A number is refused: the
+              // C lanes reject it as a type error rather than coercing it.
+              when slot_of(strnames, extext) == 2 {
+                hold bad_dbl_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a double"))
               }
-              dbl_field_pair = emit_fp_expression(extext, 0)
+              when is_text_literal(extext) == 0 && slot_of(strnames, extext) != 1 && starts(extext, "concat(") == 0 && starts(extext, "chr(") == 0 && starts(extext, "numstr(") == 0 && str_call_index(extext) < 0 {
+                hold bad_string_field = fail(1, concat(concat("line ", numstr(lineno)), ": a string struct field takes a string value, not a number"))
+              }
+              // The expression block before the action emits whatever is left in
+              // extext, so the value moves to the shared text the other string
+              // acts use and extext is emptied.
+              strcall_text = extext
               extext = ""
-              act = 36
+              act = 33
             } otherwise {
-              when slot_of(strnames, field_name) == 2 {
-                // The field already holds a double, so an integer on the
-                // right converts to (value, 0) exactly as the C lanes do,
-                // instead of leaving the previous high word behind.
-                hold idee = emit_expression(extext)
-                dbl_field_pair = emit_int_to_dbl_pair()
+              // A string chain is not a number, so only a chain inside a
+              // len/string_eq/concat argument is rewritten. A double on the
+              // right stores the field's 8-byte pair: a field still on its
+              // one-word storage upgrades to a pair slot and records the
+              // double kind, and a field already upgraded keeps its pair.
+              extext = str_plus_rewrite_numeric(extext)
+              when expr_fp_walk(extext) != 0 {
+                when slot_of(strnames, field_name) != 2 {
+                  hold dbl_target = temp_pair_slot()
+                  hold dbl_rebind = name_set_slot(field_name, dbl_target)
+                  slot = dbl_target
+                  strnames = concat(strnames, concat(concat(concat("|", field_name), "=2"), "|"))
+                }
+                dbl_field_pair = emit_fp_expression(extext, 0)
                 extext = ""
                 act = 36
               } otherwise {
-                act = 1
+                when slot_of(strnames, field_name) == 2 {
+                  // The field already holds a double, so an integer on the
+                  // right converts to (value, 0) exactly as the C lanes do,
+                  // instead of leaving the previous high word behind.
+                  hold idee = emit_expression(extext)
+                  dbl_field_pair = emit_int_to_dbl_pair()
+                  extext = ""
+                  act = 36
+                } otherwise {
+                  act = 1
+                }
               }
             }
           }
@@ -13252,6 +13361,9 @@ make emit_statements() -> num {
             hold rhs = trim(sub(tail, 1, len(tail)))
             when slot_of(listnames, concat("$", rhs)) == dst_ti {
               hold sacopy = emit_struct_assign(word, rhs)
+              act = 19
+            } otherwise when struct_call_index(rhs) >= 0 {
+              hold sacall = emit_struct_call_assign(word, rhs)
               act = 19
             } otherwise {
               hold assign_struct = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment is not supported"))
