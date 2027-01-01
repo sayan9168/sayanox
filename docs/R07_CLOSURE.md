@@ -1,11 +1,15 @@
 # R07 closure ledger (stdlib depth)
 
-Status: **complete through Stage 7 on the current head of PR #160.** This is the
+Status: **complete through Stage 7 on the current head of PR #160**, plus the
+2026-12-29 follow-up that wired the 41 modules Stage 6 had retained. This is the
 execution ledger: each row closes only when its implementation, independent
 positive and negative expectations, documented limits, maintained gate wiring
 and promised backend/platform runs are covered. Dated prose in
 `REMAINING_WORK.md` is historical when it disagrees with the current source and
-this ledger.
+this ledger. The **current** inventory is 170 `stdlib/*.sa` modules, **170
+imported by maintained acceptance sources and 0 standalone**; see the follow-up
+section at the end for the evidence, and read every "41 standalone" figure below
+as the Stage 2/6 checkpoint value.
 
 Baseline at merged `main` commit `9ed1c1f8e334e63d7257c88629b44529d3dbd7d1`:
 117 stdlib modules (72 maintained, 45 standalone/example-only), 1,028 `.sa`
@@ -20,7 +24,7 @@ files / 7,305,545 bytes, and bootstrap pins 300 / 66 / 1.
 | 3 | Durable store: crash/restart persistence, atomic replacement/recovery, explicit transactions/rollback, bounded SQL parser/executor, negative controls and gen2 + full-native filesystem acceptance. | Complete at PR #160 final proof: Linux helper/durability profile remains bounded; lock/race, five SIGKILL cuts, and simulated post-rename sync-failure semantics pass. |
 | 4 | Real sockets: public Sayanox socket API backed by genuine kernel operations (not the fixed `sxnet_io_lib` HTTP fixture), explicit platform/refusal matrix, bounded IPv4 loopback stream/datagram acceptance and hostile-I/O controls. | Complete at PR #160 final proof: real IPv4 loopback gate passes; the Linux x86-64/Python helper boundary is documented and other OSes/architectures remain unvalidated. |
 | 5 | Advanced regex and TOML: documented syntax/feature closure, bounded execution, independent cross-implementation oracles, malformed/catastrophic-input controls and four-backend compact coverage. | Complete at PR #160 final proof: focused regex/TOML oracle gate passes on all four configured backends; feature and resource boundaries remain explicit. |
-| 6 | Audit every baseline standalone module below: either wire it to the same acceptance standard or explicitly retain it as standalone with a technical reason and honest capability boundary. Reconcile inventory, census, Linguist and pins in contract -> entry order. | Complete at PR #160 final proof: 45/45 dispositions (4 Wire, 41 Retain); inventory, current source/Linguist census and contract-before-entry pins reconciled. |
+| 6 | Audit every baseline standalone module below: either wire it to the same acceptance standard or explicitly retain it as standalone with a technical reason and honest capability boundary. Reconcile inventory, census, Linguist and pins in contract -> entry order. | Complete at PR #160 final proof: 45/45 dispositions (4 Wire, 41 Retain); inventory, current source/Linguist census and contract-before-entry pins reconciled. **Superseded 2026-12-29:** all 41 retained modules were wired to oracle fixtures through `test-stdlib-standalone` (inventory 170 = 170 maintained + 0 standalone); see the follow-up section. |
 | 7 | Final proof: every focused gate, cold complete `./sx ci`, `./sx ci-guard-check`, clean tree and successful hosted PR CI/Docs checks on the exact head. | Complete at the current head of [PR #160](https://github.com/sayan9168/sayanox/pull/160); detailed evidence follows. |
 
 ## Stage 7 final proof
@@ -349,10 +353,20 @@ remain explicitly unaccepted standalone/example-only sources; this decision is
 not test coverage and does not promote their behavior into the standard-library
 contract.
 
+> **Superseded 2026-12-29.** The 41 Retain rows above are now `Wire`: each has a
+> `selfhost/stdlib_<name>_test.sa` oracle fixture plus a frozen `.want`, and
+> `./sx target test-stdlib-standalone` requires byte-identical output from
+> seed-min, gen2 and native_aot for all 41. The disposition table stays as the
+> Stage 6 record; the follow-up section carries the current state, and the
+> capability boundaries quoted in the right-hand column are still true of the
+> modules (they describe what the code does, not whether it is gated).
+
 ### Stage 6 inventory, census and pin-order evidence
 
-The final tracked tree contains **136** `stdlib/*.sa` modules: **95**
+The final tracked tree at Stage 6 contained **136** `stdlib/*.sa` modules: **95**
 referenced by maintained acceptance sources and **41** standalone/example-only.
+(The current tree has **170** modules, all maintained; the 2026-12-29 follow-up
+wired the 35 modules added after Stage 6 as well as the 41 retained here.)
 The baseline disposition table is exactly the 41 current standalone rows plus
 the four promoted December modules (`sxbn`, `sxcli`, `sxlog`, `sxretry`), with
 no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
@@ -385,3 +399,39 @@ reconciled into the real index and committed; `test-doc-claims`, `test-docsite`
 and the focused cached-diff whitespace check passed. The final tracked-tree
 census was recomputed from `HEAD` after that commit. Stage 7's fresh-worktree
 cold CI, guard, clean-tree and exact-head hosted CI/Docs proof is recorded above.
+
+## Follow-up (2026-12-29): the 41 retained modules are wired
+
+Stage 6 retained 41 modules with written technical boundaries. A later batch
+(PR #198) kept every one of those boundaries and still gave the modules
+executable acceptance, by pinning behavior instead of claims:
+
+* Each module has `selfhost/stdlib_<name>_test.sa` plus a frozen
+  `selfhost/stdlib_<name>.want`. Every pin is an oracle value — textbook
+  arithmetic, a rule stated in the module header, an independent Python model of
+  an in-tree digest (`adler32`, djb2, poly131), or a documented invariant such as
+  XOR involution, MAC tamper refusal or `q_fidelity(|0>,|0>) = 1`. No expected
+  value was copied out of a module's own output.
+* `./sx target test-stdlib-standalone` (`xq_test_standalone`, registry index 41)
+  runs all 41 fixtures through `xr_three`: seed-min → C → `gcc` with
+  `-Werror=implicit-function-declaration -Werror=incompatible-pointer-types`,
+  gen2 → C → the same compile, and native_aot. All three lanes must reproduce
+  the `.want` bytes.
+* The fixtures exposed real defects, all fixed in that batch: thirteen truncated
+  `adv_*` modules that did not compile; the `x - x % 1` non-floor idiom
+  (`hug_isqrt`, the `adv_stats`/`data_analysis` percentiles and histograms,
+  quarters, `at_secs_to_hms`, `af_split`, `pk_eye`, multi-qubit gates);
+  `acm_rle_enc` looping forever on long runs; `gp_*` crashing on an empty graph;
+  `pk_strip` and `pk_json_get_field` stubs; `web_trim` and `web_cookie_parse`;
+  `da_fill_mean`; `guard_path_normalize`.
+* Offline and host-dependent behavior stays unpinned and stated: the `os_real`
+  fixture writes under `/tmp/sx_os_real_*` and never pins `/proc` or `/etc`
+  values, and the network-shaped helpers keep their documented GET-only,
+  host/toolchain-dependent limits. Wiring a fixture does not upgrade any of the
+  boundaries in the Stage 6 table into a security, portability or parity claim.
+* `test-doc-claims` now reports **170 tracked / 170 maintained / 0 standalone**;
+  the census is 1,261 tracked `.sa` files / 9,583,873 bytes, re-pinned in
+  `docs/LINGUIST.md`, `bootstrap/sx.sha256` and `docs/full-language-v1.sha256`.
+  `test-stdlib-standalone`, `test-stdlib-platform`, `test-stdlib-growth`,
+  `test-stdlib-modules`, `test-doc-claims`, `test-docsite`, `test-ci-shape` and
+  `./sx verify-entry` all return `[OK]` at the merged head.

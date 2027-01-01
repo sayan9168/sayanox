@@ -71,13 +71,15 @@ sentence.
   retired scraper Makefile reference, an unsupported `target native --debug`
   flag and five example headers that used the nonexistent `run` subcommand;
   those examples now use `./sx native <in.sa> <out>`.
-* **Standard library:** [STDLIB](STDLIB.md) once again has detailed contracts,
-  but separates **77 maintained-referenced** modules from **41
-  standalone/example-only** modules (118 total). A literal reference is not a
-  claim that every helper or backend is tested; the four repaired December
-  additions plus extracted `sxcfg` in [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md)
-  now carry four-backend frozen fixtures through `test-stdlib-next`. The gate recomputes that classification (excluding the auditor
-  itself), validates every maintained/example path, checks eight advertised
+* **Standard library:** [STDLIB](STDLIB.md) once again has detailed contracts.
+  At that checkpoint it separated **77 maintained-referenced** modules from
+  **41 standalone/example-only** modules (118 total); those 41 were wired on
+  2026-12-29, so the current contract is **170 maintained / 0 standalone**. A
+  literal reference is not a claim that every helper or backend is tested; the
+  four repaired December additions plus extracted `sxcfg` in
+  [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) now carry four-backend frozen
+  fixtures through `test-stdlib-next`. The gate recomputes that classification
+  (excluding the auditor itself), validates every maintained/example path, checks eight advertised
   definition counts, 15 Unicode/CSV expectation rows and six group totals, and
   derives the JSON/INI/store/shared-oracle counts and backend labels from live
   files, including assertion-versus-multiline-output distinctions. This caught
