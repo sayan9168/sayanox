@@ -470,6 +470,22 @@ matrix stays 156: `struct_nested_whole_value` became a legal program and
 `struct_assign_list_field` took its place. See
 [the gate log](gate-logs/2027-01-01-r02-struct-copy.md). R02 remains open.
 
+**2027-01-01 recursive pending-operand soundness.** A recursive double
+give behind a pending operand (`give 1.5` at the base, `give n *
+rec(n - 1)` above it) printed garbage bits instead of refusing: the
+scan kept the make on the integer shape, but the bare decimal give still
+published half a double pair through the integer emitter. Emission now
+refuses both shapes by name -- a bare double give in a make whose gives
+keep the integer shape, and any floating-point expression with an
+operand pending across a call that re-enters its make (the scan's
+`dbl_reach_first_ok` predicate, applied in `emit_fp_arith` too). Sound
+recursive forms keep working: call-first (`give rec(n - 1) * n`), an
+invariant parameter passed back unchanged (`give m * rec(n - 1, m)`),
+and literal prefixes (`fp_recursive_first.sa`, i386 8576). The refusal
+matrix grows 156 -> 157 (`fp_recursive_pending_give`). See
+[the gate log](gate-logs/2027-01-01-r02-recursive-pending-guard.md). R02
+remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

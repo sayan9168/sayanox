@@ -13495,6 +13495,19 @@ make emit_statements() -> num {
           when str_call_index(gv) >= 0 {
             hold badnumret = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> num`, so give needs a number"))
           }
+          // A bare double value (a decimal literal or a stored double) has no
+          // single-word integer form: the integer emitter pushes its two
+          // words, so a give on this path would publish half a pair as the
+          // result. The scan promotes a body whose gives agree on the double
+          // shape (act 27 above); a body that reaches here mixes shapes, so
+          // refuse the bare double give by name instead of publishing it.
+          hold gvtoks = tokenize(gv)
+          when tok_count(gvtoks) == 1 {
+            hold gt0 = sx_index(tok_at(gvtoks, 0), 0)
+            when gt0 == 100 || (gt0 == 118 && slot_of(strnames, sub(tok_at(gvtoks, 0), 1, len(tok_at(gvtoks, 0)))) == 2) {
+              hold dblgive = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns `-> num`, so give needs an integer, not a double (every give in one make must publish the same shape in native32)"))
+            }
+          }
           extext = gv
           act = 15
         }
@@ -22972,6 +22985,16 @@ make fp_binop(l: num, r: num, op: num) -> num {
 // converted with `fild`, so one evaluator covers every operand form the backend
 // has. The value is published in a fresh pair, whose offset is returned.
 make emit_fp_arith(text: str) -> num {
+  // A pending operand pair lives in a static slot while the shunting-yard
+  // runs; a callee chain that re-enters this body would overwrite it (see
+  // dbl_reach_first_ok, which guards the same hazard for double gives).
+  // Refuse the shape here too: an expression classified floating-point at
+  // emission inside a body whose result stays on the integer shape never
+  // passes the scan-side guard, so without this check it would silently
+  // evaluate with the outer pending operand replaced by the nested one.
+  when fn_active >= 0 && text_has_call(text) == 1 && dbl_reach_first_ok(text, fn_active) == 0 {
+    hold badpend = fail(1, concat(concat("line ", numstr(lineno)), ": a floating-point expression with an operand pending across a call that re-enters this make is not supported in native32 (evaluate the recursive call first, or split the expression)"))
+  }
   hold toks = tokenize(text)
   when len(toks) == 0 || sx_index(toks, 0) == 33 {
     hold badfpa = fail(1, concat(concat(concat("line ", numstr(lineno)), ": the native32 subset does not accept "), sub(toks, 1, len(toks))))

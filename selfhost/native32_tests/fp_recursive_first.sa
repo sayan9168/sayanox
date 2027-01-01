@@ -1,0 +1,14 @@
+make rec_first(n: num) -> num {
+  when n <= 0 {
+    give 1.5
+  }
+  give rec_first(n - 1) * n
+}
+make rec_pend(n: num, m: num) -> num {
+  when n <= 0 {
+    give 1.5
+  }
+  give m * rec_pend(n - 1, m)
+}
+show rec_first(3)
+show rec_pend(3, 2.5)
