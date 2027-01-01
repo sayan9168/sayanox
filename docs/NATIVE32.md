@@ -1027,7 +1027,7 @@ compiler slice, not a claim of complete language or ABI coverage.
   (i386 9556). See
   [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md).
 - **Struct-typed returns (2027-01-01, all three targets).** A make
-  may declare `-> P` for a struct type `P` with at most 6 fields and
+  may declare `-> P` for a struct type `P` with at most 12 fields and
   give a variable built by a P literal. The giving side publishes
   the field words into one shared return area (its address rides in
   `fn_names` under `$retstruct`); the caller copies them into its
@@ -1043,8 +1043,12 @@ compiler slice, not a claim of complete language or ABI coverage.
   give. `struct_return.sa` checks numeric, double and string fields,
   a struct result consumed by another struct-returning make, and
   multi-give bodies against the C oracle on all three targets
-  (i386 8826). See
-  [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md).
+  (i386 8826). The cap is the 24-bit kind mask in the packing
+  (stride 2^24): `struct_return_wide.sa` (i386 8865) checks 7 numeric
+  and 12 mixed-kind fields, and 13 fields refuse by name
+  (`refuse/struct_return_too_many_fields.sa`). See
+  [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md) and
+  [the gate log](gate-logs/2027-01-01-r02-struct-return-wide.md).
 - **Struct copy and assignment (2027-01-01, all three targets).**
   `hold q = r` copies a struct value field by field into the
   destination's own storage (`emit_struct_copy`): numeric fields one

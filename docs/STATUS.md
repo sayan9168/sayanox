@@ -488,6 +488,18 @@ matrix grows 156 -> 157 (`fp_recursive_pending_give`). See
 [the gate log](gate-logs/2027-01-01-r02-recursive-pending-guard.md). R02
 remains open.
 
+**2027-01-01 wide struct returns.** A struct-returning make now
+supports up to 12 fields (was 6): the field-kind mask packing widens
+from a 4096 stride to 2^24, leaving 24 bits for the per-field kinds,
+and 13 fields refuse by name (a documented divergence; the C lanes
+accept more). Seven numeric fields and twelve mixed-kind fields check
+against the C oracle, including a wide result consumed inside a body
+(`struct_return_wide.sa`, i386 8865); existing struct fixtures keep
+their pinned sizes byte-for-byte. The refusal matrix grows
+157 -> 158 (`struct_return_too_many_fields`). See
+[the gate log](gate-logs/2027-01-01-r02-struct-return-wide.md). R02
+remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

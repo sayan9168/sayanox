@@ -2724,16 +2724,16 @@ make lift_functions() -> str {
           retstr = 3
         } otherwise {
           when string_eq(rest, "-> num {") != 1 {
-            // `-> P {`: a struct return, packed as 10 + ti*4096 + kindmask;
+            // `-> P {`: a struct return, packed as 10 + ti*16777216 + kindmask;
             // the scan fills the mask from the body's give sites.
             when starts(rest, "-> ") == 1 && len(rest) > 5 && sx_index(rest, len(rest) - 1) == 123 && sx_index(rest, len(rest) - 2) == 32 {
               hold rtnm = trim(sub(rest, 3, len(rest) - 2))
               hold rti = struct_type_index(rtnm)
               when rti >= 0 && is_bare_name(rtnm) == 1 {
-                when struct_field_count(struct_type_row(rti)) <= 6 {
-                  retstr = 10 + rti * 4096
+                when struct_field_count(struct_type_row(rti)) <= 12 {
+                  retstr = 10 + rti * 16777216
                 } otherwise {
-                  hold badret6 = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a struct-returning make supports at most 6 fields in v1"))
+                  hold badret6 = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a struct-returning make supports at most 12 fields in v1"))
                 }
               } otherwise {
                 hold badret = fail(1, concat(concat("line ", numstr(lineno + 1)), ": a make returns `-> num`, `-> str`, `-> list` or a struct type"))
@@ -11779,7 +11779,7 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
 // way scope kinds ride under `!` keys), laid out field by field with
 // numeric fields taking one word and string/double fields two. The kind
 // mask (2 bits per field: 0 numeric, 1 string, 2 double) is packed into
-// fn_retstr as 10 + ti*4096 + mask, filled by the scan from the body's
+// fn_retstr as 10 + ti*16777216 + mask, filled by the scan from the body's
 // first struct give and verified against the actual bindings at every
 // give, so the caller can register the result's fields soundly.
 make struct_ret_area() -> num {
@@ -11799,8 +11799,8 @@ make struct_call_index(text: str) -> num {
 make emit_struct_call_result(name: str, fi: num, calltext: str) -> num {
   when slot_of(names, name) >= 0 || slot_of(listnames, concat("$", name)) >= 0 { hold e = fail(1, "struct name is already bound") }
   hold ret = fn_retstr[fi]
-  hold ti = (ret - 10 - (ret - 10) % 4096) / 4096
-  hold mask = (ret - 10) % 4096
+  hold ti = (ret - 10 - (ret - 10) % 16777216) / 16777216
+  hold mask = (ret - 10) % 16777216
   hold row = struct_type_row(ti)
   hold count = struct_field_count(row)
   hold ctoks = tokenize(calltext)
@@ -11857,8 +11857,8 @@ make emit_struct_call_result(name: str, fi: num, calltext: str) -> num {
 
 make emit_struct_give(gv: str) -> num {
   hold ret = fn_retstr[fn_active]
-  hold ti = (ret - 10 - (ret - 10) % 4096) / 4096
-  hold mask = (ret - 10) % 4096
+  hold ti = (ret - 10 - (ret - 10) % 16777216) / 16777216
+  hold mask = (ret - 10) % 16777216
   when is_bare_name(gv) == 0 || slot_of(listnames, concat("$", gv)) != ti {
     hold badsg = fail(1, concat(concat("line ", numstr(lineno)), ": this make returns a struct, so give needs a struct variable of the returned type"))
   }
@@ -21796,7 +21796,7 @@ make dbl_body_str_hold(text: str, nm: str, fi: num, depth: num) -> num {
 // later give of a different shape refuses instead of miscompiling.
 make dbl_struct_ret_mask(text: str, fi: num, dv: str) -> num {
   hold ret = fn_retstr[fi]
-  hold ti = (ret - 10 - (ret - 10) % 4096) / 4096
+  hold ti = (ret - 10 - (ret - 10) % 16777216) / 16777216
   hold row = struct_type_row(ti)
   hold count = struct_field_count(row)
   hold n = len(text)
@@ -21884,7 +21884,7 @@ make dbl_struct_ret_mask(text: str, fi: num, dv: str) -> num {
               }
               ppos = pend + 1
             }
-            give 10 + ti * 4096 + mask
+            give 10 + ti * 16777216 + mask
           }
         }
       }

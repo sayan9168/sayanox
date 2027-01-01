@@ -1,0 +1,7 @@
+struct P13 { a b c d e f g h i j k l m }
+make mk(x: num) -> P13 {
+  hold r = P13 { x, x, x, x, x, x, x, x, x, x, x, x, x }
+  give r
+}
+hold q = mk(7)
+show q.m
