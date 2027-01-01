@@ -1,0 +1,227 @@
+// stdlib/quoted_printable.sa -- RFC 2045 quoted-printable over byte lists.
+// Prefix: qp_. This is the transfer encoding of mail and of a few text formats:
+// printable ASCII stays literal, everything else becomes "=XX" with upper-case
+// hex, and a line longer than 76 columns is split with a soft line break
+// ("=" followed by a line feed).
+//
+// The rules matched here are the ones Python's `quopri` module applies, so the
+// fixture oracle is that module:
+//   * "=" is always escaped, even when it is not ambiguous;
+//   * space and tab stay literal except at the end of a line, where they must be
+//     escaped because trailing whitespace would be stripped in transit;
+//   * CR and LF pass through and reset the column counter, so hard line breaks
+//     survive a round trip;
+//   * a soft break is emitted before a line would pass 76 columns and is never
+//     placed inside an "=XX" triple.
+//
+// The decoder accepts lower-case hex, both "=\n" and "=\r\n" soft breaks, keeps
+// a malformed "=" literally ("a=ZZ" stays "a=ZZ") and drops a trailing "=" at
+// the end of the text, exactly as `quopri.decodestring` does.
+//
+// Byte lists are primary because a payload can contain 0x00; the `_str`
+// wrappers refuse with "" when a decoded byte is 0x00. Limits: no charset or
+// header (RFC 2047) encoding, no dot-stuffing, no 8-bit to 7-bit rewriting of
+// hard line breaks.
+
+// 1 when byte `c` is escaped, given whether it is the last byte of its line.
+make qp_escape(c: num, line_end: num) -> num {
+  when c == 61 {
+    give 1
+  }
+  when c == 32 {
+    when line_end == 1 {
+      give 1
+    }
+    give 0
+  }
+  when c == 9 {
+    when line_end == 1 {
+      give 1
+    }
+    give 0
+  }
+  when c < 32 {
+    give 1
+  }
+  when c > 126 {
+    give 1
+  }
+  give 0
+}
+
+// Upper-case hex digit for a nibble 0..15.
+make qp_nibble(v: num) -> str {
+  when v < 10 {
+    give chr(48 + v)
+  }
+  give chr(55 + v)
+}
+
+// "=XX" for a byte.
+make qp_triple(c: num) -> str {
+  hold hi = (c - c % 16) / 16
+  give concat("=", concat(qp_nibble(hi), qp_nibble(c % 16)))
+}
+
+// Column width after which a soft line break is inserted.
+make qp_width() -> num {
+  give 76
+}
+
+// Quoted-printable text for a byte list.
+make qp_encode(bs: list) -> str {
+  hold out = ""
+  hold column = 0
+  hold n = len(bs)
+  hold i = 0
+  while i < n {
+    hold c = bs[i]
+    when c == 10 {
+      out = concat(out, chr(10))
+      column = 0
+      i = i + 1
+    } otherwise {
+      when c == 13 {
+        out = concat(out, chr(13))
+        column = 0
+        i = i + 1
+      } otherwise {
+        hold line_end = 0
+        when i + 1 >= n {
+          hold line_end = 1
+        }
+        when i + 1 < n {
+          when bs[i + 1] == 10 {
+            hold line_end = 1
+          }
+          when bs[i + 1] == 13 {
+            hold line_end = 1
+          }
+        }
+        hold esc = qp_escape(c, line_end)
+        hold atom = 1
+        when esc == 1 {
+          hold atom = 3
+        }
+        when column + atom > 75 {
+          out = concat(out, "=\n")
+          column = 0
+        }
+        when esc == 1 {
+          out = concat(out, qp_triple(c))
+        } otherwise {
+          out = concat(out, chr(c))
+        }
+        column = column + atom
+        i = i + 1
+      }
+    }
+  }
+  give out
+}
+
+// Quoted-printable text for a NUL-free string; "" when a byte is 0x00.
+make qp_encode_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give qp_encode(bs)
+}
+
+// Value of one hex character code, or -1.
+make qp_hex_value(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 65 {
+    when c <= 70 {
+      give c - 55
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  give 0 - 1
+}
+
+// Bytes for quoted-printable text. A malformed "=" is kept literally and a
+// trailing "=" is dropped, matching quopri.decodestring.
+make qp_decode(s: str) -> list {
+  hold out = []
+  hold n = len(s)
+  hold i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when c == 61 {
+      when i + 1 >= n {
+        i = i + 1
+      } otherwise {
+        hold d = sx_index(s, i + 1)
+        when d == 10 {
+          i = i + 2
+        } otherwise {
+          when d == 13 {
+            when i + 2 < n {
+              when sx_index(s, i + 2) == 10 {
+                i = i + 3
+              } otherwise {
+                i = i + 1
+              }
+            } otherwise {
+              i = i + 1
+            }
+          } otherwise {
+            hold hi = qp_hex_value(d)
+            hold lo = 0 - 1
+            when i + 2 < n {
+              hold lo = qp_hex_value(sx_index(s, i + 2))
+            }
+            when hi < 0 {
+              out = push(out, 61)
+              i = i + 1
+            } otherwise {
+              when lo < 0 {
+                out = push(out, 61)
+                i = i + 1
+              } otherwise {
+                out = push(out, hi * 16 + lo)
+                i = i + 3
+              }
+            }
+          }
+        }
+      }
+    } otherwise {
+      out = push(out, c)
+      i = i + 1
+    }
+  }
+  give out
+}
+
+// String for quoted-printable text; "" when a decoded byte is 0x00.
+make qp_decode_str(s: str) -> str {
+  hold bs = qp_decode(s)
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold c = bs[i]
+    when c == 0 {
+      give ""
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
+  give out
+}

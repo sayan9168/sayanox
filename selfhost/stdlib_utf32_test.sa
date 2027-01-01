@@ -1,0 +1,55 @@
+// Self-host test: stdlib/utf32.sa (UTF-32 code points, LE/BE, BOM).
+// Expectations come from Python's utf-32-le/utf-32-be codecs: "aé€😀" is four
+// scalar values (97, 233, 8364, 128512), so 16 bytes in either byte order, and
+// 0x1F600 is stored directly rather than as a surrogate pair. Byte-level output
+// is a list because three of every four UTF-32 bytes are 0x00 and a Sayanox
+// string cannot carry byte 0x00.
+use "stdlib/utf32.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold s = "aé€😀"
+hold le = u32_le_bytes(s)
+hold be = u32_be_bytes(s)
+hold sur = [0, 216, 0, 0]
+hold odd = [97, 0, 0]
+hold empty = []
+hold two = [97, 233]
+hold fails = 0
+fails = fails + fx_rep("width", fx_eq(u32_width(), 4))
+fails = fails + fx_rep("max-cp", fx_eq(u32_max_cp(), 1114111))
+fails = fails + fx_rep("sur.lo", fx_eq(u32_sur_lo(), 55296))
+fails = fails + fx_rep("sur.hi", fx_eq(u32_sur_hi(), 57343))
+fails = fails + fx_rep("cp.ok", fx_eq(u32_cp_ok(128512), 1))
+fails = fails + fx_rep("cp.max", fx_eq(u32_cp_ok(1114111), 1))
+fails = fails + fx_rep("cp.too-big", fx_eq(u32_cp_ok(1114112), 0))
+fails = fails + fx_rep("cp.surrogate", fx_eq(u32_cp_ok(55296), 0))
+fails = fails + fx_rep("cp.negative", fx_eq(u32_cp_ok(0 - 1), 0))
+fails = fails + fx_rep("codes", fx_str(fx_list(u32_codes(s)), "97 233 8364 128512"))
+fails = fails + fx_rep("codes.from", fx_str(u32_from_codes(two), "aé"))
+fails = fails + fx_rep("codes.from.surrogate", fx_str(u32_from_codes(sur), ""))
+fails = fails + fx_rep("le.len", fx_eq(len(le), 16))
+fails = fails + fx_rep("le.bytes", fx_str(fx_list(le), "97 0 0 0 233 0 0 0 172 32 0 0 0 246 1 0"))
+fails = fails + fx_rep("be.len", fx_eq(len(be), 16))
+fails = fails + fx_rep("be.bytes", fx_str(fx_list(be), "0 0 0 97 0 0 0 233 0 0 32 172 0 1 246 0"))
+fails = fails + fx_rep("le.code0", fx_eq(u32_code_at(le, 0, 0), 97))
+fails = fails + fx_rep("le.code3", fx_eq(u32_code_at(le, 3, 0), 128512))
+fails = fails + fx_rep("be.code3", fx_eq(u32_code_at(be, 3, 1), 128512))
+fails = fails + fx_rep("le.code-missing", fx_eq(u32_code_at(le, 4, 0), 0 - 1))
+fails = fails + fx_rep("le.rt", fx_str(u32_from_le(le), "aé€😀"))
+fails = fails + fx_rep("be.rt", fx_str(u32_from_be(be), "aé€😀"))
+fails = fails + fx_rep("decode.len", fx_eq(len(u32_decode(le, 0)), 4))
+fails = fails + fx_rep("valid.le", fx_eq(u32_valid_le(le), 1))
+fails = fails + fx_rep("valid.be", fx_eq(u32_valid_be(be), 1))
+fails = fails + fx_rep("valid.empty", fx_eq(u32_valid_le(empty), 1))
+fails = fails + fx_rep("valid.odd", fx_eq(u32_valid_le(odd), 0))
+fails = fails + fx_rep("valid.surrogate", fx_eq(u32_valid_le(sur), 0))
+fails = fails + fx_rep("le.from.surrogate", fx_str(u32_from_le(sur), ""))
+fails = fails + fx_rep("le.from.odd", fx_str(u32_from_le(odd), ""))
+hold boml = u32_bom_le()
+fails = fails + fx_rep("bom.le", fx_str(fx_list(boml), "255 254 0 0"))
+hold bomb = u32_bom_be()
+fails = fails + fx_rep("bom.be", fx_str(fx_list(bomb), "0 0 254 255"))
+fails = fails + fx_rep("bom.kind-le", fx_eq(u32_bom_kind(boml), 1))
+fails = fails + fx_rep("bom.kind-be", fx_eq(u32_bom_kind(bomb), 2))
+fails = fails + fx_rep("bom.kind-none", fx_eq(u32_bom_kind(le), 0))
+fails = fx_done("utf32", fails)

@@ -1,0 +1,56 @@
+// Self-host test: stdlib/quoted_printable.sa (RFC 2045 quoted-printable).
+// Every pin is what Python's `quopri` module produces for the same bytes
+// (`quopri.encodestring` with the default quotetabs=False, and
+// `quopri.decodestring`), so the oracle is independent of this implementation:
+// "=" is always escaped, trailing space and tab are escaped, CR/LF survive, and
+// a line longer than 76 columns is split with an "=" soft break that never falls
+// inside an "=XX" triple. Decoder pins cover lower-case hex, both soft-break
+// spellings, a malformed "=" kept literally and a dropped trailing "=".
+use "stdlib/quoted_printable.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("width", fx_eq(qp_width(), 76))
+hold c0 = [72, 101, 108, 108, 111, 44, 32, 87, 111, 114, 108, 100, 33]
+hold c1 = [97, 32, 98, 32]
+hold c2 = [61]
+hold c3 = [97, 61, 98]
+hold c4 = [0, 255, 128]
+hold c5 = [99, 97, 102, 195, 169]
+hold c6 = [120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120]
+hold c7 = [108, 105, 110, 101, 49, 10, 108, 105, 110, 101, 50]
+hold c8 = [116, 97, 98, 9, 104, 101, 114, 101]
+hold c9 = [116, 114, 97, 105, 108, 32, 9]
+hold c10 = [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 195, 169]
+fails = fails + fx_rep("enc.0", fx_str(qp_encode(c0), "Hello, World!"))
+fails = fails + fx_rep("enc.1", fx_str(qp_encode(c1), "a b=20"))
+fails = fails + fx_rep("enc.2", fx_str(qp_encode(c2), "=3D"))
+fails = fails + fx_rep("enc.3", fx_str(qp_encode(c3), "a=3Db"))
+fails = fails + fx_rep("enc.4", fx_str(qp_encode(c4), "=00=FF=80"))
+fails = fails + fx_rep("enc.5", fx_str(qp_encode(c5), "caf=C3=A9"))
+fails = fails + fx_rep("enc.6", fx_str(qp_encode(c6), "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\nxxxxx"))
+fails = fails + fx_rep("enc.7", fx_str(qp_encode(c7), "line1\nline2"))
+fails = fails + fx_rep("enc.8", fx_str(qp_encode(c8), "tab\there"))
+fails = fails + fx_rep("enc.9", fx_str(qp_encode(c9), "trail =09"))
+fails = fails + fx_rep("enc.10", fx_str(qp_encode(c10), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=\n=C3=A9"))
+fails = fails + fx_rep("rt.0", fx_str(fx_list(qp_decode(qp_encode(c0))), "72 101 108 108 111 44 32 87 111 114 108 100 33"))
+fails = fails + fx_rep("rt.1", fx_str(fx_list(qp_decode(qp_encode(c1))), "97 32 98 32"))
+fails = fails + fx_rep("rt.2", fx_str(fx_list(qp_decode(qp_encode(c2))), "61"))
+fails = fails + fx_rep("rt.3", fx_str(fx_list(qp_decode(qp_encode(c3))), "97 61 98"))
+fails = fails + fx_rep("rt.4", fx_str(fx_list(qp_decode(qp_encode(c4))), "0 255 128"))
+fails = fails + fx_rep("rt.5", fx_str(fx_list(qp_decode(qp_encode(c5))), "99 97 102 195 169"))
+fails = fails + fx_rep("rt.6", fx_str(fx_list(qp_decode(qp_encode(c6))), "120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120"))
+fails = fails + fx_rep("rt.7", fx_str(fx_list(qp_decode(qp_encode(c7))), "108 105 110 101 49 10 108 105 110 101 50"))
+fails = fails + fx_rep("rt.8", fx_str(fx_list(qp_decode(qp_encode(c8))), "116 97 98 9 104 101 114 101"))
+fails = fails + fx_rep("rt.9", fx_str(fx_list(qp_decode(qp_encode(c9))), "116 114 97 105 108 32 9"))
+fails = fails + fx_rep("rt.10", fx_str(fx_list(qp_decode(qp_encode(c10))), "97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 97 195 169"))
+fails = fails + fx_rep("dec.0", fx_str(fx_list(qp_decode("a=ZZb")), "97 61 90 90 98"))
+fails = fails + fx_rep("dec.1", fx_str(fx_list(qp_decode("abc=")), "97 98 99"))
+fails = fails + fx_rep("dec.2", fx_str(fx_list(qp_decode("a=3db")), "97 61 98"))
+fails = fails + fx_rep("dec.3", fx_str(fx_list(qp_decode("a=\nb")), "97 98"))
+fails = fails + fx_rep("dec.4", fx_str(fx_list(qp_decode("a=\r\nb")), "97 98"))
+fails = fails + fx_rep("dec.5", fx_str(fx_list(qp_decode("=4")), "61 52"))
+fails = fails + fx_rep("dec.6", fx_str(fx_list(qp_decode("a=20")), "97 32"))
+fails = fails + fx_rep("str.roundtrip", fx_str(qp_decode_str(qp_encode_str("sayanox")), "sayanox"))
+fails = fails + fx_rep("str.encode", fx_str(qp_encode_str("a=b"), "a=3Db"))
+fails = fx_done("quoted_printable", fails)
