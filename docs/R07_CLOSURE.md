@@ -6,10 +6,11 @@ execution ledger: each row closes only when its implementation, independent
 positive and negative expectations, documented limits, maintained gate wiring
 and promised backend/platform runs are covered. Dated prose in
 `REMAINING_WORK.md` is historical when it disagrees with the current source and
-this ledger. The **current** inventory is 170 `stdlib/*.sa` modules, **170
-imported by maintained acceptance sources and 0 standalone**; see the follow-up
-section at the end for the evidence, and read every "41 standalone" figure below
-as the Stage 2/6 checkpoint value.
+this ledger. The **current** inventory is 174 `stdlib/*.sa` modules, **174
+imported by maintained acceptance sources and 0 standalone** (the last four are
+the `base85`, `punycode`, `utf16` and `varint` encoding modules); see the
+follow-up section at the end for the evidence, and read every "41 standalone"
+figure below as the Stage 2/6 checkpoint value.
 
 Baseline at merged `main` commit `9ed1c1f8e334e63d7257c88629b44529d3dbd7d1`:
 117 stdlib modules (72 maintained, 45 standalone/example-only), 1,028 `.sa`
@@ -365,8 +366,10 @@ contract.
 
 The final tracked tree at Stage 6 contained **136** `stdlib/*.sa` modules: **95**
 referenced by maintained acceptance sources and **41** standalone/example-only.
-(The current tree has **170** modules, all maintained; the 2026-12-29 follow-up
-wired the 35 modules added after Stage 6 as well as the 41 retained here.)
+(The current tree has **174** modules, all maintained; the 2026-12-29 follow-up
+wired the 35 modules added after Stage 6 as well as the 41 retained here, and the
+later encoding batch added `base85`, `punycode`, `utf16` and `varint` with the
+same fixture-plus-`.want` gate.)
 The baseline disposition table is exactly the 41 current standalone rows plus
 the four promoted December modules (`sxbn`, `sxcli`, `sxlog`, `sxretry`), with
 no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
@@ -400,6 +403,31 @@ and the focused cached-diff whitespace check passed. The final tracked-tree
 census was recomputed from `HEAD` after that commit. Stage 7's fresh-worktree
 cold CI, guard, clean-tree and exact-head hosted CI/Docs proof is recorded above.
 
+## Follow-up (2026-12-29): the four encoding modules
+
+Four new modules widen the standard library instead of only re-gating it, and
+they were built under the same rule: an oracle that is independent of the code
+under test, honest limits, and one three-lane fixture each.
+
+* `stdlib/utf16.sa` (`u16_*`) — UTF-16 code units, LE/BE byte lists, surrogate
+  validation, BOM kind. Oracle: Python's `utf-16-le`/`utf-16-be` codecs
+  (`"aé€😀"` = 10 bytes, U+1F600 as the pair 55357/56832).
+* `stdlib/base85.sa` (`b85_*`) — RFC 1924 base85 over byte lists. Oracle: an
+  independent Python model of the same RFC (4 bytes → 5 characters, the zero and
+  all-ones boundary groups, short tails, alphabet rejection, overflow refusal).
+* `stdlib/varint.sa` (`vi_*`) — LEB128 unsigned plus zig-zag signed. Oracle: an
+  independent Python LEB128 model (300 = `0xAC 0x02`, 3000000 =
+  `0xC0 0x8D 0xB7 0x01`, zig-zag of -150 = 299).
+* `stdlib/punycode.sa` (`pc_*`) — RFC 3492 Bootstring for one IDNA label.
+  Oracle: Python's `punycode` codec (`münchen` → `mnchen-3ya`, `日本語` →
+  `wgv71a119e`) and its inverse.
+
+Each one is gated by `./sx target test-stdlib-standalone`, which now runs 45
+fixtures through the seed-min, gen2 and native_aot lanes. Byte lists, not
+strings, carry the byte-level output of UTF-16 and varints, because a Sayanox
+string cannot hold byte 0x00; the string wrappers that do exist refuse and return
+the empty value instead of truncating.
+
 ## Follow-up (2026-12-29): the 41 retained modules are wired
 
 Stage 6 retained 41 modules with written technical boundaries. A later batch
@@ -429,8 +457,8 @@ executable acceptance, by pinning behavior instead of claims:
   values, and the network-shaped helpers keep their documented GET-only,
   host/toolchain-dependent limits. Wiring a fixture does not upgrade any of the
   boundaries in the Stage 6 table into a security, portability or parity claim.
-* `test-doc-claims` now reports **170 tracked / 170 maintained / 0 standalone**;
-  the census is 1,261 tracked `.sa` files / 9,583,873 bytes, re-pinned in
+* `test-doc-claims` now reports **174 tracked / 174 maintained / 0 standalone**;
+  the census is 1,273 tracked `.sa` files / 9,630,995 bytes, re-pinned in
   `docs/LINGUIST.md`, `bootstrap/sx.sha256` and `docs/full-language-v1.sha256`.
   `test-stdlib-standalone`, `test-stdlib-platform`, `test-stdlib-growth`,
   `test-stdlib-modules`, `test-doc-claims`, `test-docsite`, `test-ci-shape` and
