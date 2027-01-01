@@ -4,6 +4,28 @@
 // Prefix: pk_  (PyNuke)
 // Sayanox 0.3.30 | IBM WOW | Python's nightmare
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make pynuke_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // ============================================================================
@@ -233,8 +255,7 @@ make pk_eye(n: num) -> list {
   hold out = []
   hold i = 0
   while i < nn3 * nn3 {
-    hold r = i / nn3
-    hold r = r - r % 1
+    hold r = (i - i % nn3) / nn3
     hold c = i % nn3
     when r == c {
       hold out = push(out, 1)
@@ -400,9 +421,9 @@ make pk_df_from_lists(keys: list, vals: list) -> str {
   hold s = "key,value\n"
   hold i = 0
   while i < len(keys) {
-    hold s = concat(s, sh_istr(keys[i]))
+    hold s = concat(s, pynuke_istr(keys[i]))
     hold s = concat(s, ",")
-    hold s = concat(s, sh_istr(vals[i]))
+    hold s = concat(s, pynuke_istr(vals[i]))
     hold s = concat(s, "\n")
     hold i = i + 1
   }
@@ -630,35 +651,68 @@ make pk_json_get_field(json: str, key: str) -> str {
   hold needle = concat("\"", key)
   hold needle = concat(needle, "\":")
   hold i = 0
-  while i < len(json) - len(needle) {
+  while i + len(needle) <= len(json) {
     hold j = 0
     hold match = 1
     while j < len(needle) {
       when json[i + j] != needle[j] {
-        hold match = 0
+        match = 0
       }
-      hold j = j + 1
+      j = j + 1
     }
     when match == 1 {
-      hold out = ""
       hold k = i + len(needle)
-      while k < len(json) {
-        when json[k] == 34 {
-          give out
+      hold going = 1
+      while going == 1 {
+        when k < len(json) {
+          when json[k] == 32 {
+            k = k + 1
+          } otherwise {
+            going = 0
+          }
+        } otherwise {
+          going = 0
         }
-        when json[k] != 32 {
-          hold out = concat(out, chr(json[k]))
-        }
-        when json[k] == 44 {
-          give out
-        }
-        when json[k] == 125 {
-          give out
-        }
-        hold k = k + 1
       }
+      hold out = ""
+      hold quoted = 0
+      when k < len(json) {
+        when json[k] == 34 {
+          quoted = 1
+          k = k + 1
+        }
+      }
+      hold more = 1
+      while more == 1 {
+        when k < len(json) {
+          when quoted == 1 {
+            when json[k] == 34 {
+              more = 0
+            } otherwise {
+              out = concat(out, chr(json[k]))
+              k = k + 1
+            }
+          } otherwise {
+            when json[k] == 44 {
+              more = 0
+            } otherwise {
+              when json[k] == 125 {
+                more = 0
+              } otherwise {
+                when json[k] != 32 {
+                  out = concat(out, chr(json[k]))
+                }
+                k = k + 1
+              }
+            }
+          }
+        } otherwise {
+          more = 0
+        }
+      }
+      give out
     }
-    hold i = i + 1
+    i = i + 1
   }
   give ""
 }
@@ -703,7 +757,7 @@ make pk_join(parts: list, sep: str) -> str {
     when i > 0 {
       hold out = concat(out, sep)
     }
-    hold out = concat(out, sh_istr(parts[i]))
+    hold out = concat(out, pynuke_istr(parts[i]))
     hold i = i + 1
   }
   give out
@@ -734,22 +788,60 @@ make pk_replace(s: str, old: str, new_str: str) -> str {
   }
   give out
 }
-make pk_strip(s: str) -> str {
-  hold start = 0
-  while start < len(s) {
-    when s[start] != 32 {
-      when s[start] != 10 {
-        when s[start] != 13 {
-          hold start = start
-          hold start = start
-          give s
-        }
-      }
-    }
-    hold start = start + 1
+// Strip leading and trailing blanks (space, LF, CR, tab).
+make pk_is_blank(c: num) -> num {
+  when c == 32 {
+    give 1
   }
-  // Simplified: return as-is for now (real logic would trim)
-  give s
+  when c == 10 {
+    give 1
+  }
+  when c == 13 {
+    give 1
+  }
+  when c == 9 {
+    give 1
+  }
+  give 0
+}
+
+make pk_strip(s: str) -> str {
+  hold n = len(s)
+  hold lo = 0
+  hold moved = 1
+  while moved == 1 {
+    when lo < n {
+      when pk_is_blank(s[lo]) == 1 {
+        lo = lo + 1
+      } otherwise {
+        moved = 0
+      }
+    } otherwise {
+      moved = 0
+    }
+  }
+  when lo >= n {
+    give ""
+  }
+  hold hi = n - 1
+  hold shrinking = 1
+  while shrinking == 1 {
+    when pk_is_blank(s[hi]) == 1 {
+      hi = hi - 1
+    } otherwise {
+      shrinking = 0
+    }
+    when hi < lo {
+      shrinking = 0
+    }
+  }
+  hold out = ""
+  hold k = lo
+  while k <= hi {
+    out = concat(out, chr(s[k]))
+    k = k + 1
+  }
+  give out
 }
 make pk_upper(s: str) -> str {
   hold out = ""
@@ -834,7 +926,8 @@ make pk_timestamp() -> num {
     }
     when t[i] >= 48 {
       when t[i] <= 57 {
-        hold num = num * 10 + (t[i] - 48)
+        hold hx0 = t[i] - 48
+        hold num = num * 10 + hx0
       }
     }
     hold i = i + 1
@@ -847,7 +940,7 @@ make pk_timestamp() -> num {
 // ============================================================================
 make pk_hash(s: str) -> str {
   hold h = sh_adler32(s)
-  give sh_istr(h)
+  give pynuke_istr(h)
 }
 make pk_encrypt(s: str, key: str) -> str {
   when len(key) == 0 {
@@ -856,7 +949,11 @@ make pk_encrypt(s: str, key: str) -> str {
   hold out = ""
   hold i = 0
   while i < len(s) {
-    hold out = concat(out, chr((s[i] + key[i % len(key)]) % 256))
+    hold j = i % len(key)
+    hold ca = s[i] - 0
+    hold cb = key[j] - 0
+    hold hx1 = ca + cb
+    hold out = concat(out, chr(hx1 % 256))
     hold i = i + 1
   }
   give out
@@ -868,7 +965,10 @@ make pk_decrypt(s: str, key: str) -> str {
   hold out = ""
   hold i = 0
   while i < len(s) {
-    hold v = s[i] - key[i % len(key)]
+    hold j = i % len(key)
+    hold ca = s[i] - 0
+    hold cb = key[j] - 0
+    hold v = ca - cb
     when v < 0 {
       hold v = v + 256
     }
@@ -890,13 +990,13 @@ make pk_describe() -> str {
 make pk_benchmark() -> str {
   hold s = "Benchmark: "
   hold a = pk_zeros(100)
-  hold s = concat(s, sh_istr(len(a)))
+  hold s = concat(s, pynuke_istr(len(a)))
   hold s = concat(s, " zeros, ")
   hold m = pk_eye(3)
-  hold s = concat(s, sh_istr(len(m)))
+  hold s = concat(s, pynuke_istr(len(m)))
   hold s = concat(s, " eye, HTTP ")
   hold h = pk_get("https://api.github.com/zen")
-  hold s = concat(s, sh_istr(len(h)))
+  hold s = concat(s, pynuke_istr(len(h)))
   hold s = concat(s, " bytes - REAL")
   give s
 }

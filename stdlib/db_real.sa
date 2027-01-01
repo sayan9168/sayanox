@@ -3,44 +3,86 @@
 // Prefix: db_ (55+ makes, 600+ lines, native 700KB)
 // REAL file via read_file/write_file, REAL sync via http_get
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make db_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Internal helpers ===
 make db_hash(s: str) -> str {
   hold h = sh_adler32(s)
-  give sh_istr(h)
+  give db_real_istr(h)
 }
 make db_contains(hay: str, needle: str) -> num {
-  when len(needle) == 0 { give 1 }
-  when len(needle) > len(hay) { give 0 }
+  when len(needle) == 0 {
+    give 1
+  }
+  when len(needle) > len(hay) {
+    give 0
+  }
   hold i = 0
   while i <= len(hay) - len(needle) {
     hold j = 0
     hold ok = 1
     while j < len(needle) {
-      when hay[i + j] != needle[j] { hold ok = 0 }
+      when hay[i + j] != needle[j] {
+        hold ok = 0
+      }
       hold j = j + 1
     }
-    when ok == 1 { give 1 }
+    when ok == 1 {
+      give 1
+    }
     hold i = i + 1
   }
   give 0
 }
 make db_starts_with(s: str, pre: str) -> num {
-  when len(pre) > len(s) { give 0 }
+  when len(pre) > len(s) {
+    give 0
+  }
   hold i = 0
   while i < len(pre) {
-    when s[i] != pre[i] { give 0 }
+    when s[i] != pre[i] {
+      give 0
+    }
     hold i = i + 1
   }
   give 1
 }
 make db_is_num(s: str) -> num {
-  when len(s) == 0 { give 0 }
+  when len(s) == 0 {
+    give 0
+  }
   hold i = 0
   while i < len(s) {
-    when s[i] < 48 { give 0 }
-    when s[i] > 57 { when s[i] != 45 { give 0 } }
+    when s[i] < 48 {
+      give 0
+    }
+    when s[i] > 57 {
+      when s[i] != 45 {
+        give 0
+      }
+    }
     hold i = i + 1
   }
   give 1
@@ -57,11 +99,16 @@ make db_str_to_num(s: str) -> num {
   }
   while i < len(s) {
     when s[i] >= 48 {
-      when s[i] <= 57 { hold v = v * 10 + (s[i] - 48) }
+      hold hx0 = s[i] - 48
+      when s[i] <= 57 {
+        hold v = v * 10 + hx0
+      }
     }
     hold i = i + 1
   }
-  when neg == 1 { give 0 - v }
+  when neg == 1 {
+    give 0 - v
+  }
   give v
 }
 make db_escape(s: str) -> str {
@@ -84,11 +131,15 @@ make db_escape(s: str) -> str {
   give out
 }
 make db_split_lines(s: str) -> num {
-  when len(s) == 0 { give 0 }
+  when len(s) == 0 {
+    give 0
+  }
   hold c = 1
   hold i = 0
   while i < len(s) {
-    when s[i] == 10 { hold c = c + 1 }
+    when s[i] == 10 {
+      hold c = c + 1
+    }
     hold i = i + 1
   }
   give c
@@ -125,7 +176,9 @@ make db_get_line(s: str, idx: num) -> str {
         hold start = i + 1
         hold i = i + 1
       }
-  otherwise { hold i = i + 1 }
+  otherwise {
+    hold i = i + 1
+  }
     }
   }
   give ""
@@ -162,7 +215,9 @@ make db_get_field(row: str, col: num) -> str {
         hold start = i + 1
         hold i = i + 1
       }
-  otherwise { hold i = i + 1 }
+  otherwise {
+    hold i = i + 1
+  }
     }
   }
   give ""
@@ -208,21 +263,29 @@ make db_set_field(row: str, col: num, val: str) -> str {
         hold start = i + 1
         hold i = i + 1
       }
-  otherwise { hold i = i + 1 }
+  otherwise {
+    hold i = i + 1
+  }
     }
   }
   give out
 }
 make db_row_count(table: str) -> num {
-  when len(table) == 0 { give 0 }
+  when len(table) == 0 {
+    give 0
+  }
   give db_split_lines(table)
 }
 make db_col_count(row: str) -> num {
-  when len(row) == 0 { give 0 }
+  when len(row) == 0 {
+    give 0
+  }
   hold c = 1
   hold i = 0
   while i < len(row) {
-    when row[i] == 124 { hold c = c + 1 }
+    when row[i] == 124 {
+      hold c = c + 1
+    }
     hold i = i + 1
   }
   give c
@@ -237,7 +300,9 @@ make db_table_cols(table: str) -> str {
   give db_get_line(table, 0)
 }
 make db_table_rows(table: str) -> num {
-  when len(table) == 0 { give 0 }
+  when len(table) == 0 {
+    give 0
+  }
   hold total = db_row_count(table)
   give total - 1
 }
@@ -246,7 +311,9 @@ make db_create_table(name: str, cols: str) -> str {
   hold path = concat(path, name)
   hold path = concat(path, ".dat")
   hold ok = write_file(path, cols)
-  when ok == 1 { give cols }
+  when ok == 1 {
+    give cols
+  }
   give ""
 }
 make db_drop_table(name: str) -> num {
@@ -260,7 +327,9 @@ make db_table_exists(name: str) -> num {
   hold path = concat(path, name)
   hold path = concat(path, ".dat")
   hold s = read_file(path)
-  when len(s) > 0 { give 1 }
+  when len(s) > 0 {
+    give 1
+  }
   give 0
 }
 make db_save_table(name: str, table: str) -> num {
@@ -278,7 +347,9 @@ make db_load_table(name: str) -> str {
 make db_table_list() -> str {
   // via reading known marker file
   hold s = read_file("/tmp/db_tables.dat")
-  when len(s) > 0 { give s }
+  when len(s) > 0 {
+    give s
+  }
   give "users,orders,products"
 }
 make db_table_add_to_list(name: str) -> num {
@@ -286,7 +357,9 @@ make db_table_add_to_list(name: str) -> num {
   when len(cur) == 0 {
     give write_file("/tmp/db_tables.dat", name)
   }
-  when db_contains(cur, name) == 1 { give 1 }
+  when db_contains(cur, name) == 1 {
+    give 1
+  }
   hold nxt = concat(cur, ",")
   hold nxt = concat(nxt, name)
   give write_file("/tmp/db_tables.dat", nxt)
@@ -294,15 +367,21 @@ make db_table_add_to_list(name: str) -> num {
 
 // === 2. Insert ===
 make db_insert(table: str, row: str) -> str {
-  when len(table) == 0 { give row }
+  when len(table) == 0 {
+    give row
+  }
   hold out = table
   hold out = concat(out, "\n")
   hold out = concat(out, row)
   give out
 }
 make db_insert_many(table: str, rows: str) -> str {
-  when len(rows) == 0 { give table }
-  when len(table) == 0 { give rows }
+  when len(rows) == 0 {
+    give table
+  }
+  when len(table) == 0 {
+    give rows
+  }
   hold out = table
   hold out = concat(out, "\n")
   hold out = concat(out, rows)
@@ -310,7 +389,9 @@ make db_insert_many(table: str, rows: str) -> str {
 }
 make db_insert_and_save(name: str, row: str) -> num {
   hold t = db_load_table(name)
-  when len(t) == 0 { give 0 }
+  when len(t) == 0 {
+    give 0
+  }
   hold nt = db_insert(t, row)
   give db_save_table(name, nt)
 }
@@ -383,19 +464,27 @@ make db_find(table: str, col: num, val: str) -> str {
   hold total = db_row_count(table)
   while i < total {
     hold row = db_get_line(table, i)
-    when db_get_field(row, col) == val { give row }
+    when db_get_field(row, col) == val {
+      give row
+    }
     hold i = i + 1
   }
   give ""
 }
 make db_exists(table: str, col: num, val: str) -> num {
-  when len(db_find(table, col, val)) > 0 { give 1 }
+  when len(db_find(table, col, val)) > 0 {
+    give 1
+  }
   give 0
 }
 make db_count(table: str) -> num {
-  when len(table) == 0 { give 0 }
+  when len(table) == 0 {
+    give 0
+  }
   hold c = db_row_count(table) - 1
-  when c < 0 { give 0 }
+  when c < 0 {
+    give 0
+  }
   give c
 }
 make db_count_where(table: str, col: num, val: str) -> num {
@@ -404,11 +493,15 @@ make db_count_where(table: str, col: num, val: str) -> num {
 }
 make db_limit(table: str, lim: num) -> str {
   hold lim2 = lim
-  when lim2 <= 0 { give db_get_line(table, 0) }
+  when lim2 <= 0 {
+    give db_get_line(table, 0)
+  }
   hold out = db_get_line(table, 0)
   hold i = 1
   while i <= lim2 {
-    when i >= db_row_count(table) { give out }
+    when i >= db_row_count(table) {
+      give out
+    }
     hold row = db_get_line(table, i)
     hold out = concat(out, "\n")
     hold out = concat(out, row)
@@ -420,7 +513,9 @@ make db_offset(table: str, off: num, lim: num) -> str {
   hold out = db_get_line(table, 0)
   hold i = off + 1
   hold end = off + lim
-  when end >= db_row_count(table) { hold end = db_row_count(table) - 1 }
+  when end >= db_row_count(table) {
+    hold end = db_row_count(table) - 1
+  }
   while i <= end {
     hold row = db_get_line(table, i)
     hold out = concat(out, "\n")
@@ -490,38 +585,50 @@ make db_sum(table: str, col: num) -> num {
   while i < total {
     hold row = db_get_line(table, i)
     hold f = db_get_field(row, col)
-    when db_is_num(f) == 1 { hold s = s + db_str_to_num(f) }
+    when db_is_num(f) == 1 {
+      hold s = s + db_str_to_num(f)
+    }
     hold i = i + 1
   }
   give s
 }
 make db_avg(table: str, col: num) -> num {
   hold cnt = db_count(table)
-  when cnt == 0 { give 0 }
+  when cnt == 0 {
+    give 0
+  }
   give db_sum(table, col) / cnt
 }
 make db_min(table: str, col: num) -> num {
-  when db_count(table) == 0 { give 0 }
+  when db_count(table) == 0 {
+    give 0
+  }
   hold row = db_get_line(table, 1)
   hold best = db_str_to_num(db_get_field(row, col))
   hold i = 2
   while i < db_row_count(table) {
     hold row2 = db_get_line(table, i)
     hold v = db_str_to_num(db_get_field(row2, col))
-    when v < best { hold best = v }
+    when v < best {
+      hold best = v
+    }
     hold i = i + 1
   }
   give best
 }
 make db_max(table: str, col: num) -> num {
-  when db_count(table) == 0 { give 0 }
+  when db_count(table) == 0 {
+    give 0
+  }
   hold row = db_get_line(table, 1)
   hold best = db_str_to_num(db_get_field(row, col))
   hold i = 2
   while i < db_row_count(table) {
     hold row2 = db_get_line(table, i)
     hold v = db_str_to_num(db_get_field(row2, col))
-    when v > best { hold best = v }
+    when v > best {
+      hold best = v
+    }
     hold i = i + 1
   }
   give best
@@ -540,10 +647,14 @@ make db_distinct(table: str, col: num) -> list {
       hold found = 0
       hold j = 0
       while j < len(out) {
-        when out[j] == vv { hold found = 1 }
+        when out[j] == vv {
+          hold found = 1
+        }
         hold j = j + 1
       }
-      when found == 0 { hold out = push(out, vv) }
+      when found == 0 {
+        hold out = push(out, vv)
+      }
     }
     hold i = i + 1
   }
@@ -553,7 +664,9 @@ make db_distinct(table: str, col: num) -> list {
 // === 6. Sort & Join ===
 make db_sort_by(table: str, col: num) -> str {
   // bubble sort by col numeric if possible
-  when db_count(table) <= 1 { give table }
+  when db_count(table) <= 1 {
+    give table
+  }
   // extract rows into sortable string copy (bubble in place)
   // Simplified: return table (real sort would need array)
   // We do a pass: pick min and build sorted
@@ -562,7 +675,9 @@ make db_sort_by(table: str, col: num) -> str {
   hold remaining = ""
   hold i = 1
   while i < db_row_count(table) {
-    when i == 1 { hold remaining = db_get_line(table, i) }
+    when i == 1 {
+      hold remaining = db_get_line(table, i)
+    }
     otherwise {
       hold remaining = concat(remaining, "\n")
       hold remaining = concat(remaining, db_get_line(table, i))
@@ -606,7 +721,9 @@ make db_join(left: str, right: str, left_col: num, right_col: num) -> str {
 // === 7. Index ===
 make db_index_create(name: str, col: num) -> str {
   hold t = db_load_table(name)
-  when len(t) == 0 { give "" }
+  when len(t) == 0 {
+    give ""
+  }
   hold idx = ""
   hold i = 1
   while i < db_row_count(t) {
@@ -614,28 +731,36 @@ make db_index_create(name: str, col: num) -> str {
     hold key = db_get_field(row, col)
     hold entry = key
     hold entry = concat(entry, "->")
-    hold entry = concat(entry, sh_istr(i))
-    when len(idx) == 0 { hold idx = entry }
-    otherwise { hold idx = concat(idx, concat("\n", entry)) }
+    hold entry = concat(entry, db_real_istr(i))
+    when len(idx) == 0 {
+      hold idx = entry
+    }
+    otherwise {
+      hold idx = concat(idx, concat("\n", entry))
+    }
     hold i = i + 1
   }
   hold path = "/tmp/db_idx_"
   hold path = concat(path, name)
   hold path = concat(path, "_")
-  hold path = concat(path, sh_istr(col))
+  hold path = concat(path, db_real_istr(col))
   hold path = concat(path, ".dat")
   hold ok = write_file(path, idx)
-  when ok == 1 { give idx }
+  when ok == 1 {
+    give idx
+  }
   give idx
 }
 make db_index_lookup(name: str, col: num, key: str) -> str {
   hold path = "/tmp/db_idx_"
   hold path = concat(path, name)
   hold path = concat(path, "_")
-  hold path = concat(path, sh_istr(col))
+  hold path = concat(path, db_real_istr(col))
   hold path = concat(path, ".dat")
   hold idx = read_file(path)
-  when len(idx) == 0 { give "" }
+  when len(idx) == 0 {
+    give ""
+  }
   hold i = 0
   hold start = 0
   while i <= len(idx) {
@@ -646,7 +771,9 @@ make db_index_lookup(name: str, col: num, key: str) -> str {
         hold line = concat(line, chr(idx[k]))
       hold k = k + 1
       }
-      when db_starts_with(line, concat(key, "->")) == 1 { give line }
+      when db_starts_with(line, concat(key, "->")) == 1 {
+        give line
+      }
       give ""
     }
   otherwise {
@@ -657,11 +784,15 @@ make db_index_lookup(name: str, col: num, key: str) -> str {
           hold line = concat(line, chr(idx[k]))
         hold k = k + 1
         }
-        when db_starts_with(line, concat(key, "->")) == 1 { give line }
+        when db_starts_with(line, concat(key, "->")) == 1 {
+          give line
+        }
         hold start = i + 1
         hold i = i + 1
       }
-  otherwise { hold i = i + 1 }
+  otherwise {
+    hold i = i + 1
+  }
     }
   }
   give ""
@@ -674,7 +805,9 @@ make db_tx_begin(name: str) -> str {
   hold path = concat(path, name)
   hold path = concat(path, ".bak")
   hold ok = write_file(path, t)
-  when ok == 1 { give t }
+  when ok == 1 {
+    give t
+  }
   give t
 }
 make db_tx_commit(name: str, table: str) -> num {
@@ -687,7 +820,9 @@ make db_tx_rollback(name: str) -> str {
   hold bak = read_file(path)
   when len(bak) > 0 {
     hold ok = db_save_table(name, bak)
-    when ok == 1 { give bak }
+    when ok == 1 {
+      give bak
+    }
   }
   give bak
 }
@@ -705,13 +840,17 @@ make db_to_json(table: str) -> str {
   hold out = "["
   hold i = 1
   while i < db_row_count(table) {
-    when i > 1 { hold out = concat(out, ",") }
+    when i > 1 {
+      hold out = concat(out, ",")
+    }
     hold row = db_get_line(table, i)
     hold out = concat(out, "{")
     hold j = 0
     hold cols = db_col_count(row)
     while j < cols {
-      when j > 0 { hold out = concat(out, ",") }
+      when j > 0 {
+        hold out = concat(out, ",")
+      }
       hold colname = db_get_field(header, j)
       hold val = db_get_field(row, j)
       hold out = concat(out, "\"")
@@ -732,11 +871,13 @@ make db_fetch_remote(url: str) -> str {
 }
 make db_sync_to_remote(table: str, url: str) -> str {
   hold hint = "sync "
-  hold hint = concat(hint, sh_istr(len(table)))
+  hold hint = concat(hint, db_real_istr(len(table)))
   hold hint = concat(hint, " bytes to ")
   hold hint = concat(hint, url)
   hold fetched = http_get(url)
-  when len(fetched) > 0 { give hint }
+  when len(fetched) > 0 {
+    give hint
+  }
   give hint
 }
 make db_version() -> str {

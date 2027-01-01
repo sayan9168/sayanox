@@ -1,0 +1,21 @@
+// Self-host test: stdlib/adv_validate.sa (shape-only e-mail, phone and URL
+// checks). No DNS or parsing is involved, so the negatives are lexical too.
+use "stdlib/adv_validate.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("email.ok", fx_eq(av_email("a@b.com"), 1))
+fails = fails + fx_rep("email.no-at", fx_eq(av_email("ab.com"), 0))
+fails = fails + fx_rep("email.two-at", fx_eq(av_email("a@b@c.com"), 0))
+fails = fails + fx_rep("email.no-dot", fx_eq(av_email("a@bc"), 0))
+fails = fails + fx_rep("email.empty", fx_eq(av_email(""), 0))
+fails = fails + fx_rep("phone.intl", fx_eq(av_phone("+91 98765-43210"), 1))
+fails = fails + fx_rep("phone.plain", fx_eq(av_phone("9876543"), 1))
+fails = fails + fx_rep("phone.short", fx_eq(av_phone("12345"), 0))
+fails = fails + fx_rep("phone.letter", fx_eq(av_phone("1234567x"), 0))
+fails = fails + fx_rep("phone.paren", fx_eq(av_phone("(123)4567"), 0))
+fails = fails + fx_rep("url.http", fx_eq(av_url_like("http://example.com"), 1))
+fails = fails + fx_rep("url.https-prefix", fx_eq(av_url_like("https://example.com"), 1))
+fails = fails + fx_rep("url.short", fx_eq(av_url_like("htt"), 0))
+fails = fails + fx_rep("url.other", fx_eq(av_url_like("ftp://host"), 0))
+fails = fx_done("adv_validate", fails)

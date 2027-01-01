@@ -390,6 +390,179 @@ make xq_test_platform(d: str) -> num {
   give xr_three("selfhost/stdlib_ripemd160_test.sa", concat(d, "/ripemd160"), read_file("selfhost/stdlib_ripemd160.want"))
 }
 
+
+make xq_test_standalone(d: str) -> num {
+  // The 41 modules that used to be "standalone / example-only" are now covered
+  // by one fixture each. Every fixture pins its values against an oracle worked
+  // out by hand or with an independent Python model, and all three lanes
+  // (seed-min, gen2, native_aot) must reproduce the same bytes.
+  hold adv_calendar = xr_three("selfhost/stdlib_adv_calendar_test.sa", concat(d, "/adv_calendar"), read_file("selfhost/stdlib_adv_calendar.want"))
+  when adv_calendar != 0 {
+    give adv_calendar
+  }
+  hold adv_color = xr_three("selfhost/stdlib_adv_color_test.sa", concat(d, "/adv_color"), read_file("selfhost/stdlib_adv_color.want"))
+  when adv_color != 0 {
+    give adv_color
+  }
+  hold adv_compress = xr_three("selfhost/stdlib_adv_compress_test.sa", concat(d, "/adv_compress"), read_file("selfhost/stdlib_adv_compress.want"))
+  when adv_compress != 0 {
+    give adv_compress
+  }
+  hold adv_crypto_lite = xr_three("selfhost/stdlib_adv_crypto_lite_test.sa", concat(d, "/adv_crypto_lite"), read_file("selfhost/stdlib_adv_crypto_lite.want"))
+  when adv_crypto_lite != 0 {
+    give adv_crypto_lite
+  }
+  hold adv_encode = xr_three("selfhost/stdlib_adv_encode_test.sa", concat(d, "/adv_encode"), read_file("selfhost/stdlib_adv_encode.want"))
+  when adv_encode != 0 {
+    give adv_encode
+  }
+  hold adv_finance = xr_three("selfhost/stdlib_adv_finance_test.sa", concat(d, "/adv_finance"), read_file("selfhost/stdlib_adv_finance.want"))
+  when adv_finance != 0 {
+    give adv_finance
+  }
+  hold adv_geometry2 = xr_three("selfhost/stdlib_adv_geometry2_test.sa", concat(d, "/adv_geometry2"), read_file("selfhost/stdlib_adv_geometry2.want"))
+  when adv_geometry2 != 0 {
+    give adv_geometry2
+  }
+  hold adv_graph_plus = xr_three("selfhost/stdlib_adv_graph_plus_test.sa", concat(d, "/adv_graph_plus"), read_file("selfhost/stdlib_adv_graph_plus.want"))
+  when adv_graph_plus != 0 {
+    give adv_graph_plus
+  }
+  hold adv_matrix = xr_three("selfhost/stdlib_adv_matrix_test.sa", concat(d, "/adv_matrix"), read_file("selfhost/stdlib_adv_matrix.want"))
+  when adv_matrix != 0 {
+    give adv_matrix
+  }
+  hold adv_ml = xr_three("selfhost/stdlib_adv_ml_test.sa", concat(d, "/adv_ml"), read_file("selfhost/stdlib_adv_ml.want"))
+  when adv_ml != 0 {
+    give adv_ml
+  }
+  hold adv_net_plus = xr_three("selfhost/stdlib_adv_net_plus_test.sa", concat(d, "/adv_net_plus"), read_file("selfhost/stdlib_adv_net_plus.want"))
+  when adv_net_plus != 0 {
+    give adv_net_plus
+  }
+  hold adv_parse = xr_three("selfhost/stdlib_adv_parse_test.sa", concat(d, "/adv_parse"), read_file("selfhost/stdlib_adv_parse.want"))
+  when adv_parse != 0 {
+    give adv_parse
+  }
+  hold adv_physics = xr_three("selfhost/stdlib_adv_physics_test.sa", concat(d, "/adv_physics"), read_file("selfhost/stdlib_adv_physics.want"))
+  when adv_physics != 0 {
+    give adv_physics
+  }
+  hold adv_pipeline = xr_three("selfhost/stdlib_adv_pipeline_test.sa", concat(d, "/adv_pipeline"), read_file("selfhost/stdlib_adv_pipeline.want"))
+  when adv_pipeline != 0 {
+    give adv_pipeline
+  }
+  hold adv_search = xr_three("selfhost/stdlib_adv_search_test.sa", concat(d, "/adv_search"), read_file("selfhost/stdlib_adv_search.want"))
+  when adv_search != 0 {
+    give adv_search
+  }
+  hold adv_stats = xr_three("selfhost/stdlib_adv_stats_test.sa", concat(d, "/adv_stats"), read_file("selfhost/stdlib_adv_stats.want"))
+  when adv_stats != 0 {
+    give adv_stats
+  }
+  hold adv_structures = xr_three("selfhost/stdlib_adv_structures_test.sa", concat(d, "/adv_structures"), read_file("selfhost/stdlib_adv_structures.want"))
+  when adv_structures != 0 {
+    give adv_structures
+  }
+  hold adv_text2 = xr_three("selfhost/stdlib_adv_text2_test.sa", concat(d, "/adv_text2"), read_file("selfhost/stdlib_adv_text2.want"))
+  when adv_text2 != 0 {
+    give adv_text2
+  }
+  hold adv_timex = xr_three("selfhost/stdlib_adv_timex_test.sa", concat(d, "/adv_timex"), read_file("selfhost/stdlib_adv_timex.want"))
+  when adv_timex != 0 {
+    give adv_timex
+  }
+  hold adv_validate = xr_three("selfhost/stdlib_adv_validate_test.sa", concat(d, "/adv_validate"), read_file("selfhost/stdlib_adv_validate.want"))
+  when adv_validate != 0 {
+    give adv_validate
+  }
+  hold ai_real = xr_three("selfhost/stdlib_ai_real_test.sa", concat(d, "/ai_real"), read_file("selfhost/stdlib_ai_real.want"))
+  when ai_real != 0 {
+    give ai_real
+  }
+  hold blockchain_real = xr_three("selfhost/stdlib_blockchain_real_test.sa", concat(d, "/blockchain_real"), read_file("selfhost/stdlib_blockchain_real.want"))
+  when blockchain_real != 0 {
+    give blockchain_real
+  }
+  hold crypto_real = xr_three("selfhost/stdlib_crypto_real_test.sa", concat(d, "/crypto_real"), read_file("selfhost/stdlib_crypto_real.want"))
+  when crypto_real != 0 {
+    give crypto_real
+  }
+  hold data_analysis = xr_three("selfhost/stdlib_data_analysis_test.sa", concat(d, "/data_analysis"), read_file("selfhost/stdlib_data_analysis.want"))
+  when data_analysis != 0 {
+    give data_analysis
+  }
+  hold db_real = xr_three("selfhost/stdlib_db_real_test.sa", concat(d, "/db_real"), read_file("selfhost/stdlib_db_real.want"))
+  when db_real != 0 {
+    give db_real
+  }
+  hold fortress_real = xr_three("selfhost/stdlib_fortress_real_test.sa", concat(d, "/fortress_real"), read_file("selfhost/stdlib_fortress_real.want"))
+  when fortress_real != 0 {
+    give fortress_real
+  }
+  hold game_real = xr_three("selfhost/stdlib_game_real_test.sa", concat(d, "/game_real"), read_file("selfhost/stdlib_game_real.want"))
+  when game_real != 0 {
+    give game_real
+  }
+  hold guardian_real = xr_three("selfhost/stdlib_guardian_real_test.sa", concat(d, "/guardian_real"), read_file("selfhost/stdlib_guardian_real.want"))
+  when guardian_real != 0 {
+    give guardian_real
+  }
+  hold hug = xr_three("selfhost/stdlib_hug_test.sa", concat(d, "/hug"), read_file("selfhost/stdlib_hug.want"))
+  when hug != 0 {
+    give hug
+  }
+  hold ibm_quantum_real = xr_three("selfhost/stdlib_ibm_quantum_real_test.sa", concat(d, "/ibm_quantum_real"), read_file("selfhost/stdlib_ibm_quantum_real.want"))
+  when ibm_quantum_real != 0 {
+    give ibm_quantum_real
+  }
+  hold legal_pentest_real = xr_three("selfhost/stdlib_legal_pentest_real_test.sa", concat(d, "/legal_pentest_real"), read_file("selfhost/stdlib_legal_pentest_real.want"))
+  when legal_pentest_real != 0 {
+    give legal_pentest_real
+  }
+  hold media_real = xr_three("selfhost/stdlib_media_real_test.sa", concat(d, "/media_real"), read_file("selfhost/stdlib_media_real.want"))
+  when media_real != 0 {
+    give media_real
+  }
+  hold os_real = xr_three("selfhost/stdlib_os_real_test.sa", concat(d, "/os_real"), read_file("selfhost/stdlib_os_real.want"))
+  when os_real != 0 {
+    give os_real
+  }
+  hold pentest_real = xr_three("selfhost/stdlib_pentest_real_test.sa", concat(d, "/pentest_real"), read_file("selfhost/stdlib_pentest_real.want"))
+  when pentest_real != 0 {
+    give pentest_real
+  }
+  hold pynuke = xr_three("selfhost/stdlib_pynuke_test.sa", concat(d, "/pynuke"), read_file("selfhost/stdlib_pynuke.want"))
+  when pynuke != 0 {
+    give pynuke
+  }
+  hold quantum = xr_three("selfhost/stdlib_quantum_test.sa", concat(d, "/quantum"), read_file("selfhost/stdlib_quantum.want"))
+  when quantum != 0 {
+    give quantum
+  }
+  hold spiderx = xr_three("selfhost/stdlib_spiderx_test.sa", concat(d, "/spiderx"), read_file("selfhost/stdlib_spiderx.want"))
+  when spiderx != 0 {
+    give spiderx
+  }
+  hold spiderx_fetch = xr_three("selfhost/stdlib_spiderx_fetch_test.sa", concat(d, "/spiderx_fetch"), read_file("selfhost/stdlib_spiderx_fetch.want"))
+  when spiderx_fetch != 0 {
+    give spiderx_fetch
+  }
+  hold supreme_real = xr_three("selfhost/stdlib_supreme_real_test.sa", concat(d, "/supreme_real"), read_file("selfhost/stdlib_supreme_real.want"))
+  when supreme_real != 0 {
+    give supreme_real
+  }
+  hold vector_real = xr_three("selfhost/stdlib_vector_real_test.sa", concat(d, "/vector_real"), read_file("selfhost/stdlib_vector_real.want"))
+  when vector_real != 0 {
+    give vector_real
+  }
+  hold web_real = xr_three("selfhost/stdlib_web_real_test.sa", concat(d, "/web_real"), read_file("selfhost/stdlib_web_real.want"))
+  when web_real != 0 {
+    give web_real
+  }
+  give 0
+}
+
 make xq_dispatch(name: str) -> num {
   hold d = concat("selfhost/seed_tests/xq/", name)
   hold clean = gl_clean_dir(d)
@@ -416,6 +589,7 @@ make xq_dispatch(name: str) -> num {
   when string_eq(name, "test-stdlib-image-png") == 1 { status = xq_test_image_png(d) }
   when string_eq(name, "test-stdlib-http-client") == 1 { status = xq_test_http(d) }
   when string_eq(name, "test-stdlib-platform") == 1 { status = xq_test_platform(d) }
+  when string_eq(name, "test-stdlib-standalone") == 1 { status = xq_test_standalone(d) }
   show concat("[OK] Sayanox gate: ", name)
   give status
 }

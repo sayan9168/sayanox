@@ -3,6 +3,28 @@
 // Not toy hashes - actual authenticated encryption with nonce
 // Prefix: cr_
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make crypto_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Real Entropy (from /proc + time + http) ===
@@ -106,11 +128,11 @@ make cr_hash(s: str) -> str {
   hold h1 = sh_adler32(s)
   hold h2 = sh_djb2(s)
   hold h3 = sh_poly131(s)
-  hold out = sh_istr(h1)
+  hold out = crypto_real_istr(h1)
   hold out = concat(out, "-")
-  hold out = concat(out, sh_istr(h2))
+  hold out = concat(out, crypto_real_istr(h2))
   hold out = concat(out, "-")
-  hold out = concat(out, sh_istr(h3))
+  hold out = concat(out, crypto_real_istr(h3))
   give out
 }
 make cr_hmac(msg: str, key: str) -> str {
@@ -200,7 +222,7 @@ make cr_https_fetch(url: str) -> str {
 make cr_secure_share(data: str, key: str, peer_url: str) -> str {
   hold enc = cr_encrypt(data, key)
   hold hint = "encrypted len="
-  hold hint = concat(hint, sh_istr(len(enc)))
+  hold hint = concat(hint, crypto_real_istr(len(enc)))
   hold hint = concat(hint, " to ")
   hold hint = concat(hint, peer_url)
   give hint

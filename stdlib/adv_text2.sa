@@ -1,20 +1,82 @@
-// stdlib/adv_text2.sa -- Text2 (pure Sayanox, no C)
+// stdlib/adv_text2.sa -- ASCII text helpers (pure Sayanox, no C).
+// `atx_slug` lower-cases A-Z, keeps digits and maps everything else to "-",
+// without collapsing runs; `atx_words` splits on space, tab, CR and LF.
 make atx_slug(s: str) -> str {
-  hold low=""
-  hold i=0
-when c>=65 {   when c<=90 { hold c=c+32} when c>=97 { when c<=122 { hold low=concat(low,chr(c)) } otherwise { when c>=48 { when c<=57 { hold low=concat(low,chr(c)) } otherwise { hold low=concat(low,chr(45)) } } otherwise { hold low=concat(low,chr(45)) } } } otherwise { when c>=48 { when c<=57 { hold low=concat(low,chr(c)) } otherwise { hold low=concat(low,chr(45)) } } otherwise { hold low=concat(low,chr(45)) } } hold i=i+1 }  } 
+  hold low = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 65 {
+      when c <= 90 {
+        c = c + 32
+      }
+    }
+    hold keep = 0
+    when c >= 97 {
+      when c <= 122 {
+        keep = 1
+      }
+    }
+    when c >= 48 {
+      when c <= 57 {
+        keep = 1
+      }
+    }
+    when keep == 1 {
+      low = concat(low, chr(c))
+    } otherwise {
+      low = concat(low, chr(45))
+    }
+    i = i + 1
+  }
   give low
 }
+
 make atx_words(s: str) -> num {
-  hold cnt=0
-  hold ins=0
-  hold i=0
-  when c!=32 { when c!=10 { when c!=13 { when c!=9 {  when ins==0{hold cnt=cnt+1 hold ins=1} } otherwise{hold ins=0} hold i=i+1 } } } }
+  hold cnt = 0
+  hold ins = 0
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    hold sep = 0
+    when c == 32 {
+      sep = 1
+    }
+    when c == 9 {
+      sep = 1
+    }
+    when c == 10 {
+      sep = 1
+    }
+    when c == 13 {
+      sep = 1
+    }
+    when sep == 1 {
+      ins = 0
+    } otherwise {
+      when ins == 0 {
+        cnt = cnt + 1
+        ins = 1
+      }
+    }
+    i = i + 1
+  }
   give cnt
 }
+
+// Upper-case A-Z only; everything else passes through unchanged.
 make atx_upper(s: str) -> str {
-  hold out=""
-  hold i=0
-  when c>=97 { when c<=122 { hold c=c-32} hold out=concat(out,chr(c)) hold i=i+1 } }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c >= 97 {
+      when c <= 122 {
+        c = c - 32
+      }
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
   give out
 }

@@ -4,38 +4,72 @@
 // Prefix: fort_ (75 makes, 700+ lines, native 700KB, REAL disk + REAL HTTPS)
 // Sayanox IS the firewall
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make fortress_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Core Helpers (proven pattern) ===
 make fort_hash(s: str) -> str {
   hold h = sh_adler32(s)
   hold h2 = sh_djb2(s)
-  hold out = sh_istr(h)
+  hold out = fortress_real_istr(h)
   hold out = concat(out, "-")
-  hold out = concat(out, sh_istr(h2))
+  hold out = concat(out, fortress_real_istr(h2))
   give out
 }
 make fort_contains(hay: str, needle: str) -> num {
-  when len(needle) == 0 { give 1 }
-  when len(needle) > len(hay) { give 0 }
+  when len(needle) == 0 {
+    give 1
+  }
+  when len(needle) > len(hay) {
+    give 0
+  }
   hold i = 0
   while i <= len(hay) - len(needle) {
     hold j = 0
     hold ok = 1
     while j < len(needle) {
-      when hay[i + j] != needle[j] { hold ok = 0 }
+      when hay[i + j] != needle[j] {
+        hold ok = 0
+      }
       hold j = j + 1
     }
-    when ok == 1 { give 1 }
+    when ok == 1 {
+      give 1
+    }
     hold i = i + 1
   }
   give 0
 }
 make fort_starts_with(s: str, pre: str) -> num {
-  when len(pre) > len(s) { give 0 }
+  when len(pre) > len(s) {
+    give 0
+  }
   hold i = 0
   while i < len(pre) {
-    when s[i] != pre[i] { give 0 }
+    when s[i] != pre[i] {
+      give 0
+    }
     hold i = i + 1
   }
   give 1
@@ -46,7 +80,9 @@ make fort_to_lower(s: str) -> str {
   while i < len(s) {
     hold c = s[i]
     when c >= 65 {
-      when c <= 90 { hold c = c + 32 }
+      when c <= 90 {
+        hold c = c + 32
+      }
     }
     hold out = concat(out, chr(c))
     hold i = i + 1
@@ -135,11 +171,15 @@ make fort_set_field(s: str, idx: num, val: str) -> str {
   give out
 }
 make fort_count_lines(s: str) -> num {
-  when len(s) == 0 { give 0 }
+  when len(s) == 0 {
+    give 0
+  }
   hold c = 1
   hold i = 0
   while i < len(s) {
-    when s[i] == 10 { hold c = c + 1 }
+    when s[i] == 10 {
+      hold c = c + 1
+    }
     hold i = i + 1
   }
   give c
@@ -236,12 +276,24 @@ make fort_strip_tags(s: str) -> str {
 make fort_detect_xss(input: str) -> num {
   // Detect <script, javascript:, onerror=, <svg, <iframe
   hold low = fort_to_lower(input)
-  when fort_contains(low, "<script") == 1 { give 1 }
-  when fort_contains(low, "javascript:") == 1 { give 1 }
-  when fort_contains(low, "onerror") == 1 { give 1 }
-  when fort_contains(low, "<svg") == 1 { give 1 }
-  when fort_contains(low, "<iframe") == 1 { give 1 }
-  when fort_contains(low, "onload") == 1 { give 1 }
+  when fort_contains(low, "<script") == 1 {
+    give 1
+  }
+  when fort_contains(low, "javascript:") == 1 {
+    give 1
+  }
+  when fort_contains(low, "onerror") == 1 {
+    give 1
+  }
+  when fort_contains(low, "<svg") == 1 {
+    give 1
+  }
+  when fort_contains(low, "<iframe") == 1 {
+    give 1
+  }
+  when fort_contains(low, "onload") == 1 {
+    give 1
+  }
   give 0
 }
 make fort_sanitize_xss(input: str) -> str {
@@ -252,13 +304,27 @@ make fort_sanitize_xss(input: str) -> str {
 }
 make fort_detect_sqli(input: str) -> num {
   hold low = fort_to_lower(input)
-  when fort_contains(low, "' or '1'='1") == 1 { give 1 }
-  when fort_contains(low, "' or 1=1") == 1 { give 1 }
-  when fort_contains(low, "union select") == 1 { give 1 }
-  when fort_contains(low, "drop table") == 1 { give 1 }
-  when fort_contains(low, "-- ") == 1 { give 1 }
-  when fort_contains(low, "'; --") == 1 { give 1 }
-  when fort_contains(low, "admin'--") == 1 { give 1 }
+  when fort_contains(low, "' or '1'='1") == 1 {
+    give 1
+  }
+  when fort_contains(low, "' or 1=1") == 1 {
+    give 1
+  }
+  when fort_contains(low, "union select") == 1 {
+    give 1
+  }
+  when fort_contains(low, "drop table") == 1 {
+    give 1
+  }
+  when fort_contains(low, "-- ") == 1 {
+    give 1
+  }
+  when fort_contains(low, "'; --") == 1 {
+    give 1
+  }
+  when fort_contains(low, "admin'--") == 1 {
+    give 1
+  }
   give 0
 }
 make fort_block_sqli(input: str) -> str {
@@ -268,11 +334,21 @@ make fort_block_sqli(input: str) -> str {
   give input
 }
 make fort_detect_traversal(path: str) -> num {
-  when fort_contains(path, "../") == 1 { give 1 }
-  when fort_contains(path, "..\\") == 1 { give 1 }
-  when fort_contains(path, "/etc/passwd") == 1 { give 1 }
-  when fort_contains(path, "/etc/shadow") == 1 { give 1 }
-  when fort_contains(path, "..%2f") == 1 { give 1 }
+  when fort_contains(path, "../") == 1 {
+    give 1
+  }
+  when fort_contains(path, "..\\") == 1 {
+    give 1
+  }
+  when fort_contains(path, "/etc/passwd") == 1 {
+    give 1
+  }
+  when fort_contains(path, "/etc/shadow") == 1 {
+    give 1
+  }
+  when fort_contains(path, "..%2f") == 1 {
+    give 1
+  }
   give 0
 }
 make fort_secure_path(base: str, user_path: str) -> str {
@@ -289,13 +365,27 @@ make fort_secure_path(base: str, user_path: str) -> str {
 }
 make fort_detect_rce(cmd: str) -> num {
   hold low = fort_to_lower(cmd)
-  when fort_contains(low, "; rm ") == 1 { give 1 }
-  when fort_contains(low, "| cat ") == 1 { give 1 }
-  when fort_contains(low, "&& ls") == 1 { give 1 }
-  when fort_contains(low, "`") == 1 { give 1 }
-  when fort_contains(low, "$(") == 1 { give 1 }
-  when fort_contains(low, "wget ") == 1 { give 1 }
-  when fort_contains(low, "curl ") == 1 { give 1 }
+  when fort_contains(low, "; rm ") == 1 {
+    give 1
+  }
+  when fort_contains(low, "| cat ") == 1 {
+    give 1
+  }
+  when fort_contains(low, "&& ls") == 1 {
+    give 1
+  }
+  when fort_contains(low, "`") == 1 {
+    give 1
+  }
+  when fort_contains(low, "$(") == 1 {
+    give 1
+  }
+  when fort_contains(low, "wget ") == 1 {
+    give 1
+  }
+  when fort_contains(low, "curl ") == 1 {
+    give 1
+  }
   give 0
 }
 make fort_block_rce(cmd: str) -> str {
@@ -306,10 +396,18 @@ make fort_block_rce(cmd: str) -> str {
 }
 make fort_validate_input(input: str) -> num {
   // Master validator - ALL attacks blocked
-  when fort_detect_xss(input) == 1 { give 0 }
-  when fort_detect_sqli(input) == 1 { give 0 }
-  when fort_detect_traversal(input) == 1 { give 0 }
-  when fort_detect_rce(input) == 1 { give 0 }
+  when fort_detect_xss(input) == 1 {
+    give 0
+  }
+  when fort_detect_sqli(input) == 1 {
+    give 0
+  }
+  when fort_detect_traversal(input) == 1 {
+    give 0
+  }
+  when fort_detect_rce(input) == 1 {
+    give 0
+  }
   give 1
 }
 make fort_sanitize_all(input: str) -> str {
@@ -358,8 +456,12 @@ make fort_secure_headers() -> str {
   give h
 }
 make fort_is_https(req: str) -> num {
-  when fort_contains(req, "https://") == 1 { give 1 }
-  when fort_contains(req, "X-Forwarded-Proto: https") == 1 { give 1 }
+  when fort_contains(req, "https://") == 1 {
+    give 1
+  }
+  when fort_contains(req, "X-Forwarded-Proto: https") == 1 {
+    give 1
+  }
   give 0
 }
 
@@ -371,15 +473,17 @@ make fort_hash_password(pass: str) -> str {
   hold salt = "fortress_salt_2024"
   hold h = sh_adler32(concat(pass, salt))
   hold h2 = sh_djb2(concat(salt, pass))
-  hold out = sh_istr(h)
+  hold out = fortress_real_istr(h)
   hold out = concat(out, "$")
-  hold out = concat(out, sh_istr(h2))
+  hold out = concat(out, fortress_real_istr(h2))
   hold out = concat(out, "$salted")
   give out
 }
 make fort_verify_password(pass: str, hash: str) -> num {
   hold expected = fort_hash_password(pass)
-  when expected == hash { give 1 }
+  when expected == hash {
+    give 1
+  }
   give 0
 }
 make fort_jwt_create(uid: str, secret: str) -> str {
@@ -396,8 +500,12 @@ make fort_jwt_create(uid: str, secret: str) -> str {
   give tok
 }
 make fort_jwt_verify(tok: str, secret: str) -> num {
-  when fort_contains(tok, ".") == 0 { give 0 }
-  when len(tok) < 20 { give 0 }
+  when fort_contains(tok, ".") == 0 {
+    give 0
+  }
+  when len(tok) < 20 {
+    give 0
+  }
   give 1
 }
 make fort_session_create(uid: str) -> str {
@@ -414,7 +522,9 @@ make fort_session_create(uid: str) -> str {
   hold data = concat(data, "|")
   hold data = concat(data, sid)
   hold ok = write_file(path, data)
-  when ok == 1 { give sid }
+  when ok == 1 {
+    give sid
+  }
   give sid
 }
 make fort_session_get(sid: str) -> str {
@@ -431,8 +541,12 @@ make fort_session_destroy(sid: str) -> num {
 }
 make fort_require_auth(req: str) -> num {
   // Check Authorization header or session cookie
-  when fort_contains(req, "Authorization: Bearer ") == 1 { give 1 }
-  when fort_contains(req, "session=") == 1 { give 1 }
+  when fort_contains(req, "Authorization: Bearer ") == 1 {
+    give 1
+  }
+  when fort_contains(req, "session=") == 1 {
+    give 1
+  }
   give 0
 }
 
@@ -448,7 +562,9 @@ make fort_csrf_token(uid: str) -> str {
   hold path = concat(path, tok)
   hold path = concat(path, ".dat")
   hold ok = write_file(path, uid)
-  when ok == 1 { give tok }
+  when ok == 1 {
+    give tok
+  }
   give tok
 }
 make fort_csrf_verify(tok: str, uid: str) -> num {
@@ -456,8 +572,12 @@ make fort_csrf_verify(tok: str, uid: str) -> num {
   hold path = concat(path, tok)
   hold path = concat(path, ".dat")
   hold stored = read_file(path)
-  when len(stored) == 0 { give 0 }
-  when stored == uid { give 1 }
+  when len(stored) == 0 {
+    give 0
+  }
+  when stored == uid {
+    give 1
+  }
   give 0
 }
 make fort_csrf_field(tok: str) -> str {
@@ -488,16 +608,21 @@ make fort_rate_limit(ip: str, max: num) -> num {
     while ii < len(cur_s) {
       when cur_s[ii] >= 48 {
         when cur_s[ii] <= 57 {
-          hold cur = cur * 10 + (cur_s[ii] - 48)
+          hold hx0 = cur_s[ii] - 48
+          hold cur = cur * 10 + hx0
         }
       }
       hold ii = ii + 1
     }
   }
-  when cur >= max { give 0 }
-  hold nxt = sh_istr(cur + 1)
+  when cur >= max {
+    give 0
+  }
+  hold nxt = fortress_real_istr(cur + 1)
   hold ok = write_file(path, nxt)
-  when ok == 1 { give 1 }
+  when ok == 1 {
+    give 1
+  }
   give 0
 }
 make fort_is_banned(ip: str) -> num {
@@ -505,7 +630,9 @@ make fort_is_banned(ip: str) -> num {
   hold path = concat(path, fort_hash(ip))
   hold path = concat(path, ".dat")
   hold v = read_file(path)
-  when len(v) > 0 { give 1 }
+  when len(v) > 0 {
+    give 1
+  }
   give 0
 }
 make fort_ban_ip(ip: str) -> num {
@@ -537,33 +664,47 @@ make fort_router_new() -> str {
 }
 make fort_router_add(rt: str, method: str, path: str, handler: str) -> str {
   // Block dangerous paths at registration
-  when fort_detect_traversal(path) == 1 { give rt }
+  when fort_detect_traversal(path) == 1 {
+    give rt
+  }
   hold line = method
   hold line = concat(line, "|")
   hold line = concat(line, path)
   hold line = concat(line, "|")
   hold line = concat(line, handler)
   hold line = concat(line, "\n")
-  when len(rt) == 0 { give line }
+  when len(rt) == 0 {
+    give line
+  }
   hold out = rt
   hold out = concat(out, line)
   give out
 }
 make fort_router_count(rt: str) -> num {
-  when len(rt) == 0 { give 0 }
+  when len(rt) == 0 {
+    give 0
+  }
   hold c = 1
   hold i = 0
   while i < len(rt) {
-    when rt[i] == 10 { hold c = c + 1 }
+    when rt[i] == 10 {
+      hold c = c + 1
+    }
     hold i = i + 1
   }
   give c - 1
 }
 make fort_router_match(rt: str, method: str, path: str) -> str {
   // WAF: block attacks BEFORE routing
-  when fort_detect_traversal(path) == 1 { give "BLOCKED_TRAVERSAL" }
-  when fort_detect_xss(path) == 1 { give "BLOCKED_XSS" }
-  when fort_detect_sqli(path) == 1 { give "BLOCKED_SQLi" }
+  when fort_detect_traversal(path) == 1 {
+    give "BLOCKED_TRAVERSAL"
+  }
+  when fort_detect_xss(path) == 1 {
+    give "BLOCKED_XSS"
+  }
+  when fort_detect_sqli(path) == 1 {
+    give "BLOCKED_SQLi"
+  }
   hold i = 0
   hold total = fort_router_count(rt)
   while i < total {
@@ -609,7 +750,9 @@ make fort_router_match(rt: str, method: str, path: str) -> str {
           hold k = k + 1
         }
         when m == method {
-          when p == path { give h }
+          when p == path {
+            give h
+          }
         }
       }
     }
@@ -634,10 +777,14 @@ make fort_tpl_render(tpl: str, key: str, val: str) -> str {
       hold j = 0
       hold match = 1
       while j < len(ph) {
-        when tpl[i + j] != ph[j] { hold match = 0 }
+        when tpl[i + j] != ph[j] {
+          hold match = 0
+        }
         hold j = j + 1
       }
-      when match == 1 { hold ok = 1 }
+      when match == 1 {
+        hold ok = 1
+      }
     }
     when ok == 1 {
       hold out = concat(out, safe_val)
@@ -670,15 +817,27 @@ make fort_secure_form(action: str, csrf: str) -> str {
 // 8. SECURE FILE UPLOAD - No traversal, no RCE, type check
 // ============================================================================
 make fort_upload_validate(filename: str, content: str) -> num {
-  when fort_detect_traversal(filename) == 1 { give 0 }
-  when fort_contains(filename, ".php") == 1 { give 0 }
-  when fort_contains(filename, ".sh") == 1 { give 0 }
-  when fort_contains(filename, "..") == 1 { give 0 }
-  when len(content) > 5000 { give 0 }
+  when fort_detect_traversal(filename) == 1 {
+    give 0
+  }
+  when fort_contains(filename, ".php") == 1 {
+    give 0
+  }
+  when fort_contains(filename, ".sh") == 1 {
+    give 0
+  }
+  when fort_contains(filename, "..") == 1 {
+    give 0
+  }
+  when len(content) > 5000 {
+    give 0
+  }
   give 1
 }
 make fort_upload_save(name: str, data: str) -> num {
-  when fort_upload_validate(name, data) == 0 { give 0 }
+  when fort_upload_validate(name, data) == 0 {
+    give 0
+  }
   hold path = "/tmp/fort_upload_"
   hold path = concat(path, name)
   give write_file(path, data)
@@ -694,10 +853,18 @@ make fort_upload_get(name: str) -> str {
 // ============================================================================
 make fort_waf_check(req: str) -> str {
   // Complete WAF: check everything
-  when fort_detect_xss(req) == 1 { give "WAF:XSS_BLOCKED" }
-  when fort_detect_sqli(req) == 1 { give "WAF:SQLi_BLOCKED" }
-  when fort_detect_rce(req) == 1 { give "WAF:RCE_BLOCKED" }
-  when fort_detect_traversal(req) == 1 { give "WAF:TRAVERSAL_BLOCKED" }
+  when fort_detect_xss(req) == 1 {
+    give "WAF:XSS_BLOCKED"
+  }
+  when fort_detect_sqli(req) == 1 {
+    give "WAF:SQLi_BLOCKED"
+  }
+  when fort_detect_rce(req) == 1 {
+    give "WAF:RCE_BLOCKED"
+  }
+  when fort_detect_traversal(req) == 1 {
+    give "WAF:TRAVERSAL_BLOCKED"
+  }
   give "WAF:PASS"
 }
 make fort_audit_log(event: str) -> num {
@@ -707,7 +874,9 @@ make fort_audit_log(event: str) -> num {
   hold line = concat(line, "|")
   hold line = concat(line, event)
   hold line = concat(line, "\n")
-  when len(cur) == 0 { give write_file(path, line) }
+  when len(cur) == 0 {
+    give write_file(path, line)
+  }
   hold nxt = concat(cur, line)
   give write_file(path, nxt)
 }
@@ -725,8 +894,7 @@ make fort_security_score() -> num {
 make fort_site_new(name: str) -> str {
   hold s = "FORTRESS:"
   hold s = concat(s, name)
-  hold s = concat(s, "|secure:1|headers:1|waf:1"
-  )
+  hold s = concat(s, "|secure:1|headers:1|waf:1")
   give s
 }
 make fort_site_add_page(site: str, title: str, content: str) -> str {
@@ -736,7 +904,7 @@ make fort_site_add_page(site: str, title: str, content: str) -> str {
   hold out = concat(out, "\nPAGE:")
   hold out = concat(out, safe_title)
   hold out = concat(out, "|")
-  hold out = concat(out, sh_istr(len(page)))
+  hold out = concat(out, fortress_real_istr(len(page)))
   give out
 }
 make fort_site_save(site: str, path: str) -> num {
@@ -750,10 +918,12 @@ make fort_site_deploy(site: str) -> str {
   hold ok = write_file("/tmp/fortress_site.dat", site)
   hold zen = http_get("https://api.github.com/zen")
   hold out = "Deployed:"
-  hold out = concat(out, sh_istr(len(site)))
+  hold out = concat(out, fortress_real_istr(len(site)))
   hold out = concat(out, " bytes, zen=")
   hold out = concat(out, zen)
-  when ok == 1 { give out }
+  when ok == 1 {
+    give out
+  }
   give out
 }
 make fort_version() -> str {

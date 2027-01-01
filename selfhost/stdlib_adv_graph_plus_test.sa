@@ -1,0 +1,36 @@
+// Self-host test: stdlib/adv_graph_plus.sa (adjacency matrices flattened into
+// one list: g[0] is n, g[1 + u * n + v] is the weight of u -> v).
+// The pins are BFS distances and degrees worked out on paper.
+use "stdlib/adv_graph_plus.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+hold g = []
+g = push(g, 3)
+g = push(g, 0)
+g = push(g, 1)
+g = push(g, 0)
+g = push(g, 1)
+g = push(g, 0)
+g = push(g, 0)
+g = push(g, 0)
+g = push(g, 0)
+g = push(g, 0)
+
+fails = fails + fx_rep("n", fx_eq(gp_n(g), 3))
+fails = fails + fx_rep("edge.present", fx_eq(gp_edge(g, 0, 1), 1))
+fails = fails + fx_rep("edge.absent", fx_eq(gp_edge(g, 0, 2), 0))
+fails = fails + fx_rep("edge.high", fx_eq(gp_edge(g, 0, 3), 0))
+fails = fails + fx_rep("edge.negative", fx_eq(gp_edge(g, -1, 0), 0))
+fails = fails + fx_rep("degree.0", fx_eq(gp_degree(g, 0), 1))
+fails = fails + fx_rep("degree.1", fx_eq(gp_degree(g, 1), 1))
+fails = fails + fx_rep("degree.2", fx_eq(gp_degree(g, 2), 0))
+fails = fails + fx_rep("degree.high", fx_eq(gp_degree(g, 9), 0))
+fails = fails + fx_rep("bfs.from-0", fx_str(fx_list(gp_bfs(g, 0)), "0 1 -1"))
+fails = fails + fx_rep("bfs.from-2", fx_str(fx_list(gp_bfs(g, 2)), "-1 -1 0"))
+fails = fails + fx_rep("bfs.bad-source", fx_str(fx_list(gp_bfs(g, 7)), "-1 -1 -1"))
+fails = fails + fx_rep("set.weight", fx_eq(gp_edge(gp_set(g, 0, 2, 5), 0, 2), 5))
+fails = fails + fx_rep("set.rejects", fx_eq(len(gp_set(g, 9, 0, 5)), len(g)))
+fails = fails + fx_rep("empty.n", fx_eq(gp_n([]), 0))
+fails = fails + fx_rep("empty.bfs", fx_eq(len(gp_bfs([], 0)), 0))
+fails = fx_done("adv_graph_plus", fails)

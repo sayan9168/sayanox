@@ -1,0 +1,14 @@
+img.pack=1
+img.width=1
+img.height=1
+img.format=1
+img.resize.width=1
+img.resize.height=1
+aud.pack=1
+aud.duration=1
+aud.sample-rate=1
+vid.pack=1
+vid.width=1
+vid.height=1
+vid.fps=1
+media_real-done

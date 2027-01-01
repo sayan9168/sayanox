@@ -1,0 +1,24 @@
+// Self-host test: stdlib/ibm_quantum_real.sa (IBM Quantum endpoint and payload
+// builders). Nothing here touches the network: the pins are the documented IAM
+// and quantum.cloud.ibm.com URLs, the service-CRN header format, and the
+// OpenQASM 3.0 Bell program.
+use "stdlib/ibm_quantum_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold cfg = qreal_config("key", "crn")
+hold fails = 0
+fails = fails + fx_rep("config.pack", fx_str(cfg, "key|crn"))
+fails = fails + fx_rep("config.key", fx_str(qreal_api_key(cfg), "key"))
+fails = fails + fx_rep("config.crn", fx_str(qreal_crn(cfg), "crn"))
+fails = fails + fx_rep("valid.short-key", fx_eq(qreal_valid(cfg), 0))
+fails = fails + fx_rep("valid.44-char", fx_eq(qreal_valid(qreal_config("12345678901234567890123456789012345678901234", "crn")), 1))
+fails = fails + fx_rep("auth.header", fx_str(qreal_auth_header("k"), "Authorization: Bearer k"))
+fails = fails + fx_rep("crn.header", fx_str(qreal_crn_header("c"), "Service-CRN: c"))
+fails = fails + fx_rep("iam.url", fx_str(qreal_iam_url(), "https://iam.cloud.ibm.com/identity/token"))
+fails = fails + fx_rep("base.url", fx_str(qreal_base_url(), "https://quantum.cloud.ibm.com/api/v1"))
+fails = fails + fx_rep("jobs.url", fx_str(qreal_jobs_url(), "https://quantum.cloud.ibm.com/api/v1/jobs"))
+fails = fails + fx_rep("backends.url", fx_str(qreal_backends_url(), "https://quantum.cloud.ibm.com/api/v1/backends"))
+fails = fails + fx_rep("qasm.header", fx_str(qreal_qasm_header(), concat("OPENQASM 3.0; include \"stdgates.inc\"; ", "")))
+fails = fails + fx_rep("qasm.bell", fx_str(qreal_qasm_bell(), "OPENQASM 3.0; include \"stdgates.inc\"; qubit[2] q; bit[2] c; h q[0]; cx q[0], q[1]; c = measure q;"))
+fails = fails + fx_rep("json.escape", fx_str(qreal_json_escape("a\"b"), "a\\\"b"))
+fails = fx_done("ibm_quantum_real", fails)

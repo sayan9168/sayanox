@@ -1,31 +1,63 @@
-// stdlib/adv_compress.sa -- Compress RLE (pure Sayanox, no C)
+// stdlib/adv_compress.sa -- run-length compression (pure Sayanox, no C).
+// The encoding is `char count` pairs where the count is one decimal digit
+// 1..9, so a run longer than nine emits several pairs. `acm_rle_ratio` reports
+// the encoded size as a percentage of the original.
 make acm_rle_enc(s: str) -> str {
-  when len(s)==0{give ""}
-  hold out=""
-  hold i=0
-  while i<len(s){
-    hold c=sx_index(s,i)
-    hold cnt=1
-    while i+cnt < len(s) { when sx_index(s,i+cnt)==c { when cnt<9 {  hold cnt=cnt+1 } } }
-    hold out=concat(out,chr(c))
-    hold out=concat(out,chr(48+cnt))
-    hold i=i+cnt
+  when len(s) == 0 {
+    give ""
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    hold cnt = 0
+    hold running = 1
+    while running == 1 {
+      when i + cnt < len(s) {
+        when sx_index(s, i + cnt) == c {
+          when cnt < 9 {
+            cnt = cnt + 1
+          } otherwise {
+            running = 0
+          }
+        } otherwise {
+          running = 0
+        }
+      } otherwise {
+        running = 0
+      }
+    }
+    when cnt == 0 {
+      cnt = 1
+    }
+    out = concat(out, chr(c))
+    out = concat(out, chr(48 + cnt))
+    i = i + cnt
   }
   give out
 }
+
+// Decode `char count` pairs; a trailing odd character is ignored.
 make acm_rle_dec(s: str) -> str {
-  hold out=""
-  hold i=0
-  while i+1 < len(s){
-    hold c=sx_index(s,i)
-    hold n=sx_index(s,i+1)-48
-    hold j=0
-    while j<n{ hold out=concat(out,chr(c)) hold j=j+1 }
-    hold i=i+2
+  hold out = ""
+  hold i = 0
+  while i + 1 < len(s) {
+    hold c = sx_index(s, i)
+    hold n = sx_index(s, i + 1) - 48
+    hold j = 0
+    while j < n {
+      out = concat(out, chr(c))
+      j = j + 1
+    }
+    i = i + 2
   }
   give out
 }
+
+// Encoded size as a percentage of the original, 0 for empty input.
 make acm_rle_ratio(a: str, b: str) -> num {
-  when len(a)==0{give 0}
-  give len(b)*100/len(a)
+  when len(a) == 0 {
+    give 0
+  }
+  give len(b) * 100 / len(a)
 }

@@ -1,0 +1,24 @@
+// Self-host test: stdlib/crypto_real.sa (hash, HMAC, signatures and the KDF).
+// cr_hash is adler32 / djb2 / poly131 joined by "-", so the pins were produced
+// by an independent Python model of those three functions; the MAC pins follow
+// the documented HMAC construction cr_hash(key + cr_hash(key + msg)).
+use "stdlib/crypto_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("rand.lcg.1", fx_eq(cr_rand_byte(1), 166))
+fails = fails + fx_rep("rand.lcg.2", fx_eq(cr_rand_byte(2), 19))
+fails = fails + fx_rep("hash.abc", fx_str(cr_hash("abc"), "38600999-193485963-17414191"))
+fails = fails + fx_rep("hash.empty", fx_str(cr_hash(""), "1-5381-7"))
+fails = fails + fx_rep("hmac.data-key", fx_str(cr_hmac("data", "key"), "2275870552-169758482-86880105"))
+fails = fails + fx_rep("hmac.key-order", fx_diff(cr_hmac("data", "key"), cr_hmac("key", "data")))
+fails = fails + fx_rep("verify.good", fx_eq(cr_verify_hmac("data", "key", cr_hmac("data", "key")), 1))
+fails = fails + fx_rep("verify.tamper", fx_eq(cr_verify_hmac("datb", "key", cr_hmac("data", "key")), 0))
+fails = fails + fx_rep("verify.length", fx_eq(cr_verify_hmac("data", "key", "x"), 0))
+fails = fails + fx_rep("sign.verify", fx_eq(cr_verify("msg", cr_sign("msg", "priv"), "priv"), 1))
+fails = fails + fx_rep("sign.other-key", fx_eq(cr_verify("msg", cr_sign("msg", "priv"), "other"), 0))
+fails = fails + fx_rep("kdf.stable", fx_str(cr_kdf("pw", "salt", 10), cr_kdf("pw", "salt", 10)))
+fails = fails + fx_rep("kdf.iterations", fx_diff(cr_kdf("pw", "salt", 10), cr_kdf("pw", "salt", 11)))
+fails = fails + fx_rep("keygen.length", fx_eq(len(cr_keygen(4, 1)), 4))
+fails = fails + fx_rep("keygen.empty", fx_str(cr_keygen(0, 1), ""))
+fails = fx_done("crypto_real", fails)

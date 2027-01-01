@@ -1,0 +1,16 @@
+rand.lcg.1=1
+rand.lcg.2=1
+hash.abc=1
+hash.empty=1
+hmac.data-key=1
+hmac.key-order=1
+verify.good=1
+verify.tamper=1
+verify.length=1
+sign.verify=1
+sign.other-key=1
+kdf.stable=1
+kdf.iterations=1
+keygen.length=1
+keygen.empty=1
+crypto_real-done

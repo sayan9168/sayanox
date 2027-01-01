@@ -158,6 +158,25 @@ make da_mode(xs: list) -> num {
   }
   give best
 }
+// Floor of a number. `%` truncates its operands (9.5 % 1 is 0), so the usual
+// `x - x % 1` trick is a no-op for fractions; count down instead.
+make da_floor(x: num) -> num {
+  hold neg = 0
+  hold v = x
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold n = 0
+  while n + 1 <= v {
+    n = n + 1
+  }
+  when neg == 1 {
+    n = 0 - n - 1
+  }
+  give n
+}
+
 make da_percentile(xs: list, p: num) -> num {
   hold pp = p
   when len(xs) == 0 {
@@ -178,7 +197,7 @@ make da_percentile(xs: list, p: num) -> num {
     give ys[0]
   }
   hold r = pp / 100 * (n - 1)
-  hold lo = r - r % 1
+  hold lo = da_floor(r)
   hold hi = lo
   when lo + 1 < n {
     hold hi = lo + 1
@@ -216,7 +235,9 @@ make da_covariance(a: list, b: list) -> num {
   hold s = 0
   hold i = 0
   while i < len(a) {
-    hold s = s + (a[i] - ma) * (b[i] - mb)
+    hold hx0 = a[i] - ma
+    hold hx1 = b[i] - mb
+    hold s = s + hx0 * hx1
     hold i = i + 1
   }
   give s / len(a)
@@ -267,11 +288,26 @@ make da_drop_null(xs: list) -> list {
   }
   give o
 }
+// 0 marks a null cell, so the filler is the mean of the non-null values (the
+// same set da_drop_null keeps), not the mean of the whole column.
 make da_fill_mean(xs: list) -> list {
   when len(xs) == 0 {
     give []
   }
-  hold m = da_mean(xs)
+  hold live = 0
+  hold total = 0
+  hold i = 0
+  while i < len(xs) {
+    when xs[i] != 0 {
+      total = total + xs[i]
+      live = live + 1
+    }
+    i = i + 1
+  }
+  hold m = 0
+  when live > 0 {
+    m = total / live
+  }
   hold o = []
   hold i = 0
   while i < len(xs) {
@@ -500,7 +536,8 @@ make da_normalize_minmax(xs: list) -> list {
   hold o = []
   hold i = 0
   while i < len(xs) {
-    hold o = push(o, (xs[i] - lo) / rg)
+    hold hx2 = xs[i] - lo
+    hold o = push(o, hx2 / rg)
     hold i = i + 1
   }
   give o
@@ -523,7 +560,8 @@ make da_standardize(xs: list) -> list {
   hold o = []
   hold i = 0
   while i < len(xs) {
-    hold o = push(o, (xs[i] - m) / sd)
+    hold hx3 = xs[i] - m
+    hold o = push(o, hx3 / sd)
     hold i = i + 1
   }
   give o
@@ -566,7 +604,8 @@ make da_pct_change(xs: list) -> list {
     when prev == 0 {
       hold o = push(o, 0)
     } otherwise {
-      hold o = push(o, (xs[i] - prev) / prev * 100)
+      hold hx4 = xs[i] - prev
+      hold o = push(o, hx4 / prev * 100)
     }
     hold i = i + 1
   }
@@ -660,8 +699,7 @@ make da_histogram(xs: list, bins: num) -> list {
   hold j = 0
   while j < len(xs) {
     hold v = xs[j]
-    hold idx = (v - lo) / rg * bc
-    hold idx = idx - idx % 1
+    hold idx = da_floor((v - lo) / rg * bc)
     when idx >= bc {
       hold idx = bc - 1
     }
@@ -875,8 +913,12 @@ make da_r_squared(actual: list, predicted: list) -> num {
   hold ss_res = 0
   hold i = 0
   while i < len(actual) {
-    hold ss_tot = ss_tot + (actual[i] - m) * (actual[i] - m)
-    hold ss_res = ss_res + (actual[i] - predicted[i]) * (actual[i] - predicted[i])
+    hold hx5 = actual[i] - m
+    hold hx6 = actual[i] - m
+    hold ss_tot = ss_tot + hx5 * hx6
+    hold hx7 = actual[i] - predicted[i]
+    hold hx8 = actual[i] - predicted[i]
+    hold ss_res = ss_res + hx7 * hx8
     hold i = i + 1
   }
   when ss_tot == 0 {

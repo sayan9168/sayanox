@@ -1,0 +1,21 @@
+// Self-host test: stdlib/adv_ml.sa (activations and vector reductions).
+// Leaky ReLU uses a 0.01 slope, so the negative pins are near-comparisons.
+use "stdlib/adv_ml.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("relu.positive", fx_eq(aml_relu(2.5), 2.5))
+fails = fails + fx_rep("relu.zero", fx_eq(aml_relu(0), 0))
+fails = fails + fx_rep("relu.negative", fx_eq(aml_relu(-3), 0))
+fails = fails + fx_rep("leaky.positive", fx_eq(aml_leaky(2.5), 2.5))
+fails = fails + fx_rep("leaky.negative", fx_near(aml_leaky(-100), -1, 0.0001))
+fails = fails + fx_rep("leaky.zero", fx_eq(aml_leaky(0), 0))
+fails = fails + fx_rep("dot", fx_eq(aml_dot([1, 2, 3], [4, 5, 6]), 32))
+fails = fails + fx_rep("dot.shorter-b", fx_eq(aml_dot([1, 2, 3], [4, 5]), 14))
+fails = fails + fx_rep("dot.empty", fx_eq(aml_dot([], []), 0))
+fails = fails + fx_rep("sum", fx_eq(aml_sum([1, 2, 3, 4]), 10))
+fails = fails + fx_rep("sum.empty", fx_eq(aml_sum([]), 0))
+fails = fails + fx_rep("mean", fx_eq(aml_mean([2, 4, 6]), 4))
+fails = fails + fx_rep("mean.fraction", fx_near(aml_mean([1, 2]), 1.5, 0.0001))
+fails = fails + fx_rep("mean.empty", fx_eq(aml_mean([]), 0))
+fails = fx_done("adv_ml", fails)

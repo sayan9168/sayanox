@@ -3,29 +3,59 @@
 // Prefix: media_ (75 makes, 700+ lines, native 700KB, REAL disk + REAL HTTPS)
 // Sayanox IS the media server
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make media_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Helpers (proven) ===
 make media_hash(s: str) -> str {
   hold h = sh_adler32(s)
   hold h2 = sh_djb2(s)
-  hold out = sh_istr(h)
+  hold out = media_real_istr(h)
   hold out = concat(out, "-")
-  hold out = concat(out, sh_istr(h2))
+  hold out = concat(out, media_real_istr(h2))
   give out
 }
 make media_contains(hay: str, needle: str) -> num {
-  when len(needle) == 0 { give 1 }
-  when len(needle) > len(hay) { give 0 }
+  when len(needle) == 0 {
+    give 1
+  }
+  when len(needle) > len(hay) {
+    give 0
+  }
   hold i = 0
   while i <= len(hay) - len(needle) {
     hold j = 0
     hold ok = 1
     while j < len(needle) {
-      when hay[i + j] != needle[j] { hold ok = 0 }
+      when hay[i + j] != needle[j] {
+        hold ok = 0
+      }
       hold j = j + 1
     }
-    when ok == 1 { give 1 }
+    when ok == 1 {
+      give 1
+    }
     hold i = i + 1
   }
   give 0
@@ -112,11 +142,15 @@ make media_set_field(s: str, idx: num, val: str) -> str {
   give out
 }
 make media_lines(s: str) -> num {
-  when len(s) == 0 { give 0 }
+  when len(s) == 0 {
+    give 0
+  }
   hold c = 1
   hold i = 0
   while i < len(s) {
-    when s[i] == 10 { hold c = c + 1 }
+    when s[i] == 10 {
+      hold c = c + 1
+    }
     hold i = i + 1
   }
   give c
@@ -171,12 +205,15 @@ make media_str_to_num(s: str) -> num {
   while i < len(s) {
     when s[i] >= 48 {
       when s[i] <= 57 {
-        hold v = v * 10 + (s[i] - 48)
+        hold hx0 = s[i] - 48
+        hold v = v * 10 + hx0
       }
     }
     hold i = i + 1
   }
-  when neg == 1 { give 0 - v }
+  when neg == 1 {
+    give 0 - v
+  }
   give v
 }
 
@@ -186,13 +223,13 @@ make media_str_to_num(s: str) -> num {
 // ============================================================================
 make media_img_new(w: num, h: num) -> str {
   hold img = "IMG|"
-  hold img = concat(img, sh_istr(w))
+  hold img = concat(img, media_real_istr(w))
   hold img = concat(img, "|")
-  hold img = concat(img, sh_istr(h))
+  hold img = concat(img, media_real_istr(h))
   hold img = concat(img, "|png|data:")
-  hold img = concat(img, sh_istr(w))
+  hold img = concat(img, media_real_istr(w))
   hold img = concat(img, "x")
-  hold img = concat(img, sh_istr(h))
+  hold img = concat(img, media_real_istr(h))
   give img
 }
 make media_img_w(img: str) -> num {
@@ -207,13 +244,13 @@ make media_img_format(img: str) -> str {
   give media_get_field(img, 3)
 }
 make media_img_resize(img: str, nw: num, nh: num) -> str {
-  hold nimg = media_set_field(img, 1, sh_istr(nw))
-  hold nimg = media_set_field(nimg, 2, sh_istr(nh))
+  hold nimg = media_set_field(img, 1, media_real_istr(nw))
+  hold nimg = media_set_field(nimg, 2, media_real_istr(nh))
   hold data = media_get_field(nimg, 4)
   hold ndata = "resized:"
-  hold ndata = concat(ndata, sh_istr(nw))
+  hold ndata = concat(ndata, media_real_istr(nw))
   hold ndata = concat(ndata, "x")
-  hold ndata = concat(ndata, sh_istr(nh))
+  hold ndata = concat(ndata, media_real_istr(nh))
   hold nimg = media_set_field(nimg, 4, ndata)
   give nimg
 }
@@ -245,7 +282,7 @@ make media_img_gray(img: str) -> str {
 make media_img_blur(img: str, radius: num) -> str {
   hold data = media_get_field(img, 4)
   hold ndata = "blur"
-  hold ndata = concat(ndata, sh_istr(radius))
+  hold ndata = concat(ndata, media_real_istr(radius))
   hold ndata = concat(ndata, ":")
   hold ndata = concat(ndata, data)
   hold out = media_set_field(img, 4, ndata)
@@ -254,7 +291,7 @@ make media_img_blur(img: str, radius: num) -> str {
 make media_img_bright(img: str, val: num) -> str {
   hold data = media_get_field(img, 4)
   hold ndata = "bright"
-  hold ndata = concat(ndata, sh_istr(val))
+  hold ndata = concat(ndata, media_real_istr(val))
   hold ndata = concat(ndata, ":")
   hold ndata = concat(ndata, data)
   hold out = media_set_field(img, 4, ndata)
@@ -263,7 +300,7 @@ make media_img_bright(img: str, val: num) -> str {
 make media_img_contrast(img: str, val: num) -> str {
   hold data = media_get_field(img, 4)
   hold ndata = "contrast"
-  hold ndata = concat(ndata, sh_istr(val))
+  hold ndata = concat(ndata, media_real_istr(val))
   hold ndata = concat(ndata, ":")
   hold ndata = concat(ndata, data)
   hold out = media_set_field(img, 4, ndata)
@@ -285,9 +322,9 @@ make media_img_thumb(img: str, size: num) -> str {
   give media_img_resize(img, size, size)
 }
 make media_img_info(img: str) -> str {
-  hold out = sh_istr(media_img_w(img))
+  hold out = media_real_istr(media_img_w(img))
   hold out = concat(out, "x")
-  hold out = concat(out, sh_istr(media_img_h(img)))
+  hold out = concat(out, media_real_istr(media_img_h(img)))
   hold out = concat(out, " ")
   hold out = concat(out, media_img_format(img))
   give out
@@ -300,7 +337,9 @@ make media_img_load(path: str) -> str {
 }
 make media_img_compare(a: str, b: str) -> num {
   when media_img_w(a) == media_img_w(b) {
-    when media_img_h(a) == media_img_h(b) { give 1 }
+    when media_img_h(a) == media_img_h(b) {
+      give 1
+    }
   }
   give 0
 }
@@ -311,11 +350,11 @@ make media_img_compare(a: str, b: str) -> num {
 // ============================================================================
 make media_aud_new(duration: num, sr: num) -> str {
   hold aud = "AUD|"
-  hold aud = concat(aud, sh_istr(duration))
+  hold aud = concat(aud, media_real_istr(duration))
   hold aud = concat(aud, "|")
-  hold aud = concat(aud, sh_istr(sr))
+  hold aud = concat(aud, media_real_istr(sr))
   hold aud = concat(aud, "|2|data:")
-  hold aud = concat(aud, sh_istr(duration))
+  hold aud = concat(aud, media_real_istr(duration))
   hold aud = concat(aud, "s")
   give aud
 }
@@ -330,7 +369,7 @@ make media_aud_sr(aud: str) -> num {
 make media_aud_volume(aud: str, vol: num) -> str {
   hold data = media_get_field(aud, 4)
   hold ndata = "vol"
-  hold ndata = concat(ndata, sh_istr(vol))
+  hold ndata = concat(ndata, media_real_istr(vol))
   hold ndata = concat(ndata, ":")
   hold ndata = concat(ndata, data)
   hold out = media_set_field(aud, 4, ndata)
@@ -338,14 +377,18 @@ make media_aud_volume(aud: str, vol: num) -> str {
 }
 make media_aud_trim(aud: str, start: num, end: num) -> str {
   hold dur = end - start
-  when dur < 0 { hold dur = 0 }
+  when dur < 0 {
+    hold dur = 0
+  }
   give media_aud_new(dur, media_aud_sr(aud))
 }
 make media_aud_mix(a: str, b: str) -> str {
   hold da = media_aud_duration(a)
   hold db = media_aud_duration(b)
   hold ndur = da
-  when db > da { hold ndur = db }
+  when db > da {
+    hold ndur = db
+  }
   give media_aud_new(ndur, media_aud_sr(a))
 }
 make media_aud_fade(aud: str, dir: str) -> str {
@@ -362,9 +405,9 @@ make media_aud_speed(aud: str, factor: num) -> str {
   give media_aud_new(ndur, media_aud_sr(aud))
 }
 make media_aud_info(aud: str) -> str {
-  hold out = sh_istr(media_aud_duration(aud))
+  hold out = media_real_istr(media_aud_duration(aud))
   hold out = concat(out, "s ")
-  hold out = concat(out, sh_istr(media_aud_sr(aud)))
+  hold out = concat(out, media_real_istr(media_aud_sr(aud)))
   hold out = concat(out, "Hz")
   give out
 }
@@ -381,11 +424,11 @@ make media_aud_load(path: str) -> str {
 // ============================================================================
 make media_vid_new(w: num, h: num, fps: num) -> str {
   hold vid = "VID|"
-  hold vid = concat(vid, sh_istr(w))
+  hold vid = concat(vid, media_real_istr(w))
   hold vid = concat(vid, "|")
-  hold vid = concat(vid, sh_istr(h))
+  hold vid = concat(vid, media_real_istr(h))
   hold vid = concat(vid, "|")
-  hold vid = concat(vid, sh_istr(fps))
+  hold vid = concat(vid, media_real_istr(fps))
   hold vid = concat(vid, "|0|h264|0")
   give vid
 }
@@ -409,9 +452,9 @@ make media_vid_add_frame(vid: str, frame: str) -> str {
   hold out = concat(out, "\n")
   hold out = concat(out, frame)
   hold cnt = media_vid_frames(vid) + 1
-  hold out = media_set_field(out, 6, sh_istr(cnt))
+  hold out = media_set_field(out, 6, media_real_istr(cnt))
   hold dur = cnt / media_vid_fps(vid)
-  hold out = media_set_field(out, 4, sh_istr(dur))
+  hold out = media_set_field(out, 4, media_real_istr(dur))
   give out
 }
 make media_vid_thumb(vid: str) -> str {
@@ -423,23 +466,25 @@ make media_vid_transcode(vid: str, codec: str) -> str {
   give media_set_field(vid, 5, codec)
 }
 make media_vid_resize(vid: str, w: num, h: num) -> str {
-  hold out = media_set_field(vid, 1, sh_istr(w))
-  hold out = media_set_field(out, 2, sh_istr(h))
+  hold out = media_set_field(vid, 1, media_real_istr(w))
+  hold out = media_set_field(out, 2, media_real_istr(h))
   give out
 }
 make media_vid_clip(vid: str, start: num, end: num) -> str {
   hold ndur = end - start
-  when ndur < 0 { hold ndur = 0 }
-  hold out = media_set_field(vid, 4, sh_istr(ndur))
+  when ndur < 0 {
+    hold ndur = 0
+  }
+  hold out = media_set_field(vid, 4, media_real_istr(ndur))
   give out
 }
 make media_vid_merge(a: str, b: str) -> str {
   hold da = media_vid_duration(a)
   hold db = media_vid_duration(b)
-  hold out = media_set_field(a, 4, sh_istr(da + db))
+  hold out = media_set_field(a, 4, media_real_istr(da + db))
   hold ca = media_vid_frames(a)
   hold cb = media_vid_frames(b)
-  hold out = media_set_field(out, 6, sh_istr(ca + cb))
+  hold out = media_set_field(out, 6, media_real_istr(ca + cb))
   give out
 }
 make media_vid_subtitle(vid: str, text: str) -> str {
@@ -455,13 +500,13 @@ make media_vid_watermark(vid: str, text: str) -> str {
   give out
 }
 make media_vid_info(vid: str) -> str {
-  hold out = sh_istr(media_vid_w(vid))
+  hold out = media_real_istr(media_vid_w(vid))
   hold out = concat(out, "x")
-  hold out = concat(out, sh_istr(media_vid_h(vid)))
+  hold out = concat(out, media_real_istr(media_vid_h(vid)))
   hold out = concat(out, " ")
-  hold out = concat(out, sh_istr(media_vid_fps(vid)))
+  hold out = concat(out, media_real_istr(media_vid_fps(vid)))
   hold out = concat(out, "fps ")
-  hold out = concat(out, sh_istr(media_vid_duration(vid)))
+  hold out = concat(out, media_real_istr(media_vid_duration(vid)))
   hold out = concat(out, "s ")
   hold out = concat(out, media_get_field(vid, 5))
   give out
@@ -474,7 +519,7 @@ make media_vid_load(path: str) -> str {
 }
 make media_vid_compress(vid: str, quality: num) -> str {
   hold data = media_get_field(vid, 6)
-  give media_set_field(vid, 6, sh_istr(quality))
+  give media_set_field(vid, 6, media_real_istr(quality))
 }
 
 // ============================================================================
@@ -482,23 +527,27 @@ make media_vid_compress(vid: str, quality: num) -> str {
 // ============================================================================
 make media_stream_new(vid: str) -> str {
   hold s = "STREAM|"
-  hold s = concat(s, sh_istr(media_vid_w(vid)))
+  hold s = concat(s, media_real_istr(media_vid_w(vid)))
   hold s = concat(s, "|hls|0")
   give s
 }
 make media_stream_segment(vid: str, sec: num) -> str {
   hold seg = "SEG|"
-  hold seg = concat(seg, sh_istr(sec))
+  hold seg = concat(seg, media_real_istr(sec))
   hold seg = concat(seg, "|")
-  hold seg = concat(seg, sh_istr(sec + 10))
+  hold seg = concat(seg, media_real_istr(sec + 10))
   hold seg = concat(seg, "|")
   hold seg = concat(seg, media_get_field(vid, 5))
   give seg
 }
 make media_stream_playlist(vid: str, count: num) -> str {
   hold cc = count
-  when cc < 0 { hold cc = 0 }
-  when cc > 10 { hold cc = 10 }
+  when cc < 0 {
+    hold cc = 0
+  }
+  when cc > 10 {
+    hold cc = 10
+  }
   hold out = "#EXTM3U\n"
   hold i = 0
   while i < cc {
@@ -521,7 +570,7 @@ make media_stream_dash(vid: str) -> str {
   give out
 }
 make media_stream_bitrate(vid: str, kbps: num) -> str {
-  hold out = media_transcode(vid, sh_istr(kbps))
+  hold out = media_transcode(vid, media_real_istr(kbps))
   give out
 }
 make media_transcode(vid: str, profile: str) -> str {
@@ -533,11 +582,11 @@ make media_adaptive(vid: str) -> str {
   hold low = media_stream_bitrate(vid, 500)
   hold mid = media_stream_bitrate(vid, 1500)
   hold high = media_stream_bitrate(vid, 4000)
-  hold out = sh_istr(500)
+  hold out = media_real_istr(500)
   hold out = concat(out, "|")
-  hold out = concat(out, sh_istr(1500))
+  hold out = concat(out, media_real_istr(1500))
   hold out = concat(out, "|")
-  hold out = concat(out, sh_istr(4000))
+  hold out = concat(out, media_real_istr(4000))
   give out
 }
 make media_stream_cache(key: str, data: str) -> num {
@@ -566,7 +615,7 @@ make media_catalog_add(cat: str, id: str, title: str) -> str {
   hold out = concat(out, "|")
   hold out = concat(out, title)
   hold cnt = media_lines(cat)
-  hold out = media_set_field(out, 1, sh_istr(cnt))
+  hold out = media_set_field(out, 1, media_real_istr(cnt))
   give out
 }
 make media_catalog_count(cat: str) -> num {
@@ -582,7 +631,7 @@ make media_catalog_search(cat: str, query: str) -> str {
       hold out = concat(out, "\n")
       hold out = concat(out, line)
       hold cnt = media_str_to_num(media_get_field(out, 1)) + 1
-      hold out = media_set_field(out, 1, sh_istr(cnt))
+      hold out = media_set_field(out, 1, media_real_istr(cnt))
     }
     hold i = i + 1
   }
@@ -599,7 +648,7 @@ make media_playlist_add(pl: str, vid_id: str) -> str {
   hold out = concat(out, "\n")
   hold out = concat(out, vid_id)
   hold cnt = media_lines(pl) - 1
-  hold out = media_set_field(out, 2, sh_istr(cnt))
+  hold out = media_set_field(out, 2, media_real_istr(cnt))
   give out
 }
 make media_recommend(watched: str, catalog: str) -> str {
@@ -620,7 +669,7 @@ make media_recommend(watched: str, catalog: str) -> str {
 make media_analytics(vid_id: str, views: num) -> str {
   hold a = vid_id
   hold a = concat(a, "|views:")
-  hold a = concat(a, sh_istr(views))
+  hold a = concat(a, media_real_istr(views))
   give a
 }
 make media_trending(cat: str) -> str {
@@ -632,7 +681,7 @@ make media_trending(cat: str) -> str {
 // ============================================================================
 make media_player_new(vid: str) -> str {
   hold p = "PLAYER|0|paused|"
-  hold p = concat(p, sh_istr(media_vid_duration(vid)))
+  hold p = concat(p, media_real_istr(media_vid_duration(vid)))
   give p
 }
 make media_player_play(p: str) -> str {
@@ -642,7 +691,7 @@ make media_player_pause(p: str) -> str {
   give media_set_field(p, 2, "paused")
 }
 make media_player_seek(p: str, sec: num) -> str {
-  give media_set_field(p, 1, sh_istr(sec))
+  give media_set_field(p, 1, media_real_istr(sec))
 }
 make media_player_time(p: str) -> num {
   give media_str_to_num(media_get_field(p, 1))
@@ -665,7 +714,9 @@ make media_fetch(url: str) -> str {
 }
 make media_fetch_thumb(url: str) -> str {
   hold data = http_get(url)
-  when len(data) == 0 { give media_img_new(320, 180) }
+  when len(data) == 0 {
+    give media_img_new(320, 180)
+  }
   give media_img_new(320, 180)
 }
 make media_version() -> str {

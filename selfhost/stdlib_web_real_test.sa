@@ -1,0 +1,30 @@
+// Self-host test: stdlib/web_real.sa (routing, requests, forms and cookies).
+// Pins cover the pure half of the stack: percent-encoding, HTML escaping, the
+// MIME table, cookie/form values (which must stop at ';' and '&') and the
+// router add/match pair. web_hash is the adler32 / djb2 pair.
+use "stdlib/web_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("url-encode.space", fx_str(web_url_encode("a b&c"), "a%20b%26c"))
+fails = fails + fx_rep("url-encode.slash", fx_str(web_url_encode("a/b"), "a/b"))
+fails = fails + fx_rep("html-escape", fx_str(web_html_escape("<a&b>"), "&lt;a&amp;b&gt;"))
+fails = fails + fx_rep("upper", fx_str(web_to_upper("abz9"), "ABZ9"))
+fails = fails + fx_rep("lower", fx_str(web_to_lower("ABZ9"), "abz9"))
+fails = fails + fx_rep("trim", fx_str(web_trim("  hi  "), "hi"))
+fails = fails + fx_rep("trim.blank", fx_str(web_trim("   "), ""))
+fails = fails + fx_rep("hash.abc", fx_str(web_hash("abc"), "38600999"))
+fails = fails + fx_rep("mime.css", fx_str(web_mime("style.css"), "text/css"))
+fails = fails + fx_rep("mime.png", fx_str(web_mime("img/logo.png"), "image/png"))
+fails = fails + fx_rep("mime.json", fx_str(web_mime("data.json"), "application/json"))
+fails = fails + fx_rep("mime.default", fx_str(web_mime("notes"), "text/plain"))
+fails = fails + fx_rep("form.parse.first", fx_str(web_form_parse("a=1&b=2", "a"), "1"))
+fails = fails + fx_rep("form.parse.second", fx_str(web_form_parse("a=1&b=2", "b"), "2"))
+fails = fails + fx_rep("cookie.parse.first", fx_str(web_cookie_parse("a=1; b=2", "a"), "1"))
+fails = fails + fx_rep("cookie.parse.second", fx_str(web_cookie_parse("a=1; b=2", "b"), "2"))
+fails = fails + fx_rep("cookie.missing", fx_str(web_cookie_parse("a=1", "z"), ""))
+fails = fails + fx_rep("router.count", fx_eq(web_router_count(web_router_add(web_router_new(), "GET", "/a", "h")), 1))
+fails = fails + fx_rep("router.match", fx_str(web_router_match(web_router_add(web_router_new(), "GET", "/a", "h"), "GET", "/a"), "h"))
+fails = fails + fx_rep("router.miss", fx_str(web_router_match(web_router_add(web_router_new(), "GET", "/a", "h"), "GET", "/b"), ""))
+fails = fails + fx_rep("json.get", fx_str(web_json_get("{\"a\":1}", "a"), "1"))
+fails = fx_done("web_real", fails)

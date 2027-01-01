@@ -1,19 +1,43 @@
 // stdlib/adv_finance.sa -- Finance (pure Sayanox, no C)
-make af_interest(p: num, r: num, t: num) -> num { give p*r*t/100 }
-make af_compound(p: num, r: num, t: num) -> num {
-  hold a=p
-  hold i=0
-  while i<t{ hold a=a*(1+r/100) hold i=i+1 }
-  give a-p
+make af_interest(p: num, r: num, t: num) -> num {
+  give p*r*t/100
 }
-make af_tax(amount: num, pct: num) -> num { give amount*pct/100 }
-make af_discount(amount: num, pct: num) -> num { give amount - amount*pct/100 }
+// Compound growth: the multiplier is built outside the parentheses because the
+// seed-min profile only allows comparisons inside a parenthesized expression.
+make af_compound(p: num, r: num, t: num) -> num {
+  hold rate = 1 + r / 100
+  hold a = p
+  hold i = 0
+  while i < t {
+    a = a * rate
+    i = i + 1
+  }
+  give a - p
+}
+make af_tax(amount: num, pct: num) -> num {
+  give amount*pct/100
+}
+make af_discount(amount: num, pct: num) -> num {
+  give amount - amount*pct/100
+}
+// Split `total` into `parts` whole units, handing the leftover units to the
+// first `total % parts` shares so the result always sums back to `total`.
 make af_split(total: num, parts: num) -> list {
-  when parts<=0{give []}
-  hold each=total/parts hold each=each - each%1
-  hold rem=total - each*parts
-  hold out=[]
-  hold i=0
-  while i<parts{ when i<rem{ hold out=push(out,each+1)} otherwise{ hold out=push(out,each)} hold i=i+1 }
+  when parts <= 0 {
+    give []
+  }
+  hold base = total - total % parts
+  hold each = base / parts
+  hold rem = total - each * parts
+  hold out = []
+  hold i = 0
+  while i < parts {
+    when i < rem {
+      out = push(out, each + 1)
+    } otherwise {
+      out = push(out, each)
+    }
+    i = i + 1
+  }
   give out
 }

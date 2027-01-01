@@ -3,6 +3,28 @@
 // Uses real file I/O for model save/load, real HTTP for dataset fetch
 // Prefix: ai_
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make ai_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Real Data Helpers ===
@@ -195,7 +217,10 @@ make ai_mlp_init(in: num, hid: num, out: num) -> list {
   hold total = in * hid + hid + hid * out + out
   hold i = 0
   while i < total {
-    hold v = (sh_adler32(sh_istr(i)) % 100) / 100 - 0.5
+    hold seed = ai_real_istr(i)
+    hold hh = sh_adler32(seed)
+    hold band = hh % 100
+    hold v = band / 100 - 0.5
     hold model = push(model, v)
     hold i = i + 1
   }
@@ -302,7 +327,7 @@ make ai_save_model(model: list, path: str) -> num {
   hold s = ""
   hold i = 0
   while i < len(model) {
-    hold s = concat(s, sh_istr(model[i] * 1000))
+    hold s = concat(s, ai_real_istr(model[i] * 1000))
     when i + 1 < len(model) {
       hold s = concat(s, ",")
     }
@@ -409,7 +434,8 @@ make ai_normalize(xs: list) -> list {
   hold out = []
   hold i = 0
   while i < len(xs) {
-    hold out = push(out, (xs[i] - m) / sd)
+    hold hx0 = xs[i] - m
+    hold out = push(out, hx0 / sd)
     hold i = i + 1
   }
   give out

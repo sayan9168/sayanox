@@ -1,0 +1,104 @@
+// selfhost/stdlib_fixture_lib.sa -- shared assertion helpers for the stdlib
+// acceptance fixtures. The task descriptor lane_* functions live in
+// selfhost/task_journal.sa; keep this file free of side effects so every
+// fixture can `use` it safely.
+make fx_str(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 0
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+make fx_eq(a: num, b: num) -> num {
+  when a == b {
+    give 1
+  }
+  give 0
+}
+
+// Decimal text for a number, with a leading "-" for negatives.
+make fx_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    out = concat(chr(48 + d), out)
+    v = (v - d) / 10
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
+  give out
+}
+
+// 1 when two strings differ; used to pin that a hash really separates inputs.
+make fx_diff(a: str, b: str) -> num {
+  when len(a) != len(b) {
+    give 1
+  }
+  hold i = 0
+  while i < len(a) {
+    when sx_index(a, i) != sx_index(b, i) {
+      give 1
+    }
+    i = i + 1
+  }
+  give 0
+}
+
+// 1 when |a - b| <= eps, for pins whose exact value is a repeating decimal.
+make fx_near(a: num, b: num, eps: num) -> num {
+  hold d = a - b
+  when d < 0 {
+    d = 0 - d
+  }
+  when d <= eps {
+    give 1
+  }
+  give 0
+}
+
+// Report one pin as "<name>=<0|1>" and return the failure count it adds.
+make fx_rep(name: str, ok: num) -> num {
+  show concat(concat(name, "="), fx_istr(ok))
+  when ok == 1 {
+    give 0
+  }
+  give 1
+}
+
+// Show a list of numbers as space separated decimals, for pinning list output.
+make fx_list(xs: list) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(xs) {
+    when i > 0 {
+      out = concat(out, " ")
+    }
+    out = concat(out, fx_istr(xs[i]))
+    i = i + 1
+  }
+  give out
+}
+
+make fx_done(name: str, fails: num) -> num {
+  when fails == 0 {
+    show concat(name, "-done")
+  }
+  give fails
+}

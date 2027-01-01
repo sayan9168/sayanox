@@ -1,0 +1,15 @@
+stack.push=1
+stack.push.copy=1
+stack.peek=1
+stack.peek.empty=1
+stack.pop=1
+stack.pop.single=1
+stack.pop.empty=1
+queue.push=1
+queue.peek=1
+queue.peek.empty=1
+queue.pop=1
+queue.pop.single=1
+queue.pop.empty=1
+queue.fifo=1
+adv_structures-done

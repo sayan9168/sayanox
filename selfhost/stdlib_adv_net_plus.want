@@ -1,0 +1,14 @@
+port.80=1
+port.0=1
+port.max=1
+port.high=1
+port.negative=1
+loopback.yes=1
+loopback.no=1
+loopback.short=1
+dot.yes=1
+dot.no=1
+parts.ipv4=1
+parts.single=1
+parts.trailing-dot=1
+adv_net_plus-done

@@ -1,0 +1,32 @@
+// Self-host test: stdlib/adv_stats.sa (descriptive statistics over number
+// lists). Every pin was recomputed by hand or with an independent Python
+// statistics run; the variance is the population form (divide by n).
+use "stdlib/adv_stats.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("mean", fx_eq(as_mean([2, 4, 6]), 4))
+fails = fails + fx_rep("mean.empty", fx_eq(as_mean([]), 0))
+fails = fails + fx_rep("sort", fx_str(fx_list(as_sort([3, 1, 2])), "1 2 3"))
+fails = fails + fx_rep("min", fx_eq(as_min([3, 1, 2]), 1))
+fails = fails + fx_rep("max", fx_eq(as_max([3, 1, 2]), 3))
+fails = fails + fx_rep("median.odd", fx_eq(as_median([3, 1, 2]), 2))
+fails = fails + fx_rep("median.even", fx_near(as_median([1, 2, 3, 4]), 2.5, 0.0001))
+fails = fails + fx_rep("variance", fx_near(as_variance([2, 4, 6]), 2.6666667, 0.0001))
+fails = fails + fx_rep("stddev", fx_near(as_stddev([2, 4, 6]), 1.6329932, 0.0001))
+fails = fails + fx_rep("mode", fx_eq(as_mode([1, 2, 2, 3]), 2))
+fails = fails + fx_rep("percentile.25", fx_near(as_percentile([1, 2, 3, 4], 25), 1.75, 0.0001))
+fails = fails + fx_rep("percentile.75", fx_near(as_percentile([1, 2, 3, 4], 75), 3.25, 0.0001))
+fails = fails + fx_rep("quartile.1", fx_near(as_quartile([1, 2, 3, 4], 1), 1.75, 0.0001))
+fails = fails + fx_rep("iqr", fx_near(as_iqr([1, 2, 3, 4]), 1.5, 0.0001))
+fails = fails + fx_rep("covariance", fx_near(as_covariance([1, 2, 3], [2, 4, 6]), 1.3333333, 0.0001))
+fails = fails + fx_rep("correlation.perfect", fx_near(as_correlation([1, 2, 3], [2, 4, 6]), 1, 0.0001))
+fails = fails + fx_rep("correlation.flat", fx_eq(as_correlation([1, 2, 3], [5, 5, 5]), 0))
+fails = fails + fx_rep("correlation.length", fx_eq(as_correlation([1, 2], [1]), 0))
+fails = fails + fx_rep("zscore.centre", fx_near(as_zscore([1, 2, 3])[1], 0, 0.0001))
+fails = fails + fx_rep("zscore.flat", fx_eq(as_zscore([2, 2, 2])[0], 0))
+fails = fails + fx_rep("regression.slope", fx_near(as_linear_regression([1, 2, 3], [2, 4, 6])[0], 2, 0.0001))
+fails = fails + fx_rep("regression.intercept", fx_near(as_linear_regression([1, 2, 3], [2, 4, 6])[1], 0, 0.0001))
+fails = fails + fx_rep("regression.r2", fx_near(as_linear_regression([1, 2, 3], [2, 4, 6])[2], 1, 0.0001))
+fails = fails + fx_rep("predict", fx_near(as_predict(2, 0, 5), 10, 0.0001))
+fails = fx_done("adv_stats", fails)

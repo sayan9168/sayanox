@@ -1,38 +1,90 @@
-// stdlib/adv_encode.sa -- Encode Hex/Base Lite (pure Sayanox, no C)
+// stdlib/adv_encode.sa -- hex and binary text encoding (pure Sayanox, no C).
+// Bytes are unsigned 0..255, hex uses lower case, and `ae_bin_str` prints the
+// two's-complement-free signed magnitude form ("-101" for -5).
+make ae_hex_nib(c: num) -> str {
+  hold hi = c / 16
+  hi = hi - hi % 1
+  hold lo = c % 16
+  hold out = ""
+  when hi < 10 {
+    out = concat(out, chr(48 + hi))
+  } otherwise {
+    out = concat(out, chr(87 + hi))
+  }
+  when lo < 10 {
+    out = concat(out, chr(48 + lo))
+  } otherwise {
+    out = concat(out, chr(87 + lo))
+  }
+  give out
+}
+
 make ae_hex_enc(s: str) -> str {
-  hold out=""
-  hold i=0
-  while i<len(s){
-    hold c=sx_index(s,i)
-    hold hi=c/16
-    hold hi=hi - hi % 1
-    hold lo=c % 16
-    when hi<10{hold out=concat(out,chr(48+hi))} otherwise{hold out=concat(out,chr(87+hi))}
-    when lo<10{hold out=concat(out,chr(48+lo))} otherwise{hold out=concat(out,chr(87+lo))}
-    hold i=i+1
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    out = concat(out, ae_hex_nib(sx_index(s, i)))
+    i = i + 1
   }
   give out
 }
+
+// Value of one lower-case hex digit, -1 when the character is not hex.
+make ae_hex_val(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  give 0 - 1
+}
+
+// Decode lower-case hex; an odd length or a non-hex digit gives "".
 make ae_hex_dec(s: str) -> str {
-  when len(s)%2==1{give ""}
-  hold out=""
-  hold i=0
-  while i<len(s){
-    hold a=sx_index(s,i)
-    hold b=sx_index(s,i+1)
-when a>=48 {  when a<=57 {  hold a=a-48 } otherwise{ when a>=97 { when a<=102{ hold a=a-87 } } otherwise{ give "" } } }
-when b>=48 {  when b<=57 {  hold b=b-48 } otherwise{ when b>=97 { when b<=102{ hold b=b-87 } } otherwise{ give "" } } }
-    hold out=concat(out,chr(a*16+b))
-    hold i=i+2
+  when len(s) % 2 == 1 {
+    give ""
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    hold a = ae_hex_val(sx_index(s, i))
+    hold b = ae_hex_val(sx_index(s, i + 1))
+    when a < 0 {
+      give ""
+    }
+    when b < 0 {
+      give ""
+    }
+    out = concat(out, chr(a * 16 + b))
+    i = i + 2
   }
   give out
 }
+
+// Binary digits of `n`, most significant first, negative numbers prefixed "-".
 make ae_bin_str(n: num) -> str {
-  when n==0{give "0"}
-  hold out=""
-  hold v=n
-  when v<0{ hold v=0-v }
-  while v>0{ hold bit=v%2 hold out=concat(chr(48+bit),out) hold v=(v-bit)/2 }
-  when n<0{ hold out=concat("-",out) }
+  when n == 0 {
+    give "0"
+  }
+  hold neg = 0
+  hold v = n
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold bit = v % 2
+    out = concat(chr(48 + bit), out)
+    v = (v - bit) / 2
+  }
+  when neg == 1 {
+    out = concat("-", out)
+  }
   give out
 }

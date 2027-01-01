@@ -1,0 +1,15 @@
+write=1
+exists=1
+read=1
+size=1
+lines=1
+append=1
+read.after-append=1
+copy=1
+copy.reads=1
+move=1
+exists.missing=1
+read.missing=1
+temp.write=1
+temp.read=1
+os_real-done

@@ -1,20 +1,61 @@
-// stdlib/adv_crypto_lite.sa -- Crypto Lite (pure Sayanox, no C) demo only
-make ac_xor_enc(s: str, key: num) -> str {
-  hold out=""
-  hold i=0
-  while i<len(s){ hold out=concat(out,chr(sx_index(s,i) ^ (key % 256))) hold i=i+1 }
+// stdlib/adv_crypto_lite.sa -- demonstration-only toy crypto (pure Sayanox).
+// This is NOT cryptography: the stream is a repeated-key XOR and the "hash" is
+// a 32-bit djb2 variant. Never use either for anything that needs security;
+// real primitives live in stdlib/aes_gcm.sa, stdlib/hmac_sha256.sa and friends.
+make ac_xor8(a: num, b: num) -> num {
+  hold out = 0
+  hold place = 1
+  hold x = a
+  hold y = b
+  hold bit = 0
+  while bit < 8 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    bit = bit + 1
+  }
   give out
 }
-make ac_xor_dec(s: str, key: num) -> str { give ac_xor_enc(s, key) }
+
+// XOR every byte with `key % 256`.
+make ac_xor_enc(s: str, key: num) -> str {
+  hold out = ""
+  hold i = 0
+  while i < len(s) {
+    out = concat(out, chr(ac_xor8(sx_index(s, i), key % 256)))
+    i = i + 1
+  }
+  give out
+}
+
+// XOR is its own inverse.
+make ac_xor_dec(s: str, key: num) -> str {
+  give ac_xor_enc(s, key)
+}
+
+// djb2 over the bytes, reduced modulo the prime 4294967291.
 make ac_hash_simple(s: str) -> num {
-  hold h=5381
-  hold i=0
-  while i<len(s){ hold h=(h*33+sx_index(s,i))%4294967291 hold i=i+1 }
+  hold h = 5381
+  hold i = 0
+  while i < len(s) {
+    h = (h * 33 + sx_index(s, i)) % 4294967291
+    i = i + 1
+  }
   give h
 }
+
+// Sum of the byte values.
 make ac_sum_bytes(s: str) -> num {
-  hold s2=0
-  hold i=0
-  while i<len(s){ hold s2=s2+sx_index(s,i) hold i=i+1 }
-  give s2
+  hold total = 0
+  hold i = 0
+  while i < len(s) {
+    total = total + sx_index(s, i)
+    i = i + 1
+  }
+  give total
 }

@@ -1,0 +1,21 @@
+// Self-host test: stdlib/adv_crypto_lite.sa (demo-only XOR and djb2).
+// These primitives are deliberately not secure; the pins only check that the
+// documented toy transforms stay self-consistent and match a hand djb2 run.
+use "stdlib/adv_crypto_lite.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("xor8.zero", fx_eq(ac_xor8(15, 15), 0))
+fails = fails + fx_rep("xor8.all", fx_eq(ac_xor8(15, 240), 255))
+fails = fails + fx_rep("xor8.none", fx_eq(ac_xor8(0, 255), 255))
+fails = fails + fx_rep("xor8.mid", fx_eq(ac_xor8(170, 15), 165))
+fails = fails + fx_rep("enc.key0", fx_str(ac_xor_enc("abc", 0), "abc"))
+fails = fails + fx_rep("enc.key1", fx_eq(ac_sum_bytes(ac_xor_enc("abc", 1)), 293))
+fails = fails + fx_rep("dec.roundtrip", fx_str(ac_xor_dec(ac_xor_enc("sayanox", 42), 42), "sayanox"))
+fails = fails + fx_rep("sum.abc", fx_eq(ac_sum_bytes("abc"), 294))
+fails = fails + fx_rep("sum.empty", fx_eq(ac_sum_bytes(""), 0))
+fails = fails + fx_rep("hash.empty", fx_eq(ac_hash_simple(""), 5381))
+fails = fails + fx_rep("hash.abc", fx_eq(ac_hash_simple("abc"), 193485963))
+fails = fails + fx_rep("hash.ctrl", fx_eq(ac_hash_simple("!"), 177606))
+fails = fails + fx_rep("hash.distinct", fx_eq(ac_hash_simple("a") == ac_hash_simple("b"), 0))
+fails = fx_done("adv_crypto_lite", fails)

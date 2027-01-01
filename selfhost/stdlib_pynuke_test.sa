@@ -1,0 +1,40 @@
+// Self-host test: stdlib/pynuke.sa (the array/JSON/string toolkit modelled on
+// NumPy and Python). Pins are plain arithmetic: 2x2 matmul of [[1,2],[3,4]] and
+// [[5,6],[7,8]] is [[19,22],[43,50]], and std([2,4,6]) is the population 1.632993.
+use "stdlib/pynuke.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("zeros", fx_str(fx_list(pk_zeros(3)), "0 0 0"))
+fails = fails + fx_rep("ones", fx_str(fx_list(pk_ones(3)), "1 1 1"))
+fails = fails + fx_rep("zeros.empty", fx_eq(len(pk_zeros(0)), 0))
+fails = fails + fx_rep("arange.step", fx_str(fx_list(pk_arange(0, 5, 2)), "0 2 4"))
+fails = fails + fx_rep("arange.unit", fx_str(fx_list(pk_arange(1, 4, 1)), "1 2 3"))
+fails = fails + fx_rep("linspace", fx_str(fx_list(pk_linspace(0, 10, 3)), "0 5 10"))
+fails = fails + fx_rep("sum", fx_eq(pk_sum([1, 2, 3]), 6))
+fails = fails + fx_rep("mean", fx_eq(pk_mean([2, 4, 6]), 4))
+fails = fails + fx_rep("std", fx_near(pk_std([2, 4, 6]), 1.6329932, 0.0001))
+fails = fails + fx_rep("dot", fx_eq(pk_dot([1, 2], [3, 4]), 11))
+fails = fails + fx_rep("add", fx_str(fx_list(pk_add([1, 2], [3, 4])), "4 6"))
+fails = fails + fx_rep("sub", fx_str(fx_list(pk_sub([5, 6], [1, 2])), "4 4"))
+fails = fails + fx_rep("mul.scalar", fx_str(fx_list(pk_mul([1, 2], 2)), "2 4"))
+fails = fails + fx_rep("matmul", fx_str(fx_list(pk_matmul([1, 2, 3, 4], [5, 6, 7, 8], 2)), "19 22 43 50"))
+fails = fails + fx_rep("transpose", fx_str(fx_list(pk_transpose([1, 2, 3, 4], 2)), "1 3 2 4"))
+fails = fails + fx_rep("eye", fx_str(fx_list(pk_eye(2)), "1 0 0 1"))
+fails = fails + fx_rep("reshape", fx_str(fx_list(pk_reshape([1, 2, 3, 4], 2, 2)), "1 2 3 4"))
+fails = fails + fx_rep("clip", fx_str(fx_list(pk_clip([1, 5, 9], 2, 8)), "2 5 8"))
+fails = fails + fx_rep("json.field.number", fx_str(pk_json_get_field("{\"a\":5}", "a"), "5"))
+fails = fails + fx_rep("json.field.string", fx_str(pk_json_get_field("{\"a\":\"zz\",\"b\":1}", "a"), "zz"))
+fails = fails + fx_rep("json.field.comma", fx_str(pk_json_get_field("{\"a\":5,\"b\":1}", "a"), "5"))
+fails = fails + fx_rep("json.field.missing", fx_str(pk_json_get_field("{\"b\":1}", "a"), ""))
+fails = fails + fx_rep("json.stringify", fx_str(pk_json_stringify("[1,2]"), "\"[1,2]\""))
+fails = fails + fx_rep("str.strip", fx_str(pk_strip("  hi  "), "hi"))
+fails = fails + fx_rep("str.strip.blank", fx_str(pk_strip("   "), ""))
+fails = fails + fx_rep("str.strip.none", fx_str(pk_strip("hi"), "hi"))
+fails = fails + fx_rep("str.upper", fx_str(pk_upper("ab9"), "AB9"))
+fails = fails + fx_rep("str.lower", fx_str(pk_lower("AB9"), "ab9"))
+fails = fails + fx_rep("str.replace", fx_str(pk_replace("a-b", "-", "+"), "a+b"))
+fails = fails + fx_rep("str.count", fx_eq(pk_count("aaa", "a"), 3))
+fails = fails + fx_rep("str.split-lengths", fx_str(fx_list(pk_split("a,bb", 44)), "1 2"))
+fails = fails + fx_rep("str.join", fx_str(pk_join([1, 2], "-"), "1-2"))
+fails = fx_done("pynuke", fails)

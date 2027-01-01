@@ -7,6 +7,80 @@
 // Prefix: q_  / qc_  / qai_
 
 // === Complex Arithmetic ===
+// The min profile that backs the seed and gen2 lanes has no `numstr` builtin,
+// so decimal text for the integer values used here is built by hand.
+make qa_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+// `%g`-style text for the small fractional values used here (rotation angles
+// and probabilities). The min profile has no `numstr`, and `%` truncates on
+// fractions, so the digits come from comparison and subtraction instead.
+make qa_fstr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold whole = 0
+  while v >= 1 {
+    hold v = v - 1
+    hold whole = whole + 1
+  }
+  hold frac = ""
+  hold k = 0
+  hold f = v
+  while k < 5 {
+    hold f = f * 10
+    hold d = 0
+    while f >= 1 {
+      hold f = f - 1
+      hold d = d + 1
+    }
+    hold frac = concat(frac, chr(48 + d))
+    hold k = k + 1
+  }
+  hold sig = 5
+  while sig > 0 {
+    hold last = frac[sig - 1]
+    when last == 48 {
+      hold sig = sig - 1
+    } otherwise {
+      hold sig = 0
+    }
+  }
+  hold kept = ""
+  hold j = 0
+  while j < sig {
+    hold kept = concat(kept, frac[j])
+    hold j = j + 1
+  }
+  hold head = qa_istr(whole)
+  when sig == 0 {
+    give concat(sign, head)
+  }
+  give concat(concat(sign, head), concat(".", kept))
+}
+
 make q_c_add(a_re: num, a_im: num, b_re: num, b_im: num) -> list {
   hold o = []
   hold o = push(o, a_re + b_re)
@@ -82,6 +156,25 @@ make q_pi() -> num {
 }
 
 // === State Creation ===
+// Floor of a number. `%` truncates its operands (9.5 % 1 is 0), so
+// `x - x % 1` leaves fractions alone; count down instead.
+make q_floor(x: num) -> num {
+  hold neg = 0
+  hold v = x
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold n = 0
+  while n + 1 <= v {
+    n = n + 1
+  }
+  when neg == 1 {
+    n = 0 - n - 1
+  }
+  give n
+}
+
 make q_state_zero(qubits: num) -> list {
   hold qb = qubits
   when qb <= 0 {
@@ -236,8 +329,7 @@ make q_gate_x(state: list, qubit: num, total: num) -> list {
   hold i = 0
   while i < dim {
     hold p = q_pow2(qubit)
-    hold qv = i / p
-    hold qv = qv - qv % 1
+    hold qv = (i - i % p) / p
     hold bit = qv % 2
     when bit == 0 {
       hold bit = 0
@@ -270,8 +362,7 @@ make q_gate_h(state: list, qubit: num, total: num) -> list {
   hold i = 0
   while i < dim {
     hold p = q_pow2(qubit)
-    hold qv = i / p
-    hold qv = qv - qv % 1
+    hold qv = (i - i % p) / p
     hold bit = qv % 2
     hold partner = i
     when bit == 0 {
@@ -308,8 +399,7 @@ make q_gate_z(state: list, qubit: num, total: num) -> list {
   hold i = 0
   while i < dim {
     hold p = q_pow2(qubit)
-    hold qv = i / p
-    hold qv = qv - qv % 1
+    hold qv = (i - i % p) / p
     hold bit = qv % 2
     hold re = state[2 * i]
     hold im = state[2 * i + 1]
@@ -333,8 +423,7 @@ make q_gate_s(state: list, qubit: num, total: num) -> list {
   hold i = 0
   while i < dim {
     hold p = q_pow2(qubit)
-    hold qv = i / p
-    hold qv = qv - qv % 1
+    hold qv = (i - i % p) / p
     hold bit = qv % 2
     hold re = state[2 * i]
     hold im = state[2 * i + 1]
@@ -362,8 +451,7 @@ make q_gate_t(state: list, qubit: num, total: num) -> list {
   hold i = 0
   while i < dim {
     hold p = q_pow2(qubit)
-    hold qv = i / p
-    hold qv = qv - qv % 1
+    hold qv = (i - i % p) / p
     hold bit = qv % 2
     hold re = state[2 * i]
     hold im = state[2 * i + 1]
@@ -388,8 +476,7 @@ make q_gate_y(state: list, qubit: num, total: num) -> list {
   hold i = 0
   while i < dim {
     hold p = q_pow2(qubit)
-    hold qv = i / p
-    hold qv = qv - qv % 1
+    hold qv = (i - i % p) / p
     hold bit = qv % 2
     hold re = u[2 * i]
     hold im = u[2 * i + 1]
@@ -422,8 +509,7 @@ make q_gate_rx(state: list, qubit: num, total: num, theta: num) -> list {
   hold i = 0
   while i < dim {
     hold p = q_pow2(qubit)
-    hold qv = i / p
-    hold qv = qv - qv % 1
+    hold qv = (i - i % p) / p
     hold bit = qv % 2
     hold partner = i
     when bit == 0 {
@@ -527,13 +613,11 @@ make q_gate_cnot(state: list, control: num, target: num, total: num) -> list {
   while i < dim {
     hold pc = q_pow2(control)
     hold pt = q_pow2(target)
-    hold qc = i / pc
-    hold qc = qc - qc % 1
+    hold qc = (i - i % pc) / pc
     hold bc = qc % 2
     hold src = i
     when bc == 1 {
-      hold qt = i / pt
-      hold qt = qt - qt % 1
+      hold qt = (i - i % pt) / pt
       hold bt = qt % 2
       when bt == 0 {
         hold src = i + pt
@@ -560,11 +644,9 @@ make q_gate_cz(state: list, control: num, target: num, total: num) -> list {
   while i < dim {
     hold pc = q_pow2(control)
     hold pt = q_pow2(target)
-    hold qc = i / pc
-    hold qc = qc - qc % 1
+    hold qc = (i - i % pc) / pc
     hold bc = qc % 2
-    hold qt = i / pt
-    hold qt = qt - qt % 1
+    hold qt = (i - i % pt) / pt
     hold bt = qt % 2
     hold re = state[2 * i]
     hold im = state[2 * i + 1]
@@ -594,11 +676,9 @@ make q_gate_swap(state: list, q1: num, q2: num, total: num) -> list {
   while i < dim {
     hold p1 = q_pow2(q1)
     hold p2 = q_pow2(q2)
-    hold v1 = i / p1
-    hold v1 = v1 - v1 % 1
+    hold v1 = (i - i % p1) / p1
     hold b1 = v1 % 2
-    hold v2 = i / p2
-    hold v2 = v2 - v2 % 1
+    hold v2 = (i - i % p2) / p2
     hold b2 = v2 % 2
     hold src = i
     when b1 != b2 {
@@ -628,17 +708,14 @@ make q_gate_toffoli(state: list, c1: num, c2: num, tgt: num, total: num) -> list
     hold p1 = q_pow2(c1)
     hold p2 = q_pow2(c2)
     hold pt = q_pow2(tgt)
-    hold v1 = i / p1
-    hold v1 = v1 - v1 % 1
+    hold v1 = (i - i % p1) / p1
     hold b1 = v1 % 2
-    hold v2 = i / p2
-    hold v2 = v2 - v2 % 1
+    hold v2 = (i - i % p2) / p2
     hold b2 = v2 % 2
     hold src = i
     when b1 == 1 {
       when b2 == 1 {
-        hold vt = i / pt
-        hold vt = vt - vt % 1
+        hold vt = (i - i % pt) / pt
         hold bt = vt % 2
         when bt == 0 {
           hold src = i + pt
@@ -691,8 +768,7 @@ make q_expectation_z(state: list, qubit: num, total: num) -> num {
   hold i = 0
   while i < len(probs) {
     hold p = q_pow2(qubit)
-    hold v = i / p
-    hold v = v - v % 1
+    hold v = (i - i % p) / p
     hold b = v % 2
     when b == 0 {
       hold exp = exp + probs[i]
@@ -927,8 +1003,7 @@ make q_grover_search(total: num, marked: num) -> list {
     hold s = q_gate_h(s, i, t_eff16)
     hold i = i + 1
   }
-  hold iter = q_sqrt(dim) - 0.5
-  hold iter = iter - iter % 1
+  hold iter = q_floor(q_sqrt(dim) - 0.5)
   when iter <= 0 {
     hold iter = 1
   }
@@ -970,7 +1045,9 @@ make qai_quantum_kernel(a: list, b: list) -> num {
   hold dot = 0
   hold i = 0
   while i < len(a) {
-    hold dot = dot + (a[i] / norm_a) * (b[i] / norm_b)
+    hold hx0 = a[i] / norm_a
+    hold hx1 = b[i] / norm_b
+    hold dot = dot + hx0 * hx1
     hold i = i + 1
   }
   give dot * dot
@@ -1095,13 +1172,13 @@ make q_ibm_wow_score(qubits: num, volume: num, fidelity: num) -> num {
 make q_describe(state: list, total: num) -> str {
   hold t_eff17 = total
   hold s = "QuantumState qubits="
-  hold s = concat(s, numstr(t_eff17))
+  hold s = concat(s, qa_istr(t_eff17))
   hold s = concat(s, " probs=")
   hold probs = q_probabilities(state)
   hold i = 0
   while i < len(probs) {
     when i < 4 {
-      hold s = concat(s, numstr(probs[i]))
+      hold s = concat(s, qa_fstr(probs[i]))
       when i + 1 < len(probs) {
         hold s = concat(s, ",")
       }

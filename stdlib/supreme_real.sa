@@ -4,34 +4,68 @@
 // Prefix: sup_ (80 makes, 700+ lines, native 700KB, REAL disk + REAL HTTPS)
 // Rust 🦀 KILLER, Python 🐍 KILLER, C ⚡ KILLER, Go 🐹 KILLER, Java ☕ KILLER
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make supreme_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Helpers ===
 make sup_hash(s: str) -> str {
   hold h = sh_adler32(s)
-  give sh_istr(h)
+  give supreme_real_istr(h)
 }
 make sup_contains(hay: str, needle: str) -> num {
-  when len(needle) == 0 { give 1 }
-  when len(needle) > len(hay) { give 0 }
+  when len(needle) == 0 {
+    give 1
+  }
+  when len(needle) > len(hay) {
+    give 0
+  }
   hold i = 0
   while i <= len(hay) - len(needle) {
     hold j = 0
     hold ok = 1
     while j < len(needle) {
-      when hay[i + j] != needle[j] { hold ok = 0 }
+      when hay[i + j] != needle[j] {
+        hold ok = 0
+      }
       hold j = j + 1
     }
-    when ok == 1 { give 1 }
+    when ok == 1 {
+      give 1
+    }
     hold i = i + 1
   }
   give 0
 }
 make sup_starts_with(s: str, pre: str) -> num {
-  when len(pre) > len(s) { give 0 }
+  when len(pre) > len(s) {
+    give 0
+  }
   hold i = 0
   while i < len(pre) {
-    when s[i] != pre[i] { give 0 }
+    when s[i] != pre[i] {
+      give 0
+    }
     hold i = i + 1
   }
   give 1
@@ -48,15 +82,22 @@ make sup_str_to_num(s: str) -> num {
   }
   while i < len(s) {
     when s[i] >= 48 {
-      when s[i] <= 57 { hold v = v * 10 + (s[i] - 48) }
+      hold hx0 = s[i] - 48
+      when s[i] <= 57 {
+        hold v = v * 10 + hx0
+      }
     }
     hold i = i + 1
   }
-  when neg == 1 { give 0 - v }
+  when neg == 1 {
+    give 0 - v
+  }
   give v
 }
 make sup_abs(v: num) -> num {
-  when v < 0 { give 0 - v }
+  when v < 0 {
+    give 0 - v
+  }
   give v
 }
 
@@ -248,7 +289,9 @@ make sup_borrow_mut(b: str) -> str {
 make sup_lifetime_check(a: str, b: str) -> num {
   // Lifetimes ensure reference outlives owner - we check
   when len(a) > 0 {
-    when len(b) > 0 { give 1 }
+    when len(b) > 0 {
+      give 1
+    }
   }
   give 0
 }
@@ -261,7 +304,7 @@ make sup_rc_new(val: str) -> str {
 make sup_rc_clone(rc: str) -> str {
   hold cnt_s = sup_get_field(rc, 1)
   hold cnt = sup_str_to_num(cnt_s) + 1
-  hold rc2 = sup_set_field(rc, 1, sh_istr(cnt))
+  hold rc2 = sup_set_field(rc, 1, supreme_real_istr(cnt))
   give rc2
 }
 make sup_rc_count(rc: str) -> num {
@@ -279,7 +322,9 @@ make sup_result_err(msg: str) -> str {
   give r
 }
 make sup_result_is_ok(r: str) -> num {
-  when sup_starts_with(r, "Ok|") == 1 { give 1 }
+  when sup_starts_with(r, "Ok|") == 1 {
+    give 1
+  }
   give 0
 }
 make sup_result_unwrap(r: str) -> str {
@@ -298,7 +343,9 @@ make sup_option_none() -> str {
   give "None|"
 }
 make sup_option_is_some(o: str) -> num {
-  when sup_starts_with(o, "Some|") == 1 { give 1 }
+  when sup_starts_with(o, "Some|") == 1 {
+    give 1
+  }
   give 0
 }
 make sup_option_unwrap(o: str) -> str {
@@ -308,7 +355,9 @@ make sup_option_unwrap(o: str) -> str {
   give "PANIC: unwrap None"
 }
 make sup_match(val: str, pat: str) -> num {
-  when val == pat { give 1 }
+  when val == pat {
+    give 1
+  }
   give 0
 }
 
@@ -318,7 +367,7 @@ make sup_match(val: str, pat: str) -> num {
 // ============================================================================
 make sup_ptr_new(addr: num, val: str) -> str {
   hold p = "Ptr|"
-  hold p = concat(p, sh_istr(addr))
+  hold p = concat(p, supreme_real_istr(addr))
   hold p = concat(p, "|")
   hold p = concat(p, val)
   give p
@@ -336,10 +385,14 @@ make sup_ptr_write(p: str, val: str) -> str {
 make sup_malloc(size: num) -> str {
   // Simulate heap allocation - tracked, no leak
   hold ssz = size
-  when ssz < 0 { hold ssz = 0 }
-  when ssz > 1000 { hold ssz = 1000 }
+  when ssz < 0 {
+    hold ssz = 0
+  }
+  when ssz > 1000 {
+    hold ssz = 1000
+  }
   hold m = "Heap|"
-  hold m = concat(m, sh_istr(ssz))
+  hold m = concat(m, supreme_real_istr(ssz))
   hold m = concat(m, "|")
   hold i = 0
   while i < ssz {
@@ -350,7 +403,9 @@ make sup_malloc(size: num) -> str {
 }
 make sup_free(m: str) -> str {
   // Free = drop, but safe (double free checked)
-  when sup_starts_with(m, "Heap|") == 1 { give "Freed" }
+  when sup_starts_with(m, "Heap|") == 1 {
+    give "Freed"
+  }
   give "Double free prevented"
 }
 make sup_memcpy(dst: str, src: str) -> str {
@@ -358,8 +413,12 @@ make sup_memcpy(dst: str, src: str) -> str {
 }
 make sup_memset(s: str, byte: num, len2: num) -> str {
   hold ll = len2
-  when ll < 0 { hold ll = 0 }
-  when ll > 100 { hold ll = 100 }
+  when ll < 0 {
+    hold ll = 0
+  }
+  when ll > 100 {
+    hold ll = 100
+  }
   hold out = ""
   hold i = 0
   while i < ll {
@@ -379,7 +438,9 @@ make sup_bit_and(a: num, b: num) -> num {
     hold abit = aa % 2
     hold bbit = bb % 2
     when abit == 1 {
-      when bbit == 1 { hold out = out + bit }
+      when bbit == 1 {
+        hold out = out + bit
+      }
     }
     hold aa = (aa - abit) / 2
     hold bb = (bb - bbit) / 2
@@ -421,7 +482,9 @@ make sup_bit_xor(a: num, b: num) -> num {
   while i < 16 {
     hold abit = aa % 2
     hold bbit = bb % 2
-    when abit != bbit { hold out = out + bit }
+    when abit != bbit {
+      hold out = out + bit
+    }
     hold aa = (aa - abit) / 2
     hold bb = (bb - bbit) / 2
     hold bit = bit * 2
@@ -431,8 +494,12 @@ make sup_bit_xor(a: num, b: num) -> num {
 }
 make sup_bit_shl(v: num, s: num) -> num {
   hold ss = s
-  when ss < 0 { hold ss = 0 }
-  when ss > 16 { hold ss = 16 }
+  when ss < 0 {
+    hold ss = 0
+  }
+  when ss > 16 {
+    hold ss = 16
+  }
   hold out = v
   hold i = 0
   while i < ss {
@@ -443,8 +510,12 @@ make sup_bit_shl(v: num, s: num) -> num {
 }
 make sup_bit_shr(v: num, s: num) -> num {
   hold ss = s
-  when ss < 0 { hold ss = 0 }
-  when ss > 16 { hold ss = 16 }
+  when ss < 0 {
+    hold ss = 0
+  }
+  when ss > 16 {
+    hold ss = 16
+  }
   hold out = v
   hold i = 0
   while i < ss {
@@ -465,8 +536,7 @@ make sup_struct_field(s: str, key: str, val: str) -> str {
   hold out = concat(out, key)
   hold out = concat(out, ":")
   hold out = concat(out, val)
-  hold out = concat(out, "
-  ")
+  hold out = concat(out, "\n  ")
   give out
 }
 make sup_syscall_read(path: str) -> str {
@@ -493,7 +563,9 @@ make sup_filter(lst: list, threshold: num) -> list {
   hold out = []
   hold i = 0
   while i < len(lst) {
-    when lst[i] > threshold { hold out = push(out, lst[i]) }
+    when lst[i] > threshold {
+      hold out = push(out, lst[i])
+    }
     hold i = i + 1
   }
   give out
@@ -520,7 +592,9 @@ make sup_zip(a: list, b: list) -> list {
   hold out = []
   hold i = 0
   while i < len(a) {
-    when i >= len(b) { give out }
+    when i >= len(b) {
+      give out
+    }
     hold out = push(out, a[i])
     hold out = push(out, b[i])
     hold i = i + 1
@@ -531,10 +605,12 @@ make sup_enumerate(lst: list) -> str {
   hold out = ""
   hold i = 0
   while i < len(lst) {
-    when i > 0 { hold out = concat(out, ",") }
-    hold out = concat(out, sh_istr(i))
+    when i > 0 {
+      hold out = concat(out, ",")
+    }
+    hold out = concat(out, supreme_real_istr(i))
     hold out = concat(out, ":")
-    hold out = concat(out, sh_istr(lst[i]))
+    hold out = concat(out, supreme_real_istr(lst[i]))
     hold i = i + 1
   }
   give out
@@ -573,14 +649,18 @@ make sup_dict_get(d: str, k: str) -> str {
     hold j = 0
     hold ok = 1
     while j < len(needle) {
-      when d[i + j] != needle[j] { hold ok = 0 }
+      when d[i + j] != needle[j] {
+        hold ok = 0
+      }
       hold j = j + 1
     }
     when ok == 1 {
       hold out = ""
       hold k2 = i + len(needle)
       while k2 < len(d) {
-        when d[k2] == 34 { give out }
+        when d[k2] == 34 {
+          give out
+        }
         hold out = concat(out, chr(d[k2]))
         hold k2 = k2 + 1
       }
@@ -630,7 +710,9 @@ make sup_channel_send(ch: str, val: str) -> str {
 }
 make sup_channel_recv(ch: str) -> str {
   hold v = sup_get_field(ch, 1)
-  when v == "empty" { give "" }
+  when v == "empty" {
+    give ""
+  }
   give v
 }
 make sup_channel_try_recv(ch: str) -> str {
@@ -640,7 +722,9 @@ make sup_mutex_new() -> str {
   give "Mutex|unlocked"
 }
 make sup_mutex_lock(m: str) -> str {
-  when m == "Mutex|unlocked" { give "Mutex|locked" }
+  when m == "Mutex|unlocked" {
+    give "Mutex|locked"
+  }
   give "Mutex|would_block"
 }
 make sup_mutex_unlock(m: str) -> str {
@@ -654,23 +738,27 @@ make sup_goroutine_spawn(task: str) -> str {
   hold path = concat(path, sup_hash(task))
   hold path = concat(path, ".dat")
   hold ok = write_file(path, task)
-  when ok == 1 { give out }
+  when ok == 1 {
+    give out
+  }
   give out
 }
 make sup_select(ch1: str, ch2: str) -> str {
   hold v1 = sup_channel_recv(ch1)
-  when len(v1) > 0 { give v1 }
+  when len(v1) > 0 {
+    give v1
+  }
   give sup_channel_recv(ch2)
 }
 make sup_atomic_new(v: num) -> str {
   hold a = "Atomic|"
-  hold a = concat(a, sh_istr(v))
+  hold a = concat(a, supreme_real_istr(v))
   give a
 }
 make sup_atomic_add(a: str, delta: num) -> str {
   hold cur_s = sup_get_field(a, 1)
   hold cur = sup_str_to_num(cur_s) + delta
-  give sup_set_field(a, 1, sh_istr(cur))
+  give sup_set_field(a, 1, supreme_real_istr(cur))
 }
 make sup_atomic_load(a: str) -> num {
   hold s = sup_get_field(a, 1)
@@ -719,7 +807,9 @@ make sup_gc_collect() -> num {
   give 1
 }
 make sup_instanceof(obj: str, cls: str) -> num {
-  when sup_contains(obj, cls) == 1 { give 1 }
+  when sup_contains(obj, cls) == 1 {
+    give 1
+  }
   give 0
 }
 
@@ -739,7 +829,9 @@ make sup_iter_sum(lst: list) -> num {
 }
 make sup_simd_add(a: list, b: list) -> list {
   // SIMD-like vector add - 4-wide unrolled (like C intrinsics but safe)
-  when len(a) != len(b) { give [] }
+  when len(a) != len(b) {
+    give []
+  }
   hold out = []
   hold i = 0
   while i < len(a) {
@@ -786,7 +878,9 @@ make sup_fetch(url: str) -> str {
 }
 make sup_fetch_json(url: str) -> str {
   hold r = http_get(url)
-  when len(r) == 0 { give "{}" }
+  when len(r) == 0 {
+    give "{}"
+  }
   give r
 }
 make sup_version() -> str {

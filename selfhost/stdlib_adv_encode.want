@@ -1,0 +1,15 @@
+hex.enc.ab=1
+hex.enc.empty=1
+hex.enc.digits=1
+hex.enc.max=1
+hex.dec.ab=1
+hex.dec.roundtrip=1
+hex.dec.odd=1
+hex.dec.bad=1
+hex.dec.upper-rejected=1
+bin.5=1
+bin.0=1
+bin.255=1
+bin.neg=1
+bin.1024=1
+adv_encode-done

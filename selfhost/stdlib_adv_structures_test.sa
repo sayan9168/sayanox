@@ -1,0 +1,23 @@
+// Self-host test: stdlib/adv_structures.sa (stacks and queues over lists).
+// The push helpers must copy: growing a stack never changes the caller's list.
+use "stdlib/adv_structures.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+hold st = [1, 2]
+hold grown = ast_stack_push(st, 3)
+fails = fails + fx_rep("stack.push", fx_str(fx_list(grown), "1 2 3"))
+fails = fails + fx_rep("stack.push.copy", fx_eq(len(st), 2))
+fails = fails + fx_rep("stack.peek", fx_eq(ast_stack_peek(grown), 3))
+fails = fails + fx_rep("stack.peek.empty", fx_eq(ast_stack_peek([]), 0))
+fails = fails + fx_rep("stack.pop", fx_str(fx_list(ast_stack_pop([1, 2, 3])), "1 2"))
+fails = fails + fx_rep("stack.pop.single", fx_eq(len(ast_stack_pop([7])), 0))
+fails = fails + fx_rep("stack.pop.empty", fx_eq(len(ast_stack_pop([])), 0))
+fails = fails + fx_rep("queue.push", fx_str(fx_list(ast_queue_push([1, 2], 3)), "1 2 3"))
+fails = fails + fx_rep("queue.peek", fx_eq(ast_queue_peek([1, 2]), 1))
+fails = fails + fx_rep("queue.peek.empty", fx_eq(ast_queue_peek([]), 0))
+fails = fails + fx_rep("queue.pop", fx_str(fx_list(ast_queue_pop([1, 2, 3])), "2 3"))
+fails = fails + fx_rep("queue.pop.single", fx_eq(len(ast_queue_pop([7])), 0))
+fails = fails + fx_rep("queue.pop.empty", fx_eq(len(ast_queue_pop([])), 0))
+fails = fails + fx_rep("queue.fifo", fx_eq(ast_queue_peek(ast_queue_pop(ast_queue_push([1, 2], 3))), 2))
+fails = fx_done("adv_structures", fails)

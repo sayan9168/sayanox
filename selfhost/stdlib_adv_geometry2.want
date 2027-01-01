@@ -1,0 +1,14 @@
+dist2.345=1
+dist2.zero=1
+mid.x=1
+mid.y=1
+area=1
+area.reversed=1
+perim=1
+perim.degenerate=1
+inside.corner=1
+inside.middle=1
+inside.outside=1
+inside.reversed=1
+inside.negative=1
+adv_geometry2-done

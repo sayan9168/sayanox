@@ -3,7 +3,7 @@
 ## Coverage contract
 
 There are **170** Sayanox files directly under `stdlib/`:
-**129 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **41 standalone/example-only modules without
+**170 imported by maintained Sayanox `tools/` or `selfhost/` acceptance sources**, and **0 standalone/example-only modules without
 such a reference**. `./sx target test-doc-claims` recomputes both sets with Git
 and requires every file to appear in exactly one table below.
 
@@ -146,60 +146,62 @@ one-off demo is not counted as maintained standard-library acceptance (R07).
 | `stdlib/xml.sa` | basic XML reader (`xml_parse`, `xml_get`, `xml_tag`, `xml_count`, `xml_child`, `xml_attr`, `xml_text`): nested-string tree, tag paths, attribute lookup and entity decode; no namespaces, CDATA or comments | `selfhost/stdlib_xml_test.sa` |
 | `stdlib/yaml.sa` | block YAML reader (`yaml_parse`, `yaml_get`, `yaml_rows`, `yaml_cell`): indentation mappings, `-` sequences, flow maps, scalar types and JSON-like string output; no anchors, tags or multi-document streams | `selfhost/stdlib_yaml_test.sa` |
 | `stdlib/zlib.sa` | RFC 1950/1951 inflate (`zl_inflate`, `zl_zlib_inflate`) plus adler32 and hex: stored/fixed/dynamic Huffman, depth-limited decode tree, `zl_unfilter`/`zl_filter_row` scanline helpers | `selfhost/stdlib_zlib_test.sa` |
+| `stdlib/adv_calendar.sa` | leap-year, quarter, weekday/weekend and month-length helpers; the fixture pins the Gregorian leap rule (2000/1900/2024), quarters 1..4 and the month-length table | `selfhost/stdlib_adv_calendar_test.sa` |
+| `stdlib/adv_color.sa` | integer grayscale, channel inversion and brightness helpers; the fixture pins the BT.601 luma fractions, channel inversion and the max-channel brightness | `selfhost/stdlib_adv_color_test.sa` |
+| `stdlib/adv_compress.sa` | byte-list run-length encoding, decoding and ratio reporting; the fixture pins `a3b2`/`a9a3` encodings, the split-run loop, decode of odd tails and the size ratio | `selfhost/stdlib_adv_compress_test.sa` |
+| `stdlib/adv_crypto_lite.sa` | toy XOR and simple-checksum demonstrations; not cryptographic security; the fixture pins the byte XOR table, its involution and the djb2 reduction 5381 * 33 + byte mod 4294967291 | `selfhost/stdlib_adv_crypto_lite_test.sa` |
+| `stdlib/adv_encode.sa` | hexadecimal and binary-text codec helpers; the fixture pins hex 0x41/0x42, the "ff" ceiling, odd-length and non-hex refusals, and base-2 text | `selfhost/stdlib_adv_encode_test.sa` |
+| `stdlib/adv_finance.sa` | simple interest, compound growth, tax, discount and split calculations; the fixture pins simple interest, the compound multiplier, tax/discount and the exact integer split with its remainder | `selfhost/stdlib_adv_finance_test.sa` |
+| `stdlib/adv_geometry2.sa` | 2D distance, midpoint, rectangle area/perimeter and containment; the fixture pins squared distance, half-integer midpoints, rectangle area/perimeter and corner-order-independent containment | `selfhost/stdlib_adv_geometry2_test.sa` |
+| `stdlib/adv_graph_plus.sa` | packed adjacency-matrix construction, degree and bounded BFS; the fixture pins adjacency lookups, degree, BFS distances from several sources and the empty-graph refusals | `selfhost/stdlib_adv_graph_plus_test.sa` |
+| `stdlib/adv_matrix.sa` | row-major matrix indexing, sum, transpose and scaling; the fixture pins row-major `am_get`, `am_set`, sum, the 2x3 transpose and scaling | `selfhost/stdlib_adv_matrix_test.sa` |
+| `stdlib/adv_ml.sa` | small activation and numeric-list dot/sum/mean helpers; the fixture pins ReLU, the 0.01 leaky slope, dot-product truncation and mean of an empty list | `selfhost/stdlib_adv_ml_test.sa` |
+| `stdlib/adv_net_plus.sa` | lexical loopback, dotted-host and IPv4-component helpers; no sockets; the fixture pins the 0..65535 port window and the lexical loopback/dot/part-count helpers | `selfhost/stdlib_adv_net_plus_test.sa` |
+| `stdlib/adv_parse.sa` | ASCII number/alpha predicates, integer conversion and trimming; the fixture pins ASCII number/alpha predicates, `-` handling, integer conversion and whitespace trimming | `selfhost/stdlib_adv_parse_test.sa` |
+| `stdlib/adv_physics.sa` | basic kinetic/potential energy, force, momentum and pressure formulas; the fixture pins the kinetic/potential/force/momentum/pressure formulas, including the zero divisors | `selfhost/stdlib_adv_physics_test.sa` |
+| `stdlib/adv_pipeline.sa` | numeric-list map, threshold filter, sum reduction and prefix take; the fixture pins map, strict threshold filter, sum reduction and clamped prefix take | `selfhost/stdlib_adv_pipeline_test.sa` |
+| `stdlib/adv_search.sa` | byte substring index, word counting and membership; the fixture pins byte offsets, the -1 miss, the empty-pattern 0 and word counts over space/tab/LF | `selfhost/stdlib_adv_search_test.sa` |
+| `stdlib/adv_stats.sa` | numeric-list descriptive statistics, quartiles/IQR, correlation, regression, outlier and histogram helpers; distinct from acceptance-wired `statistics.sa`; the fixture pins mean/median/variance (population), mode, linearly interpolated percentiles and IQR, covariance, correlation, z-scores and a slope/intercept/r^2 regression | `selfhost/stdlib_adv_stats_test.sa` |
+| `stdlib/adv_structures.sa` | list-encoded stack, queue and related container helpers; the fixture pins copy-on-push stacks and FIFO queues, plus empty-container peeks and pops | `selfhost/stdlib_adv_structures_test.sa` |
+| `stdlib/adv_text2.sa` | ASCII slug, word-count and uppercase helpers; the fixture pins the slug mapping (runs not collapsed), word counts over four separators and ASCII upper case | `selfhost/stdlib_adv_text2_test.sa` |
+| `stdlib/adv_timex.sa` | calendar and seconds-to-H:MM:SS helpers; the fixture pins the leap table, quarters, weekend days and `at_secs_to_hms` for 0/59/3600/3661/45296/86399 | `selfhost/stdlib_adv_timex_test.sa` |
+| `stdlib/adv_validate.sa` | lexical email, phone and URL-like predicates; not deliverability or URL-security proof; the fixture pins the one-`@`-one-dot e-mail shape, the phone character set and the literal "http" prefix | `selfhost/stdlib_adv_validate_test.sa` |
+| `stdlib/ai_real.sa` | small linear/MLP gradient-descent helpers, local model serialization and optional GET dataset fetch; the fixture pins the reductions, dot product, MSE, sigmoid identity, exp/tanh/ReLU bounds and z-score normalisation | `selfhost/stdlib_ai_real_test.sa` |
+| `stdlib/blockchain_real.sa` | proof-of-work/Merkle-style ledger data helpers and local persistence; no full P2P node or blockchain-network equivalence; the fixture pins the adler32/djb2 digest pair, block index parsing, the prev-hash check, the proof-of-work prefix gate and chain line counting | `selfhost/stdlib_blockchain_real_test.sa` |
+| `stdlib/crypto_real.sa` | educational stream-encryption/HMAC/key-serialization helpers; no independent cryptographic assurance; the fixture pins the LCG bytes, the three-part digest, the MAC construction, tamper refusal, sign/verify and KDF determinism | `selfhost/stdlib_crypto_real_test.sa` |
+| `stdlib/data_analysis.sa` | numeric-list cleaning, transforms, descriptive statistics, regression and CSV/group helpers; the fixture pins the descriptive statistics, interpolated percentiles/IQR, cumulative/difference transforms, fills and clipping, outlier counting and the regression/error metrics | `selfhost/stdlib_data_analysis_test.sa` |
+| `stdlib/db_real.sa` | in-memory/packed table, CRUD/join/index calculations and local serialization; no SQL server, concurrent transaction manager or remote database; the fixture pins adler32 `db_hash`, the pipe/LF escape forms, split/line/field access, field replacement and row/column counts | `selfhost/stdlib_db_real_test.sa` |
+| `stdlib/fortress_real.sa` | caller-invoked escaping, query/path checks, security-header strings and template generation; not automatic application protection or a WAF guarantee; the fixture pins HTML escaping, tag stripping, XSS/SQLi/traversal heuristics, path joining, the CSP header, salted password verification and CSRF tokens | `selfhost/stdlib_fortress_real_test.sa` |
+| `stdlib/game_real.sa` | data-oriented ECS, physics/collision/pathfinding and save/load helpers; no realtime engine or multiplayer server; the fixture pins the entity record layout, Manhattan and squared distances, movement, clamped damage/heal, collision and inventory counts | `selfhost/stdlib_game_real_test.sa` |
+| `stdlib/guardian_real.sa` | source-pattern scanning, escaping, header and state helpers; callers must apply them, so vulnerable code is not automatically made safe; the fixture pins escaping, quote doubling, parameter binding, traversal refusal, CSRF determinism and the request-scoped helpers | `selfhost/stdlib_guardian_real_test.sa` |
+| `stdlib/hug.sa` | 103 `make` definitions in a multi-domain convenience module spanning math, text, data and utility helpers; the fixture pins number theory (gcd/lcm/factorial/fib/powmod/isqrt/primes/binomial), list and string helpers, binary search bounds and the edit distances | `selfhost/stdlib_hug_test.sa` |
+| `stdlib/ibm_quantum_real.sa` | OpenQASM 3 strings, config validation, unauthenticated GET and intended-job payload helpers; does not perform authenticated IBM POST/header job submission; the fixture pins the IAM/base/jobs/backends URLs, the service-CRN header, the 44-character key check, JSON escaping and the OpenQASM 3.0 Bell program | `selfhost/stdlib_ibm_quantum_real_test.sa` |
+| `stdlib/legal_pentest_real.sa` | consent/scope tokens, checklists, payload/report and local-file helpers for authorized testing; not legal or security certification; the fixture pins the digest pair, the CVSS severity mapping, line/field access and the ethics statement; consent tokens need files | `selfhost/stdlib_legal_pentest_real_test.sa` |
+| `stdlib/media_real.sa` | media-shaped data structures, transforms/metadata plans, catalog/player state and local persistence; not FFmpeg/media-codec parity; the fixture pins the IMG/AUD/VID record layouts and their width/height/format/duration/sample-rate/fps accessors | `selfhost/stdlib_media_real_test.sa` |
+| `stdlib/os_real.sa` | Linux `/proc` and `/etc` readers, file wrappers and optional GET calls; host/permission dependent; the fixture pins the file primitives (write/read/append/copy/move/exists/size/line count/temp files) against a scratch file; the `/proc` readers stay host-dependent and unpinned | `selfhost/stdlib_os_real_test.sa` |
+| `stdlib/pentest_real.sa` | authorized-target GET/local-file reconnaissance, payload and report helpers; not an audited exploitation or brute-force framework; the fixture pins the digest pair, the severity classifier, the word list, the XSS payload list and the ethics statement | `selfhost/stdlib_pentest_real_test.sa` |
+| `stdlib/pynuke.sa` | bounded arrays, simple table aggregates, HTML/JSON/string/file and GET wrappers; not NumPy/Pandas/Requests replacement coverage; the fixture pins array constructors, reductions, standard deviation, dot/matmul/transpose/eye/reshape/clip, JSON field access and the string helpers | `selfhost/stdlib_pynuke_test.sa` |
+| `stdlib/quantum.sa` | bounded five-qubit state-vector simulator and circuit/QFT/Grover/VQE/QML calculations; simulation only; the fixture pins complex arithmetic, the (re, im) state layout, X/H/CNOT on both qubits, Bell probabilities, measurement, <Z> and fidelity | `selfhost/stdlib_quantum_test.sa` |
+| `stdlib/spiderx.sa` | frontier, URL/robots parsing, extraction and crawl-state helpers; not Scrapy feature parity; the fixture pins URL splitting/canonicalisation, string helpers, tag stripping, title/attribute extraction, price parsing and the robots hint | `selfhost/stdlib_spiderx_test.sa` |
+| `stdlib/spiderx_fetch.sa` | thin SpiderX layer over the bounded GET-only `http_get` builtin; inherits backend/URL limits; the fixture pins the offline failure paths (empty and malformed URLs give an empty body and status 0); live fetches stay out of the byte-exact pin | `selfhost/stdlib_spiderx_fetch_test.sa` |
+| `stdlib/supreme_real.sa` | string/list-encoded models named after ownership, pointer, object and concurrency concepts; not those languages' compiler/runtime semantics; the fixture pins the bit operations, range/map/filter/reduce/zip/enumerate, Result/Option unwrapping and SIMD-style addition | `selfhost/stdlib_supreme_real_test.sa` |
+| `stdlib/vector_real.sa` | numeric embeddings, cosine/L2 search, packed local persistence and GET chunk fetching; not a hosted vector database; the fixture pins the `sh_poly` embeddings (recomputed in Python), the cosine/L2 geometry and the packed document record | `selfhost/stdlib_vector_real_test.sa` |
+| `stdlib/web_real.sa` | in-memory router/request/response/template/session helpers and local state; no HTTP socket server or production web-framework parity; the fixture pins percent-encoding, HTML escaping, trimming, the MIME table, form/cookie extraction, the router add/match pair and JSON field access | `selfhost/stdlib_web_real_test.sa` |
 
 ## Standalone and example-only modules
 
-These files have **no literal reference from maintained `.sa` sources under
-`tools/` or `selfhost/`** as checked by `test-doc-claims`. An example link below
-shows where a demonstration exists; it is not a CI/backend/security pass claim.
-Descriptions state the source-level scope and deliberately reject the earlier
-promotional labels. Wiring any module into R07 requires frozen positive and
-negative expectations, relevant backend execution, resource bounds and fresh
-guarded acceptance.
-
-| Module | Source-level scope | Example |
-| --- | --- | --- |
-| `stdlib/adv_calendar.sa` | leap-year, quarter, weekday/weekend and month-length helpers | — |
-| `stdlib/adv_color.sa` | integer grayscale, channel inversion and brightness helpers | — |
-| `stdlib/adv_compress.sa` | byte-list run-length encoding, decoding and ratio reporting | — |
-| `stdlib/adv_crypto_lite.sa` | toy XOR and simple-checksum demonstrations; not cryptographic security | — |
-| `stdlib/adv_encode.sa` | hexadecimal and binary-text codec helpers | — |
-| `stdlib/adv_finance.sa` | simple interest, compound growth, tax, discount and split calculations | — |
-| `stdlib/adv_geometry2.sa` | 2D distance, midpoint, rectangle area/perimeter and containment | — |
-| `stdlib/adv_graph_plus.sa` | packed adjacency-matrix construction, degree and bounded BFS | — |
-| `stdlib/adv_matrix.sa` | row-major matrix indexing, sum, transpose and scaling | — |
-| `stdlib/adv_ml.sa` | small activation and numeric-list dot/sum/mean helpers | — |
-| `stdlib/adv_net_plus.sa` | lexical loopback, dotted-host and IPv4-component helpers; no sockets | — |
-| `stdlib/adv_parse.sa` | ASCII number/alpha predicates, integer conversion and trimming | — |
-| `stdlib/adv_physics.sa` | basic kinetic/potential energy, force, momentum and pressure formulas | — |
-| `stdlib/adv_pipeline.sa` | numeric-list map, threshold filter, sum reduction and prefix take | — |
-| `stdlib/adv_search.sa` | byte substring index, word counting and membership | — |
-| `stdlib/adv_stats.sa` | numeric-list descriptive statistics, quartiles/IQR, correlation, regression, outlier and histogram helpers; distinct from acceptance-wired `statistics.sa` | — |
-| `stdlib/adv_structures.sa` | list-encoded stack, queue and related container helpers | — |
-| `stdlib/adv_text2.sa` | ASCII slug, word-count and uppercase helpers | — |
-| `stdlib/adv_timex.sa` | calendar and seconds-to-H:MM:SS helpers | — |
-| `stdlib/adv_validate.sa` | lexical email, phone and URL-like predicates; not deliverability or URL-security proof | — |
-| `stdlib/ai_real.sa` | small linear/MLP gradient-descent helpers, local model serialization and optional GET dataset fetch | [`ai_real_demo.sa`](../examples/ai_real_demo.sa) |
-| `stdlib/blockchain_real.sa` | proof-of-work/Merkle-style ledger data helpers and local persistence; no full P2P node or blockchain-network equivalence | [`blockchain_real_demo.sa`](../examples/blockchain_real_demo.sa) |
-| `stdlib/crypto_real.sa` | educational stream-encryption/HMAC/key-serialization helpers; no independent cryptographic assurance | [`crypto_real_demo.sa`](../examples/crypto_real_demo.sa) |
-| `stdlib/data_analysis.sa` | numeric-list cleaning, transforms, descriptive statistics, regression and CSV/group helpers | — |
-| `stdlib/db_real.sa` | in-memory/packed table, CRUD/join/index calculations and local serialization; no SQL server, concurrent transaction manager or remote database | [`db_real_demo.sa`](../examples/db_real_demo.sa) |
-| `stdlib/fortress_real.sa` | caller-invoked escaping, query/path checks, security-header strings and template generation; not automatic application protection or a WAF guarantee | — |
-| `stdlib/game_real.sa` | data-oriented ECS, physics/collision/pathfinding and save/load helpers; no realtime engine or multiplayer server | [`game_real_demo.sa`](../examples/game_real_demo.sa) |
-| `stdlib/guardian_real.sa` | source-pattern scanning, escaping, header and state helpers; callers must apply them, so vulnerable code is not automatically made safe | — |
-| `stdlib/hug.sa` | 103 `make` definitions in a multi-domain convenience module spanning math, text, data and utility helpers | [`hug_demo.sa`](../examples/hug_demo.sa) |
-| `stdlib/ibm_quantum_real.sa` | OpenQASM 3 strings, config validation, unauthenticated GET and intended-job payload helpers; does not perform authenticated IBM POST/header job submission | [`ibm_quantum_real_demo.sa`](../examples/ibm_quantum_real_demo.sa) |
-| `stdlib/legal_pentest_real.sa` | consent/scope tokens, checklists, payload/report and local-file helpers for authorized testing; not legal or security certification | — |
-| `stdlib/media_real.sa` | media-shaped data structures, transforms/metadata plans, catalog/player state and local persistence; not FFmpeg/media-codec parity | [`media_real_demo.sa`](../examples/media_real_demo.sa) |
-| `stdlib/os_real.sa` | Linux `/proc` and `/etc` readers, file wrappers and optional GET calls; host/permission dependent | [`os_real_demo.sa`](../examples/os_real_demo.sa) |
-| `stdlib/pentest_real.sa` | authorized-target GET/local-file reconnaissance, payload and report helpers; not an audited exploitation or brute-force framework | — |
-| `stdlib/pynuke.sa` | bounded arrays, simple table aggregates, HTML/JSON/string/file and GET wrappers; not NumPy/Pandas/Requests replacement coverage | [`pynuke_demo.sa`](../examples/pynuke_demo.sa) |
-| `stdlib/quantum.sa` | bounded five-qubit state-vector simulator and circuit/QFT/Grover/VQE/QML calculations; simulation only | [`quantum_demo.sa`](../examples/quantum_demo.sa) |
-| `stdlib/spiderx.sa` | frontier, URL/robots parsing, extraction and crawl-state helpers; not Scrapy feature parity | [`spiderx_demo.sa`](../examples/spiderx_demo.sa) |
-| `stdlib/spiderx_fetch.sa` | thin SpiderX layer over the bounded GET-only `http_get` builtin; inherits backend/URL limits | — |
-| `stdlib/supreme_real.sa` | string/list-encoded models named after ownership, pointer, object and concurrency concepts; not those languages' compiler/runtime semantics | [`supreme_real_demo.sa`](../examples/supreme_real_demo.sa) |
-| `stdlib/vector_real.sa` | numeric embeddings, cosine/L2 search, packed local persistence and GET chunk fetching; not a hosted vector database | [`vector_real_demo.sa`](../examples/vector_real_demo.sa) |
-| `stdlib/web_real.sa` | in-memory router/request/response/template/session helpers and local state; no HTTP socket server or production web-framework parity | [`web_real_demo.sa`](../examples/web_real_demo.sa) |
+**Empty as of 2026-12-29.** The 41 modules that used to be listed here
+(`adv_*` plus `ai_real`, `blockchain_real`, `crypto_real`, `data_analysis`,
+`db_real`, `fortress_real`, `game_real`, `guardian_real`, `hug`,
+`ibm_quantum_real`, `legal_pentest_real`, `media_real`, `os_real`,
+`pentest_real`, `pynuke`, `quantum`, `spiderx`, `spiderx_fetch`,
+`supreme_real`, `vector_real` and `web_real`) now each own a fixture that the
+new `./sx target test-stdlib-standalone` gate builds with seed-min, gen2 and
+native_aot and compares byte for byte, so they moved to the maintained table
+above. The heading stays because `test-doc-claims` requires the three sections
+to exist and to stay ordered; a future module that lands without a maintained
+reference belongs here again with `—` or an `examples/` link in the third
+column.
 
 ## Detailed module notes
 
@@ -2711,6 +2713,95 @@ default section: members written before any header, which `configparser` refuses
 with `MissingSectionHeaderError` and rule 6 reads. Both `.sa` and `.want` are
 frozen — nothing regenerates them at gate time — and `test-stdlib-next` requires
 all four backends to produce those exact bytes and to agree with each other.
+
+## The 41 former standalone modules gain three-lane fixtures (2026-12-29)
+
+All 41 modules that `test-doc-claims` used to count as standalone/example-only
+now have `selfhost/stdlib_<name>_test.sa` plus a frozen `<name>.want`, and
+`./sx target test-stdlib-standalone` builds each fixture with seed-min, gen2 and
+native_aot and requires the same bytes from all three. The fixtures share one
+small helper module, `selfhost/stdlib_fixture_lib.sa` (`fx_eq`, `fx_near`,
+`fx_str`, `fx_diff`, `fx_list`, `fx_istr`, `fx_rep`, `fx_done`).
+
+Every pin is an oracle value: textbook arithmetic (gcd, BT.601 luma, Bell
+amplitudes), a rule stated in the module header (Gregorian leap years, RLE
+counts, MIME table), an independent Python model of an in-tree digest
+(`adler32`, `sh_poly(s, 33, 5381)`, `sh_poly(s, 131, 7)`, the vector-real
+`sh_poly` embedding), or a documented invariant (XOR involution, MAC tamper
+refusal, `q_fidelity(|0>,|0>) = 1`). None of the values were copied out of a
+module's own output.
+
+Writing the fixtures exposed real defects, all fixed in this change:
+
+* **Thirteen `adv_*` modules did not compile at all.** `adv_calendar`,
+  `adv_color`, `adv_crypto_lite`, `adv_matrix`, `adv_ml`, `adv_net_plus`,
+  `adv_parse`, `adv_pipeline`, `adv_structures`, `adv_text2`, `adv_timex` and
+  `adv_validate` had been truncated mid-statement (a missing `make` header, a
+  `while` header or a trailing `give`), so `./sx native stdlib/<name>.sa`
+  refused them. They are now complete and formatted one statement per line.
+* **`%` truncates its operands, so `x - x % 1` never floors.** `9.5 % 1` is 0,
+  so the widely used `hold f = x - x % 1` idiom was a no-op. It silently broke
+  `hug_isqrt` (isqrt(144) was 11.3281), `hug_lower_bound`/`hug_upper_bound`,
+  `adv_stats`/`data_analysis` percentiles (p25 of [1,2,3,4] was 1, not 1.75),
+  their histograms, `adv_calendar`/`adv_timex` quarters, `adv_timex`
+  `at_secs_to_hms` (3661 printed `01:00:01`), `adv_finance` `af_split`,
+  `pynuke` `pk_eye` (all zeros) and the multi-qubit gates in `quantum.sa`
+  (`q_gate_x` on qubit 1 did nothing). The fixes take the modulo before the
+  division, count down with a new `*_floor` helper, or lower the odd bit first
+  (`(lo + hi - (lo + hi) % 2) / 2`).
+* **`adv_compress` `acm_rle_enc` looped forever on a run of ten or more** and
+  never split runs, because the counter update lived inside a `when` that the
+  loop could not leave. It now caps at nine (`aaaaaaaaaaaa` -> `a9a3`).
+* **`adv_graph_plus` crashed on an empty graph** (`g[0]` on `[]`); `gp_edge`,
+  `gp_set`, `gp_degree` and `gp_bfs` now return early.
+* **`pynuke pk_strip` was a stub** that returned its input ("Simplified: return
+  as-is for now") and `pk_json_get_field` appended the `"`/`,`/`}` delimiter
+  before testing it, so `{"a":5}` yielded `5}` and string values yielded `""`.
+  Both were rewritten (quoted values included).
+* **`web_real web_trim` was the same stub**, and `web_cookie_parse` delegated to
+  the `&`-terminated form parser, so `a=1; b=2` returned `1; b=2` for `a`.
+* **`data_analysis da_fill_mean` filled with the mean including the null
+  placeholder** instead of the mean of the live values that `da_drop_null`
+  keeps; `[1,0,3]` now fills with 2, not 1.3333.
+* **`guardian_real guard_path_normalize` left `./` segments in place**; only
+  `..` was refused.
+
+### What the min profile refuses, and how these modules were adapted
+
+Seed-min and gen2 share the pure-min frontend, so every module in this batch had
+to be written in the subset it accepts. Each rule below cost at least one module
+a failing stage until it was fixed; they are the checklist for the next fixture:
+
+* **Only comparisons inside parentheses.** `(a[i] - 48)` is refused
+  ("numeric operator requires numeric operands" or "unexpected ... in a
+  parenthesized expression": no arithmetic, no subscripts, no strings). The
+  arithmetic is hoisted into named locals placed *after* the guard that guards
+  them, so an `otherwise` branch still sees its variables.
+* **One statement per line.** `when c { give 1 }`, `when c { hold x = 1 }` and
+  `make f(a: num) -> num { give a + 1 }` are all rejected, as is a call whose
+  arguments span two lines. Blocks open on the header line and every `}` sits
+  alone; 300+ inline blocks and 24 continued calls in this batch were expanded.
+* **No identifier starting with `__`.** `hold __h0 = s[i] - 48` compiles into
+  nonsense (`hold __h0 = 3` then `v2 + __h0` reports "string expression"), so the
+  hoisted temporaries from the batch are named `hx0`, `hx1`, ... instead.
+* **No literal newline inside a string.** `concat(out, "` + newline + `  ")` is
+  "unterminated string" for these lanes and a broken `sx_cat` macro for gen2;
+  `"\n  "` is the spelling that survives all three.
+* **No `numstr`/`sh_istr`/`istr` builtin.** Fourteen modules used `sh_istr` and
+  three used `numstr` for their integer counters; each now defines a local
+  `<module>_istr` (same digits, same `-` sign) and `quantum`/`ibm_quantum_real`
+  add a `<module>_fstr` for the small fractional text in rotation angles and
+  probabilities, built from comparison and subtraction because `%` truncates.
+* **No `concat` nested inside a literal-first `concat`.** The emitter maps
+  `concat("lit", x)` to the two-argument `sx_cat` macro, so
+  `concat("class=\"", concat(cls, "\""))` left a bare `concat(...)` call and
+  `gcc -Werror=implicit-function-declaration` failed; the inner call is hoisted.
+* **No `+` between a number and a string-indexed byte.**
+  `s[i] + key[i % len(key)]` types the right side as a string, so `pynuke`
+  `pk_encrypt`/`pk_decrypt` normalise each byte with `- 0` first.
+
+The `os_real` fixture writes under `/tmp/sx_os_real_*`; the `/proc` and `/etc`
+readers are exercised but not pinned, because their values belong to the host.
 
 ## PBKDF2, HMAC-SHA256, AES-GCM, Bech32, JWT and RIPEMD-160 (2026-12-31)
 

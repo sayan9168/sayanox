@@ -1,0 +1,14 @@
+xor8.zero=1
+xor8.all=1
+xor8.none=1
+xor8.mid=1
+enc.key0=1
+enc.key1=1
+dec.roundtrip=1
+sum.abc=1
+sum.empty=1
+hash.empty=1
+hash.abc=1
+hash.ctrl=1
+hash.distinct=1
+adv_crypto_lite-done

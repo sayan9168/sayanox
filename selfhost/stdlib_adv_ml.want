@@ -1,0 +1,15 @@
+relu.positive=1
+relu.zero=1
+relu.negative=1
+leaky.positive=1
+leaky.negative=1
+leaky.zero=1
+dot=1
+dot.shorter-b=1
+dot.empty=1
+sum=1
+sum.empty=1
+mean=1
+mean.fraction=1
+mean.empty=1
+adv_ml-done

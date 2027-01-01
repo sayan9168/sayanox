@@ -41,9 +41,10 @@ make xq_name(index: num) -> str {
   when index == 38 { give "test-stdlib-bech32" }
   when index == 39 { give "test-stdlib-jwt" }
   when index == 40 { give "test-stdlib-ripemd160" }
+  when index == 41 { give "test-stdlib-standalone" }
   give ""
 }
-make xq_count() -> num { give 41 }
+make xq_count() -> num { give 42 }
 make xq_known(name: str) -> num {
   hold i = 0
   while i < xq_count() {
