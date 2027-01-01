@@ -1,0 +1,7 @@
+fetch.empty-url=1
+fetch.bad-url=1
+status.empty-url=1
+status.bad-url=1
+text.empty-url=1
+with-ua.empty-url=1
+spiderx_fetch-done

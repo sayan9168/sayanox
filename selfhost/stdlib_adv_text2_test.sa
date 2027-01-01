@@ -1,0 +1,22 @@
+// Self-host test: stdlib/adv_text2.sa (ASCII slugs, word counts, upper case).
+// The slug maps every non [a-z0-9] byte to "-" without collapsing runs, which
+// the repeated-separator pin makes explicit.
+use "stdlib/adv_text2.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("slug.basic", fx_str(atx_slug("Hello World"), "hello-world"))
+fails = fails + fx_rep("slug.digits", fx_str(atx_slug("A1"), "a1"))
+fails = fails + fx_rep("slug.underscore", fx_str(atx_slug("A1_b"), "a1-b"))
+fails = fails + fx_rep("slug.runs", fx_str(atx_slug("a  b"), "a--b"))
+fails = fails + fx_rep("slug.leading", fx_str(atx_slug(" Hi"), "-hi"))
+fails = fails + fx_rep("slug.empty", fx_str(atx_slug(""), ""))
+fails = fails + fx_rep("words.space", fx_eq(atx_words("one two three"), 3))
+fails = fails + fx_rep("words.tabs", fx_eq(atx_words("a" + chr(9) + "b"), 2))
+fails = fails + fx_rep("words.newline", fx_eq(atx_words("a" + chr(10) + "b"), 2))
+fails = fails + fx_rep("words.repeat", fx_eq(atx_words("  a   b  "), 2))
+fails = fails + fx_rep("words.empty", fx_eq(atx_words(""), 0))
+fails = fails + fx_rep("upper", fx_str(atx_upper("abz9"), "ABZ9"))
+fails = fails + fx_rep("upper.mixed", fx_str(atx_upper("a-B c"), "A-B C"))
+fails = fails + fx_rep("upper.already", fx_str(atx_upper("ABC"), "ABC"))
+fails = fx_done("adv_text2", fails)

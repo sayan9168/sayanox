@@ -1,0 +1,17 @@
+embed.dim=1
+embed.d0=1
+embed.d1=1
+embed.d4=1
+embed.d7=1
+embed.empty=1
+embed.deterministic=1
+norm.345=1
+norm.zero=1
+norm.empty=1
+l2.classic=1
+l2.same=1
+cosine.orthogonal=1
+cosine.parallel=1
+cosine.empty=1
+doc-pack=1
+vector_real-done

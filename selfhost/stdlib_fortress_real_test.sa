@@ -1,0 +1,31 @@
+// Self-host test: stdlib/fortress_real.sa (HTML escaping, XSS/SQLi heuristics,
+// path hardening, hashed passwords and CSRF tokens). fort_hash is the adler32 /
+// djb2 pair (Python-checked) and the SQLi patterns are quote-shaped on purpose.
+use "stdlib/fortress_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("hash.abc", fx_str(fort_hash("abc"), "38600999-193485963"))
+fails = fails + fx_rep("contains.yes", fx_eq(fort_contains("hello", "ell"), 1))
+fails = fails + fx_rep("to-lower", fx_str(fort_to_lower("ABc"), "abc"))
+fails = fails + fx_rep("escape.basic", fx_str(fort_escape_html("<a&b>"), "&lt;a&amp;b&gt;"))
+fails = fails + fx_rep("escape.clean", fx_str(fort_escape_html("plain"), "plain"))
+fails = fails + fx_rep("strip-tags", fx_str(fort_strip_tags("<b>hi</b>"), "hi"))
+fails = fails + fx_rep("xss.script", fx_eq(fort_detect_xss("<script>"), 1))
+fails = fails + fx_rep("xss.onerror", fx_eq(fort_detect_xss("x onerror=y"), 1))
+fails = fails + fx_rep("xss.clean", fx_eq(fort_detect_xss("hello"), 0))
+fails = fails + fx_rep("sanitize.xss", fx_str(fort_sanitize_xss("<script>x</script>ok"), "&lt;script&gt;x&lt;/script&gt;ok"))
+fails = fails + fx_rep("sanitize.clean", fx_str(fort_sanitize_xss("ok"), "ok"))
+fails = fails + fx_rep("sqli.quoted", fx_eq(fort_detect_sqli("' OR 1=1"), 1))
+fails = fails + fx_rep("sqli.union", fx_eq(fort_detect_sqli("UNION SELECT pw"), 1))
+fails = fails + fx_rep("sqli.clean", fx_eq(fort_detect_sqli("hello"), 0))
+fails = fails + fx_rep("traversal.detect", fx_eq(fort_detect_traversal("../../etc/passwd"), 1))
+fails = fails + fx_rep("path.traversal", fx_str(fort_secure_path("/base", "../../etc/passwd"), "[TRAVERSAL BLOCKED]"))
+fails = fails + fx_rep("path.safe", fx_str(fort_secure_path("/base", "a/b"), "/base/a/b"))
+fails = fails + fx_rep("https.yes", fx_eq(fort_is_https("https://x"), 1))
+fails = fails + fx_rep("https.no", fx_eq(fort_is_https("GET http://x"), 0))
+fails = fails + fx_rep("password.verify", fx_eq(fort_verify_password("pw", fort_hash_password("pw")), 1))
+fails = fails + fx_rep("password.reject", fx_eq(fort_verify_password("bad", fort_hash_password("pw")), 0))
+fails = fails + fx_rep("password.distinct", fx_diff(fort_hash_password("pw"), fort_hash_password("px")))
+fails = fails + fx_rep("csp.header", fx_str(fort_header_csp(), concat("Content-Security-Policy: default-src 'self'; script-src 'self'; ", "object-src 'none'; base-uri 'self'")))
+fails = fx_done("fortress_real", fails)

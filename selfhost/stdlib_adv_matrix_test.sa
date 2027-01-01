@@ -1,0 +1,20 @@
+// Self-host test: stdlib/adv_matrix.sa (row-major matrices in plain lists).
+// Pins use the 2x3 matrix [[1,2,3],[4,5,6]] flattened row-major.
+use "stdlib/adv_matrix.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+hold m = [1, 2, 3, 4, 5, 6]
+fails = fails + fx_rep("get.0,0", fx_eq(am_get(m, 3, 0, 0), 1))
+fails = fails + fx_rep("get.1,2", fx_eq(am_get(m, 3, 1, 2), 6))
+fails = fails + fx_rep("get.1,1", fx_eq(am_get(m, 3, 1, 1), 5))
+fails = fails + fx_rep("set", fx_str(fx_list(am_set([1, 2, 3, 4], 2, 1, 0, 9)), "1 2 9 4"))
+fails = fails + fx_rep("set.returns-1-based", fx_eq(am_get(am_set(m, 3, 0, 1, 7), 3, 0, 1), 7))
+fails = fails + fx_rep("sum", fx_eq(am_sum(m), 21))
+fails = fails + fx_rep("sum.empty", fx_eq(am_sum([]), 0))
+fails = fails + fx_rep("transpose", fx_str(fx_list(am_transpose(m, 2, 3)), "1 4 2 5 3 6"))
+fails = fails + fx_rep("transpose.1x4", fx_str(fx_list(am_transpose([7, 8, 9, 10], 1, 4)), "7 8 9 10"))
+fails = fails + fx_rep("scale", fx_str(fx_list(am_scale([1, 2, 3], 2)), "2 4 6"))
+fails = fails + fx_rep("scale.zero", fx_str(fx_list(am_scale([1, 2, 3], 0)), "0 0 0"))
+fails = fails + fx_rep("scale.empty", fx_eq(len(am_scale([], 5)), 0))
+fails = fx_done("adv_matrix", fails)

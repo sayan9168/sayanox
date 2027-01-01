@@ -16,13 +16,17 @@ make sx_fetch_with_ua(url: str, ua: str) -> str {
 
 make sx_fetch_status(url: str) -> num {
   hold body = sx_fetch(url)
-  when len(body) == 0 { give 0 }
+  when len(body) == 0 {
+    give 0
+  }
   give 200
 }
 
 make sx_fetch_text(url: str) -> str {
   hold body = sx_fetch(url)
-  when len(body) == 0 { give "" }
+  when len(body) == 0 {
+    give ""
+  }
   give sx_text(body)
 }
 
@@ -30,11 +34,17 @@ make sx_crawl_fetch(sp: str) -> str {
   // gen2 version that actually fetches one page then pipelines
   hold popped = sx_spider_pop(sp)
   hold url = sx_spider_pop_url(popped)
-  when len(url) == 0 { give sp }
+  when len(url) == 0 {
+    give sp
+  }
   hold newsp = sx_spider_pop_sp(popped)
-  when sx_robots_allow(url) == 0 { give newsp }
+  when sx_robots_allow(url) == 0 {
+    give newsp
+  }
   hold html = sx_fetch(url)
-  when len(html) == 0 { give newsp }
+  when len(html) == 0 {
+    give newsp
+  }
   hold item = sx_item_new(url, html)
   hold newsp2 = sx_spider_store(newsp, item)
   hold links = sx_item_links(item)

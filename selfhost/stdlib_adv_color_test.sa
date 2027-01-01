@@ -1,0 +1,21 @@
+// Self-host test: stdlib/adv_color.sa (8-bit RGB helpers).
+// Luma pins were computed from the BT.601 weights 299 / 587 / 114 over 1000;
+// the division is real-valued, so they carry the exact fractions.
+use "stdlib/adv_color.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("gray.white", fx_eq(aco_gray(255, 255, 255), 255))
+fails = fails + fx_rep("gray.black", fx_eq(aco_gray(0, 0, 0), 0))
+fails = fails + fx_rep("gray.red", fx_near(aco_gray(255, 0, 0), 76.245, 0.0001))
+fails = fails + fx_rep("gray.green", fx_near(aco_gray(0, 255, 0), 149.685, 0.0001))
+fails = fails + fx_rep("gray.blue", fx_near(aco_gray(0, 0, 255), 29.07, 0.0001))
+fails = fails + fx_rep("gray.mixed", fx_near(aco_gray(10, 20, 30), 18.15, 0.0001))
+fails = fails + fx_rep("invert.one", fx_str(fx_list(aco_invert(10, 20, 30)), "245 235 225"))
+fails = fails + fx_rep("invert.two", fx_str(fx_list(aco_invert(0, 255, 128)), "255 0 127"))
+fails = fails + fx_rep("brightness.red", fx_eq(aco_brightness(200, 10, 30), 200))
+fails = fails + fx_rep("brightness.blue", fx_eq(aco_brightness(10, 20, 30), 30))
+fails = fails + fx_rep("is_gray.yes", fx_eq(aco_is_gray(7, 7, 7), 1))
+fails = fails + fx_rep("is_gray.no", fx_eq(aco_is_gray(7, 7, 8), 0))
+fails = fails + fx_rep("is_gray.spread", fx_eq(aco_is_gray(1, 2, 3), 0))
+fails = fx_done("adv_color", fails)

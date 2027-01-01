@@ -1,0 +1,32 @@
+// Self-host test: stdlib/db_real.sa (the pipe-delimited table layer).
+// db_hash is adler32 (Python-checked: adler32("abc") = 38600999), rows are
+// "a|b|c" and tables are newline separated, so the pins are hand-checked
+// offsets into those strings.
+use "stdlib/db_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("hash.abc", fx_str(db_hash("abc"), "38600999"))
+fails = fails + fx_rep("hash.empty", fx_str(db_hash(""), "1"))
+fails = fails + fx_rep("contains.yes", fx_eq(db_contains("hello", "ell"), 1))
+fails = fails + fx_rep("contains.no", fx_eq(db_contains("hello", "xyz"), 0))
+fails = fails + fx_rep("starts.yes", fx_eq(db_starts_with("hello", "he"), 1))
+fails = fails + fx_rep("starts.no", fx_eq(db_starts_with("hello", "el"), 0))
+fails = fails + fx_rep("is-num.yes", fx_eq(db_is_num("123"), 1))
+fails = fails + fx_rep("is-num.no", fx_eq(db_is_num("12a"), 0))
+fails = fails + fx_rep("to-num", fx_eq(db_str_to_num("42"), 42))
+fails = fails + fx_rep("to-num.negative", fx_eq(db_str_to_num("-7"), -7))
+fails = fails + fx_rep("escape.pipe", fx_str(db_escape("a|b"), "a\\|b"))
+fails = fails + fx_rep("escape.newline", fx_str(db_escape("a\nb"), "a\\nb"))
+fails = fails + fx_rep("escape.clean", fx_str(db_escape("ab"), "ab"))
+fails = fails + fx_rep("lines", fx_eq(db_split_lines("a\nb"), 2))
+fails = fails + fx_rep("lines.one", fx_eq(db_split_lines("a"), 1))
+fails = fails + fx_rep("get-line", fx_str(db_get_line("a\nb", 1), "b"))
+fails = fails + fx_rep("get-field.mid", fx_str(db_get_field("a|b|c", 1), "b"))
+fails = fails + fx_rep("get-field.first", fx_str(db_get_field("a|b|c", 0), "a"))
+fails = fails + fx_rep("get-field.last", fx_str(db_get_field("a|b|c", 2), "c"))
+fails = fails + fx_rep("set-field", fx_str(db_set_field("a|b", 0, "z"), "z|b"))
+fails = fails + fx_rep("set-field.tail", fx_str(db_set_field("a|b", 1, "z"), "a|z"))
+fails = fails + fx_rep("row-count", fx_eq(db_row_count("a\nb"), 2))
+fails = fails + fx_rep("col-count", fx_eq(db_col_count("a|b|c"), 3))
+fails = fx_done("db_real", fails)

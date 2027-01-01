@@ -1,0 +1,15 @@
+interest=1
+interest.zero=1
+compound.two-years=1
+compound.one-year=1
+compound.zero-periods=1
+tax=1
+tax.zero=1
+discount=1
+discount.none=1
+split.exact=1
+split.remainder=1
+split.sum-back=1
+split.more-parts=1
+split.zero-parts=1
+adv_finance-done

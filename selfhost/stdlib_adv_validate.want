@@ -1,0 +1,15 @@
+email.ok=1
+email.no-at=1
+email.two-at=1
+email.no-dot=1
+email.empty=1
+phone.intl=1
+phone.plain=1
+phone.short=1
+phone.letter=1
+phone.paren=1
+url.http=1
+url.https-prefix=1
+url.short=1
+url.other=1
+adv_validate-done

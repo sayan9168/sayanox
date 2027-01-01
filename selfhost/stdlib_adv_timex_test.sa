@@ -1,0 +1,27 @@
+// Self-host test: stdlib/adv_timex.sa (leap years, quarters, and HH:MM:SS).
+// Clock pins are the classic 3661 -> 01:01:01 and 45296 -> 12:34:56 pairs.
+use "stdlib/adv_timex.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("leap.2024", fx_eq(at_leap(2024), 1))
+fails = fails + fx_rep("leap.1900", fx_eq(at_leap(1900), 0))
+fails = fails + fx_rep("leap.2000", fx_eq(at_leap(2000), 1))
+fails = fails + fx_rep("days.feb.leap", fx_eq(at_days(2024, 2), 29))
+fails = fails + fx_rep("days.feb.2100", fx_eq(at_days(2100, 2), 28))
+fails = fails + fx_rep("days.june", fx_eq(at_days(2024, 6), 30))
+fails = fails + fx_rep("days.july", fx_eq(at_days(2024, 7), 31))
+fails = fails + fx_rep("quarter.1", fx_eq(at_quarter(1), 1))
+fails = fails + fx_rep("quarter.4", fx_eq(at_quarter(4), 2))
+fails = fails + fx_rep("quarter.7", fx_eq(at_quarter(7), 3))
+fails = fails + fx_rep("quarter.12", fx_eq(at_quarter(12), 4))
+fails = fails + fx_rep("weekend.sunday", fx_eq(at_weekend(0), 1))
+fails = fails + fx_rep("weekend.saturday", fx_eq(at_weekend(6), 1))
+fails = fails + fx_rep("weekend.tuesday", fx_eq(at_weekend(2), 0))
+fails = fails + fx_rep("hms.zero", fx_str(at_secs_to_hms(0), "00:00:00"))
+fails = fails + fx_rep("hms.minute", fx_str(at_secs_to_hms(59), "00:00:59"))
+fails = fails + fx_rep("hms.hour", fx_str(at_secs_to_hms(3600), "01:00:00"))
+fails = fails + fx_rep("hms.classic", fx_str(at_secs_to_hms(3661), "01:01:01"))
+fails = fails + fx_rep("hms.noon", fx_str(at_secs_to_hms(45296), "12:34:56"))
+fails = fails + fx_rep("hms.last-second", fx_str(at_secs_to_hms(86399), "23:59:59"))
+fails = fx_done("adv_timex", fails)

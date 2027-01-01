@@ -1,0 +1,17 @@
+sum=1
+mean=1
+dot=1
+mse=1
+sigmoid.zero=1
+sigmoid.symmetric=1
+exp.zero=1
+relu.negative=1
+relu.positive=1
+relu-deriv.positive=1
+relu-deriv.negative=1
+tanh.zero=1
+tanh.saturates=1
+set-at=1
+normalize.top=1
+normalize.centre=1
+ai_real-done

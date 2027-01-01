@@ -1,0 +1,30 @@
+// Self-host test: stdlib/game_real.sa (entities, movement, damage and physics).
+// An entity packs as id|x|y|vx|vy|hp|kind|state, so the pins below read back
+// the fields the header documents; game_dist is Manhattan by design.
+use "stdlib/game_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold hero = game_entity_new(1, 10, 20, "hero")
+hold fails = 0
+fails = fails + fx_rep("dist2.345", fx_eq(game_dist2(0, 0, 3, 4), 25))
+fails = fails + fx_rep("dist.manhattan", fx_eq(game_dist(0, 0, 3, 4), 7))
+fails = fails + fx_rep("abs", fx_eq(game_abs(-5), 5))
+fails = fails + fx_rep("entity.pack", fx_str(hero, "1|10|20|0|0|100|hero|alive"))
+fails = fails + fx_rep("entity.id", fx_eq(game_entity_id(hero), 1))
+fails = fails + fx_rep("entity.x", fx_eq(game_entity_x(hero), 10))
+fails = fails + fx_rep("entity.y", fx_eq(game_entity_y(hero), 20))
+fails = fails + fx_rep("entity.hp", fx_eq(game_entity_hp(hero), 100))
+fails = fails + fx_rep("entity.alive", fx_eq(game_entity_alive(hero), 1))
+fails = fails + fx_rep("move.x", fx_eq(game_entity_x(game_entity_move(hero, 3, 4)), 13))
+fails = fails + fx_rep("move.y", fx_eq(game_entity_y(game_entity_move(hero, 3, 4)), 24))
+fails = fails + fx_rep("damage.hp", fx_eq(game_entity_hp(game_entity_damage(hero, 30)), 70))
+fails = fails + fx_rep("damage.floor", fx_eq(game_entity_hp(game_entity_damage(hero, 300)), 0))
+fails = fails + fx_rep("damage.alive", fx_eq(game_entity_alive(game_entity_damage(hero, 300)), 0))
+fails = fails + fx_rep("heal", fx_eq(game_entity_hp(game_entity_heal(game_entity_damage(hero, 30), 10)), 80))
+fails = fails + fx_rep("collide.same-spot", fx_eq(game_physics_collide(game_entity_new(1, 0, 0, "a"), game_entity_new(2, 0, 0, "b")), 1))
+fails = fails + fx_rep("collide.far", fx_eq(game_physics_collide(game_entity_new(1, 0, 0, "a"), game_entity_new(2, 900, 900, "b")), 0))
+fails = fails + fx_rep("inventory.count", fx_eq(game_inv_count(game_inv_add(game_inv_add(game_inv_new(), "sword"), "shield")), 2))
+fails = fails + fx_rep("inventory.has", fx_eq(game_inv_has(game_inv_add(game_inv_new(), "sword"), "sword"), 1))
+fails = fails + fx_rep("inventory.empty", fx_eq(game_inv_count(game_inv_new()), 0))
+fails = fails + fx_rep("score.add", fx_eq(game_score_add(10, 5), 15))
+fails = fx_done("game_real", fails)

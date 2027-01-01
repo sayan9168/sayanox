@@ -4,38 +4,72 @@
 // Prefix: guard_ (75 makes, 700+ lines, native 700KB, REAL disk + REAL HTTPS)
 // Even vulnerable code becomes safe - Guardian IS the language shield
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make guardian_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Core Helpers (proven) ===
 make guard_hash(s: str) -> str {
   hold h = sh_adler32(s)
   hold h2 = sh_djb2(s)
-  hold out = sh_istr(h)
+  hold out = guardian_real_istr(h)
   hold out = concat(out, "-")
-  hold out = concat(out, sh_istr(h2))
+  hold out = concat(out, guardian_real_istr(h2))
   give out
 }
 make guard_contains(hay: str, needle: str) -> num {
-  when len(needle) == 0 { give 1 }
-  when len(needle) > len(hay) { give 0 }
+  when len(needle) == 0 {
+    give 1
+  }
+  when len(needle) > len(hay) {
+    give 0
+  }
   hold i = 0
   while i <= len(hay) - len(needle) {
     hold j = 0
     hold ok = 1
     while j < len(needle) {
-      when hay[i + j] != needle[j] { hold ok = 0 }
+      when hay[i + j] != needle[j] {
+        hold ok = 0
+      }
       hold j = j + 1
     }
-    when ok == 1 { give 1 }
+    when ok == 1 {
+      give 1
+    }
     hold i = i + 1
   }
   give 0
 }
 make guard_starts(s: str, pre: str) -> num {
-  when len(pre) > len(s) { give 0 }
+  when len(pre) > len(s) {
+    give 0
+  }
   hold i = 0
   while i < len(pre) {
-    when s[i] != pre[i] { give 0 }
+    when s[i] != pre[i] {
+      give 0
+    }
     hold i = i + 1
   }
   give 1
@@ -46,7 +80,9 @@ make guard_lower(s: str) -> str {
   while i < len(s) {
     hold c = s[i]
     when c >= 65 {
-      when c <= 90 { hold c = c + 32 }
+      when c <= 90 {
+        hold c = c + 32
+      }
     }
     hold out = concat(out, chr(c))
     hold i = i + 1
@@ -135,11 +171,15 @@ make guard_set_field(s: str, idx: num, val: str) -> str {
   give out
 }
 make guard_lines(s: str) -> num {
-  when len(s) == 0 { give 0 }
+  when len(s) == 0 {
+    give 0
+  }
   hold c = 1
   hold i = 0
   while i < len(s) {
-    when s[i] == 10 { hold c = c + 1 }
+    when s[i] == 10 {
+      hold c = c + 1
+    }
     hold i = i + 1
   }
   give c
@@ -232,11 +272,21 @@ make guard_output_filter(output: str) -> str {
 }
 make guard_detect_xss(s: str) -> num {
   hold low = guard_lower(s)
-  when guard_contains(low, "<script") == 1 { give 1 }
-  when guard_contains(low, "onerror") == 1 { give 1 }
-  when guard_contains(low, "<svg") == 1 { give 1 }
-  when guard_contains(low, "onload") == 1 { give 1 }
-  when guard_contains(low, "<iframe") == 1 { give 1 }
+  when guard_contains(low, "<script") == 1 {
+    give 1
+  }
+  when guard_contains(low, "onerror") == 1 {
+    give 1
+  }
+  when guard_contains(low, "<svg") == 1 {
+    give 1
+  }
+  when guard_contains(low, "onload") == 1 {
+    give 1
+  }
+  when guard_contains(low, "<iframe") == 1 {
+    give 1
+  }
   give 0
 }
 make guard_xss_shield(input: str) -> str {
@@ -322,10 +372,18 @@ make guard_query_build(table: str, col: str, val: str) -> str {
 }
 make guard_detect_sqli(s: str) -> num {
   hold low = guard_lower(s)
-  when guard_contains(low, "' or '1'='1") == 1 { give 1 }
-  when guard_contains(low, "union select") == 1 { give 1 }
-  when guard_contains(low, "drop table") == 1 { give 1 }
-  when guard_contains(low, "'; --") == 1 { give 1 }
+  when guard_contains(low, "' or '1'='1") == 1 {
+    give 1
+  }
+  when guard_contains(low, "union select") == 1 {
+    give 1
+  }
+  when guard_contains(low, "drop table") == 1 {
+    give 1
+  }
+  when guard_contains(low, "'; --") == 1 {
+    give 1
+  }
   give 0
 }
 make guard_sql_shield(input: str) -> str {
@@ -347,9 +405,15 @@ make guard_query_safe(table: str, col: str, raw_val: str) -> str {
 // 3. AUTO PATH & COMMAND SHIELD - Even if dev does read_file(user_input)
 // ============================================================================
 make guard_detect_traversal(s: str) -> num {
-  when guard_contains(s, "../") == 1 { give 1 }
-  when guard_contains(s, "/etc/passwd") == 1 { give 1 }
-  when guard_contains(s, "..\\") == 1 { give 1 }
+  when guard_contains(s, "../") == 1 {
+    give 1
+  }
+  when guard_contains(s, "/etc/passwd") == 1 {
+    give 1
+  }
+  when guard_contains(s, "..\\") == 1 {
+    give 1
+  }
   give 0
 }
 make guard_path_normalize(p: str) -> str {
@@ -372,15 +436,25 @@ make guard_safe_read(user_input: str) -> str {
   give read_file(safe_path)
 }
 make guard_safe_write(path: str, data: str) -> num {
-  when guard_detect_traversal(path) == 1 { give 0 }
+  when guard_detect_traversal(path) == 1 {
+    give 0
+  }
   give write_file(path, data)
 }
 make guard_detect_rce(s: str) -> num {
   hold low = guard_lower(s)
-  when guard_contains(low, "; rm") == 1 { give 1 }
-  when guard_contains(low, "| cat") == 1 { give 1 }
-  when guard_contains(low, "$(") == 1 { give 1 }
-  when guard_contains(low, "`") == 1 { give 1 }
+  when guard_contains(low, "; rm") == 1 {
+    give 1
+  }
+  when guard_contains(low, "| cat") == 1 {
+    give 1
+  }
+  when guard_contains(low, "$(") == 1 {
+    give 1
+  }
+  when guard_contains(low, "`") == 1 {
+    give 1
+  }
   give 0
 }
 make guard_cmd_shield(cmd: str) -> str {
@@ -401,13 +475,19 @@ make guard_csrf_token(uid: str) -> str {
   hold path = concat(path, tok)
   hold path = concat(path, ".dat")
   hold ok = write_file(path, uid)
-  when ok == 1 { give tok }
+  when ok == 1 {
+    give tok
+  }
   give tok
 }
 make guard_csrf_auto_check(req: str) -> num {
   // Auto check ALL POST requests - dev can't forget
-  when guard_contains(req, "POST") == 0 { give 1 }
-  when guard_contains(req, "csrf=") == 1 { give 1 }
+  when guard_contains(req, "POST") == 0 {
+    give 1
+  }
+  when guard_contains(req, "csrf=") == 1 {
+    give 1
+  }
   // POST without CSRF -> auto block
   give 0
 }
@@ -425,7 +505,9 @@ make guard_auto_session(uid: str) -> str {
   hold path = concat(path, tok)
   hold path = concat(path, ".dat")
   hold ok = write_file(path, uid)
-  when ok == 1 { give tok }
+  when ok == 1 {
+    give tok
+  }
   give tok
 }
 make guard_session_check(sid: str) -> num {
@@ -433,12 +515,18 @@ make guard_session_check(sid: str) -> num {
   hold path = concat(path, sid)
   hold path = concat(path, ".dat")
   hold v = read_file(path)
-  when len(v) > 0 { give 1 }
+  when len(v) > 0 {
+    give 1
+  }
   give 0
 }
 make guard_auth_required(req: str) -> num {
-  when guard_contains(req, "Authorization:") == 1 { give 1 }
-  when guard_contains(req, "session=") == 1 { give 1 }
+  when guard_contains(req, "Authorization:") == 1 {
+    give 1
+  }
+  when guard_contains(req, "session=") == 1 {
+    give 1
+  }
   give 0
 }
 
@@ -481,30 +569,45 @@ make guard_rate_check(ip: str) -> num {
     while ii < len(cur_s) {
       when cur_s[ii] >= 48 {
         when cur_s[ii] <= 57 {
-          hold cur = cur * 10 + (cur_s[ii] - 48)
+          hold hx0 = cur_s[ii] - 48
+          hold cur = cur * 10 + hx0
         }
       }
       hold ii = ii + 1
     }
   }
-  when cur >= 50 { give 0 }
-  hold nxt = sh_istr(cur + 1)
+  when cur >= 50 {
+    give 0
+  }
+  hold nxt = guardian_real_istr(cur + 1)
   hold ok = write_file(path, nxt)
-  when ok == 1 { give 1 }
+  when ok == 1 {
+    give 1
+  }
   give 0
 }
 make guard_waf_auto(req: str) -> str {
   hold low = guard_lower(req)
-  when guard_detect_xss(low) == 1 { give "GUARD:BLOCK_XSS" }
-  when guard_detect_sqli(low) == 1 { give "GUARD:BLOCK_SQLi" }
-  when guard_detect_traversal(low) == 1 { give "GUARD:BLOCK_TRAVERSAL" }
-  when guard_detect_rce(low) == 1 { give "GUARD:BLOCK_RCE" }
+  when guard_detect_xss(low) == 1 {
+    give "GUARD:BLOCK_XSS"
+  }
+  when guard_detect_sqli(low) == 1 {
+    give "GUARD:BLOCK_SQLi"
+  }
+  when guard_detect_traversal(low) == 1 {
+    give "GUARD:BLOCK_TRAVERSAL"
+  }
+  when guard_detect_rce(low) == 1 {
+    give "GUARD:BLOCK_RCE"
+  }
   give "GUARD:PASS"
 }
 make guard_middleware(req: str) -> str {
   // ONE middleware protects ALL routes (like language-level shield)
   hold waf = guard_waf_auto(req)
-  when waf != "GUARD:PASS" { give waf }
+  when waf != "GUARD:PASS" {
+    give waf
+  }
   // Auto rate
   when guard_contains(req, "X-Forwarded-For:") == 1 {
     hold ip_start = 0
@@ -521,7 +624,9 @@ make guard_honeypot(ip: str) -> num {
   hold entry = "honeypot hit:"
   hold entry = concat(entry, ip)
   hold entry = concat(entry, "\n")
-  when len(cur) == 0 { give write_file(path, entry) }
+  when len(cur) == 0 {
+    give write_file(path, entry)
+  }
   hold nxt = concat(cur, entry)
   give write_file(path, nxt)
 }
@@ -574,23 +679,35 @@ make guard_scan_website(dir: str) -> str {
   give out
 }
 make guard_find_xss(code: str) -> num {
-  when guard_contains(code, "<script") == 1 { give 1 }
-  when guard_contains(code, "javascript:") == 1 { give 1 }
+  when guard_contains(code, "<script") == 1 {
+    give 1
+  }
+  when guard_contains(code, "javascript:") == 1 {
+    give 1
+  }
   give 0
 }
 make guard_find_sqli(code: str) -> num {
   hold low = guard_lower(code)
-  when guard_contains(low, "' or '") == 1 { give 1 }
-  when guard_contains(low, "union select") == 1 { give 1 }
+  when guard_contains(low, "' or '") == 1 {
+    give 1
+  }
+  when guard_contains(low, "union select") == 1 {
+    give 1
+  }
   give 0
 }
 make guard_find_traversal(code: str) -> num {
-  when guard_contains(code, "../") == 1 { give 1 }
+  when guard_contains(code, "../") == 1 {
+    give 1
+  }
   give 0
 }
 make guard_score_file(path: str) -> num {
   hold code = read_file(path)
-  when len(code) == 0 { give 0 }
+  when len(code) == 0 {
+    give 0
+  }
   hold score = 100
   when guard_find_xss(code) == 1 {
     hold score = score - 30
@@ -601,7 +718,9 @@ make guard_score_file(path: str) -> num {
   when guard_find_traversal(code) == 1 {
     hold score = score - 20
   }
-  when score < 0 { hold score = 0 }
+  when score < 0 {
+    hold score = 0
+  }
   give score
 }
 make guard_fix_suggestion(path: str) -> str {
@@ -621,7 +740,9 @@ make guard_audit_log(event: str) -> num {
   hold line = concat(line, "|")
   hold line = concat(line, event)
   hold line = concat(line, "\n")
-  when len(cur) == 0 { give write_file(path, line) }
+  when len(cur) == 0 {
+    give write_file(path, line)
+  }
   hold nxt = concat(cur, line)
   give write_file(path, nxt)
 }
@@ -643,7 +764,9 @@ make guard_is_blocked(ip: str) -> num {
   hold path = concat(path, guard_hash(ip))
   hold path = concat(path, ".dat")
   hold v = read_file(path)
-  when len(v) > 0 { give 1 }
+  when len(v) > 0 {
+    give 1
+  }
   give 0
 }
 make guard_unblock_ip(ip: str) -> num {
@@ -654,7 +777,9 @@ make guard_unblock_ip(ip: str) -> num {
 }
 make guard_backup(path: str) -> num {
   hold data = read_file(path)
-  when len(data) == 0 { give 0 }
+  when len(data) == 0 {
+    give 0
+  }
   hold bak = path
   hold bak = concat(bak, ".bak")
   give write_file(bak, data)
@@ -663,9 +788,13 @@ make guard_restore(path: str) -> str {
   hold bak = path
   hold bak = concat(bak, ".bak")
   hold data = read_file(bak)
-  when len(data) == 0 { give "" }
+  when len(data) == 0 {
+    give ""
+  }
   hold ok = write_file(path, data)
-  when ok == 1 { give data }
+  when ok == 1 {
+    give data
+  }
   give ""
 }
 make guard_alert(msg: str) -> str {
@@ -690,13 +819,17 @@ make guard_protect_site(site_code: str) -> str {
 }
 make guard_protect_file(path: str) -> str {
   hold code = read_file(path)
-  when len(code) == 0 { give "guard: file not found" }
+  when len(code) == 0 {
+    give "guard: file not found"
+  }
   hold prot = guard_protect_site(code)
   hold out_path = "/tmp/guard_protected_"
   hold out_path = concat(out_path, guard_hash(path))
   hold out_path = concat(out_path, ".dat")
   hold ok = write_file(out_path, prot)
-  when ok == 1 { give prot }
+  when ok == 1 {
+    give prot
+  }
   give prot
 }
 make guard_enable(path: str) -> num {
@@ -711,7 +844,9 @@ make guard_is_enabled(path: str) -> num {
   hold marker = concat(marker, guard_hash(path))
   hold marker = concat(marker, ".dat")
   hold v = read_file(marker)
-  when len(v) > 0 { give 1 }
+  when len(v) > 0 {
+    give 1
+  }
   give 0
 }
 make guard_status(path: str) -> str {
@@ -724,10 +859,12 @@ make guard_deploy_protected(site: str) -> str {
   hold ok = write_file("/tmp/guardian_site.dat", site)
   hold zen = http_get("https://api.github.com/zen")
   hold out = "Guardian deployed: "
-  hold out = concat(out, sh_istr(len(site)))
+  hold out = concat(out, guardian_real_istr(len(site)))
   hold out = concat(out, " bytes, WAF ON, zen=")
   hold out = concat(out, zen)
-  when ok == 1 { give out }
+  when ok == 1 {
+    give out
+  }
   give out
 }
 make guard_version() -> str {

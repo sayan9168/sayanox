@@ -1,0 +1,14 @@
+// Self-host test: stdlib/spiderx_fetch.sa (the thin HTTP layer used by the
+// crawler). Only the failure paths are byte-exact without a network: an empty
+// URL and a malformed URL both yield an empty body and status 0.
+use "stdlib/spiderx_fetch.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("fetch.empty-url", fx_str(sx_fetch(""), ""))
+fails = fails + fx_rep("fetch.bad-url", fx_str(sx_fetch("not-a-url"), ""))
+fails = fails + fx_rep("status.empty-url", fx_eq(sx_fetch_status(""), 0))
+fails = fails + fx_rep("status.bad-url", fx_eq(sx_fetch_status("not-a-url"), 0))
+fails = fails + fx_rep("text.empty-url", fx_str(sx_fetch_text(""), ""))
+fails = fails + fx_rep("with-ua.empty-url", fx_str(sx_fetch_with_ua("", "ua"), ""))
+fails = fx_done("spiderx_fetch", fails)

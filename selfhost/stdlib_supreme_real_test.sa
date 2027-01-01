@@ -1,0 +1,29 @@
+// Self-host test: stdlib/supreme_real.sa (bit twiddling, higher-order list
+// helpers and the Result/Option wrappers). Pins are plain arithmetic:
+// 12 & 10 = 8, 12 | 10 = 14, 12 ^ 10 = 6, 1 << 4 = 16, 16 >> 2 = 4.
+use "stdlib/supreme_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("hash.abc", fx_str(sup_hash("abc"), "38600999"))
+fails = fails + fx_rep("abs", fx_eq(sup_abs(-5), 5))
+fails = fails + fx_rep("bit.and", fx_eq(sup_bit_and(12, 10), 8))
+fails = fails + fx_rep("bit.or", fx_eq(sup_bit_or(12, 10), 14))
+fails = fails + fx_rep("bit.xor", fx_eq(sup_bit_xor(12, 10), 6))
+fails = fails + fx_rep("bit.shl", fx_eq(sup_bit_shl(1, 4), 16))
+fails = fails + fx_rep("bit.shr", fx_eq(sup_bit_shr(16, 2), 4))
+fails = fails + fx_rep("range", fx_str(fx_list(sup_range(1, 5)), "1 2 3 4"))
+fails = fails + fx_rep("map", fx_str(fx_list(sup_map(sup_range(1, 4), 2)), "2 4 6"))
+fails = fails + fx_rep("reduce", fx_eq(sup_reduce(sup_range(1, 4)), 6))
+fails = fails + fx_rep("filter", fx_str(fx_list(sup_filter(sup_range(1, 6), 3)), "4 5"))
+fails = fails + fx_rep("zip", fx_str(fx_list(sup_zip([1, 2], [3, 4])), "1 3 2 4"))
+fails = fails + fx_rep("enumerate", fx_str(sup_enumerate([5, 6]), "0:5,1:6"))
+fails = fails + fx_rep("iter-sum", fx_eq(sup_iter_sum([1, 2, 3]), 6))
+fails = fails + fx_rep("result.ok", fx_str(sup_result_unwrap(sup_result_ok("v")), "v"))
+fails = fails + fx_rep("result.is-ok", fx_eq(sup_result_is_ok(sup_result_ok("v")), 1))
+fails = fails + fx_rep("result.is-err", fx_eq(sup_result_is_ok(sup_result_err("e")), 0))
+fails = fails + fx_rep("option.some", fx_str(sup_option_unwrap(sup_option_some("v")), "v"))
+fails = fails + fx_rep("option.is-some", fx_eq(sup_option_is_some(sup_option_some("v")), 1))
+fails = fails + fx_rep("option.none", fx_eq(sup_option_is_some(sup_option_none()), 0))
+fails = fails + fx_rep("simd.add", fx_str(fx_list(sup_simd_add([1, 2], [3, 4])), "4 6"))
+fails = fx_done("supreme_real", fails)

@@ -1,33 +1,138 @@
-// stdlib/adv_parse.sa -- Parser Lite (pure Sayanox, no C)
+// stdlib/adv_parse.sa -- character-class parsers over ASCII strings (pure
+// Sayanox, no C). Nothing here is Unicode aware: `ap_is_alpha` accepts only
+// A-Z and a-z and `ap_trim` only strips space, tab, CR and LF.
 make ap_is_number(s: str) -> num {
-  when len(s)==0{give 0}
-  hold i=0
-  when sx_index(s,0)==45{ hold i=1 when len(s)==1{give 0} }
-  while i<len(s){ hold c=sx_index(s,i) when c<48{give 0} when c>57{give 0} hold i=i+1 }
+  when len(s) == 0 {
+    give 0
+  }
+  hold i = 0
+  when sx_index(s, 0) == 45 {
+    i = 1
+    when len(s) == 1 {
+      give 0
+    }
+  }
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 48 {
+      give 0
+    }
+    when c > 57 {
+      give 0
+    }
+    i = i + 1
+  }
   give 1
 }
+
+// Integer value of a decimal string, 0 when `ap_is_number` rejects it.
 make ap_to_int(s: str) -> num {
-  when ap_is_number(s)==0{give 0}
-  hold neg=0
-  hold i=0
-  when sx_index(s,0)==45{ hold neg=1 hold i=1 }
-  hold v=0
-  while i<len(s){ hold v=v*10+sx_index(s,i)-48 hold i=i+1 }
-  when neg==1{ hold v=0-v }
+  when ap_is_number(s) == 0 {
+    give 0
+  }
+  hold neg = 0
+  hold i = 0
+  when sx_index(s, 0) == 45 {
+    neg = 1
+    i = 1
+  }
+  hold v = 0
+  while i < len(s) {
+    v = v * 10 + sx_index(s, i) - 48
+    i = i + 1
+  }
+  when neg == 1 {
+    v = 0 - v
+  }
   give v
 }
+
+// 1 when every character is an ASCII letter.
 make ap_is_alpha(s: str) -> num {
-  when len(s)==0{give 0}
-  hold i=0
-  while i<len(s){ hold c=sx_index(s,i) when c<65{give 0} when c>122{give 0} hold i=i+1 }
+  when len(s) == 0 {
+    give 0
+  }
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 65 {
+      give 0
+    }
+    when c > 122 {
+      give 0
+    }
+    when c > 90 {
+      when c < 97 {
+        give 0
+      }
+    }
+    i = i + 1
+  }
   give 1
 }
+
+// Strip leading and trailing whitespace; an all-blank string gives "".
 make ap_trim(s: str) -> str {
-  hold n=len(s)
-  hold lo=0
-  while lo<n{
-    hold c=sx_index(s,lo)
-    when c==32{ hold lo=lo+1 } otherwise{ when c==9{ hold lo=lo+1 } otherwise{ when c==10{ hold lo=lo+1 } otherwise{ when c==13{ hold lo=lo+1 } otherwise{ hold hi=n-1 while hi>=lo{ hold c2=sx_index(s,hi) when c2==32{ hold hi=hi-1 } otherwise{ when c2==9{ hold hi=hi-1 } otherwise{ when c2==10{ hold hi=hi-1 } otherwise{ when c2==13{ hold hi=hi-1 } otherwise{ hold out="" hold k=lo while k<=hi{hold out=concat(out,chr(sx_index(s,k))) hold k=k+1} give out } } } } } }
+  hold n = len(s)
+  hold lo = 0
+  hold scanning = 1
+  while scanning == 1 {
+    when lo < n {
+      hold c = sx_index(s, lo)
+      when c == 32 {
+        lo = lo + 1
+      } otherwise {
+        when c == 9 {
+          lo = lo + 1
+        } otherwise {
+          when c == 10 {
+            lo = lo + 1
+          } otherwise {
+            when c == 13 {
+              lo = lo + 1
+            } otherwise {
+              scanning = 0
+            }
+          }
+        }
+      }
+    } otherwise {
+      scanning = 0
+    }
   }
-  give ""
+  when lo >= n {
+    give ""
+  }
+  hold hi = n - 1
+  hold shrinking = 1
+  while shrinking == 1 {
+    hold c2 = sx_index(s, hi)
+    when c2 == 32 {
+      hi = hi - 1
+    } otherwise {
+      when c2 == 9 {
+        hi = hi - 1
+      } otherwise {
+        when c2 == 10 {
+          hi = hi - 1
+        } otherwise {
+          when c2 == 13 {
+            hi = hi - 1
+          } otherwise {
+            shrinking = 0
+          }
+        }
+      }
+    }
+    when hi < lo {
+      shrinking = 0
+    }
+  }
+  hold out = ""
+  hold k = lo
+  while k <= hi {
+    out = concat(out, chr(sx_index(s, k)))
+    k = k + 1
+  }
+  give out
 }

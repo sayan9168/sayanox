@@ -1,0 +1,15 @@
+slug.basic=1
+slug.digits=1
+slug.underscore=1
+slug.runs=1
+slug.leading=1
+slug.empty=1
+words.space=1
+words.tabs=1
+words.newline=1
+words.repeat=1
+words.empty=1
+upper=1
+upper.mixed=1
+upper.already=1
+adv_text2-done

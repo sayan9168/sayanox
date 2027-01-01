@@ -1,0 +1,31 @@
+// Self-host test: stdlib/adv_parse.sa (ASCII number, letter and trim helpers).
+// Whitespace pins build the control characters with chr() so the source stays
+// printable; the trim cases cover both ends and an all-blank string.
+use "stdlib/adv_parse.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+hold tab = chr(9)
+hold nl = chr(10)
+hold cr = chr(13)
+fails = fails + fx_rep("number.plain", fx_eq(ap_is_number("123"), 1))
+fails = fails + fx_rep("number.negative", fx_eq(ap_is_number("-5"), 1))
+fails = fails + fx_rep("number.bare-minus", fx_eq(ap_is_number("-"), 0))
+fails = fails + fx_rep("number.letters", fx_eq(ap_is_number("12a"), 0))
+fails = fails + fx_rep("number.empty", fx_eq(ap_is_number(""), 0))
+fails = fails + fx_rep("number.space", fx_eq(ap_is_number(" 1"), 0))
+fails = fails + fx_rep("to-int.plain", fx_eq(ap_to_int("123"), 123))
+fails = fails + fx_rep("to-int.negative", fx_eq(ap_to_int("-45"), -45))
+fails = fails + fx_rep("to-int.zero", fx_eq(ap_to_int("0"), 0))
+fails = fails + fx_rep("to-int.invalid", fx_eq(ap_to_int("x9"), 0))
+fails = fails + fx_rep("alpha.letters", fx_eq(ap_is_alpha("abcXYZ"), 1))
+fails = fails + fx_rep("alpha.digits", fx_eq(ap_is_alpha("ab1"), 0))
+fails = fails + fx_rep("alpha.space", fx_eq(ap_is_alpha("a b"), 0))
+fails = fails + fx_rep("alpha.bracket", fx_eq(ap_is_alpha("a[b"), 0))
+fails = fails + fx_rep("alpha.empty", fx_eq(ap_is_alpha(""), 0))
+fails = fails + fx_rep("trim.padded", fx_str(ap_trim(concat("  hi  ", "")), "hi"))
+fails = fails + fx_rep("trim.mixed", fx_str(ap_trim(concat(concat(tab, "hi"), concat(nl, cr))), "hi"))
+fails = fails + fx_rep("trim.inner-kept", fx_str(ap_trim(" a b "), "a b"))
+fails = fails + fx_rep("trim.blank", fx_str(ap_trim("   "), ""))
+fails = fails + fx_rep("trim.empty", fx_str(ap_trim(""), ""))
+fails = fx_done("adv_parse", fails)

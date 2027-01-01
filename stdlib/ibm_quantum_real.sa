@@ -5,6 +5,80 @@
 // Prefix: qreal_ / ibm_
 
 // === Configuration & Auth ===
+// The min profile that backs the seed and gen2 lanes has no `numstr` builtin,
+// so decimal text for the integer values used here is built by hand.
+make qreal_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
+// `%g`-style text for the small fractional values used here (rotation angles
+// and probabilities). The min profile has no `numstr`, and `%` truncates on
+// fractions, so the digits come from comparison and subtraction instead.
+make qreal_fstr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold whole = 0
+  while v >= 1 {
+    hold v = v - 1
+    hold whole = whole + 1
+  }
+  hold frac = ""
+  hold k = 0
+  hold f = v
+  while k < 5 {
+    hold f = f * 10
+    hold d = 0
+    while f >= 1 {
+      hold f = f - 1
+      hold d = d + 1
+    }
+    hold frac = concat(frac, chr(48 + d))
+    hold k = k + 1
+  }
+  hold sig = 5
+  while sig > 0 {
+    hold last = frac[sig - 1]
+    when last == 48 {
+      hold sig = sig - 1
+    } otherwise {
+      hold sig = 0
+    }
+  }
+  hold kept = ""
+  hold j = 0
+  while j < sig {
+    hold kept = concat(kept, frac[j])
+    hold j = j + 1
+  }
+  hold head = qreal_istr(whole)
+  when sig == 0 {
+    give concat(sign, head)
+  }
+  give concat(concat(sign, head), concat(".", kept))
+}
+
 make qreal_config(api_key: str, crn: str) -> str {
   hold s = api_key
   hold s = concat(s, "|")
@@ -150,14 +224,14 @@ make qreal_qasm_ghz(n: num) -> str {
   }
   hold q = qreal_qasm_header()
   hold q = concat(q, "qubit[")
-  hold q = concat(q, numstr(nn))
+  hold q = concat(q, qreal_istr(nn))
   hold q = concat(q, "] q; bit[")
-  hold q = concat(q, numstr(nn))
+  hold q = concat(q, qreal_istr(nn))
   hold q = concat(q, "] c; h q[0]; ")
   hold i = 1
   while i < nn {
     hold q = concat(q, "cx q[0], q[")
-    hold q = concat(q, numstr(i))
+    hold q = concat(q, qreal_istr(i))
     hold q = concat(q, "]; ")
     hold i = i + 1
   }
@@ -172,7 +246,7 @@ make qreal_qasm_grover() -> str {
 make qreal_qasm_vqe(theta: num) -> str {
   hold q = qreal_qasm_header()
   hold q = concat(q, "qubit[2] q; bit[2] c; rx(")
-  hold q = concat(q, numstr(theta))
+  hold q = concat(q, qreal_fstr(theta))
   hold q = concat(q, ") q[0]; cx q[0], q[1]; c = measure q;")
   give q
 }
@@ -221,7 +295,7 @@ make qreal_submit_job(cfg: str, backend: str, qasm: str) -> str {
   hold hint = "{\"real\":\"IBM Quantum POST would submit to "
   hold hint = concat(hint, url)
   hold hint = concat(hint, " with payload length ")
-  hold hint = concat(hint, numstr(len(payload)))
+  hold hint = concat(hint, qreal_istr(len(payload)))
   hold hint = concat(hint, " - use valid API key/CRN, backend=")
   hold hint = concat(hint, backend)
   hold hint = concat(hint, "\"}")
@@ -304,7 +378,7 @@ make qreal_estimate_vqe(cfg: str, backend: str, theta: num) -> str {
   hold hint = "{\"real\":\"VQE estimator POST to "
   hold hint = concat(hint, backend)
   hold hint = concat(hint, " theta=")
-  hold hint = concat(hint, numstr(theta))
+  hold hint = concat(hint, qreal_fstr(theta))
   hold hint = concat(hint, "\"}")
   give hint
 }

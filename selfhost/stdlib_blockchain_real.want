@@ -1,0 +1,14 @@
+hash.abc=1
+hash.distinct=1
+hash-num.abc=1
+hash-num.empty=1
+index.first=1
+index.second=1
+valid.wrong-prev=1
+pow.two-zeros=1
+pow.one-zero=1
+chain.length=1
+chain.length.one=1
+merkle.stable=1
+merkle.separates=1
+blockchain_real-done

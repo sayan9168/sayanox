@@ -157,6 +157,25 @@ make as_mode(xs: list) -> num {
   }
   give best
 }
+// Floor of a number. `%` truncates its operands, so `x - x % 1` is a no-op for
+// non-integers; count down instead.
+make as_floor(x: num) -> num {
+  hold neg = 0
+  hold v = x
+  when v < 0 {
+    neg = 1
+    v = 0 - v
+  }
+  hold n = 0
+  while n + 1 <= v {
+    n = n + 1
+  }
+  when neg == 1 {
+    n = 0 - n - 1
+  }
+  give n
+}
+
 make as_percentile(xs: list, p: num) -> num {
   hold pp = p
   when len(xs) == 0 {
@@ -177,7 +196,7 @@ make as_percentile(xs: list, p: num) -> num {
     give 0
   }
   hold rank = pp / 100 * (n - 1)
-  hold lo = rank - rank % 1
+  hold lo = as_floor(rank)
   hold hi = lo
   when lo + 1 < n {
     hold hi = lo + 1
@@ -215,7 +234,9 @@ make as_covariance(a: list, b: list) -> num {
   hold s = 0
   hold i = 0
   while i < len(a) {
-    hold s = s + (a[i] - ma) * (b[i] - mb)
+    hold hx0 = a[i] - ma
+    hold hx1 = b[i] - mb
+    hold s = s + hx0 * hx1
     hold i = i + 1
   }
   give s / len(a)
@@ -256,7 +277,8 @@ make as_zscore(xs: list) -> list {
   hold o = []
   hold i = 0
   while i < len(xs) {
-    hold o = push(o, (xs[i] - m) / sd)
+    hold hx2 = xs[i] - m
+    hold o = push(o, hx2 / sd)
     hold i = i + 1
   }
   give o
@@ -280,7 +302,8 @@ make as_min_max_scale(xs: list) -> list {
   hold o = []
   hold i = 0
   while i < len(xs) {
-    hold o = push(o, (xs[i] - lo) / r)
+    hold hx3 = xs[i] - lo
+    hold o = push(o, hx3 / r)
     hold i = i + 1
   }
   give o
@@ -324,8 +347,7 @@ make as_histogram(xs: list, bins: num) -> list {
   hold j = 0
   while j < len(xs) {
     hold v = xs[j]
-    hold idx = (v - lo) / r * bc
-    hold idx = idx - idx % 1
+    hold idx = as_floor((v - lo) / r * bc)
     when idx >= bc {
       hold idx = bc - 1
     }
@@ -430,7 +452,8 @@ make as_skewness(xs: list) -> num {
   hold s = 0
   hold i = 0
   while i < len(xs) {
-    hold d = (xs[i] - m) / sd
+    hold hx4 = xs[i] - m
+    hold d = hx4 / sd
     hold s = s + d * d * d
     hold i = i + 1
   }
@@ -448,7 +471,8 @@ make as_kurtosis(xs: list) -> num {
   hold s = 0
   hold i = 0
   while i < len(xs) {
-    hold d = (xs[i] - m) / sd
+    hold hx5 = xs[i] - m
+    hold d = hx5 / sd
     hold s = s + d * d * d * d
     hold i = i + 1
   }

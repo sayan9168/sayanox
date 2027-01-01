@@ -1,0 +1,22 @@
+// Self-host test: stdlib/blockchain_real.sa (hash pairs, block fields and a
+// proof-of-work gate). The digest pins were recomputed with an independent
+// Python model of stdlib/hash.sa: adler32 (RFC 1950, returned as B * 65536 + A)
+// and sh_poly(s, 33, 5381) joined by "-", which is what bc_hash documents.
+use "stdlib/blockchain_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("hash.abc", fx_str(bc_hash("abc"), "38600999-193485963"))
+fails = fails + fx_rep("hash.distinct", fx_diff(bc_hash("abd"), bc_hash("abc")))
+fails = fails + fx_rep("hash-num.abc", fx_eq(bc_hash_num("abc"), 38600999))
+fails = fails + fx_rep("hash-num.empty", fx_eq(bc_hash_num(""), 1))
+fails = fails + fx_rep("index.first", fx_eq(bc_index("0|p|h"), 0))
+fails = fails + fx_rep("index.second", fx_eq(bc_index("7|p|h"), 7))
+fails = fails + fx_rep("valid.wrong-prev", fx_eq(bc_valid_block("1|2", "0"), 0))
+fails = fails + fx_rep("pow.two-zeros", fx_eq(bc_pow_valid("00abc", 2), 1))
+fails = fails + fx_rep("pow.one-zero", fx_eq(bc_pow_valid("0abc", 2), 0))
+fails = fails + fx_rep("chain.length", fx_eq(bc_chain_length("a\nb"), 2))
+fails = fails + fx_rep("chain.length.one", fx_eq(bc_chain_length("a"), 1))
+fails = fails + fx_rep("merkle.stable", fx_str(bc_merkle_root("a"), bc_merkle_root("a")))
+fails = fails + fx_rep("merkle.separates", fx_diff(bc_merkle_root("a"), bc_merkle_root("b")))
+fails = fx_done("blockchain_real", fails)

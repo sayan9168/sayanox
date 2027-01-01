@@ -1,0 +1,23 @@
+// Self-host test: stdlib/adv_encode.sa (hex and binary text encoding).
+// Hex pins are the ASCII code points of "A" (0x41) and "B" (0x42); the binary
+// pins are plain base-2 expansions including the negative "-101" for -5.
+// NUL bytes are out of scope: Sayanox strings are C strings, so chr(0) is empty.
+use "stdlib/adv_encode.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("hex.enc.ab", fx_str(ae_hex_enc("AB"), "4142"))
+fails = fails + fx_rep("hex.enc.empty", fx_str(ae_hex_enc(""), ""))
+fails = fails + fx_rep("hex.enc.digits", fx_str(ae_hex_enc("09"), "3039"))
+fails = fails + fx_rep("hex.enc.max", fx_str(ae_hex_enc(chr(255)), "ff"))
+fails = fails + fx_rep("hex.dec.ab", fx_str(ae_hex_dec("4142"), "AB"))
+fails = fails + fx_rep("hex.dec.roundtrip", fx_str(ae_hex_dec(ae_hex_enc("sayanox")), "sayanox"))
+fails = fails + fx_rep("hex.dec.odd", fx_str(ae_hex_dec("414"), ""))
+fails = fails + fx_rep("hex.dec.bad", fx_str(ae_hex_dec("41zz"), ""))
+fails = fails + fx_rep("hex.dec.upper-rejected", fx_str(ae_hex_dec("4A"), ""))
+fails = fails + fx_rep("bin.5", fx_str(ae_bin_str(5), "101"))
+fails = fails + fx_rep("bin.0", fx_str(ae_bin_str(0), "0"))
+fails = fails + fx_rep("bin.255", fx_str(ae_bin_str(255), "11111111"))
+fails = fails + fx_rep("bin.neg", fx_str(ae_bin_str(0 - 5), "-101"))
+fails = fails + fx_rep("bin.1024", fx_str(ae_bin_str(1024), "10000000000"))
+fails = fx_done("adv_encode", fails)

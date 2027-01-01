@@ -163,8 +163,9 @@ make hug_isqrt(n: num) -> num {
   hold hi = n
   hold ans = 1
   while lo <= hi {
-    hold mid = (lo + hi) / 2
-    hold mid = mid - mid % 1
+    // `%` truncates, so peel the odd bit before halving to keep mid integral.
+    hold sum = lo + hi
+    hold mid = (sum - sum % 2) / 2
     hold sq = mid * mid
     when sq == n {
       give mid
@@ -634,8 +635,9 @@ make hug_lower_bound(xs: list, v: num) -> num {
   hold lo = 0
   hold hi = len(xs)
   while lo < hi {
-    hold mid = (lo + hi) / 2
-    hold mid = mid - mid % 1
+    // `%` truncates, so peel the odd bit before halving to keep mid integral.
+    hold sum = lo + hi
+    hold mid = (sum - sum % 2) / 2
     when xs[mid] < v {
       hold lo = mid + 1
     } otherwise {
@@ -650,8 +652,9 @@ make hug_upper_bound(xs: list, v: num) -> num {
   hold lo = 0
   hold hi = len(xs)
   while lo < hi {
-    hold mid = (lo + hi) / 2
-    hold mid = mid - mid % 1
+    // `%` truncates, so peel the odd bit before halving to keep mid integral.
+    hold sum = lo + hi
+    hold mid = (sum - sum % 2) / 2
     when xs[mid] <= v {
       hold lo = mid + 1
     } otherwise {

@@ -1,0 +1,24 @@
+// Self-host test: stdlib/os_real.sa (file primitives). The fixture works in
+// /tmp with a fixed name so the three lanes see the same bytes; the /proc
+// readers are deliberately left out because their values belong to the host,
+// not to the language.
+use "stdlib/os_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold path = "/tmp/sx_os_real_fixture.txt"
+hold fails = 0
+fails = fails + fx_rep("write", fx_eq(os_write(path, "a\nb"), 1))
+fails = fails + fx_rep("exists", fx_eq(os_exists(path), 1))
+fails = fails + fx_rep("read", fx_str(os_read(path), "a\nb"))
+fails = fails + fx_rep("size", fx_eq(os_size(path), 3))
+fails = fails + fx_rep("lines", fx_eq(os_lines(path), 2))
+fails = fails + fx_rep("append", fx_eq(os_append(path, "c"), 1))
+fails = fails + fx_rep("read.after-append", fx_str(os_read(path), "a\nbc"))
+fails = fails + fx_rep("copy", fx_eq(os_copy(path, "/tmp/sx_os_real_copy.txt"), 1))
+fails = fails + fx_rep("copy.reads", fx_str(os_read("/tmp/sx_os_real_copy.txt"), "a\nbc"))
+fails = fails + fx_rep("move", fx_eq(os_move("/tmp/sx_os_real_copy.txt", "/tmp/sx_os_real_moved.txt"), 1))
+fails = fails + fx_rep("exists.missing", fx_eq(os_exists("/tmp/sx_os_real_absent.txt"), 0))
+fails = fails + fx_rep("read.missing", fx_str(os_read("/tmp/sx_os_real_absent.txt"), ""))
+fails = fails + fx_rep("temp.write", fx_str(os_temp_write("sx_os_real", "hello"), "/tmp/sx_os_real"))
+fails = fails + fx_rep("temp.read", fx_str(os_temp_read("sx_os_real"), "hello"))
+fails = fx_done("os_real", fails)

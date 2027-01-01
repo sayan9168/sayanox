@@ -1,0 +1,17 @@
+// Self-host test: stdlib/adv_physics.sa (kinematics formulas with g = 9.8).
+// The pins are the textbook formulas evaluated by hand.
+use "stdlib/adv_physics.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("kinetic", fx_eq(aph_kinetic(2, 3), 9))
+fails = fails + fx_rep("kinetic.zero-velocity", fx_eq(aph_kinetic(5, 0), 0))
+fails = fails + fx_rep("potential", fx_near(aph_potential(2, 3), 58.8, 0.0001))
+fails = fails + fx_rep("potential.zero-height", fx_eq(aph_potential(2, 0), 0))
+fails = fails + fx_rep("force", fx_eq(aph_force(2, 3), 6))
+fails = fails + fx_rep("force.zero", fx_eq(aph_force(0, 9), 0))
+fails = fails + fx_rep("momentum", fx_eq(aph_momentum(2, 3), 6))
+fails = fails + fx_rep("momentum.negative", fx_eq(aph_momentum(2, -3), -6))
+fails = fails + fx_rep("pressure", fx_eq(aph_pressure(10, 2), 5))
+fails = fails + fx_rep("pressure.zero-area", fx_eq(aph_pressure(10, 0), 0))
+fails = fx_done("adv_physics", fails)

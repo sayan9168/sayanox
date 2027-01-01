@@ -1,0 +1,15 @@
+config.pack=1
+config.key=1
+config.crn=1
+valid.short-key=1
+valid.44-char=1
+auth.header=1
+crn.header=1
+iam.url=1
+base.url=1
+jobs.url=1
+backends.url=1
+qasm.header=1
+qasm.bell=1
+json.escape=1
+ibm_quantum_real-done

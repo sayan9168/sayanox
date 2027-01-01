@@ -1,0 +1,46 @@
+// Self-host test: stdlib/quantum.sa (complex arithmetic, gates and small
+// statevectors). Amplitudes are stored as interleaved (re, im) pairs, so a
+// one-qubit state is four numbers. Every pin is textbook linear algebra:
+// X|0> = |1>, H|0> = (|0> + |1>)/sqrt2, CNOT(H|0>,0) is a Bell pair.
+use "stdlib/quantum.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("pow2.10", fx_eq(q_pow2(10), 1024))
+fails = fails + fx_rep("pow2.0", fx_eq(q_pow2(0), 1))
+fails = fails + fx_rep("sqrt.exact", fx_eq(q_sqrt(144), 12))
+fails = fails + fx_rep("sqrt.two", fx_near(q_sqrt(2), 1.41421356, 0.00001))
+fails = fails + fx_rep("inv-sqrt2", fx_near(q_inv_sqrt2(), 0.70710678, 0.00001))
+fails = fails + fx_rep("pi", fx_near(q_pi(), 3.14159265, 0.00001))
+fails = fails + fx_rep("c-add", fx_str(fx_list(q_c_add(1, 2, 3, 4)), "4 6"))
+fails = fails + fx_rep("c-mul", fx_str(fx_list(q_c_mul(1, 2, 3, 4)), "-5 10"))
+fails = fails + fx_rep("c-scale", fx_str(fx_list(q_c_scale(1, 2, 3)), "3 6"))
+fails = fails + fx_rep("c-mag2", fx_eq(q_c_mag2(3, 4), 25))
+fails = fails + fx_rep("c-conj", fx_str(fx_list(q_c_conj(1, 2)), "1 -2"))
+fails = fails + fx_rep("state.zero-1", fx_str(fx_list(q_state_zero(1)), "1 0 0 0"))
+fails = fails + fx_rep("state.zero-2", fx_str(fx_list(q_state_zero(2)), "1 0 0 0 0 0 0 0"))
+fails = fails + fx_rep("state.one-1", fx_str(fx_list(q_state_one(1)), "0 0 1 0"))
+fails = fails + fx_rep("prob.zero-2", fx_str(fx_list(q_probabilities(q_state_zero(2))), "1 0 0 0"))
+fails = fails + fx_rep("gate.x-qubit0", fx_str(fx_list(q_probabilities(q_gate_x(q_state_zero(2), 0, 2))), "0 1 0 0"))
+fails = fails + fx_rep("gate.x-qubit1", fx_str(fx_list(q_probabilities(q_gate_x(q_state_zero(2), 1, 2))), "0 0 1 0"))
+hold h1 = q_probabilities(q_gate_h(q_state_zero(1), 0, 1))
+fails = fails + fx_rep("gate.h.p0", fx_near(h1[0], 0.5, 0.00001))
+fails = fails + fx_rep("gate.h.p1", fx_near(h1[1], 0.5, 0.00001))
+hold bell = q_probabilities(q_state_bell())
+fails = fails + fx_rep("bell.dim", fx_eq(len(bell), 4))
+fails = fails + fx_rep("bell.p00", fx_near(bell[0], 0.5, 0.00001))
+fails = fails + fx_rep("bell.p01", fx_near(bell[1], 0, 0.00001))
+fails = fails + fx_rep("bell.p10", fx_near(bell[2], 0, 0.00001))
+fails = fails + fx_rep("bell.p11", fx_near(bell[3], 0.5, 0.00001))
+hold cnot = q_probabilities(q_gate_cnot(q_gate_h(q_state_zero(2), 0, 2), 0, 1, 2))
+fails = fails + fx_rep("cnot.p00", fx_near(cnot[0], 0.5, 0.00001))
+fails = fails + fx_rep("cnot.p01", fx_near(cnot[1], 0, 0.00001))
+fails = fails + fx_rep("cnot.p10", fx_near(cnot[2], 0, 0.00001))
+fails = fails + fx_rep("cnot.p11", fx_near(cnot[3], 0.5, 0.00001))
+fails = fails + fx_rep("measure.zero", fx_eq(q_measure_deterministic(q_state_zero(1), 1), 0))
+fails = fails + fx_rep("measure.one", fx_eq(q_measure_deterministic(q_state_one(1), 1), 1))
+fails = fails + fx_rep("expectation.zero", fx_eq(q_expectation_z(q_state_zero(1), 0, 1), 1))
+fails = fails + fx_rep("expectation.one", fx_eq(q_expectation_z(q_state_one(1), 0, 1), -1))
+fails = fails + fx_rep("fidelity.same", fx_eq(q_fidelity(q_state_zero(1), q_state_zero(1)), 1))
+fails = fails + fx_rep("fidelity.orthogonal", fx_eq(q_fidelity(q_state_zero(1), q_state_one(1)), 0))
+fails = fx_done("quantum", fails)

@@ -1,0 +1,25 @@
+// Self-host test: stdlib/media_real.sa (image, audio and video descriptors).
+// Each medium packs into a pipe-delimited record; the pins read back the width,
+// height, format, duration, sample rate and fps the header documents.
+use "stdlib/media_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold img = media_img_new(100, 50)
+hold resized = media_img_resize(img, 40, 20)
+hold aud = media_aud_new(1000, 44100)
+hold vid = media_vid_new(100, 50, 30)
+hold fails = 0
+fails = fails + fx_rep("img.pack", fx_str(img, "IMG|100|50|png|data:100x50"))
+fails = fails + fx_rep("img.width", fx_eq(media_img_w(img), 100))
+fails = fails + fx_rep("img.height", fx_eq(media_img_h(img), 50))
+fails = fails + fx_rep("img.format", fx_str(media_img_format(img), "png"))
+fails = fails + fx_rep("img.resize.width", fx_eq(media_img_w(resized), 40))
+fails = fails + fx_rep("img.resize.height", fx_eq(media_img_h(resized), 20))
+fails = fails + fx_rep("aud.pack", fx_str(aud, "AUD|1000|44100|2|data:1000s"))
+fails = fails + fx_rep("aud.duration", fx_eq(media_aud_duration(aud), 1000))
+fails = fails + fx_rep("aud.sample-rate", fx_eq(media_aud_sr(aud), 44100))
+fails = fails + fx_rep("vid.pack", fx_str(vid, "VID|100|50|30|0|h264|0"))
+fails = fails + fx_rep("vid.width", fx_eq(media_vid_w(vid), 100))
+fails = fails + fx_rep("vid.height", fx_eq(media_vid_h(vid), 50))
+fails = fails + fx_rep("vid.fps", fx_eq(media_vid_fps(vid), 30))
+fails = fx_done("media_real", fails)

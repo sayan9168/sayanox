@@ -1,0 +1,18 @@
+// Self-host test: stdlib/adv_pipeline.sa (map, filter, reduce and take over
+// plain number lists). take is clamped to the list length.
+use "stdlib/adv_pipeline.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("map", fx_str(fx_list(apl_map([1, 2, 3], 2)), "2 4 6"))
+fails = fails + fx_rep("map.zero", fx_str(fx_list(apl_map([1, 2, 3], 0)), "0 0 0"))
+fails = fails + fx_rep("map.empty", fx_eq(len(apl_map([], 7)), 0))
+fails = fails + fx_rep("filter", fx_str(fx_list(apl_filter_gt([1, 5, 9], 4)), "5 9"))
+fails = fails + fx_rep("filter.strict", fx_str(fx_list(apl_filter_gt([1, 2, 3], 2)), "3"))
+fails = fails + fx_rep("filter.none", fx_eq(len(apl_filter_gt([1, 2], 9)), 0))
+fails = fails + fx_rep("reduce", fx_eq(apl_reduce_sum([1, 2, 3, 4]), 10))
+fails = fails + fx_rep("reduce.empty", fx_eq(apl_reduce_sum([]), 0))
+fails = fails + fx_rep("take.two", fx_str(fx_list(apl_take([1, 2, 3], 2)), "1 2"))
+fails = fails + fx_rep("take.over", fx_str(fx_list(apl_take([1, 2], 5)), "1 2"))
+fails = fails + fx_rep("take.zero", fx_eq(len(apl_take([1, 2], 0)), 0))
+fails = fx_done("adv_pipeline", fails)

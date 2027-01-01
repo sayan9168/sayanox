@@ -1,0 +1,30 @@
+// Self-host test: stdlib/spiderx.sa (the crawler toolkit: strings, URLs, HTML
+// scraping and robots hints). The pins are byte-level facts about the helpers,
+// for example url_host("https://x/y") = "x" and strip_tags("<b>hi</b>") = "hi";
+// nothing here performs a fetch.
+use "stdlib/spiderx.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("trim", fx_str(sx_trim("  hi  "), "hi"))
+fails = fails + fx_rep("lower", fx_str(sx_lower("ABc"), "abc"))
+fails = fails + fx_rep("prefix.yes", fx_eq(sx_has_prefix("hello", "he"), 1))
+fails = fails + fx_rep("prefix.no", fx_eq(sx_has_prefix("hello", "el"), 0))
+fails = fails + fx_rep("suffix.yes", fx_eq(sx_has_suffix("hello", "lo"), 1))
+fails = fails + fx_rep("contains", fx_eq(sx_contains("hello", "ell"), 1))
+fails = fails + fx_rep("index-of", fx_eq(sx_index_of("hello", "ll"), 2))
+fails = fails + fx_rep("slice", fx_str(sx_slice("hello", 1, 3), "ell"))
+fails = fails + fx_rep("replace", fx_str(sx_replace("a-b", "-", "+"), "a+b"))
+fails = fails + fx_rep("url.scheme", fx_str(sx_url_scheme("https://x/y"), "https"))
+fails = fails + fx_rep("url.host", fx_str(sx_url_host("https://x/y"), "x"))
+fails = fails + fx_rep("url.path", fx_str(sx_url_path("https://x/y"), "/y"))
+fails = fails + fx_rep("url.canon", fx_str(sx_url_canon("HTTPS://X/Y"), "https://x/y"))
+fails = fails + fx_rep("itoa", fx_str(sx_itoa(42), "42"))
+fails = fails + fx_rep("atoi", fx_eq(sx_atoi("42"), 42))
+fails = fails + fx_rep("strip-tags", fx_str(sx_strip_tags("<b>hi</b>"), "hi"))
+fails = fails + fx_rep("title", fx_str(sx_extract_title("<title>T</title>"), "T"))
+fails = fails + fx_rep("text", fx_str(sx_text("<b>hi</b>"), "hi"))
+fails = fails + fx_rep("attr", fx_str(sx_attr("<a href=\"/x\">", "href"), "/x"))
+fails = fails + fx_rep("price", fx_str(sx_price("$1.50"), "1.50"))
+fails = fails + fx_rep("should-follow", fx_eq(sx_should_follow("https://x/a"), 1))
+fails = fx_done("spiderx", fails)

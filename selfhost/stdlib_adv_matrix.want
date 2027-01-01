@@ -1,0 +1,13 @@
+get.0,0=1
+get.1,2=1
+get.1,1=1
+set=1
+set.returns-1-based=1
+sum=1
+sum.empty=1
+transpose=1
+transpose.1x4=1
+scale=1
+scale.zero=1
+scale.empty=1
+adv_matrix-done

@@ -1,0 +1,14 @@
+enc.mixed=1
+enc.single=1
+enc.empty=1
+enc.long-run=1
+enc.run-ten=1
+dec.mixed=1
+dec.long=1
+dec.odd-tail=1
+dec.empty=1
+roundtrip=1
+ratio.half=1
+ratio.shrink=1
+ratio.empty=1
+adv_compress-done

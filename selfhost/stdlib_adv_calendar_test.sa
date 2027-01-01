@@ -1,0 +1,26 @@
+// Self-host test: stdlib/adv_calendar.sa (Gregorian calendar arithmetic).
+// The pins come from the leap-year rule in the Gregorian reform and the month
+// table, never from the module's own output.
+use "stdlib/adv_calendar.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("leap.div4", fx_eq(acal_leap(2024), 1))
+fails = fails + fx_rep("leap.div100", fx_eq(acal_leap(1900), 0))
+fails = fails + fx_rep("leap.div400", fx_eq(acal_leap(2000), 1))
+fails = fails + fx_rep("leap.plain", fx_eq(acal_leap(2023), 0))
+fails = fails + fx_rep("quarter.1", fx_eq(acal_quarter(1), 1))
+fails = fails + fx_rep("quarter.3", fx_eq(acal_quarter(3), 1))
+fails = fails + fx_rep("quarter.4", fx_eq(acal_quarter(4), 2))
+fails = fails + fx_rep("quarter.5", fx_eq(acal_quarter(5), 2))
+fails = fails + fx_rep("quarter.12", fx_eq(acal_quarter(12), 4))
+fails = fails + fx_rep("weekend.sunday", fx_eq(acal_weekend(0), 1))
+fails = fails + fx_rep("weekend.saturday", fx_eq(acal_weekend(6), 1))
+fails = fails + fx_rep("weekend.wednesday", fx_eq(acal_weekend(3), 0))
+fails = fails + fx_rep("days.feb.leap", fx_eq(acal_days(2024, 2), 29))
+fails = fails + fx_rep("days.feb.common", fx_eq(acal_days(2023, 2), 28))
+fails = fails + fx_rep("days.feb.1900", fx_eq(acal_days(1900, 2), 28))
+fails = fails + fx_rep("days.april", fx_eq(acal_days(2024, 4), 30))
+fails = fails + fx_rep("days.january", fx_eq(acal_days(2024, 1), 31))
+fails = fails + fx_rep("days.december", fx_eq(acal_days(2024, 12), 31))
+fails = fx_done("adv_calendar", fails)

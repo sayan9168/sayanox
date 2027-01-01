@@ -1,0 +1,23 @@
+// Self-host test: stdlib/guardian_real.sa (auto-hardening middleware). The
+// digest pins come from the adler32 / djb2 pair used by every *_real module
+// (Python-checked), and the SQL helpers are the parameter-binding ones, which
+// must escape quotes by doubling them.
+use "stdlib/guardian_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("hash.abc", fx_str(guard_hash("abc"), "38600999-193485963"))
+fails = fails + fx_rep("contains.yes", fx_eq(guard_contains("hello", "ell"), 1))
+fails = fails + fx_rep("lower", fx_str(guard_lower("ABc"), "abc"))
+fails = fails + fx_rep("escape.basic", fx_str(guard_escape_html("<a&b>"), "&lt;a&amp;b&gt;"))
+fails = fails + fx_rep("escape.clean", fx_str(guard_escape_html("plain"), "plain"))
+fails = fails + fx_rep("xss.script", fx_eq(guard_detect_xss("<script>"), 1))
+fails = fails + fx_rep("xss.clean", fx_eq(guard_detect_xss("ok"), 0))
+fails = fails + fx_rep("path.traversal", fx_str(guard_path_normalize("a/../b"), "[AUTO-BLOCKED TRAVERSAL]"))
+fails = fails + fx_rep("path.plain", fx_str(guard_path_normalize("a/b"), "a/b"))
+fails = fails + fx_rep("sql.escape", fx_str(guard_sql_escape("a'b"), "a''b"))
+fails = fails + fx_rep("query.param", fx_str(guard_query_param("SELECT ?", "x"), "SELECT 'x'"))
+fails = fails + fx_rep("query.build", fx_str(guard_query_build("t", "c", "v"), "SELECT * FROM t WHERE c='v'"))
+fails = fails + fx_rep("csrf.stable", fx_str(guard_csrf_token("u"), guard_csrf_token("u")))
+fails = fails + fx_rep("csrf.separates", fx_diff(guard_csrf_token("u"), guard_csrf_token("v")))
+fails = fx_done("guardian_real", fails)

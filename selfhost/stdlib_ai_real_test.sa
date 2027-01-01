@@ -1,0 +1,24 @@
+// Self-host test: stdlib/ai_real.sa (vector math, activations and the linear
+// layer). Pins are textbook values: sigmoid(0) = 0.5, tanh(0) = 0, relu(-2) = 0,
+// dot([1,2],[3,4]) = 11 and mse([1,2],[1,4]) = 2.
+use "stdlib/ai_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("sum", fx_eq(ai_sum([1, 2, 3]), 6))
+fails = fails + fx_rep("mean", fx_eq(ai_mean([2, 4, 6]), 4))
+fails = fails + fx_rep("dot", fx_eq(ai_dot([1, 2], [3, 4]), 11))
+fails = fails + fx_rep("mse", fx_near(ai_mse([1, 2], [1, 4]), 2, 0.0001))
+fails = fails + fx_rep("sigmoid.zero", fx_near(ai_sigmoid(0), 0.5, 0.0001))
+fails = fails + fx_rep("sigmoid.symmetric", fx_near(ai_sigmoid(2) + ai_sigmoid(-2), 1, 0.0001))
+fails = fails + fx_rep("exp.zero", fx_near(ai_exp(0), 1, 0.0001))
+fails = fails + fx_rep("relu.negative", fx_eq(ai_relu(-2), 0))
+fails = fails + fx_rep("relu.positive", fx_eq(ai_relu(3), 3))
+fails = fails + fx_rep("relu-deriv.positive", fx_eq(ai_relu_deriv(3), 1))
+fails = fails + fx_rep("relu-deriv.negative", fx_eq(ai_relu_deriv(-3), 0))
+fails = fails + fx_rep("tanh.zero", fx_near(ai_tanh(0), 0, 0.0001))
+fails = fails + fx_rep("tanh.saturates", fx_near(ai_tanh(20), 1, 0.0001))
+fails = fails + fx_rep("set-at", fx_eq(ai_set_at([1, 2], 1, 9)[1], 9))
+fails = fails + fx_rep("normalize.top", fx_near(ai_normalize([1, 2, 3])[2], 1.2247448, 0.0001))
+fails = fails + fx_rep("normalize.centre", fx_near(ai_normalize([1, 2, 3])[1], 0, 0.0001))
+fails = fx_done("ai_real", fails)

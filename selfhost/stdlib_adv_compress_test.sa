@@ -1,0 +1,20 @@
+// Self-host test: stdlib/adv_compress.sa (run-length coding).
+// Runs longer than nine must split: twelve "a" is "a9a3", not an endless loop.
+use "stdlib/adv_compress.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("enc.mixed", fx_str(acm_rle_enc("aaabb"), "a3b2"))
+fails = fails + fx_rep("enc.single", fx_str(acm_rle_enc("abc"), "a1b1c1"))
+fails = fails + fx_rep("enc.empty", fx_str(acm_rle_enc(""), ""))
+fails = fails + fx_rep("enc.long-run", fx_str(acm_rle_enc("aaaaaaaaaaaa"), "a9a3"))
+fails = fails + fx_rep("enc.run-ten", fx_str(acm_rle_enc("bbbbbbbbbb"), "b9b1"))
+fails = fails + fx_rep("dec.mixed", fx_str(acm_rle_dec("a3b2"), "aaabb"))
+fails = fails + fx_rep("dec.long", fx_str(acm_rle_dec("a9a3"), "aaaaaaaaaaaa"))
+fails = fails + fx_rep("dec.odd-tail", fx_str(acm_rle_dec("a3b"), "aaa"))
+fails = fails + fx_rep("dec.empty", fx_str(acm_rle_dec(""), ""))
+fails = fails + fx_rep("roundtrip", fx_str(acm_rle_dec(acm_rle_enc("aabcccd")), "aabcccd"))
+fails = fails + fx_rep("ratio.half", fx_eq(acm_rle_ratio("aabb", "a2b2"), 100))
+fails = fails + fx_rep("ratio.shrink", fx_eq(acm_rle_ratio("aaabb", "a3b2"), 80))
+fails = fails + fx_rep("ratio.empty", fx_eq(acm_rle_ratio("", ""), 0))
+fails = fx_done("adv_compress", fails)

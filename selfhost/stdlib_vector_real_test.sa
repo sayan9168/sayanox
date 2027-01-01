@@ -1,0 +1,27 @@
+// Self-host test: stdlib/vector_real.sa (deterministic hash embeddings plus
+// cosine/L2 geometry). The embedding pins were recomputed from sh_poly in
+// stdlib/hash.sa with an independent Python model: h = seed, then
+// h = (h * base + byte) % 2147483647 per byte, dimension d uses base 31 + 7d
+// and seed d, and the coordinate is (h % 1000) / 1000.
+use "stdlib/vector_real.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+hold hello = vec_embed("hello")
+fails = fails + fx_rep("embed.dim", fx_eq(len(hello), 8))
+fails = fails + fx_rep("embed.d0", fx_near(hello[0], 0.322, 0.0001))
+fails = fails + fx_rep("embed.d1", fx_near(hello[1], 0.551, 0.0001))
+fails = fails + fx_rep("embed.d4", fx_near(hello[4], 0.803, 0.0001))
+fails = fails + fx_rep("embed.d7", fx_near(hello[7], 0.187, 0.0001))
+fails = fails + fx_rep("embed.empty", fx_eq(len(vec_embed("")), 0))
+fails = fails + fx_rep("embed.deterministic", fx_near(vec_embed("hello")[2], hello[2], 0.0000001))
+fails = fails + fx_rep("norm.345", fx_eq(vec_norm([3, 4]), 5))
+fails = fails + fx_rep("norm.zero", fx_eq(vec_norm([0, 0]), 0))
+fails = fails + fx_rep("norm.empty", fx_eq(vec_norm([]), 0))
+fails = fails + fx_rep("l2.classic", fx_eq(vec_l2([3, 0], [0, 4]), 5))
+fails = fails + fx_rep("l2.same", fx_eq(vec_l2([1, 2], [1, 2]), 0))
+fails = fails + fx_rep("cosine.orthogonal", fx_eq(vec_cosine([1, 0], [0, 1]), 0))
+fails = fails + fx_rep("cosine.parallel", fx_near(vec_cosine([1, 0], [2, 0]), 1, 0.0001))
+fails = fails + fx_rep("cosine.empty", fx_eq(vec_cosine([], []), 0))
+fails = fails + fx_rep("doc-pack", fx_str(vec_doc_pack("d1", "text"), "d1|text|653,808,791,836,185,208,523,116"))
+fails = fx_done("vector_real", fails)

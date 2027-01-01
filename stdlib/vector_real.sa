@@ -2,6 +2,28 @@
 // Actually stores embeddings to disk, actually searches via cosine, actually fetches docs via HTTPS
 // Prefix: vec_
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make vector_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Real Embedding (deterministic hash-based, 8-dim) ===
@@ -97,7 +119,7 @@ make vec_doc_pack(id: str, text: str) -> str {
   hold line = concat(line, "|")
   hold i = 0
   while i < len(emb) {
-    hold line = concat(line, sh_istr(emb[i] * 1000))
+    hold line = concat(line, vector_real_istr(emb[i] * 1000))
     when i + 1 < len(emb) {
       hold line = concat(line, ",")
     }
@@ -356,12 +378,12 @@ make vec_search(collection_path: str, query: str, top_k: num) -> str {
   // Return best ids as "id1:score1|id2:score2"
   hold out = best_id
   hold out = concat(out, ":")
-  hold out = concat(out, sh_istr(best_score * 1000))
+  hold out = concat(out, vector_real_istr(best_score * 1000))
   when len(second_id) > 0 {
     hold out = concat(out, "|")
     hold out = concat(out, second_id)
     hold out = concat(out, ":")
-    hold out = concat(out, sh_istr(second_score * 1000))
+    hold out = concat(out, vector_real_istr(second_score * 1000))
   }
   give out
 }
@@ -377,7 +399,7 @@ make vec_fetch_and_index(url: str, collection_path: str) -> str {
   while i < len(content) {
     hold chunk = concat(chunk, chr(content[i]))
     when len(chunk) >= 200 {
-      hold id = concat("chunk_", sh_istr(idx))
+      hold id = concat("chunk_", vector_real_istr(idx))
       hold ok = vec_add_doc(collection_path, id, chunk)
       hold chunk = ""
       hold idx = idx + 1
@@ -385,11 +407,11 @@ make vec_fetch_and_index(url: str, collection_path: str) -> str {
     hold i = i + 1
   }
   when len(chunk) > 0 {
-    hold id = concat("chunk_", sh_istr(idx))
+    hold id = concat("chunk_", vector_real_istr(idx))
     hold ok = vec_add_doc(collection_path, id, chunk)
   }
   hold res = "indexed "
-  hold res = concat(res, sh_istr(idx + 1))
+  hold res = concat(res, vector_real_istr(idx + 1))
   hold res = concat(res, " chunks from ")
   hold res = concat(res, url)
   give res

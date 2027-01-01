@@ -1,0 +1,21 @@
+// Self-host test: stdlib/adv_search.sa (substring search and word counts).
+// Index pins are byte offsets; the missing pattern returns -1 and the empty
+// pattern returns 0, which keeps has("-anything") true.
+use "stdlib/adv_search.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("index.found", fx_eq(asr_index("hello", "ll"), 2))
+fails = fails + fx_rep("index.first-byte", fx_eq(asr_index("hello", "h"), 0))
+fails = fails + fx_rep("index.last", fx_eq(asr_index("hello", "o"), 4))
+fails = fails + fx_rep("index.missing", fx_eq(asr_index("abc", "z"), -1))
+fails = fails + fx_rep("index.empty-pattern", fx_eq(asr_index("abc", ""), 0))
+fails = fails + fx_rep("index.longer-pattern", fx_eq(asr_index("abc", "abcd"), -1))
+fails = fails + fx_rep("has.yes", fx_eq(asr_has("sayanox", "yan"), 1))
+fails = fails + fx_rep("has.no", fx_eq(asr_has("sayanox", "xyz"), 0))
+fails = fails + fx_rep("words.simple", fx_eq(asr_words("a b  c"), 3))
+fails = fails + fx_rep("words.tabs", fx_eq(asr_words("a" + chr(9) + "b"), 2))
+fails = fails + fx_rep("words.empty", fx_eq(asr_words(""), 0))
+fails = fails + fx_rep("words.only-space", fx_eq(asr_words("   "), 0))
+fails = fails + fx_rep("words.trimmed", fx_eq(asr_words("  one two  "), 2))
+fails = fx_done("adv_search", fails)

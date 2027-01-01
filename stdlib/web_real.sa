@@ -3,12 +3,34 @@
 // Prefix: web_  (55+ makes, 600+ lines, native 700KB)
 // REAL file via read_file/write_file, REAL network via http_get (https)
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make web_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Helpers ===
 make web_hash(s: str) -> str {
   hold h = sh_adler32(s)
-  give sh_istr(h)
+  give web_real_istr(h)
 }
 make web_split_lines(s: str) -> num {
   hold c = 0
@@ -58,20 +80,62 @@ make web_starts_with(s: str, pre: str) -> num {
   }
   give 1
 }
-make web_trim(s: str) -> str {
-  hold a = 0
-  while a < len(s) {
-    when s[a] != 32 {
-      when s[a] != 10 {
-        when s[a] != 13 {
-          hold a = a
-          give s
-        }
-      }
-    }
-    hold a = a + 1
+// Strip leading and trailing blanks (space, LF, CR, tab). The original stub
+// returned the input unchanged, which silently broke every caller that used it
+// to normalise a header or a form value.
+make web_is_blank(c: num) -> num {
+  when c == 32 {
+    give 1
   }
-  give s
+  when c == 10 {
+    give 1
+  }
+  when c == 13 {
+    give 1
+  }
+  when c == 9 {
+    give 1
+  }
+  give 0
+}
+
+make web_trim(s: str) -> str {
+  hold n = len(s)
+  hold lo = 0
+  hold moved = 1
+  while moved == 1 {
+    when lo < n {
+      when web_is_blank(s[lo]) == 1 {
+        lo = lo + 1
+      } otherwise {
+        moved = 0
+      }
+    } otherwise {
+      moved = 0
+    }
+  }
+  when lo >= n {
+    give ""
+  }
+  hold hi = n - 1
+  hold shrinking = 1
+  while shrinking == 1 {
+    when web_is_blank(s[hi]) == 1 {
+      hi = hi - 1
+    } otherwise {
+      shrinking = 0
+    }
+    when hi < lo {
+      shrinking = 0
+    }
+  }
+  hold out = ""
+  hold k = lo
+  while k <= hi {
+    out = concat(out, chr(s[k]))
+    k = k + 1
+  }
+  give out
 }
 make web_to_upper(s: str) -> str {
   hold out = ""
@@ -454,7 +518,7 @@ make web_req_query(req: str, key: str) -> str {
   give ""
 }
 make web_res_new(status: num, body: str) -> str {
-  hold r = sh_istr(status)
+  hold r = web_real_istr(status)
   hold r = concat(r, "|")
   hold r = concat(r, "Content-Type: text/html")
   hold r = concat(r, "|")
@@ -470,7 +534,8 @@ make web_res_status(res: str) -> num {
     }
     when res[i] >= 48 {
       when res[i] <= 57 {
-        hold out = out * 10 + (res[i] - 48)
+        hold hx0 = res[i] - 48
+        hold out = out * 10 + hx0
       }
     }
     hold i = i + 1
@@ -631,7 +696,7 @@ make web_tpl_loop(tpl: str, items: list) -> str {
   hold out = ""
   hold i = 0
   while i < len(items) {
-    hold rendered = web_tpl_render(tpl, "item", sh_istr(items[i]))
+    hold rendered = web_tpl_render(tpl, "item", web_real_istr(items[i]))
     hold out = concat(out, rendered)
     hold i = i + 1
   }
@@ -731,8 +796,44 @@ make web_form_encode(pairs: str) -> str {
 }
 
 // === 6. Cookies & Sessions ===
+// Cookies are "k=v; k=v", so the value ends at ';' as well as at '&'.
 make web_cookie_parse(cookie_str: str, key: str) -> str {
-  give web_form_parse(cookie_str, key)
+  hold needle = concat(key, "=")
+  hold i = 0
+  while i + len(needle) <= len(cookie_str) {
+    hold j = 0
+    hold ok = 1
+    while j < len(needle) {
+      when cookie_str[i + j] != needle[j] {
+        ok = 0
+      }
+      j = j + 1
+    }
+    when ok == 1 {
+      hold out = ""
+      hold k = i + len(needle)
+      hold more = 1
+      while more == 1 {
+        when k < len(cookie_str) {
+          when cookie_str[k] == 38 {
+            more = 0
+          } otherwise {
+            when cookie_str[k] == 59 {
+              more = 0
+            } otherwise {
+              out = concat(out, chr(cookie_str[k]))
+              k = k + 1
+            }
+          }
+        } otherwise {
+          more = 0
+        }
+      }
+      give web_trim(out)
+    }
+    i = i + 1
+  }
+  give ""
 }
 make web_cookie_set(name: str, value: str) -> str {
   hold c = name
@@ -742,7 +843,7 @@ make web_cookie_set(name: str, value: str) -> str {
   give c
 }
 make web_session_create(uid: str) -> str {
-  hold sid = web_hash(concat(uid, sh_istr(len(http_get("https://api.github.com/zen")))))
+  hold sid = web_hash(concat(uid, web_real_istr(len(http_get("https://api.github.com/zen")))))
   hold body = uid
   hold body = concat(body, "|")
   hold body = concat(body, sid)
@@ -826,16 +927,16 @@ make web_cache_get(key: str) -> str {
 make web_auth_hash(pass: str) -> str {
   hold h = sh_adler32(pass)
   hold h2 = sh_djb2(pass)
-  hold out = sh_istr(h)
+  hold out = web_real_istr(h)
   hold out = concat(out, ":")
-  hold out = concat(out, sh_istr(h2))
+  hold out = concat(out, web_real_istr(h2))
   give out
 }
 make web_auth_jwt(uid: str, secret: str) -> str {
   hold header = "eyJhbGciOiJIUzI1NiJ9"
   hold payload = uid
   hold payload = concat(payload, ".")
-  hold payload = concat(payload, sh_istr(len(secret)))
+  hold payload = concat(payload, web_real_istr(len(secret)))
   hold sig = web_hash(concat(header, concat(payload, secret)))
   hold tok = header
   hold tok = concat(tok, ".")
@@ -861,7 +962,8 @@ make web_rate_limit(ip: str, max: num) -> num {
     while i < len(cur) {
       when cur[i] >= 48 {
         when cur[i] <= 57 {
-          hold cnt = cnt * 10 + (cur[i] - 48)
+          hold hx1 = cur[i] - 48
+          hold cnt = cnt * 10 + hx1
         }
       }
       hold i = i + 1
@@ -870,7 +972,7 @@ make web_rate_limit(ip: str, max: num) -> num {
   when cnt >= max {
     give 0
   }
-  hold nxt = sh_istr(cnt + 1)
+  hold nxt = web_real_istr(cnt + 1)
   hold ok = write_file(path, nxt)
   when ok == 1 {
     give 1

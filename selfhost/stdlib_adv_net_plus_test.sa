@@ -1,0 +1,21 @@
+// Self-host test: stdlib/adv_net_plus.sa (lexical IPv4 and port checks).
+// Everything here is character inspection; an_is_loopback only looks at the
+// leading "1" plus the length, which the pins make explicit.
+use "stdlib/adv_net_plus.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("port.80", fx_eq(an_port_ok(80), 1))
+fails = fails + fx_rep("port.0", fx_eq(an_port_ok(0), 1))
+fails = fails + fx_rep("port.max", fx_eq(an_port_ok(65535), 1))
+fails = fails + fx_rep("port.high", fx_eq(an_port_ok(65536), 0))
+fails = fails + fx_rep("port.negative", fx_eq(an_port_ok(-1), 0))
+fails = fails + fx_rep("loopback.yes", fx_eq(an_is_loopback("127.0.0.1"), 1))
+fails = fails + fx_rep("loopback.no", fx_eq(an_is_loopback("8.8.8.8"), 0))
+fails = fails + fx_rep("loopback.short", fx_eq(an_is_loopback("1.1"), 0))
+fails = fails + fx_rep("dot.yes", fx_eq(an_has_dot("a.b"), 1))
+fails = fails + fx_rep("dot.no", fx_eq(an_has_dot("localhost"), 0))
+fails = fails + fx_rep("parts.ipv4", fx_eq(an_ip_parts("192.168.0.1"), 4))
+fails = fails + fx_rep("parts.single", fx_eq(an_ip_parts("localhost"), 1))
+fails = fails + fx_rep("parts.trailing-dot", fx_eq(an_ip_parts("10.0."), 3))
+fails = fx_done("adv_net_plus", fails)

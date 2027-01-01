@@ -1,0 +1,21 @@
+// Self-host test: stdlib/adv_geometry2.sa (2D rectangles and distances).
+// dist2 is the squared distance on purpose, and inside_rect normalises the
+// corners, so the pins below cover both orders of the two corners.
+use "stdlib/adv_geometry2.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("dist2.345", fx_eq(ag_dist2(0, 0, 3, 4), 25))
+fails = fails + fx_rep("dist2.zero", fx_eq(ag_dist2(2, 2, 2, 2), 0))
+fails = fails + fx_rep("mid.x", fx_eq(ag_mid_x(2, 4), 3))
+fails = fails + fx_rep("mid.y", fx_eq(ag_mid_y(1, 4), 2.5))
+fails = fails + fx_rep("area", fx_eq(ag_area_rect(0, 0, 4, 3), 12))
+fails = fails + fx_rep("area.reversed", fx_eq(ag_area_rect(4, 3, 0, 0), 12))
+fails = fails + fx_rep("perim", fx_eq(ag_perim_rect(0, 0, 4, 3), 14))
+fails = fails + fx_rep("perim.degenerate", fx_eq(ag_perim_rect(1, 1, 1, 1), 0))
+fails = fails + fx_rep("inside.corner", fx_eq(ag_inside_rect(0, 0, 0, 0, 4, 4), 1))
+fails = fails + fx_rep("inside.middle", fx_eq(ag_inside_rect(2, 2, 0, 0, 4, 4), 1))
+fails = fails + fx_rep("inside.outside", fx_eq(ag_inside_rect(5, 2, 0, 0, 4, 4), 0))
+fails = fails + fx_rep("inside.reversed", fx_eq(ag_inside_rect(2, 2, 4, 4, 0, 0), 1))
+fails = fails + fx_rep("inside.negative", fx_eq(ag_inside_rect(-1, -1, 0, 0, 4, 4), 0))
+fails = fx_done("adv_geometry2", fails)

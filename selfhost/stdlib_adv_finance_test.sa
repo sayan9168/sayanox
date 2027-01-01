@@ -1,0 +1,23 @@
+// Self-host test: stdlib/adv_finance.sa (simple and compound interest, tax,
+// discounts and integer splits). Pins are plain arithmetic done by hand.
+use "stdlib/adv_finance.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("interest", fx_eq(af_interest(1000, 5, 2), 100))
+fails = fails + fx_rep("interest.zero", fx_eq(af_interest(1000, 0, 5), 0))
+fails = fails + fx_rep("compound.two-years", fx_near(af_compound(1000, 10, 2), 210, 0.001))
+fails = fails + fx_rep("compound.one-year", fx_near(af_compound(1000, 10, 1), 100, 0.001))
+fails = fails + fx_rep("compound.zero-periods", fx_eq(af_compound(1000, 10, 0), 0))
+fails = fails + fx_rep("tax", fx_eq(af_tax(200, 18), 36))
+fails = fails + fx_rep("tax.zero", fx_eq(af_tax(200, 0), 0))
+fails = fails + fx_rep("discount", fx_eq(af_discount(200, 25), 150))
+fails = fails + fx_rep("discount.none", fx_eq(af_discount(200, 0), 200))
+fails = fails + fx_rep("split.exact", fx_str(fx_list(af_split(9, 3)), "3 3 3"))
+fails = fails + fx_rep("split.remainder", fx_str(fx_list(af_split(10, 3)), "4 3 3"))
+hold shares = af_split(7, 2)
+hold total = shares[0] + shares[1]
+fails = fails + fx_rep("split.sum-back", fx_eq(total, 7))
+fails = fails + fx_rep("split.more-parts", fx_str(fx_list(af_split(5, 10)), "1 1 1 1 1 0 0 0 0 0"))
+fails = fails + fx_rep("split.zero-parts", fx_eq(len(af_split(5, 0)), 0))
+fails = fx_done("adv_finance", fails)

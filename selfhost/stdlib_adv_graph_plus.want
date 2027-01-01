@@ -1,0 +1,17 @@
+n=1
+edge.present=1
+edge.absent=1
+edge.high=1
+edge.negative=1
+degree.0=1
+degree.1=1
+degree.2=1
+degree.high=1
+bfs.from-0=1
+bfs.from-2=1
+bfs.bad-source=1
+set.weight=1
+set.rejects=1
+empty.n=1
+empty.bfs=1
+adv_graph_plus-done

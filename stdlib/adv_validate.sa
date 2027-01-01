@@ -1,20 +1,72 @@
-// stdlib/adv_validate.sa -- Validation (pure Sayanox, no C)
+// stdlib/adv_validate.sa -- lexical validators (pure Sayanox, no C, no DNS).
+// These are shape checks only: `av_email` wants exactly one "@" and at least
+// one ".", `av_phone` allows digits plus " ", "-" and "+" with at least seven
+// characters, and `av_url_like` wants a literal "http" prefix.
 make av_email(s: str) -> num {
-  hold at=0
-  hold dot=0
-  hold i=0
-  while i<len(s){ hold c=sx_index(s,i) when c==64{hold at=at+1} when c==46{hold dot=1} hold i=i+1 }
-  when at==1 { when dot==1 { give 1} give 0 }
+  hold at = 0
+  hold dot = 0
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 64 {
+      at = at + 1
+    }
+    when c == 46 {
+      dot = 1
+    }
+    i = i + 1
+  }
+  when at == 1 {
+    when dot == 1 {
+      give 1
+    }
+    give 0
+  }
+  give 0
 }
+
 make av_phone(s: str) -> num {
-  when len(s)<7{give 0}
-  hold i=0
-when c<48 {    when c!=32 { when c!=45 { when c!=43 { give 0 } } } } hold i=i+1  } when c>57{   when c!=32 { when c!=45 { when c!=43 { give 0 } } } } hold i=i+1  } 
+  when len(s) < 7 {
+    give 0
+  }
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    hold ok = 0
+    when c >= 48 {
+      when c <= 57 {
+        ok = 1
+      }
+    }
+    when c == 32 {
+      ok = 1
+    }
+    when c == 45 {
+      ok = 1
+    }
+    when c == 43 {
+      ok = 1
+    }
+    when ok == 0 {
+      give 0
+    }
+    i = i + 1
+  }
   give 1
 }
+
 make av_url_like(s: str) -> num {
-  when len(s)<4{give 0}
-  hold i=0
-  when sx_index(s,i)==104 { when sx_index(s,i+1)==116 { when sx_index(s,i+2)==116 { when sx_index(s,i+3)==112 { give 1} hold i=i+1 } } } }
+  when len(s) < 4 {
+    give 0
+  }
+  when sx_index(s, 0) == 104 {
+    when sx_index(s, 1) == 116 {
+      when sx_index(s, 2) == 116 {
+        when sx_index(s, 3) == 112 {
+          give 1
+        }
+      }
+    }
+  }
   give 0
 }

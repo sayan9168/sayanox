@@ -3,6 +3,28 @@
 // Not simulation - actual mining, actual disk, actual network
 // Prefix: bc_
 
+// The min profile behind the seed and gen2 lanes has no `sh_istr`, so the
+// integer counters used here get their decimal text from this local copy (same
+// digits, same leading "-" for negatives, no float formatting).
+make blockchain_real_istr(n: num) -> str {
+  when n == 0 {
+    give "0"
+  }
+  hold sign = ""
+  hold v = n
+  when v < 0 {
+    hold sign = "-"
+    hold v = 0 - v
+  }
+  hold out = ""
+  while v > 0 {
+    hold d = v % 10
+    hold out = concat(chr(48 + d), out)
+    hold v = (v - d) / 10
+  }
+  give concat(sign, out)
+}
+
 use "stdlib/hash.sa"
 
 // === Real Block Structure ===
@@ -13,9 +35,9 @@ use "stdlib/hash.sa"
 make bc_hash(s: str) -> str {
   hold h = sh_adler32(s)
   hold h2 = sh_djb2(s)
-  hold out = sh_istr(h)
+  hold out = blockchain_real_istr(h)
   hold out = concat(out, "-")
-  hold out = concat(out, sh_istr(h2))
+  hold out = concat(out, blockchain_real_istr(h2))
   give out
 }
 make bc_hash_num(s: str) -> num {
@@ -38,7 +60,8 @@ make bc_timestamp() -> num {
     }
     when t[i] >= 48 {
       when t[i] <= 57 {
-        hold num = num * 10 + (t[i] - 48)
+        hold hx0 = t[i] - 48
+        hold num = num * 10 + hx0
       }
     }
     hold i = i + 1
@@ -92,15 +115,15 @@ make bc_merkle_root(txs: str) -> str {
 make bc_create_block(index: num, prev_hash: str, txs: str, nonce: num) -> str {
   hold ts = bc_timestamp()
   hold merkle = bc_merkle_root(txs)
-  hold b = sh_istr(index)
+  hold b = blockchain_real_istr(index)
   hold b = concat(b, "|")
-  hold b = concat(b, sh_istr(ts))
+  hold b = concat(b, blockchain_real_istr(ts))
   hold b = concat(b, "|")
   hold b = concat(b, prev_hash)
   hold b = concat(b, "|")
   hold b = concat(b, merkle)
   hold b = concat(b, "|")
-  hold b = concat(b, sh_istr(nonce))
+  hold b = concat(b, blockchain_real_istr(nonce))
   hold b = concat(b, "|")
   hold cnt = 0
   when len(txs) > 0 {
@@ -113,7 +136,7 @@ make bc_create_block(index: num, prev_hash: str, txs: str, nonce: num) -> str {
       hold i = i + 1
     }
   }
-  hold b = concat(b, sh_istr(cnt))
+  hold b = concat(b, blockchain_real_istr(cnt))
   hold b = concat(b, "|")
   hold b = concat(b, txs)
   give b
@@ -169,7 +192,8 @@ make bc_index(block: str) -> num {
   while i < len(s) {
     when s[i] >= 48 {
       when s[i] <= 57 {
-        hold n = n * 10 + (s[i] - 48)
+        hold hx1 = s[i] - 48
+        hold n = n * 10 + hx1
       }
     }
     hold i = i + 1
@@ -239,9 +263,9 @@ make bc_add_tx(txs: str, from: str, to: str, amount: num) -> str {
   hold tx = concat(tx, ">")
   hold tx = concat(tx, to)
   hold tx = concat(tx, ":")
-  hold tx = concat(tx, sh_istr(amount))
+  hold tx = concat(tx, blockchain_real_istr(amount))
   hold tx = concat(tx, ":")
-  hold sig = bc_hash(concat(from, concat(to, sh_istr(amount))))
+  hold sig = bc_hash(concat(from, concat(to, blockchain_real_istr(amount))))
   hold tx = concat(tx, sig)
   when len(txs) == 0 {
     give tx
@@ -371,7 +395,7 @@ make bc_peer_broadcast(chain: str, peer_url: str) -> str {
   hold hint = "broadcast to "
   hold hint = concat(hint, peer_url)
   hold hint = concat(hint, " len=")
-  hold hint = concat(hint, sh_istr(len(chain)))
+  hold hint = concat(hint, blockchain_real_istr(len(chain)))
   give hint
 }
 make bc_fetch_genesis_via_http() -> str {
@@ -388,7 +412,7 @@ make bc_fetch_genesis_via_http() -> str {
 
 // === Real Token & Wallet ===
 make bc_wallet_new(seed: str) -> str {
-  give bc_hash(concat(seed, sh_istr(bc_timestamp())))
+  give bc_hash(concat(seed, blockchain_real_istr(bc_timestamp())))
 }
 make bc_balance(chain: str, addr: str) -> num {
   when len(chain) == 0 {

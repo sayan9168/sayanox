@@ -1,0 +1,15 @@
+hash.abc=1
+contains.yes=1
+lower=1
+escape.basic=1
+escape.clean=1
+xss.script=1
+xss.clean=1
+path.traversal=1
+path.plain=1
+sql.escape=1
+query.param=1
+query.build=1
+csrf.stable=1
+csrf.separates=1
+guardian_real-done
