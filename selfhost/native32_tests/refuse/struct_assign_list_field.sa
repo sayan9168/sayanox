@@ -1,0 +1,5 @@
+struct B { xs }
+hold q = B { [1, 2] }
+hold r = B { [4, 5] }
+q = r
+show q.xs[0]

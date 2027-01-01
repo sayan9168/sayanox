@@ -960,6 +960,20 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { sr_size = 8826 }
   when string_eq(arch, "riscv64") == 1 { sr_size = 25256 }
   hold sr_ret = xc_native_width_store("struct_return", "struct-return", sr_size, d, arch, can_run)
+  // Struct copy (`hold q = r`) and same-type struct assignment copy the
+  // field words into the destination's own storage -- numeric fields one
+  // word, string/double pairs copied, nested fields recursively -- while
+  // a list field aliases the source element block (struct_copy); a copied
+  // value can also be given from a struct-returning make
+  // (struct_copy_return).
+  hold sc_size = 22868
+  when string_eq(arch, "i386") == 1 { sc_size = 8603 }
+  when string_eq(arch, "riscv64") == 1 { sc_size = 25256 }
+  hold sc_copy = xc_native_width_store("struct_copy", "struct-copy", sc_size, d, arch, can_run)
+  hold scr_size = 16596
+  when string_eq(arch, "i386") == 1 { scr_size = 8404 }
+  when string_eq(arch, "riscv64") == 1 { scr_size = 16596 }
+  hold scr_copy = xc_native_width_store("struct_copy_return", "struct-copy-return", scr_size, d, arch, can_run)
 
   when string_eq(arch, "i386") == 1 {
     hold fr_size = gl_assert_eq_num(path_size(fr_image), 8561, "run-time double i386 image size")

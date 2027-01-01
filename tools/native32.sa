@@ -11908,6 +11908,130 @@ make emit_struct_give(gv: str) -> num {
   give 0
 }
 
+// Struct copy (`hold q = r`): the destination gets its own field words --
+// numeric fields one word, string/double fields their pairs copied into a
+// fresh pair slot, nested struct fields copied recursively -- while a list
+// field aliases the source's element block, exactly as the C lanes share
+// it. Field kinds come from the source's own bindings (strnames/listnames),
+// the same registration emit_struct_value wrote for the literal.
+make emit_struct_copy(name: str, srcname: str) -> num {
+  hold ti = slot_of(listnames, concat("$", srcname))
+  when ti < 0 { hold badsc = fail(1, concat(concat("line ", numstr(lineno)), ": struct copy needs a struct variable")) }
+  when slot_of(names, name) >= 0 || slot_of(listnames, concat("$", name)) >= 0 { hold e = fail(1, "struct name is already bound") }
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold base = len(data)
+  when fn_active >= 0 {
+    base = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
+    fn_frame_words[fn_active] = fn_frame_words[fn_active] + count
+    when fn_frame_words[fn_active] > 60 { hold e2 = fail(1, "a make body keeps at most 60 words of locals in a frame") }
+  } otherwise { data = put_zeros(data, 4 * count) }
+  hold targets = []
+  hold kinds = []
+  hold i = 0
+  while i < count {
+    hold field = struct_field_name(row, i)
+    hold sfull = concat(concat(srcname, "."), field)
+    hold dfull = concat(concat(name, "."), field)
+    when slot_of(listnames, concat("$", sfull)) >= 0 {
+      hold nrc = emit_struct_copy(dfull, sfull)
+      targets = push(targets, 0 - 1)
+      kinds = push(kinds, 3)
+    } otherwise when slot_of(listnames, sfull) > 0 {
+      targets = push(targets, slot_of(names, sfull))
+      kinds = push(kinds, 4)
+    } otherwise {
+      hold sk = slot_of(strnames, sfull)
+      when sk == 1 || sk == 2 {
+        hold dpair = temp_pair_slot()
+        hold sslot = slot_of(names, sfull)
+        hold off = 0
+        while off < 8 {
+          code = emit_load_var(code, arch, sslot + off)
+          code = emit_store_var(code, arch, dpair + off)
+          off = off + 4
+        }
+        targets = push(targets, dpair)
+        kinds = push(kinds, sk)
+      } otherwise {
+        hold dslot = base + 4 * i
+        when fn_active >= 0 { dslot = base - 4 * i }
+        code = emit_load_var(code, arch, slot_of(names, sfull))
+        code = emit_store_var(code, arch, dslot)
+        targets = push(targets, dslot)
+        kinds = push(kinds, 0)
+      }
+    }
+    i = i + 1
+  }
+  i = 0
+  while i < count {
+    hold field2 = struct_field_name(row, i)
+    hold dfull2 = concat(concat(name, "."), field2)
+    hold sfull2 = concat(concat(srcname, "."), field2)
+    when kinds[i] == 4 {
+      listnames = concat(listnames, concat(concat(concat("|", dfull2), "="), concat(numstr(slot_of(listnames, sfull2)), "|")))
+      hold dbang = slot_of(listnames, concat("!", sfull2))
+      when dbang >= 0 {
+        listnames = concat(listnames, concat(concat(concat("|!", dfull2), "="), concat(numstr(dbang), "|")))
+      }
+    }
+    when targets[i] >= 0 {
+      names = concat(names, concat(concat(concat("|", dfull2), "="), concat(numstr(targets[i]), "|")))
+    }
+    when kinds[i] == 1 {
+      strnames = concat(strnames, concat(concat(concat("|", dfull2), "=1"), "|"))
+    }
+    when kinds[i] == 2 {
+      strnames = concat(strnames, concat(concat(concat("|", dfull2), "=2"), "|"))
+    }
+    i = i + 1
+  }
+  listnames = concat(listnames, concat(concat(concat("|$", name), "="), concat(numstr(ti), "|")))
+  give 0
+}
+
+// Struct assignment (`q = r`, same type): copy each field's words into the
+// destination's existing slots, recursively for nested fields. A list
+// field cannot be reseated (the name tables are append-only and slot_of
+// reads the first entry), so a struct type with a list field refuses by
+// name here rather than silently keeping the destination's old block.
+make emit_struct_assign(dst: str, src: str) -> num {
+  hold ti = slot_of(listnames, concat("$", dst))
+  when ti < 0 || slot_of(listnames, concat("$", src)) != ti {
+    hold badsa = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment needs two struct variables of the same type"))
+  }
+  hold row = struct_type_row(ti)
+  hold count = struct_field_count(row)
+  hold i = 0
+  while i < count {
+    hold field = struct_field_name(row, i)
+    hold sfull = concat(concat(src, "."), field)
+    hold dfull = concat(concat(dst, "."), field)
+    when slot_of(listnames, concat("$", sfull)) >= 0 {
+      hold nrc = emit_struct_assign(dfull, sfull)
+    } otherwise when slot_of(listnames, sfull) > 0 {
+      hold badlist = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment with a list field is not supported in native32"))
+    } otherwise {
+      hold sk = slot_of(strnames, sfull)
+      hold dslot = slot_of(names, dfull)
+      when sk == 1 || sk == 2 {
+        hold off = 0
+        while off < 8 {
+          code = emit_load_var(code, arch, slot_of(names, sfull) + off)
+          code = emit_store_var(code, arch, dslot + off)
+          off = off + 4
+        }
+      } otherwise {
+        code = emit_load_var(code, arch, slot_of(names, sfull))
+        code = emit_store_var(code, arch, dslot)
+      }
+    }
+    i = i + 1
+  }
+  give 0
+}
+
 // The statement walk over one program text. It is a function, not a block
 // inside run(), because a `make` body is walked by this same code: user
 // functions are emitted after the main program, each body separately.
@@ -12188,6 +12312,14 @@ make emit_statements() -> num {
           hold sfi = struct_call_index(extext)
           when sfi >= 0 {
             hold sres = emit_struct_call_result(nm, sfi, extext)
+            extext = ""
+            act = 19
+          }
+        }
+        when act == 0 {
+          hold sc_ti = slot_of(listnames, concat("$", extext))
+          when sc_ti >= 0 {
+            hold scopy_done = emit_struct_copy(nm, extext)
             extext = ""
             act = 19
           }
@@ -13112,6 +13244,18 @@ make emit_statements() -> num {
           }
           when act == 0 {
             hold list_assign = fail(1, concat(concat("line ", numstr(lineno)), ": assignment to a fixed list is not supported"))
+          }
+        }
+        when act == 0 && starts(tail, "=") == 1 && starts(tail, "==") == 0 {
+          hold dst_ti = slot_of(listnames, concat("$", word))
+          when dst_ti >= 0 {
+            hold rhs = trim(sub(tail, 1, len(tail)))
+            when slot_of(listnames, concat("$", rhs)) == dst_ti {
+              hold sacopy = emit_struct_assign(word, rhs)
+              act = 19
+            } otherwise {
+              hold assign_struct = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment is not supported"))
+            }
           }
         }
         when act == 0 && starts(tail, "=") == 1 && starts(tail, "==") == 0 {
