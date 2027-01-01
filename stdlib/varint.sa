@@ -1,0 +1,198 @@
+// stdlib/varint.sa -- LEB128 variable-length integers over byte lists.
+// Prefix: vi_. The unsigned form is the 7-bit little-endian grouping used by
+// protobuf, DWARF and WebAssembly section encodings; the signed form is
+// zig-zag mapped first so small negative numbers stay one byte.
+//
+// Byte lists are the primary API because an encoded value may contain 0x00 and
+// a Sayanox string cannot.
+//
+// Limits: values are Sayanox numbers, so the exact domain is |n| <= 2^53; a
+// value that needs more than 8 groups is refused rather than silently wrapped;
+// decoding refuses truncated input (no continuation-free tail), non-minimal
+// encodings that still fit but do not end, and returns -1 on any refusal.
+
+// 2^53: the largest magnitude a Sayanox number holds exactly.
+make vi_max() -> num {
+  give 9007199254740992
+}
+
+// Unsigned LEB128 bytes for n; [] when n is negative or beyond 2^53.
+make vi_bytes(n: num) -> list {
+  when n < 0 {
+    give []
+  }
+  when n > 9007199254740992 {
+    give []
+  }
+  hold out = []
+  hold v = n
+  while v >= 128 {
+    hold r = v % 128
+    out = push(out, 128 + r)
+    v = (v - r) / 128
+  }
+  out = push(out, v)
+  give out
+}
+
+// Zig-zag map of a signed number: 0 -> 0, -1 -> 1, 1 -> 2, -2 -> 3, ...
+make vi_zigzag(n: num) -> num {
+  when n >= 0 {
+    give n * 2
+  }
+  give (0 - n) * 2 - 1
+}
+
+// Inverse of vi_zigzag.
+make vi_unzigzag(z: num) -> num {
+  hold half = z - z % 2
+  half = half / 2
+  when z % 2 == 0 {
+    give half
+  }
+  give 0 - half - 1
+}
+
+// Unsigned LEB128 bytes for a signed n using zig-zag; [] outside the domain.
+make vi_bytes_signed(n: num) -> list {
+  when n > 4503599627370496 {
+    give []
+  }
+  when n < 0 - 4503599627370496 {
+    give []
+  }
+  give vi_bytes(vi_zigzag(n))
+}
+
+// Offset just past the varint that starts at `i`; -1 when the input is
+// truncated or runs past 8 groups.
+make vi_next(bs: list, i: num) -> num {
+  hold n = len(bs)
+  hold at = i
+  hold groups = 0
+  while at < n {
+    hold b = bs[at]
+    when b < 0 {
+      give 0 - 1
+    }
+    when b > 255 {
+      give 0 - 1
+    }
+    groups = groups + 1
+    when groups > 8 {
+      give 0 - 1
+    }
+    at = at + 1
+    when b < 128 {
+      give at
+    }
+  }
+  give 0 - 1
+}
+
+// Unsigned value that starts at `i`, and -1 when the input is truncated or too
+// wide. Use vi_next to learn where it ended.
+make vi_decode_at(bs: list, i: num) -> num {
+  hold n = len(bs)
+  hold at = i
+  hold shift = 1
+  hold value = 0
+  hold groups = 0
+  while at < n {
+    hold b = bs[at]
+    when b < 0 {
+      give 0 - 1
+    }
+    when b > 255 {
+      give 0 - 1
+    }
+    groups = groups + 1
+    when groups > 8 {
+      give 0 - 1
+    }
+    hold r = b % 128
+    value = value + r * shift
+    at = at + 1
+    when b < 128 {
+      give value
+    }
+    shift = shift * 128
+  }
+  give 0 - 1
+}
+
+// Unsigned value of the whole byte list; -1 unless it is exactly one varint.
+make vi_decode(bs: list) -> num {
+  hold end = vi_next(bs, 0)
+  when end < 0 {
+    give 0 - 1
+  }
+  when end != len(bs) {
+    give 0 - 1
+  }
+  give vi_decode_at(bs, 0)
+}
+
+// Signed value that starts at `i` (zig-zag), or -1 for a truncated value.
+make vi_decode_signed_at(bs: list, i: num) -> num {
+  hold z = vi_decode_at(bs, i)
+  when z < 0 {
+    give 0 - 1
+  }
+  give vi_unzigzag(z)
+}
+
+// Signed value of the whole byte list; -1 unless it is exactly one varint.
+make vi_decode_signed(bs: list) -> num {
+  hold z = vi_decode(bs)
+  when z < 0 {
+    give 0 - 1
+  }
+  give vi_unzigzag(z)
+}
+
+// Concatenated unsigned encodings for a list of numbers.
+make vi_encode_list(xs: list) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(xs) {
+    hold part = vi_bytes(xs[i])
+    hold j = 0
+    while j < len(part) {
+      out = push(out, part[j])
+      j = j + 1
+    }
+    i = i + 1
+  }
+  give out
+}
+
+// Numbers decoded from a concatenation of unsigned varints; [] as soon as one
+// of them is truncated, so a partial decode is never returned.
+make vi_decode_list(bs: list) -> list {
+  hold out = []
+  hold at = 0
+  hold n = len(bs)
+  while at < n {
+    hold value = vi_decode_at(bs, at)
+    when value < 0 {
+      give []
+    }
+    hold next = vi_next(bs, at)
+    when next < 0 {
+      give []
+    }
+    out = push(out, value)
+    at = next
+  }
+  give out
+}
+
+// Number of bytes the varint at `i` occupies; -1 when it is malformed.
+make vi_size(bs: list, i: num) -> num {
+  hold next = vi_next(bs, i)
+  when next < 0 {
+    give 0 - 1
+  }
+  give next - i
+}

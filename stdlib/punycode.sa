@@ -1,0 +1,281 @@
+// stdlib/punycode.sa -- RFC 3492 Bootstring, the Punycode used by IDNA labels.
+// Prefix: pc_. Built on stdlib/utf8.sa for code-point iteration.
+//
+// Only the Punycode layer lives here: no "xn--" prefix handling, no IDNA
+// mapping/normalisation, no case folding and no domain-name validation. A label
+// is the caller's business; rc_encode/rc_decode just move between UTF-8 text
+// and the ACE form of one label.
+//
+// Parameters are the RFC 3492 ones: base 36, tmin 1, tmax 26, skew 38,
+// damp 700, initial bias 72, initial n 0x80.
+
+use "stdlib/utf8.sa"
+
+// Bootstring base: 36 digits (a-z then 0-9).
+make pc_base() -> num {
+  give 36
+}
+
+// Initial bias for Punycode.
+make pc_initial_bias() -> num {
+  give 72
+}
+
+// Initial n (0x80): the first code point that is not basic.
+make pc_initial_n() -> num {
+  give 128
+}
+
+// Digit character for 0..35: 'a'-'z' then '0'-'9'.
+make pc_digit_char(d: num) -> str {
+  when d < 26 {
+    give chr(97 + d)
+  }
+  give chr(22 + d)
+}
+
+// Value of a digit character code (case-insensitive), or -1.
+make pc_digit_value(c: num) -> num {
+  when c >= 65 {
+    when c <= 90 {
+      give c - 65
+    }
+  }
+  when c >= 97 {
+    when c <= 122 {
+      give c - 97
+    }
+  }
+  when c >= 48 {
+    when c <= 57 {
+      give c - 22
+    }
+  }
+  give 0 - 1
+}
+
+// Bias adaptation from RFC 3492 section 6.1.
+make pc_adapt(delta: num, numpoints: num, first: num) -> num {
+  hold d = delta
+  when first == 1 {
+    hold r0 = d % 700
+    d = (d - r0) / 700
+  } otherwise {
+    hold r0 = d % 2
+    d = (d - r0) / 2
+  }
+  hold r1 = d % numpoints
+  d = d + (d - r1) / numpoints
+  hold k = 0
+  while d > 455 {
+    hold r2 = d % 35
+    d = (d - r2) / 35
+    k = k + 36
+  }
+  hold top = 36 * d
+  hold bot = d + 38
+  hold r3 = top % bot
+  give k + (top - r3) / bot
+}
+
+// Threshold t(k) clamped to tmin/tmax.
+make pc_threshold(k: num, bias: num) -> num {
+  hold t = k - bias
+  when t < 1 {
+    give 1
+  }
+  when t > 26 {
+    give 26
+  }
+  give t
+}
+
+// Code points of `s`, or [] when `s` is not UTF-8.
+make pc_points(s: str) -> list {
+  give u8_to_list(s)
+}
+
+// Punycode text for a UTF-8 label; "" when the text is not UTF-8 or a code
+// point is outside 0..0x10FFFF.
+make pc_encode(s: str) -> str {
+  hold cps = u8_to_list(s)
+  hold total = len(cps)
+  hold out = ""
+  hold basic = 0
+  hold i = 0
+  while i < total {
+    hold cp = cps[i]
+    when cp < 0 {
+      give ""
+    }
+    when cp < 128 {
+      out = concat(out, chr(cp))
+      basic = basic + 1
+    }
+    i = i + 1
+  }
+  when basic > 0 {
+    out = concat(out, "-")
+  }
+  when basic == total {
+    give out
+  }
+  hold n = 128
+  hold delta = 0
+  hold bias = 72
+  hold h = basic
+  while h < total {
+    hold m = 1114112
+    i = 0
+    while i < total {
+      hold cp = cps[i]
+      when cp >= n {
+        when cp < m {
+          hold m = cp
+        }
+      }
+      i = i + 1
+    }
+    when m > 1114111 {
+      give ""
+    }
+    delta = delta + (m - n) * (h + 1)
+    n = m
+    i = 0
+    while i < total {
+      hold cp = cps[i]
+      when cp < n {
+        delta = delta + 1
+      }
+      when cp == n {
+        hold q = delta
+        hold k = 36
+        hold more = 1
+        while more == 1 {
+          hold t = pc_threshold(k, bias)
+          when q < t {
+            hold more = 0
+          } otherwise {
+            hold base = 36 - t
+            hold digit = t + (q - t) % base
+            out = concat(out, pc_digit_char(digit))
+            hold rest = q - t
+            hold rq = rest % base
+            q = (rest - rq) / base
+            k = k + 36
+          }
+        }
+        out = concat(out, pc_digit_char(q))
+        hold first = 0
+        when h == basic {
+          hold first = 1
+        }
+        bias = pc_adapt(delta, h + 1, first)
+        delta = 0
+        h = h + 1
+      }
+      i = i + 1
+    }
+    delta = delta + 1
+    n = n + 1
+  }
+  give out
+}
+
+// UTF-8 text for a Punycode label; "" when the encoding is malformed.
+make pc_decode(s: str) -> str {
+  hold n = len(s)
+  hold out = []
+  hold b = 0
+  hold pos = 0
+  hold i = 0
+  hold hdelim = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when c >= 128 {
+      give ""
+    }
+    when c == 45 {
+      hold hdelim = 1
+      hold b = i
+    }
+    i = i + 1
+  }
+  hold j = 0
+  while j < b {
+    out = push(out, sx_index(s, j))
+    j = j + 1
+  }
+  hold pos = b
+  when hdelim == 1 {
+    hold pos = b + 1
+  }
+  hold cur = 128
+  hold bias = 72
+  hold idx = 0
+  hold digits = 0
+  while pos < n {
+    hold oldi = idx
+    hold w = 1
+    hold k = 36
+    hold more = 1
+    while more == 1 {
+      when pos >= n {
+        give ""
+      }
+      hold digit = pc_digit_value(sx_index(s, pos))
+      when digit < 0 {
+        give ""
+      }
+      pos = pos + 1
+      idx = idx + digit * w
+      hold t = pc_threshold(k, bias)
+      when digit < t {
+        hold more = 0
+      } otherwise {
+        hold base = 36 - t
+        w = w * base
+        k = k + 36
+      }
+    }
+    hold first = 0
+    when digits == 0 {
+      hold first = 1
+    }
+    hold width = len(out) + 1
+    bias = pc_adapt(idx - oldi, width, first)
+    hold rest = idx % width
+    hold step = (idx - rest) / width
+    cur = cur + step
+    when cur > 1114111 {
+      give ""
+    }
+    idx = rest
+    hold grown = []
+    hold g = 0
+    while g < len(out) {
+      when g == idx {
+        grown = push(grown, cur)
+      }
+      grown = push(grown, out[g])
+      g = g + 1
+    }
+    when idx >= len(out) {
+      grown = push(grown, cur)
+    }
+    out = grown
+    idx = idx + 1
+    digits = digits + 1
+  }
+  give u8_from(out)
+}
+
+// 1 when `s` is a valid Punycode label that re-encodes to itself, else 0.
+make pc_valid(s: str) -> num {
+  hold text = pc_decode(s)
+  hold back = pc_encode(text)
+  when string_eq(back, s) == 1 {
+    give 1
+  }
+  give 0
+}

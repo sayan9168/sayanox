@@ -1,0 +1,53 @@
+// Self-host test: stdlib/utf16.sa (UTF-16 code units, LE/BE byte order, BOM).
+// Every pin is an independent fact: the UTF-16 code units of "aé€😀" are
+// 97, 233, 8364, 55357, 56832 and Python's utf-16-le/utf-16-be codecs produce
+// the byte sequences pinned below (10 bytes each, U+1F600 as a surrogate pair).
+// The byte-level API is a list because UTF-16 is full of 0x00, which a Sayanox
+// string cannot carry.
+use "stdlib/utf16.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold s = "aé€😀"
+hold le = u16_le_bytes(s)
+hold be = u16_be_bytes(s)
+hold two = [97, 233]
+hold odd = [97]
+hold lone = [0, 216]
+hold pair = [61, 216, 0, 222]
+hold swab = [0, 216, 61, 216]
+hold fails = 0
+fails = fails + fx_rep("units.mixed", fx_eq(u16_units(s), 5))
+fails = fails + fx_rep("units.ascii", fx_eq(u16_units("abc"), 3))
+fails = fails + fx_rep("units.empty", fx_eq(u16_units(""), 0))
+fails = fails + fx_rep("units.astral", fx_eq(u16_units("😀"), 2))
+fails = fails + fx_rep("units.before0", fx_eq(u16_units_before(s, 0), 0))
+fails = fails + fx_rep("units.before3", fx_eq(u16_units_before(s, 3), 3))
+fails = fails + fx_rep("units.of.mixed", fx_str(fx_list(u16_units_of(s)), "97 233 8364 55357 56832"))
+fails = fails + fx_rep("units.from.list", fx_eq(u16_units(u16_from_units(two)), 2))
+fails = fails + fx_rep("le.len", fx_eq(len(le), 10))
+fails = fails + fx_rep("le.bytes", fx_str(fx_list(le), "97 0 233 0 172 32 61 216 0 222"))
+fails = fails + fx_rep("be.len", fx_eq(len(be), 10))
+fails = fails + fx_rep("be.bytes", fx_str(fx_list(be), "0 97 0 233 32 172 216 61 222 0"))
+fails = fails + fx_rep("le.unit0", fx_eq(u16_unit_at(le, 0, 0), 97))
+fails = fails + fx_rep("be.unit0", fx_eq(u16_unit_at(be, 0, 1), 97))
+fails = fails + fx_rep("le.roundtrip", fx_eq(u16_units(u16_from_le(le)), 5))
+fails = fails + fx_rep("be.roundtrip", fx_eq(u16_units(u16_from_be(be)), 5))
+fails = fails + fx_rep("le.units", fx_eq(len(u16_units_from_le(le)), 5))
+fails = fails + fx_rep("be.units", fx_eq(len(u16_units_from_be(be)), 5))
+fails = fails + fx_rep("hi.base", fx_eq(u16_hi_base(), 55296))
+fails = fails + fx_rep("lo.base", fx_eq(u16_lo_base(), 56320))
+fails = fails + fx_rep("plane.base", fx_eq(u16_plane(), 65536))
+fails = fails + fx_rep("valid.le", fx_eq(u16_valid_le(le), 1))
+fails = fails + fx_rep("valid.be", fx_eq(u16_valid_be(be), 1))
+fails = fails + fx_rep("valid.odd-len", fx_eq(u16_valid_le(odd), 0))
+fails = fails + fx_rep("valid.lone-high", fx_eq(u16_valid_le(lone), 0))
+fails = fails + fx_rep("valid.pair", fx_eq(u16_valid_le(pair), 1))
+fails = fails + fx_rep("valid.high-high", fx_eq(u16_valid_le(swab), 0))
+hold boml = u16_bom_le()
+fails = fails + fx_rep("bom.le", fx_str(fx_list(boml), "255 254"))
+hold bomb = u16_bom_be()
+fails = fails + fx_rep("bom.be", fx_str(fx_list(bomb), "254 255"))
+fails = fails + fx_rep("bom.kind-le", fx_eq(u16_bom_kind(boml), 1))
+fails = fails + fx_rep("bom.kind-be", fx_eq(u16_bom_kind(bomb), 2))
+fails = fails + fx_rep("bom.kind-none", fx_eq(u16_bom_kind(le), 0))
+fails = fx_done("utf16", fails)
