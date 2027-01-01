@@ -80,7 +80,7 @@ That checkpoint is not advance acceptance for later edits.
 The counts and commands below belong to that exact tree. In particular, 236
 targets and 49 entry checksum records are historical, not the current 243-target
 and 66-entry-pin inventory (the full-language contract manifest currently has
-300 records).
+299 records).
 <!-- historical-commands:start -->
 
 - Target registration at this checkpoint: **236 / 236**, exit 0.

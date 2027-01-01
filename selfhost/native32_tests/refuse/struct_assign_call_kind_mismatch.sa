@@ -1,0 +1,8 @@
+struct P { x }
+make mk(v: num) -> P {
+  hold r = P { 1.5 }
+  give r
+}
+hold a = P { 1 }
+a = mk(9)
+show a.x

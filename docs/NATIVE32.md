@@ -1064,8 +1064,21 @@ compiler slice, not a claim of complete language or ABI coverage.
   `struct_assign_list_field.sa` in the refusal matrix. A copied value
   can be given from a struct-returning make. `struct_copy.sa` (i386
   8603) and `struct_copy_return.sa` (i386 8404) check the forms
-  against the C oracle on all three targets. See
-  [the gate log](gate-logs/2027-01-01-r02-struct-copy.md).
+  against the C oracle on all three targets. Assignment through a
+  dotted path covers the remaining forms (2027-01-01): deep scalar
+  fields at any depth (`b.inner.n = v`), whole nested fields from a
+  variable or a struct-returning call, a call result assigned at the
+  top level, and element writes through a list field (`r.xs[i] = v`).
+  A nested field assigned from a literal still refuses, as does
+  reassigning a whole list field, and whole-value assignment requires
+  matching field kinds on both sides (a fresh `hold` copy is the
+  workaround; the refusals are pinned by
+  `struct_assign_kind_mismatch.sa` and
+  `struct_assign_call_kind_mismatch.sa`). `struct_assign_flow.sa` (i386
+  8458) and `struct_assign_list_elem.sa` (i386 8508) check the forms
+  against the C oracle. See
+  [the gate log](gate-logs/2027-01-01-r02-struct-copy.md) and
+  [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
