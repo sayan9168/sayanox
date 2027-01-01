@@ -1003,6 +1003,22 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { sale_size = 8508 }
   when string_eq(arch, "riscv64") == 1 { sale_size = 25256 }
   hold sale_elem = xc_native_width_store("struct_assign_list_elem", "struct-assign-list-elem", sale_size, d, arch, can_run)
+  // A nested field built from an existing struct variable (`B { a, 2 }`,
+  // named, three levels deep, string/double/list sources) and the same
+  // build inside a make body; a struct return whose give name is a
+  // call-hold or a copy-hold follows the source's kinds through the scan.
+  hold snv_size = 22868
+  when string_eq(arch, "i386") == 1 { snv_size = 8571 }
+  when string_eq(arch, "riscv64") == 1 { snv_size = 25256 }
+  hold snv_var = xc_native_width_store("struct_nested_var", "struct-nested-var", snv_size, d, arch, can_run)
+  hold snvb_size = 16440
+  when string_eq(arch, "i386") == 1 { snvb_size = 8248 }
+  when string_eq(arch, "riscv64") == 1 { snvb_size = 16440 }
+  hold snvb_body = xc_native_width_store("struct_nested_var_body", "struct-nested-var-body", snvb_size, d, arch, can_run)
+  hold srh_size = 22868
+  when string_eq(arch, "i386") == 1 { srh_size = 8722 }
+  when string_eq(arch, "riscv64") == 1 { srh_size = 25256 }
+  hold srh_hold = xc_native_width_store("struct_return_hold", "struct-return-hold", srh_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back

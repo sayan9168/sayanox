@@ -1,0 +1,11 @@
+struct A { n }
+struct B { inner }
+make probe(v: num) -> num {
+  hold a = A { v }
+  hold b = B { a }
+  give b.inner.n
+}
+show probe(11)
+hold a = A { 3 }
+hold b = B { a }
+show b.inner.n

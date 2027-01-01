@@ -1076,9 +1076,20 @@ compiler slice, not a claim of complete language or ABI coverage.
   `struct_assign_kind_mismatch.sa` and
   `struct_assign_call_kind_mismatch.sa`). `struct_assign_flow.sa` (i386
   8458) and `struct_assign_list_elem.sa` (i386 8508) check the forms
-  against the C oracle. See
-  [the gate log](gate-logs/2027-01-01-r02-struct-copy.md) and
-  [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md).
+  against the C oracle. A nested field may also be built from an
+  existing struct variable (`B { a, 2 }`, named or three levels deep,
+  with string, double or list fields inside the source) through the
+  same copy registration a `hold` copy uses, and the struct-return
+  kind scan follows copy and call holds to the source literal or the
+  callee mask (mask writes feed the scan fixpoint), so
+  `hold q = mk(v); give q` and `hold r = q; give r` return the
+  source's field kinds (`struct_nested_var.sa`,
+  `struct_return_hold.sa`). Giving a struct that itself has a nested
+  field keeps its refusal, as does building a nested field from a
+  call (`struct_nested_call_init.sa`). See
+  [the gate log](gate-logs/2027-01-01-r02-struct-copy.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md) and
+  [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

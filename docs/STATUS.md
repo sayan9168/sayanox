@@ -520,6 +520,23 @@ place, so the matrix stays 158). See
 [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md). R02
 remains open.
 
+**2027-01-01 nested struct values from variables.** A nested field
+may now be built from an existing struct variable (`B { a, 2 }`,
+named fields, any depth, string/double/list sources) through the same
+copy registration a `hold` copy uses (`struct_nested_var.sa`, i386
+8571; in-body frame builds in `struct_nested_var_body.sa`, i386
+8248). The struct-return kind scan follows copy holds and call holds
+(`hold q = mk(v); give q`, `hold r = q; give r`) to the source literal
+or the callee mask, and mask writes feed the scan fixpoint, so a
+caller scanned before its callee still converges
+(`struct_return_hold.sa`, i386 8722). Giving a struct with a nested
+field keeps its refusal, as does building a nested field from a call
+(`struct_nested_call_init.sa` replaces the retired
+`struct_nested_var_init.sa`, so the refusal matrix stays 158).
+Existing struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md). R02
+remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

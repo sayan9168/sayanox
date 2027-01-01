@@ -11706,6 +11706,14 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
       hold nf_rc = emit_struct_value(concat(concat(name, "."), nf_field), nested_ti, nf_text)
       hold nf_kind = struct_field_set_kind(ti, field_index, 3)
       target = 0 - 1
+    } otherwise when is_bare_name(expr) == 1 && slot_of(listnames, concat("$", expr)) >= 0 {
+      // A nested field built from an existing struct variable (`B { a, 2 }`):
+      // the copy registers `name.field.sub` through the same routine a
+      // `hold` copy uses, so reads, kinds and list aliasing match.
+      hold vb_field = struct_field_name(row, field_index)
+      hold vb_rc = emit_struct_copy(concat(concat(name, "."), vb_field), expr)
+      hold vb_kind = struct_field_set_kind(ti, field_index, 3)
+      target = 0 - 1
     } otherwise {
     hold is_string = 0
     // Kind 1 is a string; kind 2 is a double, which is not a string field but
@@ -21901,16 +21909,108 @@ make dbl_body_str_hold(text: str, nm: str, fi: num, depth: num) -> num {
   give 0
 }
 
-// The packed fn_retstr for a struct-returning body (10 + ti*4096 + mask),
-// or -1 when no bare-name struct give is visible. The mask comes from the
-// first `give NAME` whose `hold NAME = P { ... }` literal is in the body;
-// every give is re-verified against its actual bindings at emission, so a
-// later give of a different shape refuses instead of miscompiling.
-make dbl_struct_ret_mask(text: str, fi: num, dv: str) -> num {
+// The packed fn_retstr for one struct-returning hold name: from its
+// `hold nm = P { ... }` literal, from a copy hold of another such name, or
+// from a hold of a struct-returning call (the callee's own pack, ti and
+// mask included). -1 when no source is visible in the body; the scan
+// fixpoint may fill it on a later pass once a callee's mask lands. Every
+// give is re-verified against its actual bindings at emission, so a give
+// of a different shape refuses instead of miscompiling.
+make dbl_struct_mask_of(text: str, fi: num, nm: str, dv: str, depth: num) -> num {
+  when depth > 8 { give 0 - 1 }
   hold ret = fn_retstr[fi]
   hold ti = (ret - 10 - (ret - 10) % 16777216) / 16777216
   hold row = struct_type_row(ti)
   hold count = struct_field_count(row)
+  hold n = len(text)
+  hold pos = 0
+  while pos <= n {
+    hold raw = ""
+    while pos < n && sx_index(text, pos) != 10 {
+      raw = concat(raw, chr(sx_index(text, pos)))
+      pos = pos + 1
+    }
+    pos = pos + 1
+    hold line = trim(dbl_strip_comment(raw))
+    when starts(line, "hold ") == 1 {
+      hold rest = trim(sub(line, 5, len(line)))
+      hold hn = first_word(rest)
+      hold after = trim(sub(rest, len(hn), len(rest)))
+      when string_eq(hn, nm) == 1 && starts(after, "=") == 1 && starts(after, "==") == 0 {
+        hold val = trim(sub(after, 1, len(after)))
+        hold ti2 = struct_type_index(first_word(val))
+        when ti2 == ti && len(val) > 1 && sx_index(val, len(val) - 1) == 125 {
+          hold brace2 = 0
+          while brace2 < len(val) && sx_index(val, brace2) != 123 { brace2 = brace2 + 1 }
+          when brace2 < len(val) {
+            hold body2 = sub(val, brace2 + 1, len(val) - 1)
+            hold mask = 0
+            hold supplied = 0
+            hold ppos = 0
+            hold bn = len(body2)
+            while ppos < bn {
+              hold pend = list_element_end(body2, ppos)
+              hold part2 = trim(sub(body2, ppos, pend))
+              when len(part2) > 0 {
+                hold fnm2 = first_word(part2)
+                hold prest2 = trim(sub(part2, len(fnm2), len(part2)))
+                hold fidx = supplied
+                hold fexpr = part2
+                when starts(prest2, ":") == 1 {
+                  fidx = slot_of(row, fnm2)
+                  when fidx >= 0 { fidx = fidx % 32 }
+                  fexpr = trim(sub(prest2, 1, len(prest2)))
+                }
+                when fidx >= 0 && fidx < count {
+                  hold kind = 0
+                  // Kind 2 mirrors the emitter's double-field test
+                  // (expr_fp_walk), not the list wide-arith trigger: a
+                  // run-time `k + 1` field stays numeric at emission, and
+                  // the give site re-verifies the packed mask anyway.
+                  // Kind 1 mirrors the emitter's string-field test
+                  // (literal, string-valued text, chr(...), a `-> str`
+                  // call, a string parameter, or a local string hold). A
+                  // numstr field keeps the numeric verdict and refuses at
+                  // the give, as the seed lane does.
+                  when dbl_expr_is_double(fexpr, dv) == 1 || expr_fp_walk(fexpr) != 0 { kind = 2 }
+                  otherwise when sx_index(fexpr, 0) == 34 || text_has_string_value(fexpr) == 1 || starts(fexpr, "chr(") == 1 || str_call_index(fexpr) >= 0 || slot_of(nth_field(fn_ptypetbl, fi), fexpr) == 1 || dbl_body_str_hold(text, fexpr, fi, 0) == 1 { kind = 1 }
+                  hold pw = 1
+                  hold pj = 0
+                  while pj < fidx {
+                    pw = pw * 4
+                    pj = pj + 1
+                  }
+                  mask = mask + kind * pw
+                }
+                supplied = supplied + 1
+              }
+              ppos = pend + 1
+            }
+            give 10 + ti * 16777216 + mask
+          }
+        }
+        when is_bare_name(val) == 1 {
+          hold sub_pack = dbl_struct_mask_of(text, fi, val, dv, depth + 1)
+          when sub_pack >= 0 { give sub_pack }
+        }
+        hold callee = struct_call_index(val)
+        when callee >= 0 {
+          hold cret = fn_retstr[callee]
+          when cret >= 10 {
+            hold cti = (cret - 10 - (cret - 10) % 16777216) / 16777216
+            when cti == ti { give cret }
+          }
+        }
+      }
+    }
+  }
+  give 0 - 1
+}
+
+// The packed fn_retstr for a struct-returning body (10 + ti*16777216 +
+// mask), or -1 when no bare-name struct give is visible.
+make dbl_struct_ret_mask(text: str, fi: num, dv: str) -> num {
+  hold ret = fn_retstr[fi]
   hold n = len(text)
   hold pos = 0
   hold gvname = ""
@@ -21932,78 +22032,9 @@ make dbl_struct_ret_mask(text: str, fi: num, dv: str) -> num {
     }
   }
   when found == 0 { give 0 - 1 }
-  pos = 0
-  while pos <= n && found == 1 {
-    hold raw2 = ""
-    while pos < n && sx_index(text, pos) != 10 {
-      raw2 = concat(raw2, chr(sx_index(text, pos)))
-      pos = pos + 1
-    }
-    pos = pos + 1
-    hold line2 = trim(dbl_strip_comment(raw2))
-    when starts(line2, "hold ") == 1 {
-      hold rest2 = trim(sub(line2, 5, len(line2)))
-      hold nm2 = first_word(rest2)
-      hold after2 = trim(sub(rest2, len(nm2), len(rest2)))
-      when string_eq(nm2, gvname) == 1 && starts(after2, "=") == 1 && starts(after2, "==") == 0 {
-        hold ex2 = trim(sub(after2, 1, len(after2)))
-        hold ti2 = struct_type_index(first_word(ex2))
-        when ti2 == ti && len(ex2) > 1 && sx_index(ex2, len(ex2) - 1) == 125 {
-          hold brace2 = 0
-          while brace2 < len(ex2) && sx_index(ex2, brace2) != 123 { brace2 = brace2 + 1 }
-          when brace2 < len(ex2) {
-            hold body2 = sub(ex2, brace2 + 1, len(ex2) - 1)
-            hold mask = 0
-            hold place = 1
-            hold supplied = 0
-            hold ppos = 0
-            hold bn = len(body2)
-            while ppos < bn {
-              hold pend = list_element_end(body2, ppos)
-              hold part2 = trim(sub(body2, ppos, pend))
-              when len(part2) > 0 {
-                hold fnm2 = first_word(part2)
-                hold prest2 = trim(sub(part2, len(fnm2), len(part2)))
-                hold fidx = supplied
-                hold fexpr = part2
-                when starts(prest2, ":") == 1 {
-                  fidx = slot_of(row, fnm2)
-                  when fidx >= 0 { fidx = fidx % 32 }
-                  fexpr = trim(sub(prest2, 1, len(prest2)))
-                }
-                when fidx >= 0 && fidx < count {
-                  hold kind = 0
-                  // Kind 2 mirrors the emitter's own double-field test
-                  // (expr_fp_walk), not the list wide-arith trigger: a
-                  // run-time `k + 1` field stays numeric at emission, and
-                  // the give site re-verifies the packed mask anyway.
-                  // Kind 2 mirrors the emitter's double-field test; kind 1
-                  // mirrors its string-field test (literal, string-valued
-                  // text, chr(...), a `-> str` call, a string parameter, or
-                  // a local string hold). A numstr field keeps the numeric
-                  // verdict and refuses at the give, as the seed lane does.
-                  when dbl_expr_is_double(fexpr, dv) == 1 || expr_fp_walk(fexpr) != 0 { kind = 2 }
-                  otherwise when sx_index(fexpr, 0) == 34 || text_has_string_value(fexpr) == 1 || starts(fexpr, "chr(") == 1 || str_call_index(fexpr) >= 0 || slot_of(nth_field(fn_ptypetbl, fi), fexpr) == 1 || dbl_body_str_hold(text, fexpr, fi, 0) == 1 { kind = 1 }
-                  hold pw = 1
-                  hold pj = 0
-                  while pj < fidx {
-                    pw = pw * 4
-                    pj = pj + 1
-                  }
-                  mask = mask + kind * pw
-                }
-                supplied = supplied + 1
-              }
-              ppos = pend + 1
-            }
-            give 10 + ti * 16777216 + mask
-          }
-        }
-      }
-    }
-  }
-  give 0 - 1
+  give dbl_struct_mask_of(text, fi, gvname, dv, 0)
 }
+
 
 // Walk one scope's source lines in order: remember which `hold` names take a
 // double and which names are ASSIGNED one, mark the parameters of every call
@@ -22024,7 +22055,10 @@ make dbl_scan_scope(text: str, fi: num, sidx: num) -> num {
     }
     when fn_retstr[fi] >= 10 {
       hold srpack = dbl_struct_ret_mask(text, fi, dv)
-      when srpack >= 0 { fn_retstr[fi] = srpack }
+      when srpack >= 0 && fn_retstr[fi] != srpack {
+        fn_retstr[fi] = srpack
+        changed = 1
+      }
     }
   }
   hold n = len(text)

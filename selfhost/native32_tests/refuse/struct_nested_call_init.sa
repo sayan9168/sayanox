@@ -1,0 +1,8 @@
+struct A { n }
+struct B { inner x }
+make get(v: num) -> A {
+  hold r = A { v }
+  give r
+}
+hold b = B { get(7), 2 }
+show b.inner.n

@@ -1,0 +1,22 @@
+struct P { s, d, n }
+make mk(v: num) -> P {
+  hold p = P { "hi", 1.5, v }
+  give p
+}
+make via_call(v: num) -> P {
+  hold q = mk(v)
+  give q
+}
+make via_copy(v: num) -> P {
+  hold q = P { "yo", 2.5, v }
+  hold r = q
+  give r
+}
+hold a = via_call(5)
+show a.s
+show a.d
+show a.n
+hold b = via_copy(6)
+show b.s
+show b.d
+show b.n
