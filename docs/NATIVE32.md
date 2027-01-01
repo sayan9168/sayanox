@@ -1034,6 +1034,23 @@ compiler slice, not a claim of complete language or ABI coverage.
   multi-give bodies against the C oracle on all three targets
   (i386 8826). See
   [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md).
+- **Struct copy and assignment (2027-01-01, all three targets).**
+  `hold q = r` copies a struct value field by field into the
+  destination's own storage (`emit_struct_copy`): numeric fields one
+  word, string/double fields their pairs, nested struct fields
+  recursively, and a list field aliasing the source's element block
+  exactly as the C lanes share it. Extracting a nested field (`hold h
+  = b.inner`) copies the same way. `q = r` between two variables of
+  the same struct type copies into the existing slots
+  (`emit_struct_assign`); a different type refuses in both lanes. An
+  assignment whose type has a list field refuses by name in native32
+  -- the append-only name tables cannot reseat the destination's
+  element block, where the C lanes alias -- pinned by
+  `struct_assign_list_field.sa` in the refusal matrix. A copied value
+  can be given from a struct-returning make. `struct_copy.sa` (i386
+  8603) and `struct_copy_return.sa` (i386 8404) check the forms
+  against the C oracle on all three targets. See
+  [the gate log](gate-logs/2027-01-01-r02-struct-copy.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
@@ -1561,7 +1578,9 @@ end-to-end ISA parity remain open. Struct-typed returns are supported in
 held form since 2027-01-01 (`struct_return.sa`): the giving side publishes
 the field words into a shared area and the caller copies them out at once;
 direct `mk(...).field` reads and struct fields holding a nested struct or
-a list at the give remain refused. Native file I/O reads files that fit the
+a list at the give remain refused. Struct copy (`hold q = r`) and
+same-type struct assignment are supported since 2027-01-01; assignment
+whose type has a list field remains a named refusal. Native file I/O reads files that fit the
 separate 60 KiB concat/read heap; appending, directory listing and larger files
 remain outside the subset. The 1 MiB `brk` grant is the distinct list heap. Do
 not count emulator-only FP probes as compiler support.

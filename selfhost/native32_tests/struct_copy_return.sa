@@ -1,0 +1,12 @@
+// A struct-returning make may give a variable built by copying another
+// struct value: the copy is an ordinary struct variable of the returned
+// type, so the give publishes its fields like any literal-built value.
+struct P { x, y }
+make mk(k: num) -> P {
+  hold r = P { k, k }
+  hold q = r
+  give q
+}
+hold s = mk(9)
+show s.x
+show s.y
