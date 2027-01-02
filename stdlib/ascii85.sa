@@ -1,0 +1,299 @@
+// stdlib/ascii85.sa -- Ascii85 (btoa) over byte lists, with the Adobe wrapper.
+// Prefix: a85_. This is the PostScript/PDF flavour of base 85, not RFC 1924
+// (which is stdlib/base85.sa): the alphabet runs '!' (0) to 'u' (84), four input
+// bytes become five printable characters, a group of four zero bytes may be
+// written as the single letter 'z', and a short final group of n bytes becomes
+// n+1 characters from the same big-endian value padded with zero bytes on the
+// right.
+//
+// The Adobe form wraps the payload in "<~" and "~>"; the bare form does not. Both
+// are provided, because a PDF stream uses the wrapper while a PostScript string
+// often does not.
+//
+// The byte-list API is primary because a payload can contain 0x00, which a
+// Sayanox string cannot carry. The `_str` wrappers refuse (give "") instead of
+// truncating. The decoder ignores ASCII whitespace, as PDF writers wrap long
+// lines, and refuses any character outside the alphabet, 'z', or the wrapper.
+//
+// Limits: no btoa 'y' fold-spaces variant, no line wrapping on encode, no
+// streaming, and the decoder does not check that a short group was canonically
+// padded.
+
+// The 85-character alphabet, '!' (value 0) to 'u' (value 84).
+make a85_alphabet() -> str {
+  give "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstu"
+}
+
+// 85: the radix.
+make a85_radix() -> num {
+  give 85
+}
+
+// Value of one character code in the alphabet, or -1.
+make a85_value(c: num) -> num {
+  when c < 33 {
+    give 0 - 1
+  }
+  when c > 117 {
+    give 0 - 1
+  }
+  give c - 33
+}
+
+// 1 for ASCII whitespace (space, tab, CR, LF, VT, FF), else 0.
+make a85_space(c: num) -> num {
+  when c == 32 {
+    give 1
+  }
+  when c == 9 {
+    give 1
+  }
+  when c == 10 {
+    give 1
+  }
+  when c == 13 {
+    give 1
+  }
+  when c == 11 {
+    give 1
+  }
+  when c == 12 {
+    give 1
+  }
+  give 0
+}
+
+// The bare Ascii85 text for a byte list.
+make a85_encode(bs: list) -> str {
+  hold alphabet = a85_alphabet()
+  hold n = len(bs)
+  hold out = ""
+  hold i = 0
+  while i < n {
+    hold have = n - i
+    when have > 4 {
+      have = 4
+    }
+    hold b0 = bs[i]
+    hold b1 = 0
+    hold b2 = 0
+    hold b3 = 0
+    when have > 1 {
+      b1 = bs[i + 1]
+    }
+    when have > 2 {
+      b2 = bs[i + 2]
+    }
+    when have > 3 {
+      b3 = bs[i + 3]
+    }
+    hold v = b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+    hold zcase = 0
+    when have == 4 {
+      when v == 0 {
+        zcase = 1
+      }
+    }
+    when zcase == 1 {
+      out = concat(out, "z")
+      i = i + 4
+    } otherwise {
+      hold q4 = v % 85
+      hold t4 = (v - q4) / 85
+      hold q3 = t4 % 85
+      hold t3 = (t4 - q3) / 85
+      hold q2 = t3 % 85
+      hold t2 = (t3 - q2) / 85
+      hold q1 = t2 % 85
+      hold t1 = (t2 - q1) / 85
+      hold q0 = t1 % 85
+      hold take = have + 1
+      hold k = 0
+      while k < take {
+        hold d = q4
+        when k == 0 {
+          d = q0
+        }
+        when k == 1 {
+          d = q1
+        }
+        when k == 2 {
+          d = q2
+        }
+        when k == 3 {
+          d = q3
+        }
+        out = concat(out, chr(sx_index(alphabet, d)))
+        k = k + 1
+      }
+      i = i + have
+    }
+  }
+  give out
+}
+
+// The bytes for bare Ascii85 text; [] when a character is outside the alphabet.
+make a85_decode(s: str) -> list {
+  hold n = len(s)
+  hold out = []
+  hold group = []
+  hold i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when a85_space(c) == 0 {
+      when c == 122 {
+        when len(group) != 0 {
+          give []
+        }
+        hold z = 0
+        while z < 4 {
+          out = push(out, 0)
+          z = z + 1
+        }
+      } otherwise {
+        hold v = a85_value(c)
+        when v < 0 {
+          give []
+        }
+        group = push(group, v)
+        when len(group) == 5 {
+          hold acc = group[0] * 52200625 + group[1] * 614125 + group[2] * 7225 + group[3] * 85 + group[4]
+          when acc > 4294967295 {
+            give []
+          }
+          out = push(out, (acc - acc % 16777216) / 16777216)
+          hold r1 = acc % 16777216
+          out = push(out, (r1 - r1 % 65536) / 65536)
+          hold r2 = r1 % 65536
+          out = push(out, (r2 - r2 % 256) / 256)
+          out = push(out, r2 % 256)
+          group = []
+        }
+      }
+    }
+    i = i + 1
+  }
+  hold left = len(group)
+  when left == 1 {
+    give []
+  }
+  when left > 1 {
+    hold acc = group[0]
+    hold p = 1
+    while p < left {
+      acc = acc * 85 + group[p]
+      p = p + 1
+    }
+    hold extra = 5 - left
+    hold q = 0
+    while q < extra {
+      acc = acc * 85 + 84
+      q = q + 1
+    }
+    when acc > 4294967295 {
+      give []
+    }
+    hold take = left - 1
+    hold full = acc
+    hold bytes = []
+    bytes = push(bytes, (full - full % 16777216) / 16777216)
+    hold r1 = full % 16777216
+    bytes = push(bytes, (r1 - r1 % 65536) / 65536)
+    hold r2 = r1 % 65536
+    bytes = push(bytes, (r2 - r2 % 256) / 256)
+    bytes = push(bytes, r2 % 256)
+    hold j = 0
+    while j < take {
+      out = push(out, bytes[j])
+      j = j + 1
+    }
+  }
+  give out
+}
+
+// Adobe Ascii85: "<~" + text + "~>".
+make a85_encode_adobe(bs: list) -> str {
+  hold body = a85_encode(bs)
+  give concat("<~", concat(body, "~>"))
+}
+
+// Bytes for Adobe Ascii85 text. The delimiters are required; [] otherwise.
+make a85_decode_adobe(s: str) -> list {
+  when len(s) < 4 {
+    give []
+  }
+  hold first = sx_index(s, 0)
+  hold second = sx_index(s, 1)
+  hold before_last = sx_index(s, len(s) - 2)
+  hold last = sx_index(s, len(s) - 1)
+  when first != 60 {
+    give []
+  }
+  when second != 126 {
+    give []
+  }
+  when before_last != 126 {
+    give []
+  }
+  when last != 62 {
+    give []
+  }
+  give a85_decode(a85_slice(s, 2, len(s) - 2))
+}
+
+// Substring helper: characters from `from` up to (not including) `to`.
+make a85_slice(s: str, from: num, to: num) -> str {
+  hold out = ""
+  hold i = from
+  while i < to {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// 1 when `s` is bare Ascii85 text that re-encodes to itself.
+make a85_valid(s: str) -> num {
+  hold bs = a85_decode(s)
+  hold back = a85_encode(bs)
+  when string_eq(back, s) == 1 {
+    give 1
+  }
+  give 0
+}
+
+// Bare Ascii85 text for a NUL-free string; "" when a byte is 0x00.
+make a85_encode_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give a85_encode(bs)
+}
+
+// String for Ascii85 text; "" when the text is invalid or decodes to a 0x00.
+make a85_decode_str(s: str) -> str {
+  hold bs = a85_decode(s)
+  when len(bs) == 0 {
+    when len(s) != 0 {
+      give ""
+    }
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold c = bs[i]
+    when c == 0 {
+      give ""
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
+  give out
+}

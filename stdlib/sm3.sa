@@ -1,0 +1,334 @@
+// stdlib/sm3.sa -- the SM3 cryptographic hash (GB/T 32905-2016, ISO/IEC 10118-3)
+// over byte lists. Prefix: sm3_. SM3 is the Chinese national 256-bit digest: a
+// Merkle-Damgard construction over big-endian words with an eight-word state, 64
+// steps, two permutations (P0, P1) and message expansion to 68 words plus a
+// 64-word XOR schedule.
+//
+// Sayanox has no bit builtins on any backend, so 32-bit AND/OR/XOR/NOT/add and
+// rotate are rebuilt from arithmetic and kept local to this module: `use` is not
+// idempotent, so a shared helper module would make `sm3.sa` impossible to load
+// together with `md5.sa` or `sha1.sa`.
+//
+// Digest output is a byte list (a digest routinely contains 0x00); the hex
+// helpers are the readable form.
+//
+// Security note: SM3 has no published practical break and is standardised for
+// Chinese commercial cryptography, but it has far less third-party analysis than
+// SHA-256 and no hardware support in most CPUs. Use SHA-256 unless a standard or
+// regulation asks for SM3. No HMAC is provided here.
+//
+// Limits: no HMAC, no streaming/incremental API, no SM3-based KDF or signature
+// scheme, and messages of 2^32 bytes or more are not supported.
+
+// 2^32.
+make sm3_mod() -> num {
+  give 4294967296
+}
+
+// a + b mod 2^32.
+make sm3_add32(a: num, b: num) -> num {
+  hold s = a + b
+  give s % 4294967296
+}
+
+// a shifted left by `n` bits (n in 0..31), mod 2^32.
+make sm3_shl32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  give (a * scale) % 4294967296
+}
+
+// a shifted right by `n` bits (n in 0..31).
+make sm3_shr32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  hold r = a % scale
+  give (a - r) / scale
+}
+
+// Bitwise NOT of a 32-bit word.
+make sm3_not32(a: num) -> num {
+  give 4294967295 - a
+}
+
+// a AND b, bit by bit.
+make sm3_and32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx == 1 {
+      when by == 1 {
+        res = res + bit
+      }
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a OR b, bit by bit.
+make sm3_or32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx == 1 {
+      res = res + bit
+    } otherwise {
+      when by == 1 {
+        res = res + bit
+      }
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a XOR b, bit by bit.
+make sm3_xor32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx != by {
+      res = res + bit
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a rotated left by `n` bits (n in 0..31).
+make sm3_rotl32(a: num, n: num) -> num {
+  when n == 0 {
+    give a
+  }
+  give sm3_add32(sm3_shl32(a, n), sm3_shr32(a, 32 - n))
+}
+
+// Big-endian 32-bit word at byte offset `at` of `bs`.
+make sm3_word(bs: list, at: num) -> num {
+  hold b0 = bs[at] % 256
+  hold b1 = bs[at + 1] % 256
+  hold b2 = bs[at + 2] % 256
+  hold b3 = bs[at + 3] % 256
+  give b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+}
+
+// P0 permutation: x XOR rotl(x, 9) XOR rotl(x, 17).
+make sm3_p0(x: num) -> num {
+  hold a = sm3_xor32(x, sm3_rotl32(x, 9))
+  give sm3_xor32(a, sm3_rotl32(x, 17))
+}
+
+// P1 permutation: x XOR rotl(x, 15) XOR rotl(x, 23).
+make sm3_p1(x: num) -> num {
+  hold a = sm3_xor32(x, sm3_rotl32(x, 15))
+  give sm3_xor32(a, sm3_rotl32(x, 23))
+}
+
+// The 64 per-step constants: 0x79CC4519 for steps 0..15, 0x7A879D8A after.
+make sm3_t(j: num) -> num {
+  when j < 16 {
+    give 2043430169
+  }
+  give 2055708042
+}
+
+// FF: XOR for steps 0..15, the majority function after.
+make sm3_ff(j: num, x: num, y: num, z: num) -> num {
+  when j < 16 {
+    give sm3_xor32(sm3_xor32(x, y), z)
+  }
+  hold xy = sm3_and32(x, y)
+  hold xz = sm3_and32(x, z)
+  hold yz = sm3_and32(y, z)
+  give sm3_or32(sm3_or32(xy, xz), yz)
+}
+
+// GG: XOR for steps 0..15, the choose function after.
+make sm3_gg(j: num, x: num, y: num, z: num) -> num {
+  when j < 16 {
+    give sm3_xor32(sm3_xor32(x, y), z)
+  }
+  give sm3_or32(sm3_and32(x, y), sm3_and32(sm3_not32(x), z))
+}
+
+// Lower-case hex of a byte list.
+make sm3_hex(bs: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    out = concat(out, chr(sx_index(digits, hi)))
+    out = concat(out, chr(sx_index(digits, b % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// The 32-byte SM3 digest of a byte list (GB/T 32905-2016).
+make sm3_digest(bs: list) -> list {
+  hold msg = []
+  hold i = 0
+  while i < len(bs) {
+    msg = push(msg, bs[i] % 256)
+    i = i + 1
+  }
+  hold bits = len(msg) * 8
+  msg = push(msg, 128)
+  while len(msg) % 64 != 56 {
+    msg = push(msg, 0)
+  }
+  hold k = 7
+  while k >= 0 {
+    hold part = 1
+    hold p = 0
+    while p < k {
+      part = part * 256
+      p = p + 1
+    }
+    hold q = bits % part
+    hold byte = (bits - q) / part
+    msg = push(msg, byte % 256)
+    k = k - 1
+  }
+  hold v = [1937774191, 1226093241, 388252375, 3666478592, 2842636476, 372324522, 3817729613, 2969243214]
+  hold block = 0
+  while block < len(msg) {
+    hold w = []
+    hold j = 0
+    while j < 16 {
+      w = push(w, sm3_word(msg, block + j * 4))
+      j = j + 1
+    }
+    hold ext = 16
+    while ext < 68 {
+      hold x = sm3_xor32(w[ext - 16], w[ext - 9])
+      x = sm3_xor32(x, sm3_rotl32(w[ext - 3], 15))
+      x = sm3_p1(x)
+      x = sm3_xor32(x, sm3_rotl32(w[ext - 13], 7))
+      w = push(w, sm3_xor32(x, w[ext - 6]))
+      ext = ext + 1
+    }
+    hold w1 = []
+    hold d = 0
+    while d < 64 {
+      w1 = push(w1, sm3_xor32(w[d], w[d + 4]))
+      d = d + 1
+    }
+    hold a = v[0]
+    hold b = v[1]
+    hold c = v[2]
+    hold dd = v[3]
+    hold e = v[4]
+    hold f = v[5]
+    hold g = v[6]
+    hold h = v[7]
+    hold step = 0
+    while step < 64 {
+      hold t = sm3_t(step)
+      hold turn = step % 32
+      hold rot = sm3_rotl32(t, turn)
+      hold s1 = sm3_add32(sm3_rotl32(a, 12), e)
+      s1 = sm3_add32(s1, rot)
+      s1 = sm3_rotl32(s1, 7)
+      hold s2 = sm3_xor32(s1, sm3_rotl32(a, 12))
+      hold ff = sm3_ff(step, a, b, c)
+      hold gg = sm3_gg(step, e, f, g)
+      hold tt1 = sm3_add32(ff, dd)
+      tt1 = sm3_add32(tt1, s2)
+      tt1 = sm3_add32(tt1, w1[step])
+      hold tt2 = sm3_add32(gg, h)
+      tt2 = sm3_add32(tt2, s1)
+      tt2 = sm3_add32(tt2, w[step])
+      dd = c
+      c = sm3_rotl32(b, 9)
+      b = a
+      a = tt1
+      h = g
+      g = sm3_rotl32(f, 19)
+      f = e
+      e = sm3_p0(tt2)
+      step = step + 1
+    }
+    v[0] = sm3_xor32(v[0], a)
+    v[1] = sm3_xor32(v[1], b)
+    v[2] = sm3_xor32(v[2], c)
+    v[3] = sm3_xor32(v[3], dd)
+    v[4] = sm3_xor32(v[4], e)
+    v[5] = sm3_xor32(v[5], f)
+    v[6] = sm3_xor32(v[6], g)
+    v[7] = sm3_xor32(v[7], h)
+    block = block + 64
+  }
+  hold out = []
+  hold q2 = 0
+  while q2 < 8 {
+    hold word = v[q2]
+    hold b0 = word % 256
+    hold t0 = (word - b0) / 256
+    hold b1 = t0 % 256
+    hold t1 = (t0 - b1) / 256
+    hold b2 = t1 % 256
+    hold b3 = (t1 - b2) / 256
+    out = push(out, b3)
+    out = push(out, b2)
+    out = push(out, b1)
+    out = push(out, b0)
+    q2 = q2 + 1
+  }
+  give out
+}
+
+// Lower-case hex SM3 digest of a byte list.
+make sm3_hex_digest(bs: list) -> str {
+  give sm3_hex(sm3_digest(bs))
+}
+
+// Lower-case hex SM3 digest of a string's bytes; "" when a byte is 0x00.
+make sm3_hex_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give sm3_hex(sm3_digest(bs))
+}

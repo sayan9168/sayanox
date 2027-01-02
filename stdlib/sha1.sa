@@ -1,0 +1,296 @@
+// stdlib/sha1.sa -- the SHA-1 message digest (FIPS 180-4) over byte lists.
+// Prefix: sha1_. SHA-1 pads like MD5 but hashes big-endian words through 80
+// steps with a five-word state, a per-step expansion of the message schedule and
+// four round constants in blocks of twenty steps.
+//
+// Sayanox has no bit builtins on any backend, so 32-bit AND/OR/XOR/NOT/add and
+// rotate are rebuilt from arithmetic and kept local to this module: `use` is not
+// idempotent, so a shared helper module would make `sha1.sa` impossible to load
+// together with `md5.sa` or `sm3.sa`.
+//
+// Digest output is a byte list (a digest routinely contains 0x00); the hex
+// helpers are the readable form.
+//
+// Security note: SHA-1 is broken for collision resistance (chosen-prefix
+// collisions are practical) and is deprecated for signatures. It is still fine
+// as an HMAC or KDF ingredient where only preimage resistance matters, but this
+// module provides no HMAC. Kept for FIPS 180 vectors, legacy formats (git,
+// older TLS, many archive formats) and teaching.
+//
+// Limits: no HMAC, no streaming/incremental API, no SHA-0 or SHA-224/256 here,
+// and messages of 2^32 bytes or more are not supported.
+
+// 2^32.
+make sha1_mod() -> num {
+  give 4294967296
+}
+
+// a + b mod 2^32.
+make sha1_add32(a: num, b: num) -> num {
+  hold s = a + b
+  give s % 4294967296
+}
+
+// a shifted left by `n` bits (n in 0..31), mod 2^32.
+make sha1_shl32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  give (a * scale) % 4294967296
+}
+
+// a shifted right by `n` bits (n in 0..31).
+make sha1_shr32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  hold r = a % scale
+  give (a - r) / scale
+}
+
+// Bitwise NOT of a 32-bit word.
+make sha1_not32(a: num) -> num {
+  give 4294967295 - a
+}
+
+// a AND b, bit by bit.
+make sha1_and32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx == 1 {
+      when by == 1 {
+        res = res + bit
+      }
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a OR b, bit by bit.
+make sha1_or32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx == 1 {
+      res = res + bit
+    } otherwise {
+      when by == 1 {
+        res = res + bit
+      }
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a XOR b, bit by bit.
+make sha1_xor32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx != by {
+      res = res + bit
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a rotated left by `n` bits (n in 0..31).
+make sha1_rotl32(a: num, n: num) -> num {
+  when n == 0 {
+    give a
+  }
+  give sha1_add32(sha1_shl32(a, n), sha1_shr32(a, 32 - n))
+}
+
+// Big-endian 32-bit word at byte offset `at` of `bs`.
+make sha1_word(bs: list, at: num) -> num {
+  hold b0 = bs[at] % 256
+  hold b1 = bs[at + 1] % 256
+  hold b2 = bs[at + 2] % 256
+  hold b3 = bs[at + 3] % 256
+  give b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+}
+
+// The round constant for step `j`: 0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC,
+// 0xCA62C1D6 in blocks of twenty steps.
+make sha1_k(j: num) -> num {
+  when j < 20 {
+    give 1518500249
+  }
+  when j < 40 {
+    give 1859775393
+  }
+  when j < 60 {
+    give 2400959708
+  }
+  give 3395469782
+}
+
+// The round function for step `j`: choose, parity, majority, parity.
+make sha1_f(j: num, x: num, y: num, z: num) -> num {
+  when j < 20 {
+    give sha1_or32(sha1_and32(x, y), sha1_and32(sha1_not32(x), z))
+  }
+  when j < 40 {
+    give sha1_xor32(sha1_xor32(x, y), z)
+  }
+  when j < 60 {
+    give sha1_or32(sha1_or32(sha1_and32(x, y), sha1_and32(x, z)), sha1_and32(y, z))
+  }
+  give sha1_xor32(sha1_xor32(x, y), z)
+}
+
+// Lower-case hex of a byte list.
+make sha1_hex(bs: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    out = concat(out, chr(sx_index(digits, hi)))
+    out = concat(out, chr(sx_index(digits, b % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// The 20-byte SHA-1 digest of a byte list.
+make sha1_digest(bs: list) -> list {
+  hold msg = []
+  hold i = 0
+  while i < len(bs) {
+    msg = push(msg, bs[i] % 256)
+    i = i + 1
+  }
+  hold bits = len(msg) * 8
+  msg = push(msg, 128)
+  while len(msg) % 64 != 56 {
+    msg = push(msg, 0)
+  }
+  hold k = 7
+  while k >= 0 {
+    hold part = 1
+    hold p = 0
+    while p < k {
+      part = part * 256
+      p = p + 1
+    }
+    hold q = bits % part
+    hold byte = (bits - q) / part
+    msg = push(msg, byte % 256)
+    k = k - 1
+  }
+  hold v = [1732584193, 4023233417, 2562383102, 271733878, 3285377520]
+  hold block = 0
+  while block < len(msg) {
+    hold w = []
+    hold j = 0
+    while j < 16 {
+      w = push(w, sha1_word(msg, block + j * 4))
+      j = j + 1
+    }
+    hold t = 16
+    while t < 80 {
+      hold mix = sha1_xor32(sha1_xor32(w[t - 3], w[t - 8]), sha1_xor32(w[t - 14], w[t - 16]))
+      w = push(w, sha1_rotl32(mix, 1))
+      t = t + 1
+    }
+    hold a = v[0]
+    hold b = v[1]
+    hold c = v[2]
+    hold d = v[3]
+    hold e = v[4]
+    hold step = 0
+    while step < 80 {
+      hold f = sha1_f(step, b, c, d)
+      hold acc = sha1_add32(sha1_rotl32(a, 5), f)
+      acc = sha1_add32(acc, e)
+      acc = sha1_add32(acc, sha1_k(step))
+      acc = sha1_add32(acc, w[step])
+      e = d
+      d = c
+      c = sha1_rotl32(b, 30)
+      b = a
+      a = acc
+      step = step + 1
+    }
+    v[0] = sha1_add32(v[0], a)
+    v[1] = sha1_add32(v[1], b)
+    v[2] = sha1_add32(v[2], c)
+    v[3] = sha1_add32(v[3], d)
+    v[4] = sha1_add32(v[4], e)
+    block = block + 64
+  }
+  hold out = []
+  hold q2 = 0
+  while q2 < 5 {
+    hold word = v[q2]
+    hold b0 = word % 256
+    hold t0 = (word - b0) / 256
+    hold b1 = t0 % 256
+    hold t1 = (t0 - b1) / 256
+    hold b2 = t1 % 256
+    hold b3 = (t1 - b2) / 256
+    out = push(out, b3)
+    out = push(out, b2)
+    out = push(out, b1)
+    out = push(out, b0)
+    q2 = q2 + 1
+  }
+  give out
+}
+
+// Lower-case hex SHA-1 digest of a byte list.
+make sha1_hex_digest(bs: list) -> str {
+  give sha1_hex(sha1_digest(bs))
+}
+
+// Lower-case hex SHA-1 digest of a string's bytes; "" when a byte is 0x00.
+make sha1_hex_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give sha1_hex(sha1_digest(bs))
+}

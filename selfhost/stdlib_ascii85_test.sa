@@ -1,0 +1,93 @@
+// Self-host test: stdlib/ascii85.sa (Ascii85 / btoa with the Adobe wrapper).
+// Oracle: Python's base64.a85encode / a85decode, which implement the same btoa
+// Ascii85 rules: '!'..'u' alphabet, five characters per four bytes, the 'z'
+// shortcut for four zero bytes, zero-byte padding of a short final group, and
+// the "<~" ... "~>" Adobe wrapper. Both directions are pinned for twelve payloads
+// plus the refusals this module adds (a bad character, a stray 'z' inside a
+// group, a one-character tail and a missing wrapper).
+use "stdlib/ascii85.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("alphabet.len", fx_eq(len(a85_alphabet()), 85))
+fails = fails + fx_rep("alphabet.first", fx_eq(sx_index(a85_alphabet(), 0), 33))
+fails = fails + fx_rep("alphabet.last", fx_eq(sx_index(a85_alphabet(), 84), 117))
+fails = fails + fx_rep("radix", fx_eq(a85_radix(), 85))
+fails = fails + fx_rep("value.bang", fx_eq(a85_value(33), 0))
+fails = fails + fx_rep("value.u", fx_eq(a85_value(117), 84))
+fails = fails + fx_rep("value.space", fx_eq(a85_value(32), 0 - 1))
+fails = fails + fx_rep("value.v", fx_eq(a85_value(118), 0 - 1))
+fails = fails + fx_rep("space.newline", fx_eq(a85_space(10), 1))
+fails = fails + fx_rep("space.letter", fx_eq(a85_space(65), 0))
+hold c0 = []
+hold c1 = [97]
+hold c2 = [97, 98]
+hold c3 = [97, 98, 99]
+hold c4 = [97, 98, 99, 100]
+hold c5 = [72, 101, 108, 108, 111]
+hold c6 = [115, 97, 121, 97, 110, 111, 120]
+hold c7 = [0, 0, 0, 0]
+hold c8 = [0, 0, 0, 0, 0]
+hold c9 = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+hold c10 = [255, 255, 255, 255]
+hold c11 = [122]
+fails = fails + fx_rep("enc.empty", fx_str(a85_encode(c0), ""))
+fails = fails + fx_rep("adobe.empty", fx_str(a85_encode_adobe(c0), "<~~>"))
+fails = fails + fx_rep("dec.empty", fx_str(fx_list(a85_decode("")), ""))
+fails = fails + fx_rep("decadobe.empty", fx_str(fx_list(a85_decode_adobe("<~~>")), ""))
+fails = fails + fx_rep("enc.a", fx_str(a85_encode(c1), "@/"))
+fails = fails + fx_rep("adobe.a", fx_str(a85_encode_adobe(c1), "<~@/~>"))
+fails = fails + fx_rep("dec.a", fx_str(fx_list(a85_decode("@/")), "97"))
+fails = fails + fx_rep("decadobe.a", fx_str(fx_list(a85_decode_adobe("<~@/~>")), "97"))
+fails = fails + fx_rep("enc.ab", fx_str(a85_encode(c2), "@:B"))
+fails = fails + fx_rep("adobe.ab", fx_str(a85_encode_adobe(c2), "<~@:B~>"))
+fails = fails + fx_rep("dec.ab", fx_str(fx_list(a85_decode("@:B")), "97 98"))
+fails = fails + fx_rep("decadobe.ab", fx_str(fx_list(a85_decode_adobe("<~@:B~>")), "97 98"))
+fails = fails + fx_rep("enc.abc", fx_str(a85_encode(c3), "@:E^"))
+fails = fails + fx_rep("adobe.abc", fx_str(a85_encode_adobe(c3), "<~@:E^~>"))
+fails = fails + fx_rep("dec.abc", fx_str(fx_list(a85_decode("@:E^")), "97 98 99"))
+fails = fails + fx_rep("decadobe.abc", fx_str(fx_list(a85_decode_adobe("<~@:E^~>")), "97 98 99"))
+fails = fails + fx_rep("enc.abcd", fx_str(a85_encode(c4), "@:E_W"))
+fails = fails + fx_rep("adobe.abcd", fx_str(a85_encode_adobe(c4), "<~@:E_W~>"))
+fails = fails + fx_rep("dec.abcd", fx_str(fx_list(a85_decode("@:E_W")), "97 98 99 100"))
+fails = fails + fx_rep("decadobe.abcd", fx_str(fx_list(a85_decode_adobe("<~@:E_W~>")), "97 98 99 100"))
+fails = fails + fx_rep("enc.hello", fx_str(a85_encode(c5), "87cURDZ"))
+fails = fails + fx_rep("adobe.hello", fx_str(a85_encode_adobe(c5), "<~87cURDZ~>"))
+fails = fails + fx_rep("dec.hello", fx_str(fx_list(a85_decode("87cURDZ")), "72 101 108 108 111"))
+fails = fails + fx_rep("decadobe.hello", fx_str(fx_list(a85_decode_adobe("<~87cURDZ~>")), "72 101 108 108 111"))
+fails = fails + fx_rep("enc.sayanox", fx_str(a85_encode(c6), "F('?&DJsb"))
+fails = fails + fx_rep("adobe.sayanox", fx_str(a85_encode_adobe(c6), "<~F('?&DJsb~>"))
+fails = fails + fx_rep("dec.sayanox", fx_str(fx_list(a85_decode("F('?&DJsb")), "115 97 121 97 110 111 120"))
+fails = fails + fx_rep("decadobe.sayanox", fx_str(fx_list(a85_decode_adobe("<~F('?&DJsb~>")), "115 97 121 97 110 111 120"))
+fails = fails + fx_rep("enc.zeros4", fx_str(a85_encode(c7), "z"))
+fails = fails + fx_rep("adobe.zeros4", fx_str(a85_encode_adobe(c7), "<~z~>"))
+fails = fails + fx_rep("dec.zeros4", fx_str(fx_list(a85_decode("z")), "0 0 0 0"))
+fails = fails + fx_rep("decadobe.zeros4", fx_str(fx_list(a85_decode_adobe("<~z~>")), "0 0 0 0"))
+fails = fails + fx_rep("enc.zeros5", fx_str(a85_encode(c8), "z!!"))
+fails = fails + fx_rep("adobe.zeros5", fx_str(a85_encode_adobe(c8), "<~z!!~>"))
+fails = fails + fx_rep("dec.zeros5", fx_str(fx_list(a85_decode("z!!")), "0 0 0 0 0"))
+fails = fails + fx_rep("decadobe.zeros5", fx_str(fx_list(a85_decode_adobe("<~z!!~>")), "0 0 0 0 0"))
+fails = fails + fx_rep("enc.range1-9", fx_str(a85_encode(c9), "!<N?+\"U52;#l"))
+fails = fails + fx_rep("adobe.range1-9", fx_str(a85_encode_adobe(c9), "<~!<N?+\"U52;#l~>"))
+fails = fails + fx_rep("dec.range1-9", fx_str(fx_list(a85_decode("!<N?+\"U52;#l")), "1 2 3 4 5 6 7 8 9"))
+fails = fails + fx_rep("decadobe.range1-9", fx_str(fx_list(a85_decode_adobe("<~!<N?+\"U52;#l~>")), "1 2 3 4 5 6 7 8 9"))
+fails = fails + fx_rep("enc.ff4", fx_str(a85_encode(c10), "s8W-!"))
+fails = fails + fx_rep("adobe.ff4", fx_str(a85_encode_adobe(c10), "<~s8W-!~>"))
+fails = fails + fx_rep("dec.ff4", fx_str(fx_list(a85_decode("s8W-!")), "255 255 255 255"))
+fails = fails + fx_rep("decadobe.ff4", fx_str(fx_list(a85_decode_adobe("<~s8W-!~>")), "255 255 255 255"))
+fails = fails + fx_rep("enc.letter-z", fx_str(a85_encode(c11), "H2"))
+fails = fails + fx_rep("adobe.letter-z", fx_str(a85_encode_adobe(c11), "<~H2~>"))
+fails = fails + fx_rep("dec.letter-z", fx_str(fx_list(a85_decode("H2")), "122"))
+fails = fails + fx_rep("decadobe.letter-z", fx_str(fx_list(a85_decode_adobe("<~H2~>")), "122"))
+fails = fails + fx_rep("dec.whitespace", fx_str(fx_list(a85_decode("87cU\nRDZ")), "72 101 108 108 111"))
+fails = fails + fx_rep("dec.bad-char", fx_eq(len(a85_decode("!!v!!")), 0))
+fails = fails + fx_rep("dec.stray-z", fx_eq(len(a85_decode("!z")), 0))
+fails = fails + fx_rep("dec.tail-1", fx_eq(len(a85_decode("!!!!!@")), 0))
+fails = fails + fx_rep("decadobe.no-wrapper", fx_eq(len(a85_decode_adobe("87cURDZ")), 0))
+fails = fails + fx_rep("decadobe.short", fx_eq(len(a85_decode_adobe("<~")), 0))
+fails = fails + fx_rep("valid.hello", fx_eq(a85_valid("87cURDZ"), 1))
+fails = fails + fx_rep("valid.z", fx_eq(a85_valid("z"), 1))
+fails = fails + fx_rep("valid.bad", fx_eq(a85_valid("v"), 0))
+fails = fails + fx_rep("str.roundtrip", fx_str(a85_decode_str(a85_encode_str("sayanox")), "sayanox"))
+fails = fails + fx_rep("str.decode", fx_str(a85_decode_str("87cURDZ"), "Hello"))
+fails = fx_done("ascii85", fails)

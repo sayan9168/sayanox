@@ -1,0 +1,415 @@
+// stdlib/md5.sa -- the MD5 message digest (RFC 1321) over byte lists.
+// Prefix: md5_. MD5 is MD4 extended to four rounds of 16 steps with a per-step
+// additive constant (the first 64 values of abs(sin(i)) * 2^32, spelled out here
+// because no backend can compute sin) and a per-step left rotation.
+//
+// Sayanox has no bit builtins on any backend, so 32-bit AND/OR/XOR/NOT/add and
+// rotate are rebuilt from arithmetic and kept local to this module: `use` is not
+// idempotent, so a shared helper module would make `md5.sa` impossible to load
+// together with `sha1.sa` or `sm3.sa`.
+//
+// Digest output is a byte list (a digest routinely contains 0x00); the hex
+// helpers are the readable form.
+//
+// Security note: MD5 is broken. Chosen-prefix collisions are cheap and it must
+// not be used for signatures, certificates, password storage or integrity
+// against an attacker. It is here for RFC 1321 vectors, legacy protocol
+// compatibility (checksums, ETags, old signatures that already exist) and
+// teaching.
+//
+// Limits: no HMAC, no streaming/incremental API, no length-extension defence,
+// and messages of 2^32 bytes or more are not supported (the buffer is built in
+// memory).
+
+// 2^32.
+make md5_mod() -> num {
+  give 4294967296
+}
+
+// a + b mod 2^32.
+make md5_add32(a: num, b: num) -> num {
+  hold s = a + b
+  give s % 4294967296
+}
+
+// a shifted left by `n` bits (n in 0..31), mod 2^32.
+make md5_shl32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  give (a * scale) % 4294967296
+}
+
+// a shifted right by `n` bits (n in 0..31).
+make md5_shr32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  hold r = a % scale
+  give (a - r) / scale
+}
+
+// Bitwise NOT of a 32-bit word.
+make md5_not32(a: num) -> num {
+  give 4294967295 - a
+}
+
+// a AND b, bit by bit.
+make md5_and32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx == 1 {
+      when by == 1 {
+        res = res + bit
+      }
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a OR b, bit by bit.
+make md5_or32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx == 1 {
+      res = res + bit
+    } otherwise {
+      when by == 1 {
+        res = res + bit
+      }
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a XOR b, bit by bit.
+make md5_xor32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx != by {
+      res = res + bit
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// a rotated left by `n` bits (n in 0..31).
+make md5_rotl32(a: num, n: num) -> num {
+  when n == 0 {
+    give a
+  }
+  give md5_add32(md5_shl32(a, n), md5_shr32(a, 32 - n))
+}
+
+// The 64 per-step constants, floor(abs(sin(i + 1)) * 2^32) for i = 0..63.
+make md5_k() -> list {
+  hold out = []
+  out = push(out, 3614090360)
+  out = push(out, 3905402710)
+  out = push(out, 606105819)
+  out = push(out, 3250441966)
+  out = push(out, 4118548399)
+  out = push(out, 1200080426)
+  out = push(out, 2821735955)
+  out = push(out, 4249261313)
+  out = push(out, 1770035416)
+  out = push(out, 2336552879)
+  out = push(out, 4294925233)
+  out = push(out, 2304563134)
+  out = push(out, 1804603682)
+  out = push(out, 4254626195)
+  out = push(out, 2792965006)
+  out = push(out, 1236535329)
+  out = push(out, 4129170786)
+  out = push(out, 3225465664)
+  out = push(out, 643717713)
+  out = push(out, 3921069994)
+  out = push(out, 3593408605)
+  out = push(out, 38016083)
+  out = push(out, 3634488961)
+  out = push(out, 3889429448)
+  out = push(out, 568446438)
+  out = push(out, 3275163606)
+  out = push(out, 4107603335)
+  out = push(out, 1163531501)
+  out = push(out, 2850285829)
+  out = push(out, 4243563512)
+  out = push(out, 1735328473)
+  out = push(out, 2368359562)
+  out = push(out, 4294588738)
+  out = push(out, 2272392833)
+  out = push(out, 1839030562)
+  out = push(out, 4259657740)
+  out = push(out, 2763975236)
+  out = push(out, 1272893353)
+  out = push(out, 4139469664)
+  out = push(out, 3200236656)
+  out = push(out, 681279174)
+  out = push(out, 3936430074)
+  out = push(out, 3572445317)
+  out = push(out, 76029189)
+  out = push(out, 3654602809)
+  out = push(out, 3873151461)
+  out = push(out, 530742520)
+  out = push(out, 3299628645)
+  out = push(out, 4096336452)
+  out = push(out, 1126891415)
+  out = push(out, 2878612391)
+  out = push(out, 4237533241)
+  out = push(out, 1700485571)
+  out = push(out, 2399980690)
+  out = push(out, 4293915773)
+  out = push(out, 2240044497)
+  out = push(out, 1873313359)
+  out = push(out, 4264355552)
+  out = push(out, 2734768916)
+  out = push(out, 1309151649)
+  out = push(out, 4149444226)
+  out = push(out, 3174756917)
+  out = push(out, 718787259)
+  out = push(out, 3951481745)
+  give out
+}
+
+// The per-step rotation amounts for step `j`: 7,12,17,22 / 5,9,14,20 /
+// 4,11,16,23 / 6,10,15,21.
+make md5_shift(j: num) -> num {
+  hold slot = j % 4
+  hold round = (j - slot) / 4
+  when round < 4 {
+    when slot == 0 {
+      give 7
+    }
+    when slot == 1 {
+      give 12
+    }
+    when slot == 2 {
+      give 17
+    }
+    give 22
+  }
+  when round < 8 {
+    when slot == 0 {
+      give 5
+    }
+    when slot == 1 {
+      give 9
+    }
+    when slot == 2 {
+      give 14
+    }
+    give 20
+  }
+  when round < 12 {
+    when slot == 0 {
+      give 4
+    }
+    when slot == 1 {
+      give 11
+    }
+    when slot == 2 {
+      give 16
+    }
+    give 23
+  }
+  when slot == 0 {
+    give 6
+  }
+  when slot == 1 {
+    give 10
+  }
+  when slot == 2 {
+    give 15
+  }
+  give 21
+}
+
+// The message-word index for step `j`: j, (5j + 1) % 16, (3j + 5) % 16, 7j % 16.
+make md5_word_index(j: num) -> num {
+  hold round = j / 16
+  when round < 1 {
+    give j
+  }
+  when round < 2 {
+    give (5 * j + 1) % 16
+  }
+  when round < 3 {
+    give (3 * j + 5) % 16
+  }
+  give (7 * j) % 16
+}
+
+// The round function for step `j`.
+make md5_f(j: num, x: num, y: num, z: num) -> num {
+  hold round = j / 16
+  when round < 1 {
+    give md5_or32(md5_and32(x, y), md5_and32(md5_not32(x), z))
+  }
+  when round < 2 {
+    give md5_or32(md5_and32(x, z), md5_and32(y, md5_not32(z)))
+  }
+  when round < 3 {
+    give md5_xor32(md5_xor32(x, y), z)
+  }
+  give md5_xor32(y, md5_or32(x, md5_not32(z)))
+}
+
+// Little-endian 32-bit word at byte offset `at` of `bs`.
+make md5_word(bs: list, at: num) -> num {
+  hold b0 = bs[at] % 256
+  hold b1 = bs[at + 1] % 256
+  hold b2 = bs[at + 2] % 256
+  hold b3 = bs[at + 3] % 256
+  give b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+}
+
+// Lower-case hex of a byte list.
+make md5_hex(bs: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    out = concat(out, chr(sx_index(digits, hi)))
+    out = concat(out, chr(sx_index(digits, b % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// The 16-byte MD5 digest of a byte list.
+make md5_digest(bs: list) -> list {
+  hold msg = []
+  hold i = 0
+  while i < len(bs) {
+    msg = push(msg, bs[i] % 256)
+    i = i + 1
+  }
+  hold bits = len(msg) * 8
+  msg = push(msg, 128)
+  while len(msg) % 64 != 56 {
+    msg = push(msg, 0)
+  }
+  hold k = 0
+  while k < 8 {
+    hold part = 1
+    hold p = 0
+    while p < k {
+      part = part * 256
+      p = p + 1
+    }
+    hold q = bits % part
+    hold byte = (bits - q) / part
+    msg = push(msg, byte % 256)
+    k = k + 1
+  }
+  hold v = [1732584193, 4023233417, 2562383102, 271733878]
+  hold table = md5_k()
+  hold block = 0
+  while block < len(msg) {
+    hold x = []
+    hold w = 0
+    while w < 16 {
+      x = push(x, md5_word(msg, block + w * 4))
+      w = w + 1
+    }
+    hold a = v[0]
+    hold b = v[1]
+    hold c = v[2]
+    hold d = v[3]
+    hold j = 0
+    while j < 64 {
+      hold f = md5_f(j, b, c, d)
+      hold g = md5_word_index(j)
+      hold mix = md5_add32(a, f)
+      mix = md5_add32(mix, table[j])
+      mix = md5_add32(mix, x[g])
+      mix = md5_rotl32(mix, md5_shift(j))
+      hold next = md5_add32(b, mix)
+      a = d
+      d = c
+      c = b
+      b = next
+      j = j + 1
+    }
+    v[0] = md5_add32(v[0], a)
+    v[1] = md5_add32(v[1], b)
+    v[2] = md5_add32(v[2], c)
+    v[3] = md5_add32(v[3], d)
+    block = block + 64
+  }
+  hold out = []
+  hold w2 = 0
+  while w2 < 4 {
+    hold word = v[w2]
+    hold b0 = word % 256
+    hold t0 = (word - b0) / 256
+    hold b1 = t0 % 256
+    hold t1 = (t0 - b1) / 256
+    hold b2 = t1 % 256
+    hold b3 = (t1 - b2) / 256
+    out = push(out, b0)
+    out = push(out, b1)
+    out = push(out, b2)
+    out = push(out, b3)
+    w2 = w2 + 1
+  }
+  give out
+}
+
+// Lower-case hex MD5 digest of a byte list.
+make md5_hex_digest(bs: list) -> str {
+  give md5_hex(md5_digest(bs))
+}
+
+// Lower-case hex MD5 digest of a string's bytes; "" when a byte is 0x00.
+make md5_hex_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give md5_hex(md5_digest(bs))
+}
