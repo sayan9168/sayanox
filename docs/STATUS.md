@@ -1665,6 +1665,17 @@ acceptance aggregate. The Vercel CLI remains an external publishing boundary in
 `docs.yml`, not tracked source. GitHub's language bar will show nothing until
 Linguist registers Sayanox — see `docs/GITHUB_LANGUAGE.md`.
 
+**2026-12-29 Python-oracle removal:** `selfhost/stdlib_toml_oracle.py` and
+`selfhost/stdlib_store_sql_oracle.py` are gone. Their replacements
+(`selfhost/stdlib_toml_oracle.sa`, `selfhost/stdlib_store_sql_oracle.sa`) are
+Sayanox programs that re-derive the same frozen `.want` text and report a stale
+pin instead of passing silently; the TOML one is compiled and run by
+`test-stdlib-r07-stage5`, the SQL one by `test-stdlib-store`, so both ports are
+gated rather than trusted. `tools/sxnet_socket_relay.py` is the only remaining
+Python support file, and the reason is mechanical: the `foreign` ABI subset is
+scalar-only (no pointers, structs or buffers) and no backend exposes a socket
+builtin, so the relay is not expressible in Sayanox yet.
+
 **2026-12-12 R07 external-support correction:** Stage 3/5 acceptance now uses
 `selfhost/stdlib_store_sql_oracle.py` and `selfhost/stdlib_toml_oracle.py` as
 host-side independent test-oracle generators; Stage 4's public IPv4 socket API

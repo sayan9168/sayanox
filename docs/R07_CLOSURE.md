@@ -156,9 +156,12 @@ requests a second `sync -f` on the parent directory. These fixed commands are
 shell-quoted and their GNU/Linux dependency is documented in the module.
 `stdlib/store_sql.sa` implements a deliberately small SQL subset over one
 `rows` table (SELECT/INSERT/UPDATE/DELETE, one predicate, quoted literals and
-bounded inputs). Its positive expected rows are independently regenerated with
-Python's `sqlite3` by `selfhost/stdlib_store_sql_oracle.py`; fixed syntax,
-limit, and backing-format refusal controls are in the same `.want`. The Stage 3
+bounded inputs). Its positive expected rows were originally regenerated with
+Python's `sqlite3` and are frozen in the `.want`; since 2026-12-29 the oracle is
+`selfhost/stdlib_store_sql_oracle.sa`, a Sayanox table model of the documented
+subset that reproduces that text and reports `sql.want=stale` if it cannot.
+Fixed syntax, limit, and backing-format refusal controls are in the same
+`.want`. The Stage 3
 extension to `./sx target test-stdlib-store` checks the SQL oracle on gen2 and
 full `sxc_native`, with syntax/limit negative controls and separate persistence
 modes wired into the target. The test also leaves a valid next-generation temp
@@ -270,12 +273,15 @@ values. Resource ceilings are 65,536 document bytes, 4,096 source-line bytes,
 The functional API provides parse/validation, typed lookup, array accessors and
 a canonical writer.
 
-`selfhost/stdlib_toml_fixture.toml` is parsed independently by Python's
-`tomllib`. `selfhost/stdlib_toml_oracle.py` derives the frozen `.want` from that
-parsed data and independently renders the canonical writer fixture; its `--check`
-mode verifies both tracked outputs are reproducible without rewriting them.
-Python's standard-library `tomllib` makes this oracle and the Stage 5/Stage 7
-aggregate require Python 3.11 or newer. The Sayanox suite compares the writer
+`selfhost/stdlib_toml_fixture.toml` was originally parsed independently by
+Python's `tomllib`, and the results are frozen in `stdlib_toml.want` and
+`stdlib_toml_canonical.toml`. Since 2026-12-29 the checker is
+`selfhost/stdlib_toml_oracle.sa`, a Sayanox program that re-derives the same text
+from `stdlib/toml.sa`, renders the canonical writer fixture, asserts the
+value-level invariants (17 entries, the two exact 64-bit integers, the 22-byte
+escape, the 4-byte emoji, the array kinds, an absent-key probe) and reports
+`toml.want=stale` / `toml.canonical=stale` instead of rewriting them. The Stage
+5/Stage 7 aggregate therefore no longer requires Python 3.11 or `tomllib`. The Sayanox suite compares the writer
 byte-for-byte with that Python-generated canonical TOML, checks decoded
 escaped/unicode values and parser/writer round-trip, and pins syntax/limit
 refusals. `ep_r07_toml()` checks oracle
@@ -491,7 +497,7 @@ executable acceptance, by pinning behavior instead of claims:
   host/toolchain-dependent limits. Wiring a fixture does not upgrade any of the
   boundaries in the Stage 6 table into a security, portability or parity claim.
 * `test-doc-claims` now reports **189 tracked / 189 maintained / 0 standalone**;
-  the census is 1,307 tracked `.sa` files / 9,812,765 bytes, re-pinned in
+  the census is 1,309 tracked `.sa` files / 9,829,013 bytes, re-pinned in
   `docs/LINGUIST.md`, `bootstrap/sx.sha256` and `docs/full-language-v1.sha256`.
   `test-stdlib-standalone`, `test-stdlib-platform`, `test-stdlib-growth`,
   `test-stdlib-modules`, `test-doc-claims`, `test-docsite`, `test-ci-shape` and

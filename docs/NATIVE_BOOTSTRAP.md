@@ -2,7 +2,7 @@
 
 ## Scope and current status
 
-The selected goal is **Sayanox ownership of the maintained compiler/build/runtime/library core**, retaining compiler C-output compatibility and its tests. Three exact Python support files are permitted for R07: two test-oracle generators and the Linux IPv4 socket relay (see [ONLY_SAYANOX](ONLY_SAYANOX.md)). Necessary host tools remain external dependencies; generated C output is allowed. A native binary anchor is an explicitly accepted trust input, **not** an independent source-trust proof.
+The selected goal is **Sayanox ownership of the maintained compiler/build/runtime/library core**, retaining compiler C-output compatibility and its tests. One exact Python support file is permitted for R07: the Linux IPv4 socket relay (see [ONLY_SAYANOX](ONLY_SAYANOX.md)); the two test-oracle generators that used to be listed here are Sayanox programs since 2026-12-29. Necessary host tools remain external dependencies; generated C output is allowed. A native binary anchor is an explicitly accepted trust input, **not** an independent source-trust proof.
 
 The native compiler and minimal-seed bootstrap implementations now use Sayanox.
 `seed-min-bin`, missing-seed reconstruction and `sx bootstrap` no longer compile

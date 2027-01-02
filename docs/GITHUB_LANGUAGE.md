@@ -9,21 +9,21 @@ snippet, the upstream PR checklist and the draft PR text, see
 Checked **2026-12-12**: the published repository's languages API returned
 `{}` and upstream GitHub Linguist still has neither a `Sayanox` language entry
 nor an exact `.sa` extension mapping. This remote-head result predates the
-active R07 worktree. The worktree now includes three explicit Python support
-sources; if merged before Sayanox is registered, Python is expected to appear
+active R07 worktree. The worktree now includes one explicit Python support
+source; if merged before Sayanox is registered, Python is expected to appear
 in the repository language totals. A project-local `.gitattributes` cannot
 create a new Linguist language, so `*.sa linguist-language=Sayanox` stays inert
 until an upstream entry lands.
 
 | Current R07 support file | Scope |
 | --- | --- |
-| `selfhost/stdlib_store_sql_oracle.py` | test-only SQLite oracle for the bounded SQL subset |
-| `selfhost/stdlib_toml_oracle.py` | test-only `tomllib` oracle and canonical-writer expectation generator (Python 3.11+) |
 | `tools/sxnet_socket_relay.py` | runtime AF_INET socket helper for the public API on Linux x86-64 (Python 3.9+) |
 
-These are documented support exceptions, not replacements for the Sayanox
-compiler or library implementation. The all-sayanox inventory permits only
-these exact three paths; any additional foreign-language source is refused.
+This is a documented support exception, not a replacement for the Sayanox
+compiler or library implementation. The all-sayanox inventory permits only this
+exact path; any additional foreign-language source is refused. The two oracle
+generators that were listed here became Sayanox programs on 2026-12-29
+(`selfhost/stdlib_toml_oracle.sa`, `selfhost/stdlib_store_sql_oracle.sa`).
 
 **Historical retirement:** the last foreign-language implementation sources
 from the 2026-11-13 checkpoint were:

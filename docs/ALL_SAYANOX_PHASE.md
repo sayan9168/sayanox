@@ -19,8 +19,14 @@ refused any of ~80 foreign implementation suffixes; its then-current
 `test-doc-claims`. `test-docsite` held the renderer to its
 frozen oracles on seed-min, gen2 and native_aot.
 
-**2026-12-12 R07 support exception:** the active R07 tree intentionally adds
-exactly three Python support sources. `selfhost/stdlib_store_sql_oracle.py`
+**2026-12-29 update:** two of the three support sources below became Sayanox
+programs - `selfhost/stdlib_toml_oracle.sa` and
+`selfhost/stdlib_store_sql_oracle.sa` - and the Python files were deleted. Only
+`tools/sxnet_socket_relay.py` is left, because the `foreign` ABI subset is
+scalar-only and no backend has a socket builtin.
+
+**2026-12-12 R07 support exception (historical):** the active R07 tree
+intentionally added exactly three Python support sources. `selfhost/stdlib_store_sql_oracle.py`
 and `selfhost/stdlib_toml_oracle.py` are test-only independent oracle
 regenerators; `tools/sxnet_socket_relay.py` is a runtime Linux/Python relay for
 the public real-IPv4 socket API. The TOML oracle uses `tomllib` (Python 3.11+);

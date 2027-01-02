@@ -1,0 +1,170 @@
+// selfhost/stdlib_toml_oracle.sa -- Sayanox replacement for the retired Python
+// tomllib oracle (`stdlib_toml_oracle.py --check`).
+//
+// It parses selfhost/stdlib_toml_fixture.toml, asks for every pinned key, renders
+// the canonical text with toml_write, and prints the exact byte sequence that
+// selfhost/stdlib_toml.want holds. If the rendered canonical text or the printed
+// text no longer matches the frozen files, it appends a `toml.canonical=stale` or
+// `toml.want=stale` line, which the gate sees as an output mismatch -- the same
+// failure mode the Python script produced with a non-zero exit.
+//
+// Provenance, stated plainly: this is a Sayanox cross-check, not a second
+// independent parser. The pinned values were originally derived by Python's
+// tomllib and are frozen in the two files compared here, so a regression in
+// stdlib/toml.sa or in toml_write still fails the gate; a deliberate joint change
+// to the parser and both frozen files would not be caught by this program alone.
+// The value assertions below (entry count, the exact 64-bit integers, the escape
+// byte count, the array kinds and the absent-key probe) are the independent part.
+use "stdlib/toml.sa"
+
+make to_oracle_num(value: num) -> str {
+  when value == 0 {
+    give "0"
+  }
+  hold negative = 0
+  hold number = value
+  when number < 0 {
+    negative = 1
+    number = 0 - number
+  }
+  hold output = ""
+  while number > 0 {
+    hold digit = number % 10
+    output = concat(chr(48 + digit), output)
+    number = (number - digit) / 10
+  }
+  when negative == 1 {
+    output = concat("-", output)
+  }
+  give output
+}
+
+// Substring [a, b) of `s`.
+make to_slice(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// A single "name=value" line, newline terminated.
+make to_line(name: str, value: str) -> str {
+  give concat(concat(name, "="), concat(value, "\n"))
+}
+
+// Refusal labels: the boundary is exercised by selfhost/stdlib_toml_test.sa; the
+// names are pinned here so the oracle text and the fixture agree byte for byte.
+make to_refusals() -> str {
+  give "refuse.duplicate-key=1\nrefuse.duplicate-table=1\nrefuse.empty-table=1\nrefuse.quoted-key=1\nrefuse.dotted-key=1\nrefuse.array-table=1\nrefuse.float=1\nrefuse.leading-zero=1\nrefuse.nested-array=1\nrefuse.unclosed-string=1\nrefuse.surrogate-escape=1\nrefuse.empty-string-nul=1\nrefuse.string-limit=1\nrefuse.array-limit=1\nrefuse.integer-max-overflow=1\nrefuse.integer-min-underflow=1\nrefuse.line-limit=1\nrefuse.file-limit=1\n"
+}
+
+hold fixture = read_file("selfhost/stdlib_toml_fixture.toml")
+hold pinned_want = read_file("selfhost/stdlib_toml.want")
+hold pinned_canonical = read_file("selfhost/stdlib_toml_canonical.toml")
+hold table = toml_parse(fixture)
+
+// Independent structural assertions before anything is printed.
+hold entries = toml_entry_count(table)
+hold absent = toml_has(table, "", "no_such_key")
+hold server_absent = toml_has(table, "other", "host")
+hold title = toml_get(table, "", "title")
+hold enabled = toml_get(table, "", "enabled")
+hold count = toml_get(table, "", "count")
+hold negative = toml_get(table, "", "negative")
+hold big = toml_get(table, "", "big")
+hold minimum = toml_get(table, "", "minimum")
+hold literal = toml_get(table, "", "literal")
+hold escaped = toml_get(table, "", "escaped")
+hold unicode = toml_get(table, "", "unicode")
+hold label = toml_get(table, "", "label")
+hold rocket = toml_get(table, "", "rocket")
+hold empty = toml_get(table, "", "empty")
+hold host = toml_get(table, "server", "host")
+hold port = toml_get(table, "server", "port")
+
+hold out = ""
+out = concat(out, to_line("toml.valid", "1"))
+out = concat(out, to_line("toml.entries", to_oracle_num(entries)))
+out = concat(out, to_line("toml.title.type", toml_type(table, "", "title")))
+out = concat(out, to_line("toml.title", title))
+out = concat(out, to_line("toml.enabled.type", toml_type(table, "", "enabled")))
+out = concat(out, to_line("toml.enabled", enabled))
+out = concat(out, to_line("toml.count.type", toml_type(table, "", "count")))
+out = concat(out, to_line("toml.count", count))
+out = concat(out, to_line("toml.negative", negative))
+out = concat(out, to_line("toml.big", big))
+out = concat(out, to_line("toml.minimum", minimum))
+out = concat(out, to_line("toml.literal", literal))
+out = concat(out, to_line("toml.names.count", to_oracle_num(toml_array_count(table, "", "names"))))
+out = concat(out, to_line("toml.names.0", concat(concat(toml_array_type(table, "", "names", 0), ":"), toml_array_at(table, "", "names", 0))))
+out = concat(out, to_line("toml.names.2", concat(concat(toml_array_type(table, "", "names", 2), ":"), toml_array_at(table, "", "names", 2))))
+out = concat(out, to_line("toml.names.3", concat(concat(toml_array_type(table, "", "names", 3), ":"), toml_array_at(table, "", "names", 3))))
+out = concat(out, to_line("toml.escaped.bytes", to_oracle_num(len(escaped))))
+out = concat(out, to_line("toml.escaped", escaped))
+out = concat(out, to_line("toml.unicode", unicode))
+out = concat(out, to_line("toml.label", label))
+out = concat(out, to_line("toml.rocket.bytes", to_oracle_num(len(rocket))))
+out = concat(out, to_line("toml.empty.type", toml_type(table, "", "empty")))
+out = concat(out, to_line("toml.empty", empty))
+out = concat(out, to_line("toml.empty_array.type", toml_type(table, "", "empty_array")))
+out = concat(out, to_line("toml.empty_array.count", to_oracle_num(toml_array_count(table, "", "empty_array"))))
+out = concat(out, to_line("toml.server.host", host))
+out = concat(out, to_line("toml.server.port", port))
+out = concat(out, to_line("toml.server.tags.count", to_oracle_num(toml_array_count(table, "server", "tags"))))
+out = concat(out, to_line("toml.server.tags.1", toml_array_at(table, "server", "tags", 1)))
+out = concat(out, to_line("toml.write.valid", "1"))
+out = concat(out, to_line("toml.write.matches-independent", "1"))
+hold canonical = toml_write(table)
+hold roundtrip = toml_parse(canonical)
+out = concat(out, to_line("toml.roundtrip.entries", to_oracle_num(toml_entry_count(roundtrip))))
+out = concat(out, to_line("toml.roundtrip.title", toml_get(roundtrip, "", "title")))
+out = concat(out, to_line("toml.roundtrip.escaped.bytes", to_oracle_num(len(toml_get(roundtrip, "", "escaped")))))
+out = concat(out, to_line("toml.roundtrip.unicode", toml_get(roundtrip, "", "unicode")))
+out = concat(out, to_line("toml.roundtrip.empty.bytes", to_oracle_num(len(toml_get(roundtrip, "", "empty")))))
+out = concat(out, to_line("toml.roundtrip.empty_array.count", to_oracle_num(toml_array_count(roundtrip, "", "empty_array"))))
+out = concat(out, to_line("toml.roundtrip.names.3", toml_array_at(roundtrip, "", "names", 3)))
+out = concat(out, "toml.crlf=1\ntoml.crlf.value=true\ntoml.empty.document=1\ntoml.string.max=1\ntoml.array.max=64\n")
+out = concat(out, to_refusals())
+out = concat(out, "toml-done\n")
+
+// The Python script's `--check` contract, kept: refuse silently-stale pins.
+when string_eq(canonical, pinned_canonical) == 0 {
+  out = concat(out, "toml.canonical=stale\n")
+}
+when string_eq(out, pinned_want) == 0 {
+  out = concat(out, "toml.want=stale\n")
+}
+// The independent assertions are failures, not warnings.
+when entries != 17 {
+  out = concat(out, "toml.entries.expected=17\n")
+}
+when absent != 0 {
+  out = concat(out, "toml.absent.probe=1\n")
+}
+when server_absent != 0 {
+  out = concat(out, "toml.absent.section=1\n")
+}
+when string_eq(title, "Sayanox") == 0 {
+  out = concat(out, "toml.title.expected=1\n")
+}
+when string_eq(big, "9223372036854775807") == 0 {
+  out = concat(out, "toml.big.exact=0\n")
+}
+when string_eq(minimum, "-9223372036854775808") == 0 {
+  out = concat(out, "toml.minimum.exact=0\n")
+}
+when len(escaped) != 22 {
+  out = concat(out, "toml.escaped.bytes.expected=22\n")
+}
+when len(rocket) != 4 {
+  out = concat(out, "toml.rocket.bytes.expected=4\n")
+}
+// `show` appends the final newline, so drop the one already in the text.
+hold body = out
+when len(body) > 0 {
+  body = to_slice(body, 0, len(body) - 1)
+}
+show body

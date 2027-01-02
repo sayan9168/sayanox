@@ -1214,9 +1214,12 @@ make ep_r07_regex() -> num {
   give 0
 }
 
-// TOML subset closure: the fixture's positive values are parsed independently
-// by Python tomllib; malformed and unsupported forms exercise the documented
-// feature boundary, and canonical write/parse must preserve its table.
+// TOML subset closure: the fixture's pinned values come from the frozen
+// tomllib-derived `stdlib_toml.want`; selfhost/stdlib_toml_oracle.sa (Sayanox)
+// re-derives that text and the canonical rendering, asserts the value-level
+// invariants, and reports stale pins instead of needing a Python interpreter.
+// Malformed and unsupported forms exercise the documented feature boundary, and
+// canonical write/parse must preserve its table.
 make ep_r07_toml() -> num {
   hold dir = "selfhost/seed_tests/stdlib_r07_toml"
   hold created = gl_ensure_dir(dir)
@@ -1225,14 +1228,16 @@ make ep_r07_toml() -> num {
   hold present = bt_require_file(oracle)
   hold fixture = bt_require_file("selfhost/stdlib_toml_fixture.toml")
   hold canonical = bt_require_file("selfhost/stdlib_toml_canonical.toml")
-  hold generated = pg_capture("python3 selfhost/stdlib_toml_oracle.py --check", concat(dir, "/oracle.out"))
-  hold independent = gl_assert_files_eq(concat(dir, "/oracle.out"), oracle, "Python tomllib fixture/oracle reproducibility")
+  hold oracle_bin = concat(dir, "/toml_oracle")
+  hold oracle_c = ep_compile(2, "selfhost/stdlib_toml_oracle.sa", oracle_bin)
+  hold generated = pg_capture(sh_quote(oracle_bin), concat(dir, "/oracle.out"))
+  hold independent = gl_assert_files_eq(concat(dir, "/oracle.out"), oracle, "Sayanox TOML fixture/oracle reproducibility")
   hold kind = 0
   while kind < 4 {
     hold bin = concat(concat(dir, "/toml_"), gl_istr(kind))
     hold c = ep_compile(kind, source, bin)
     hold r = pg_capture(sh_quote(bin), concat(bin, ".out"))
-    hold a = gl_assert_files_eq(concat(bin, ".out"), oracle, "TOML independent Python tomllib oracle")
+    hold a = gl_assert_files_eq(concat(bin, ".out"), oracle, "TOML frozen tomllib-derived oracle")
     when kind > 0 {
       hold p = gl_assert_files_eq(concat(dir, "/toml_0.out"), concat(bin, ".out"), "TOML four-backend parity")
     }
@@ -1421,6 +1426,10 @@ make ep_store_sql() -> num {
   hold c1 = ep_compile(1, source, gen2)
   hold r1 = pg_capture(sh_quote(gen2), concat(gen2, ".out"))
   hold a1 = gl_assert_files_eq(concat(gen2, ".out"), want, "bounded SQL independent oracle on gen2")
+  hold oracle_bin = concat(dir, "/sql_oracle")
+  hold oracle_c = ep_compile(2, "selfhost/stdlib_store_sql_oracle.sa", oracle_bin)
+  hold generated = pg_capture(sh_quote(oracle_bin), concat(dir, "/sql_oracle.out"))
+  hold reproduced = gl_assert_files_eq(concat(dir, "/sql_oracle.out"), want, "Sayanox SQL fixture/oracle reproducibility")
   hold native = concat(dir, "/sql_sxc_native")
   hold c3 = ep_compile(3, source, native)
   hold r3 = pg_capture(sh_quote(native), concat(native, ".out"))
