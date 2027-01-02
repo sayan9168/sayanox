@@ -77,8 +77,9 @@ sentence.
   2026-12-29, and the four encoding modules added afterwards (utf16, base85,
   varint, punycode), the second one (utf32, base45, quoted_printable, uuencode)
   and the legacy-cipher batch (md2, md4, rc4, tea) are gated the same way, so the
-  current contract is **186 maintained / 0 standalone**, with the digest and
-  Ascii85 batch (md5, sha1, sm3, ascii85) added on the same terms. A
+  current contract is **188 maintained / 0 standalone**, with the digest and
+  Ascii85 batch (md5, sha1, sm3, ascii85) and then the xxtea/base91 pair added
+  on the same terms. A
   literal reference is not a claim that every helper or backend is tested; the
   four repaired December additions plus extracted `sxcfg` in
   [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) now carry four-backend frozen

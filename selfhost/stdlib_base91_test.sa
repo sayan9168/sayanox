@@ -1,0 +1,62 @@
+// Self-host test: stdlib/base91.sa (basE91, Joachim Henke's codec).
+// Oracle: the PyPI `base91` package, an independent implementation of the same
+// reference algorithm; both directions are pinned for twelve payloads including
+// empty, one byte, an exact 13-bit boundary case, 0xFF bytes, twenty zero bytes
+// and a hundred identical bytes. Also pins the alphabet, the radix, the value
+// lookups, whitespace tolerance and the refusals (a character outside the
+// alphabet, a one-character tail, a non-canonical re-encode).
+use "stdlib/base91.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+hold fails = 0
+fails = fails + fx_rep("alphabet.len", fx_eq(len(b91_alphabet()), 91))
+fails = fails + fx_rep("alphabet.first", fx_eq(sx_index(b91_alphabet(), 0), 65))
+fails = fails + fx_rep("alphabet.last", fx_eq(sx_index(b91_alphabet(), 90), 34))
+fails = fails + fx_rep("radix", fx_eq(b91_radix(), 91))
+fails = fails + fx_rep("value.A", fx_eq(b91_value(65), 0))
+fails = fails + fx_rep("value.quote", fx_eq(b91_value(34), 90))
+fails = fails + fx_rep("value.dash", fx_eq(b91_value(45), 0 - 1))
+fails = fails + fx_rep("value.space", fx_eq(b91_value(32), 0 - 1))
+hold c0 = []
+hold c1 = [97]
+hold c2 = [97, 98]
+hold c3 = [97, 98, 99]
+hold c4 = [97, 98, 99, 100]
+hold c5 = [72, 101, 108, 108, 111]
+hold c6 = [115, 97, 121, 97, 110, 111, 120]
+hold c7 = [72, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100]
+hold c8 = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+hold c9 = [255, 255, 255, 255]
+hold c10 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+hold c11 = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+fails = fails + fx_rep("enc.empty", fx_str(b91_encode(c0), ""))
+fails = fails + fx_rep("dec.empty", fx_str(fx_list(b91_decode("")), ""))
+fails = fails + fx_rep("enc.a", fx_str(b91_encode(c1), "GB"))
+fails = fails + fx_rep("dec.a", fx_str(fx_list(b91_decode("GB")), "97"))
+fails = fails + fx_rep("enc.ab", fx_str(b91_encode(c2), "#GD"))
+fails = fails + fx_rep("dec.ab", fx_str(fx_list(b91_decode("#GD")), "97 98"))
+fails = fails + fx_rep("enc.abc", fx_str(b91_encode(c3), "#G(I"))
+fails = fails + fx_rep("dec.abc", fx_str(fx_list(b91_decode("#G(I")), "97 98 99"))
+fails = fails + fx_rep("enc.abcd", fx_str(b91_encode(c4), "#G(IZ"))
+fails = fails + fx_rep("dec.abcd", fx_str(fx_list(b91_decode("#G(IZ")), "97 98 99 100"))
+fails = fails + fx_rep("enc.hello", fx_str(b91_encode(c5), ">OwJh>A"))
+fails = fails + fx_rep("dec.hello", fx_str(fx_list(b91_decode(">OwJh>A")), "72 101 108 108 111"))
+fails = fails + fx_rep("enc.sayanox", fx_str(b91_encode(c6), "HEQh5=pvH"))
+fails = fails + fx_rep("dec.sayanox", fx_str(fx_list(b91_decode("HEQh5=pvH")), "115 97 121 97 110 111 120"))
+fails = fails + fx_rep("enc.hello-world", fx_str(b91_encode(c7), ">OwJh>Io2Tv!lE"))
+fails = fails + fx_rep("dec.hello-world", fx_str(fx_list(b91_decode(">OwJh>Io2Tv!lE")), "72 101 108 108 111 32 119 111 114 108 100"))
+fails = fails + fx_rep("enc.range1-9", fx_str(b91_encode(c8), "6Fa\"*B*TTXC"))
+fails = fails + fx_rep("dec.range1-9", fx_str(fx_list(b91_decode("6Fa\"*B*TTXC")), "1 2 3 4 5 6 7 8 9"))
+fails = fails + fx_rep("enc.ff4", fx_str(b91_encode(c9), "B\"B\"#"))
+fails = fails + fx_rep("dec.ff4", fx_str(fx_list(b91_decode("B\"B\"#")), "255 255 255 255"))
+fails = fails + fx_rep("enc.zeros20", fx_str(b91_encode(c10), "AAAAAAAAAAAAAAAAAAAAAAA"))
+fails = fails + fx_rep("dec.zeros20", fx_str(fx_list(b91_decode("AAAAAAAAAAAAAAAAAAAAAAA")), "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"))
+fails = fails + fx_rep("enc.one-x100", fx_str(b91_encode(c11), ";C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A"))
+fails = fails + fx_rep("dec.one-x100", fx_str(fx_list(b91_decode(";C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A;C2W$A")), "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"))
+fails = fails + fx_rep("dec.whitespace", fx_str(b91_decode_str(">OwJh>\nIo2Tv!lE"), "Hello world"))
+fails = fails + fx_rep("dec.bad", fx_eq(len(b91_decode("AB'CD")), 0))
+fails = fails + fx_rep("dec.dash", fx_eq(len(b91_decode("AB-CD")), 0))
+fails = fails + fx_rep("valid.hello", fx_eq(b91_valid(">OwJh>A"), 1))
+fails = fails + fx_rep("valid.bad", fx_eq(b91_valid("AB-CD"), 0))
+fails = fails + fx_rep("str.roundtrip", fx_str(b91_decode_str(b91_encode_str("sayanox")), "sayanox"))
+fails = fails + fx_rep("str.encode", fx_str(b91_encode_str("Hello world"), ">OwJh>Io2Tv!lE"))
+fails = fx_done("base91", fails)

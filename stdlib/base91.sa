@@ -1,0 +1,201 @@
+// stdlib/base91.sa -- basE91 ("base91", Joachim Henke's binary-to-text codec).
+// Prefix: b91_. This is the 91-character alphabet that packs 13 or 14 bits per
+// two output characters: much denser than base85 and only slightly worse than
+// base94, and unlike base85 it never needs padding. It is a different codec from
+// stdlib/base85.sa (RFC 1924) and stdlib/ascii85.sa (btoa/Adobe); the three do
+// not decode each other's output.
+//
+// The alphabet is `A-Z a-z 0-9 ! # $ % & ( ) * + , . / : ; < = > ? @ [ ] ^ _ ` { | } ~ "`
+// -- note the punctuation order, which drops '"', '\'', '-' and '\\' and puts
+// `"` last. Encoding folds eight input bits at a time into a bit queue and emits
+// a 13- or 14-bit window when the queue holds more than 13 bits; the decoder
+// inverts that with the same threshold rule ((v & 8191) > 88 picks 13 bits).
+//
+// The byte-list API is primary because a payload can contain 0x00, which a
+// Sayanox string cannot carry; the `_str` wrappers refuse (give "") instead of
+// truncating. Decoding ignores ASCII whitespace, because base91 text is often
+// line-wrapped, and refuses any other character outside the alphabet.
+//
+// Limits: no streaming, no checksum or length field, the decoder is quadratic in
+// the worst case for very long inputs (each output byte prepends/appends once, so
+// it is linear in practice), and `b91_valid` only says a re-encode matches - it
+// does not prove the text was produced by a canonical encoder.
+
+// The 91-character alphabet, value 0 to 90.
+make b91_alphabet() -> str {
+  give "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_`{|}~\""
+}
+
+// 91: the radix.
+make b91_radix() -> num {
+  give 91
+}
+
+// 2 ** n for a small n, by repeated doubling (no bit builtins here, and `**`
+// does not take a variable exponent).
+make b91_pow2(n: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < n {
+    out = out * 2
+    i = i + 1
+  }
+  give out
+}
+
+// Value of one character code in the alphabet, or -1.
+make b91_value(c: num) -> num {
+  hold alphabet = b91_alphabet()
+  hold i = 0
+  while i < 91 {
+    when sx_index(alphabet, i) == c {
+      give i
+    }
+    i = i + 1
+  }
+  give 0 - 1
+}
+
+// 1 for ASCII whitespace, else 0.
+make b91_space(c: num) -> num {
+  when c == 32 {
+    give 1
+  }
+  when c == 9 {
+    give 1
+  }
+  when c == 10 {
+    give 1
+  }
+  when c == 13 {
+    give 1
+  }
+  give 0
+}
+
+// basE91 text for a byte list.
+make b91_encode(bs: list) -> str {
+  hold alphabet = b91_alphabet()
+  hold b = 0
+  hold bits = 0
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold byte = bs[i] % 256
+    b = b + byte * b91_pow2(bits)
+    bits = bits + 8
+    when bits > 13 {
+      hold window = b % 8192
+      when window > 88 {
+        b = (b - window) / 8192
+        bits = bits - 13
+      } otherwise {
+        window = b % 16384
+        b = (b - window) / 16384
+        bits = bits - 14
+      }
+      out = concat(out, chr(sx_index(alphabet, window % 91)))
+      out = concat(out, chr(sx_index(alphabet, (window - window % 91) / 91)))
+    }
+    i = i + 1
+  }
+  when bits > 0 {
+    out = concat(out, chr(sx_index(alphabet, b % 91)))
+    when bits > 7 {
+      out = concat(out, chr(sx_index(alphabet, (b - b % 91) / 91)))
+    }
+    when bits <= 7 {
+      when b > 90 {
+        out = concat(out, chr(sx_index(alphabet, (b - b % 91) / 91)))
+      }
+    }
+  }
+  give out
+}
+
+// The bytes for basE91 text; [] when a character is outside the alphabet.
+make b91_decode(s: str) -> list {
+  hold n = len(s)
+  hold out = []
+  hold v = 0 - 1
+  hold b = 0
+  hold bits = 0
+  hold i = 0
+  while i < n {
+    hold c = sx_index(s, i)
+    when b91_space(c) == 0 {
+      hold d = b91_value(c)
+      when d < 0 {
+        give []
+      }
+      when v < 0 {
+        v = d
+      } otherwise {
+        v = v + d * 91
+        b = b + v * b91_pow2(bits)
+        when v % 8192 > 88 {
+          bits = bits + 13
+        } otherwise {
+          bits = bits + 14
+        }
+        while bits > 7 {
+          out = push(out, b % 256)
+          b = (b - b % 256) / 256
+          bits = bits - 8
+        }
+        v = 0 - 1
+      }
+    }
+    i = i + 1
+  }
+  when v >= 0 {
+    out = push(out, (b + v * b91_pow2(bits)) % 256)
+  }
+  give out
+}
+
+// 1 when `s` is basE91 text that re-encodes to itself.
+make b91_valid(s: str) -> num {
+  hold bs = b91_decode(s)
+  hold back = b91_encode(bs)
+  when string_eq(back, s) == 1 {
+    give 1
+  }
+  give 0
+}
+
+// basE91 text for a NUL-free string; "" when a byte is 0x00.
+make b91_encode_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give b91_encode(bs)
+}
+
+// String for basE91 text; "" when the text is invalid or decodes to a 0x00.
+make b91_decode_str(s: str) -> str {
+  hold bs = b91_decode(s)
+  when len(bs) == 0 {
+    when len(s) != 0 {
+      give ""
+    }
+  }
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold c = bs[i]
+    when c == 0 {
+      give ""
+    }
+    out = concat(out, chr(c))
+    i = i + 1
+  }
+  give out
+}
