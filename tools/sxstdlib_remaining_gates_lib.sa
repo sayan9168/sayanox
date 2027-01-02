@@ -395,7 +395,7 @@ make xq_test_standalone(d: str) -> num {
   // The 41 modules that used to be "standalone / example-only" are now covered
   // by one fixture each, and the four encoding modules added later (base85,
   // punycode, utf16, varint, base45, quoted_printable, utf32, uuencode, md2, md4,
-  // rc4, tea, ascii85, md5, sha1, sm3, xxtea, base91) are gated the same way. Every fixture pins its
+  // rc4, tea, ascii85, md5, sha1, sm3, xxtea, base91, bignum) are gated the same way. Every fixture pins its
   // values against an oracle worked out by hand or with an independent Python
   // model, and all three lanes (seed-min, gen2, native_aot) must reproduce the
   // same bytes.
@@ -634,6 +634,10 @@ make xq_test_standalone(d: str) -> num {
   hold base91 = xr_three("selfhost/stdlib_base91_test.sa", concat(d, "/base91"), read_file("selfhost/stdlib_base91.want"))
   when base91 != 0 {
     give base91
+  }
+  hold bignum = xr_three("selfhost/stdlib_bignum_test.sa", concat(d, "/bignum"), read_file("selfhost/stdlib_bignum.want"))
+  when bignum != 0 {
+    give bignum
   }
   give 0
 }

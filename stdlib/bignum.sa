@@ -1,0 +1,594 @@
+// stdlib/bignum.sa -- arbitrary-precision non-negative integers.
+// Prefix: bn_. Sayanox numbers are IEEE doubles, so the largest integer that is
+// exact is 2^53; this module builds unbounded integers out of limbs of 10^7 and
+// implements the arithmetic with nothing but +, -, *, %, / and lists. It is the
+// piece most languages leave to a library and C leaves to nobody: exact factorial,
+// exact Fibonacci, exact powers, exact division with remainder and modular
+// exponentiation.
+//
+// Representation: a value is a list of limbs in base 10^7, least significant
+// first, with no trailing zero limbs. Zero is the empty list []. Every public
+// function accepts and returns this normal form; `bn_ok` checks it. Because
+// (10^7-1)^2 + carry is below 10^14, every intermediate product stays exact in a
+// double, which is why the base is 10^7 and not 10^9.
+//
+// Negative numbers, fractions and decimal points are NOT supported: a negative
+// argument is refused rather than silently wrapped. Division by zero gives [].
+// Multiplication is schoolbook O(n^2) and long division does a 24-step binary
+// search per quotient limb, so this is a correctness library, not a fast one; it
+// is comfortable to a few thousand decimal digits.
+
+// The limb base.
+make bn_base() -> num {
+  give 10000000
+}
+
+// 10 ** k for a small k, by repeated multiplication.
+make bn_pow10(k: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < k {
+    out = out * 10
+    i = i + 1
+  }
+  give out
+}
+
+// 10 ** k as limbs, for a k too large to hold as a double.
+make bn_pow10_limbs(k: num) -> list {
+  hold out = bn_from_num(1)
+  hold i = 0
+  while i < k {
+    out = bn_mul_small(out, 10)
+    i = i + 1
+  }
+  give out
+}
+
+// Drop trailing zero limbs (the normal form of zero is []).
+make bn_norm(x: list) -> list {
+  hold out = x
+  while len(out) > 0 {
+    hold last = out[len(out) - 1]
+    when last != 0 {
+      give out
+    }
+    hold shorter = []
+    hold i = 0
+    while i < len(out) - 1 {
+      shorter = push(shorter, out[i])
+      i = i + 1
+    }
+    out = shorter
+  }
+  give out
+}
+
+// 1 when `x` is a normalised limb list (every limb in range, no high zero limb).
+make bn_ok(x: list) -> num {
+  hold i = 0
+  while i < len(x) {
+    hold limb = x[i]
+    when limb % 1 != 0 {
+      give 0
+    }
+    when limb < 0 {
+      give 0
+    }
+    when limb >= 10000000 {
+      give 0
+    }
+    i = i + 1
+  }
+  when len(x) > 0 {
+    when x[len(x) - 1] == 0 {
+      give 0
+    }
+  }
+  give 1
+}
+
+// 1 when `x` is zero.
+make bn_is_zero(x: list) -> num {
+  when len(x) == 0 {
+    give 1
+  }
+  give 0
+}
+
+// Limbs for a non-negative integer that is exact as a double; [] for a negative
+// or fractional argument.
+make bn_from_num(n: num) -> list {
+  when n < 0 {
+    give []
+  }
+  when n % 1 != 0 {
+    give []
+  }
+  hold x = n
+  hold out = []
+  while x > 0 {
+    hold r = x % 10000000
+    out = push(out, r)
+    x = (x - r) / 10000000
+  }
+  give out
+}
+
+// The double for a limb list small enough to be exact (below 2^53), else -1.
+make bn_to_num(x: list) -> num {
+  hold n = len(x)
+  when n > 2 {
+    give 0 - 1
+  }
+  when n == 2 {
+    give x[1] * 10000000 + x[0]
+  }
+  when n == 1 {
+    give x[0]
+  }
+  give 0
+}
+
+// Limbs for a decimal string; [] when a character is not a digit.
+make bn_from_str(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c < 48 {
+      give []
+    }
+    when c > 57 {
+      give []
+    }
+    out = bn_mul_small(out, 10)
+    out = bn_add_small(out, c - 48)
+    i = i + 1
+  }
+  give bn_norm(out)
+}
+
+// The decimal string for a limb list, no leading zeros.
+make bn_to_str(x: list) -> str {
+  hold digits = "0123456789"
+  hold n = len(x)
+  when n == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold i = n - 1
+  while i >= 0 {
+    hold w = x[i]
+    hold started = 0
+    when i != n - 1 {
+      started = 1
+    }
+    hold slot = 0
+    while slot < 7 {
+      hold place = bn_pow10(6 - slot)
+      hold d = (w - w % place) / place
+      w = w % place
+      when started == 0 {
+        when d != 0 {
+          started = 1
+        }
+      }
+      when started == 1 {
+        out = concat(out, chr(sx_index(digits, d % 10)))
+      }
+      slot = slot + 1
+    }
+    i = i - 1
+  }
+  give out
+}
+
+// -1, 0 or 1 as `a` is below, equal to or above `b`.
+make bn_cmp(a: list, b: list) -> num {
+  when len(a) < len(b) {
+    give 0 - 1
+  }
+  when len(a) > len(b) {
+    give 1
+  }
+  hold i = len(a) - 1
+  while i >= 0 {
+    when a[i] < b[i] {
+      give 0 - 1
+    }
+    when a[i] > b[i] {
+      give 1
+    }
+    i = i - 1
+  }
+  give 0
+}
+
+// a + b.
+make bn_add(a: list, b: list) -> list {
+  hold out = []
+  hold carry = 0
+  hold i = 0
+  while i < len(a) or i < len(b) or carry > 0 {
+    hold x = 0
+    hold y = 0
+    when i < len(a) {
+      x = a[i]
+    }
+    when i < len(b) {
+      y = b[i]
+    }
+    hold sum = x + y + carry
+    hold keep = sum % 10000000
+    carry = (sum - keep) / 10000000
+    out = push(out, keep)
+    i = i + 1
+  }
+  give bn_norm(out)
+}
+
+// a - b for a >= b; [] when a < b (this module has no negative numbers).
+make bn_sub(a: list, b: list) -> list {
+  when bn_cmp(a, b) < 0 {
+    give []
+  }
+  hold out = []
+  hold borrow = 0
+  hold i = 0
+  while i < len(a) {
+    hold x = a[i]
+    hold y = 0
+    when i < len(b) {
+      y = b[i]
+    }
+    hold diff = x - y - borrow
+    borrow = 0
+    when diff < 0 {
+      diff = diff + 10000000
+      borrow = 1
+    }
+    out = push(out, diff)
+    i = i + 1
+  }
+  give bn_norm(out)
+}
+
+// a + m for a small 0 <= m < 10^7.
+make bn_add_small(a: list, m: num) -> list {
+  hold out = []
+  hold carry = m
+  hold i = 0
+  while i < len(a) {
+    hold sum = a[i] + carry
+    hold keep = sum % 10000000
+    carry = (sum - keep) / 10000000
+    out = push(out, keep)
+    i = i + 1
+  }
+  while carry > 0 {
+    hold keep2 = carry % 10000000
+    out = push(out, keep2)
+    carry = (carry - keep2) / 10000000
+  }
+  give bn_norm(out)
+}
+
+// a * m for a small 0 <= m <= 10^7.
+make bn_mul_small(a: list, m: num) -> list {
+  when m == 0 {
+    give []
+  }
+  hold out = []
+  hold carry = 0
+  hold i = 0
+  while i < len(a) {
+    hold cur = a[i] * m + carry
+    hold keep = cur % 10000000
+    carry = (cur - keep) / 10000000
+    out = push(out, keep)
+    i = i + 1
+  }
+  while carry > 0 {
+    hold keep2 = carry % 10000000
+    out = push(out, keep2)
+    carry = (carry - keep2) / 10000000
+  }
+  give bn_norm(out)
+}
+
+// The limbs of `x` in reverse order.
+make bn_reverse(x: list) -> list {
+  hold out = []
+  hold i = len(x) - 1
+  while i >= 0 {
+    out = push(out, x[i])
+    i = i - 1
+  }
+  give out
+}
+
+// Shared long division by a small 1 <= d < 10^7: `want` 0 gives the quotient,
+// 1 the remainder; [] when d is out of range. (A list holds numbers only, so a
+// quotient/remainder pair cannot be returned as one value.)
+make bn_divide_small(a: list, d: num, want: num) -> list {
+  when d <= 0 {
+    give []
+  }
+  when d >= 10000000 {
+    give []
+  }
+  hold back = []
+  hold rest = 0
+  hold i = len(a) - 1
+  while i >= 0 {
+    hold cur = rest * 10000000 + a[i]
+    hold digit = (cur - cur % d) / d
+    rest = cur % d
+    back = push(back, digit)
+    i = i - 1
+  }
+  when want == 1 {
+    give bn_from_num(rest)
+  }
+  give bn_norm(bn_reverse(back))
+}
+
+// a divided by a small 1 <= d < 10^7; [] when d is out of range.
+make bn_div_small(a: list, d: num) -> list {
+  give bn_divide_small(a, d, 0)
+}
+
+// a modulo a small 1 <= d < 10^7; [] when d is out of range.
+make bn_mod_small(a: list, d: num) -> list {
+  give bn_divide_small(a, d, 1)
+}
+
+// a * b, schoolbook.
+make bn_mul(a: list, b: list) -> list {
+  when len(a) == 0 {
+    give []
+  }
+  when len(b) == 0 {
+    give []
+  }
+  hold res = []
+  hold total = len(a) + len(b)
+  hold t = 0
+  while t < total {
+    res = push(res, 0)
+    t = t + 1
+  }
+  hold i = 0
+  while i < len(a) {
+    hold carry = 0
+    hold j = 0
+    while j < len(b) {
+      hold cur = res[i + j] + a[i] * b[j] + carry
+      hold keep = cur % 10000000
+      carry = (cur - keep) / 10000000
+      res[i + j] = keep
+      j = j + 1
+    }
+    hold pos = i + len(b)
+    while carry > 0 {
+      hold cur2 = res[pos] + carry
+      hold keep2 = cur2 % 10000000
+      carry = (cur2 - keep2) / 10000000
+      res[pos] = keep2
+      pos = pos + 1
+    }
+    i = i + 1
+  }
+  give bn_norm(res)
+}
+
+// Shared long division: `want` 0 gives the quotient, 1 the remainder; [] when b
+// is zero. Each quotient limb is found by a binary search over 0..10^7-1.
+make bn_divide(a: list, b: list, want: num) -> list {
+  when bn_is_zero(b) == 1 {
+    give []
+  }
+  when bn_cmp(a, b) < 0 {
+    when want == 1 {
+      give bn_norm(a)
+    }
+    give []
+  }
+  hold n = len(a)
+  hold q = []
+  hold i = 0
+  while i < n {
+    q = push(q, 0)
+    i = i + 1
+  }
+  hold r = []
+  hold k = n - 1
+  while k >= 0 {
+    hold shifted = []
+    shifted = push(shifted, a[k])
+    hold j = 0
+    while j < len(r) {
+      shifted = push(shifted, r[j])
+      j = j + 1
+    }
+    r = bn_norm(shifted)
+    hold lo = 0
+    hold hi = 9999999
+    while lo < hi {
+      hold mid = (lo + hi + 1 - (lo + hi + 1) % 2) / 2
+      hold guess = bn_mul_small(b, mid)
+      when bn_cmp(guess, r) <= 0 {
+        lo = mid
+      } otherwise {
+        hi = mid - 1
+      }
+    }
+    q[k] = lo
+    r = bn_sub(r, bn_mul_small(b, lo))
+    k = k - 1
+  }
+  when want == 1 {
+    give bn_norm(r)
+  }
+  give bn_norm(q)
+}
+
+// a divided by b; [] when b is zero.
+make bn_div(a: list, b: list) -> list {
+  give bn_divide(a, b, 0)
+}
+
+// a modulo b; [] when b is zero.
+make bn_mod(a: list, b: list) -> list {
+  give bn_divide(a, b, 1)
+}
+
+// a ** e by repeated squaring; e < 2^31.
+make bn_pow(a: list, e: num) -> list {
+  when e < 0 {
+    give []
+  }
+  when e % 1 != 0 {
+    give []
+  }
+  hold result = bn_from_num(1)
+  hold base = bn_norm(a)
+  hold exp = e
+  while exp > 0 {
+    when exp % 2 == 1 {
+      result = bn_mul(result, base)
+    }
+    exp = (exp - exp % 2) / 2
+    when exp > 0 {
+      base = bn_mul(base, base)
+    }
+  }
+  give result
+}
+
+// (a ** e) mod m by square-and-multiply; [] when m is zero.
+make bn_powmod(a: list, e: num, m: list) -> list {
+  when bn_is_zero(m) == 1 {
+    give []
+  }
+  when e < 0 {
+    give []
+  }
+  when e % 1 != 0 {
+    give []
+  }
+  hold result = bn_mod(bn_from_num(1), m)
+  hold base = bn_mod(a, m)
+  hold exp = e
+  while exp > 0 {
+    when exp % 2 == 1 {
+      result = bn_mod(bn_mul(result, base), m)
+    }
+    exp = (exp - exp % 2) / 2
+    when exp > 0 {
+      base = bn_mod(bn_mul(base, base), m)
+    }
+  }
+  give result
+}
+
+// The greatest common divisor by Euclid's algorithm; bn_gcd(x, 0) = x.
+make bn_gcd(a: list, b: list) -> list {
+  hold x = bn_norm(a)
+  hold y = bn_norm(b)
+  while bn_is_zero(y) == 0 {
+    hold rest = bn_mod(x, y)
+    x = y
+    y = rest
+  }
+  give x
+}
+
+// n! for a small non-negative n.
+make bn_fact(n: num) -> list {
+  when n < 0 {
+    give []
+  }
+  when n % 1 != 0 {
+    give []
+  }
+  hold out = bn_from_num(1)
+  hold i = 2
+  while i <= n {
+    out = bn_mul_small(out, i)
+    i = i + 1
+  }
+  give out
+}
+
+// The n-th Fibonacci number, F(0) = 0 by this module's convention.
+make bn_fib(n: num) -> list {
+  when n < 0 {
+    give []
+  }
+  when n % 1 != 0 {
+    give []
+  }
+  hold a = []
+  hold b = bn_from_num(1)
+  hold i = 0
+  while i < n {
+    hold next = bn_add(a, b)
+    a = b
+    b = next
+    i = i + 1
+  }
+  give a
+}
+
+// The number of decimal digits in `x` (0 has one digit).
+make bn_digit_count(x: list) -> num {
+  when len(x) == 0 {
+    give 1
+  }
+  hold top = x[len(x) - 1]
+  hold count = 1
+  hold scale = 10
+  while top >= scale {
+    count = count + 1
+    scale = scale * 10
+  }
+  give (len(x) - 1) * 7 + count
+}
+
+// floor(sqrt(n)) by Newton's method, starting above the root and stopping when
+// the iterate stops decreasing.
+make bn_isqrt(n: list) -> list {
+  when bn_is_zero(n) == 1 {
+    give []
+  }
+  hold digits = bn_digit_count(n)
+  hold half = (digits + 1 - (digits + 1) % 2) / 2
+  hold x = bn_pow10_limbs(half)
+  hold more = 1
+  while more == 1 {
+    hold quotient = bn_div(n, x)
+    hold sum = bn_add(x, quotient)
+    hold y = bn_div_small(sum, 2)
+    when bn_cmp(y, x) >= 0 {
+      more = 0
+    } otherwise {
+      x = y
+    }
+  }
+  give x
+}
+
+// The factorial table as one string, used by fixtures and demos.
+make bn_fact_str(n: num) -> str {
+  give bn_to_str(bn_fact(n))
+}
+
+// A short summary of a value: "<limbs> limbs, <digits> digits".
+make bn_shape(x: list) -> str {
+  hold digits = len(bn_to_str(x))
+  hold out = concat(bn_to_str(bn_from_num(len(x))), " limbs, ")
+  out = concat(out, bn_to_str(bn_from_num(digits)))
+  give concat(out, " digits")
+}
