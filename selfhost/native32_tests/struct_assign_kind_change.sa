@@ -1,0 +1,25 @@
+struct P { x, s }
+struct A { n }
+struct B { inner }
+make mk(v: num) -> P {
+  hold p = P { v + 0.5, "mk" }
+  give p
+}
+hold a = P { 1, "hi" }
+hold b = P { 1.5, "yo" }
+a = b
+show a.x
+show a.s
+a = P { 3, "back" }
+show a.x
+a = mk(2)
+show a.x
+hold bb = B { A { 1 } }
+bb.inner = A { 2.5 }
+show bb.inner.n
+make f(v: num) -> num {
+  hold q = P { 1, "in" }
+  q = P { v + 0.5, "out" }
+  give q.x
+}
+show f(4)

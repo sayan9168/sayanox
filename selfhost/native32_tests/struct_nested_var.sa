@@ -1,0 +1,22 @@
+struct A { n }
+struct S { s, d }
+struct B { inner, x }
+struct D { mid }
+struct E { inner, x }
+hold a = A { 7 }
+hold b = B { a, 2 }
+show b.inner.n
+show b.x
+hold c = B { x: 5, inner: a }
+show c.inner.n
+show c.x
+hold d = D { b }
+show d.mid.inner.n
+hold s = S { "hi", 1.5 }
+hold e = E { s, 9 }
+show e.inner.s
+show e.inner.d
+show e.x
+b.inner.n = 9
+show b.inner.n
+show a.n

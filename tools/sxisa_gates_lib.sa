@@ -771,8 +771,16 @@ make xc_containers(d: str, arch: str) -> num {
   // legal programs (list-field element writes, deep field writes) and
   // struct_assign_kind_mismatch / struct_assign_call_kind_mismatch took
   // their places (whole-value assignments whose field kinds differ).
+  // 158 -> 159: a `-> list` call returning string elements rebound onto
+  // a list field (list_field_call_str) is refused by name -- the call
+  // rebind's element-kind mismatch itself syncs the field mark instead
+  // (list_field_call_kind became legal).
+  // 159 stays: a numeric field kind change on assignment (integer <->
+  // double) reseats the destination binding and is legal now, so
+  // struct_assign_kind_mismatch / struct_assign_call_kind_mismatch pin
+  // the string-kind change both lanes refuse.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 158)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 159)
   when string_eq(arch, "i386") == 0 {
   }
   // The eight legacy double-list controls now build on every target: the
@@ -985,8 +993,10 @@ make xc_containers(d: str, arch: str) -> num {
   hold scr_copy = xc_native_width_store("struct_copy_return", "struct-copy-return", scr_size, d, arch, can_run)
   // A struct-returning make past the original six-field cap: 7 numeric
   // fields and 12 mixed-kind fields (the latter also consumed inside a
-  // body). The kind mask packs into 24 bits now (stride 2^24); 13 fields
-  // refuse by name (refuse/struct_return_too_many_fields).
+  // body). The kind mask packed into 24 bits then (stride 2^24); 13 fields
+  // refused by name (refuse/struct_return_too_many_fields) -- the cap
+  // later lifted to 16 (mask in 32 bits, stride 2^32) with the same
+  // fixture pinning 17 fields.
   hold srw_size = 22868
   when string_eq(arch, "i386") == 1 { srw_size = 8865 }
   when string_eq(arch, "riscv64") == 1 { srw_size = 25256 }
@@ -1003,6 +1013,77 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { sale_size = 8508 }
   when string_eq(arch, "riscv64") == 1 { sale_size = 25256 }
   hold sale_elem = xc_native_width_store("struct_assign_list_elem", "struct-assign-list-elem", sale_size, d, arch, can_run)
+  // A nested field built from an existing struct variable (`B { a, 2 }`,
+  // named, three levels deep, string/double/list sources) and the same
+  // build inside a make body; a struct return whose give name is a
+  // call-hold or a copy-hold follows the source's kinds through the scan.
+  hold snv_size = 22868
+  when string_eq(arch, "i386") == 1 { snv_size = 8571 }
+  when string_eq(arch, "riscv64") == 1 { snv_size = 25256 }
+  hold snv_var = xc_native_width_store("struct_nested_var", "struct-nested-var", snv_size, d, arch, can_run)
+  hold snvb_size = 16440
+  when string_eq(arch, "i386") == 1 { snvb_size = 8248 }
+  when string_eq(arch, "riscv64") == 1 { snvb_size = 16440 }
+  hold snvb_body = xc_native_width_store("struct_nested_var_body", "struct-nested-var-body", snvb_size, d, arch, can_run)
+  hold srh_size = 22868
+  when string_eq(arch, "i386") == 1 { srh_size = 8722 }
+  when string_eq(arch, "riscv64") == 1 { srh_size = 25256 }
+  hold srh_hold = xc_native_width_store("struct_return_hold", "struct-return-hold", srh_size, d, arch, can_run)
+  // A struct literal assigned whole (`a = P { ... }`), into a nested field
+  // at any depth (`b.inner = A { ... }`), or onto a list field
+  // (`a.xs = [7, 8]`, a variable too): the literal is built aside under a
+  // temp name and copied in, list fields reseating onto the fresh block
+  // (struct_literal_assign_flow, struct_literal_assign_list).
+  hold sla_size = 16480
+  when string_eq(arch, "i386") == 1 { sla_size = 8288 }
+  when string_eq(arch, "riscv64") == 1 { sla_size = 16480 }
+  hold sla_flow = xc_native_width_store("struct_literal_assign_flow", "struct-literal-assign-flow", sla_size, d, arch, can_run)
+  hold slal_size = 16492
+  when string_eq(arch, "i386") == 1 { slal_size = 8300 }
+  when string_eq(arch, "riscv64") == 1 { slal_size = 16492 }
+  hold slal_list = xc_native_width_store("struct_literal_assign_list", "struct-literal-assign-list", slal_size, d, arch, can_run)
+  // An empty list field literal (`P { [] }`): one placeholder word plus a
+  // dynamic length word of 0 under the field's `#` key, so len() and the
+  // checked-index reads take the dynamic path; a later rebind reseats the
+  // entries wholesale (struct_empty_list_field).
+  hold self_size = 22868
+  when string_eq(arch, "i386") == 1 { self_size = 8556 }
+  when string_eq(arch, "riscv64") == 1 { self_size = 25256 }
+  hold self_field = xc_native_width_store("struct_empty_list_field", "struct-empty-list-field", self_size, d, arch, can_run)
+  // A list field rebound from a `-> list` call (`a.xs = getlist()`): the
+  // field reseats onto a fresh three-word descriptor holding the callee's
+  // published (capacity, length, base) triple, at the top level and in a
+  // frame (struct_list_field_call).
+  hold slfc_size = 22868
+  when string_eq(arch, "i386") == 1 { slfc_size = 8540 }
+  when string_eq(arch, "riscv64") == 1 { slfc_size = 25256 }
+  hold slfc_call = xc_native_width_store("struct_list_field_call", "struct-list-field-call", slfc_size, d, arch, can_run)
+  // A numeric field whose kind changes on assignment (integer destination,
+  // double source and back) reseats onto a fresh pair/word slot with its
+  // kind entry, in the variable, call and literal forms; a string-kind
+  // change still refuses (struct_assign_kind_change).
+  hold sack_size = 22868
+  when string_eq(arch, "i386") == 1 { sack_size = 8905 }
+  when string_eq(arch, "riscv64") == 1 { sack_size = 25256 }
+  hold sack_change = xc_native_width_store("struct_assign_kind_change", "struct-assign-kind-change", sack_size, d, arch, can_run)
+  // A struct-returning make past the twelve-field cap: 16 mixed-kind
+  // fields and a re-wrapped result. The kind mask packs into 32 bits now
+  // (stride 2^32); 17 fields refuse by name
+  // (refuse/struct_return_too_many_fields).
+  hold sr16_size = 22868
+  when string_eq(arch, "i386") == 1 { sr16_size = 8977 }
+  when string_eq(arch, "riscv64") == 1 { sr16_size = 25256 }
+  hold sr16_ret = xc_native_width_store("struct_return_wide16", "struct-return-wide16", sr16_size, d, arch, can_run)
+  // A list-field rebind (call or variable) whose element kind differs
+  // from the field's scan mark syncs the mark to the new value instead
+  // of refusing: an arithmetic-element double call onto an integer
+  // field, a double variable onto an integer field, and an integer
+  // call onto a double field all reseat and read back coerced
+  // (struct_list_field_reseat_kind).
+  hold slrk_size = 22868
+  when string_eq(arch, "i386") == 1 { slrk_size = 8612 }
+  when string_eq(arch, "riscv64") == 1 { slrk_size = 25256 }
+  hold slrk_kind = xc_native_width_store("struct_list_field_reseat_kind", "struct-list-field-reseat-kind", slrk_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back

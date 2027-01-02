@@ -1,7 +1,7 @@
-struct P13 { a b c d e f g h i j k l m }
-make mk(x: num) -> P13 {
-  hold r = P13 { x, x, x, x, x, x, x, x, x, x, x, x, x }
+struct P17 { f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 }
+make mk(x: num) -> P17 {
+  hold r = P17 { x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x }
   give r
 }
 hold q = mk(7)
-show q.m
+show q.f16

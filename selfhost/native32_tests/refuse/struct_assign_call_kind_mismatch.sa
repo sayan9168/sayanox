@@ -1,8 +1,8 @@
-struct P { x }
+struct P { s }
 make mk(v: num) -> P {
-  hold r = P { 1.5 }
+  hold r = P { v }
   give r
 }
-hold a = P { 1 }
+hold a = P { "hi" }
 a = mk(9)
-show a.x
+show a.s

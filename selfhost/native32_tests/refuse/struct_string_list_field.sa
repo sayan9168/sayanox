@@ -1,0 +1,3 @@
+struct P { xs }
+hold a = P { ["hi"] }
+show a.xs[0]

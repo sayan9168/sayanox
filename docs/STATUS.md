@@ -520,6 +520,122 @@ place, so the matrix stays 158). See
 [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md). R02
 remains open.
 
+**2027-01-01 nested struct values from variables.** A nested field
+may now be built from an existing struct variable (`B { a, 2 }`,
+named fields, any depth, string/double/list sources) through the same
+copy registration a `hold` copy uses (`struct_nested_var.sa`, i386
+8571; in-body frame builds in `struct_nested_var_body.sa`, i386
+8248). The struct-return kind scan follows copy holds and call holds
+(`hold q = mk(v); give q`, `hold r = q; give r`) to the source literal
+or the callee mask, and mask writes feed the scan fixpoint, so a
+caller scanned before its callee still converges
+(`struct_return_hold.sa`, i386 8722). Giving a struct with a nested
+field keeps its refusal, as does building a nested field from a call
+(`struct_nested_call_init.sa` replaces the retired
+`struct_nested_var_init.sa`, so the refusal matrix stays 158).
+Existing struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md). R02
+remains open.
+
+**2027-01-01 struct literal assignment.** A struct literal may now be
+assigned whole (`a = P { ... }`, named fields included) and into a
+nested field at any depth (`b.inner = A { ... }`,
+`d.outer.mid = A { ... }`), at the top level and inside a make body.
+The literal is built aside under a temp name and copied into the
+destination's existing slots, so a field value that reads the
+destination (`a = P { a.y, a.x }`) sees the old words, exactly as the
+C lanes' copy does; list fields inside a literal reseat onto the
+temp's fresh block. A list field itself reassigned (`a.xs = [7, 8]`,
+or a variable, `a.xs = ys`) reseats the field's bindings onto the new
+block -- a copy made earlier keeps reading the old block, matching
+the C lanes. Field kinds must still agree (a kind change in a literal
+refuses through the type table; an element-kind change on a
+list-field rebind refuses by name), and an empty list literal keeps
+its refusal. New fixtures `struct_literal_assign_flow` (i386 8288;
+arm64/riscv64 16480) and `struct_literal_assign_list` (i386 8300;
+arm64/riscv64 16492); `struct_list_field_assign.sa` and
+`struct_nested_field_assign.sa` became legal programs and are
+replaced by `list_field_rebind_double.sa` and
+`struct_literal_assign_kind.sa`, while the `struct_mutation_refuse`
+pin swaps `nested_literal_target.sa` for
+`nested_literal_mismatch.sa` at count 6 -- the refusal matrix stays
+158. Existing struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md).
+R02 remains open.
+
+**2027-01-01 empty struct list fields.** A list field may now be
+empty (`P { [] }`, `a.xs = []`): the field keeps one placeholder
+word plus a dynamic length word of 0 under its `#name` key, and
+the `len()`/read/copy detection also accepts a `#` entry as list
+evidence for a count-0 field, so `len(a.xs)`, reads, copies and
+later rebinds behave as the C lanes do
+(`struct_empty_list_field.sa`, i386 8556). Reading past the end of
+an empty list stays a documented divergence (the C lane prints
+its runtime index error; native32 exits silently -- the same on
+named lists). `struct_list_field_empty.sa` became a legal program
+and is replaced by `struct_string_list_field.sa` (string elements
+refuse in both lanes), so the refusal matrix stays 158. Existing
+struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md).
+R02 remains open.
+
+**2027-01-01 list-field rebind from a call.** A list field may now
+be rebound from a `-> list` call (`a.xs = getlist()`), at the top
+level and in a frame: the field reseats onto a fresh three-word
+descriptor holding the callee's published (capacity, length, base)
+triple, exactly as a named list call-hold binds
+(`struct_list_field_call.sa`, i386 8540). The element kind must
+match the field's scan mark -- a double call onto an integer field
+refuses by name (`list_field_call_kind.sa`; refusal matrix
+158 -> 159). Existing struct fixture images are byte-identical.
+See
+[the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md).
+R02 remains open.
+
+**2027-01-01 numeric kind-changing struct assignment.** A numeric
+field whose kind changes on a whole-value assignment (integer
+destination receiving a double, or back) now reseats onto a fresh
+pair/word slot with its kind entry, in the variable, call and
+literal forms, at any depth and in a frame
+(`struct_assign_kind_change.sa`, i386 8905) -- the refusal that
+guarded the earlier half-pair wrong answer is lifted by moving the
+binding instead of copying across kinds. A string-kind change
+still refuses in both lanes; the two mismatch fixtures now pin
+that form, so the refusal matrix stays 159. Existing struct
+fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-kind-change.md).
+R02 remains open.
+
+**2027-01-01 struct returns past twelve fields.** The
+struct-return field cap lifts from 12 to 16: the kind mask packs
+into 32 bits now (stride 2^32 at both pack sites and all five
+decode sites), and the header refusal names the 16-field limit.
+Probed first: the C lanes accept 13, 16 and 17 fields alike.
+New fixture `struct_return_wide16` (i386 8977; arm64 22868,
+rv64 25256) covers 16 mixed-kind fields and a re-wrapped result;
+existing struct-return images are byte-identical (the packing is
+compile-time only). Seventeen fields refuse by name -- a
+documented divergence past the packing limit -- pinned by the
+updated `refuse/struct_return_too_many_fields`, so the refusal
+matrix stays 159. See
+[the gate log](gate-logs/2027-01-01-r02-struct-return-16.md).
+R02 remains open.
+
+**2027-01-01 list-field reseat element-kind sync.** A list-field
+rebind (from a `-> list` call or a variable) whose element kind
+differs from the field's scan mark now syncs the mark to the new
+value instead of refusing (`struct_list_field_reseat_kind.sa`,
+i386 8612): an arithmetic-element double call onto an integer
+field -- the common shape behind the earlier refusal -- a double
+variable onto an integer field, and the reverse all reseat and
+read back as the C lanes do. The literal rebind form keeps its
+refusal on the same shape (a documented divergence). A `-> list`
+call returning string elements refuses in both lanes and replaces
+the retired `list_field_call_kind.sa`, so the refusal matrix stays
+159. Existing struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-list-reseat-kind.md).
+R02 remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

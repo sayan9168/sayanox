@@ -1,5 +1,5 @@
 struct Point { x }
 struct Outer { inner }
 hold p = Outer { Point { 1 } }
-p.inner = Point { 2 }
+p.inner = Point { "hi" }
 show p.inner.x

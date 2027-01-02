@@ -1,5 +1,5 @@
-struct P { x }
-hold a = P { 1 }
-hold b = P { 1.5 }
+struct P { s }
+hold a = P { "hi" }
+hold b = P { 5 }
 a = b
-show a.x
+show a.s

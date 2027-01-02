@@ -1027,7 +1027,7 @@ compiler slice, not a claim of complete language or ABI coverage.
   (i386 9556). See
   [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md).
 - **Struct-typed returns (2027-01-01, all three targets).** A make
-  may declare `-> P` for a struct type `P` with at most 12 fields and
+  may declare `-> P` for a struct type `P` with at most 16 fields and
   give a variable built by a P literal. The giving side publishes
   the field words into one shared return area (its address rides in
   `fn_names` under `$retstruct`); the caller copies them into its
@@ -1043,12 +1043,15 @@ compiler slice, not a claim of complete language or ABI coverage.
   give. `struct_return.sa` checks numeric, double and string fields,
   a struct result consumed by another struct-returning make, and
   multi-give bodies against the C oracle on all three targets
-  (i386 8826). The cap is the 24-bit kind mask in the packing
-  (stride 2^24): `struct_return_wide.sa` (i386 8865) checks 7 numeric
-  and 12 mixed-kind fields, and 13 fields refuse by name
+  (i386 8826). The cap is the 32-bit kind mask in the packing
+  (stride 2^32): `struct_return_wide.sa` (i386 8865) checks 7 numeric
+  and 12 mixed-kind fields and `struct_return_wide16.sa` (i386 8977)
+  checks 16 mixed-kind fields, and 17 fields refuse by name
   (`refuse/struct_return_too_many_fields.sa`). See
-  [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md) and
-  [the gate log](gate-logs/2027-01-01-r02-struct-return-wide.md).
+  [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-return-wide.md) and
+  [the gate log](gate-logs/2027-01-01-r02-struct-return-16.md) and
+  [the gate log](gate-logs/2027-01-01-r02-struct-list-reseat-kind.md).
 - **Struct copy and assignment (2027-01-01, all three targets).**
   `hold q = r` copies a struct value field by field into the
   destination's own storage (`emit_struct_copy`): numeric fields one
@@ -1076,9 +1079,65 @@ compiler slice, not a claim of complete language or ABI coverage.
   `struct_assign_kind_mismatch.sa` and
   `struct_assign_call_kind_mismatch.sa`). `struct_assign_flow.sa` (i386
   8458) and `struct_assign_list_elem.sa` (i386 8508) check the forms
-  against the C oracle. See
-  [the gate log](gate-logs/2027-01-01-r02-struct-copy.md) and
-  [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md).
+  against the C oracle. A nested field may also be built from an
+  existing struct variable (`B { a, 2 }`, named or three levels deep,
+  with string, double or list fields inside the source) through the
+  same copy registration a `hold` copy uses, and the struct-return
+  kind scan follows copy and call holds to the source literal or the
+  callee mask (mask writes feed the scan fixpoint), so
+  `hold q = mk(v); give q` and `hold r = q; give r` return the
+  source's field kinds (`struct_nested_var.sa`,
+  `struct_return_hold.sa`). Giving a struct that itself has a nested
+  field keeps its refusal, as does building a nested field from a
+  call (`struct_nested_call_init.sa`). A struct literal may also be
+  assigned whole (`a = P { ... }`) or into a nested field at any
+  depth (`b.inner = A { ... }`): it is built aside under a temp name
+  (`$stmp<stmts>`) and copied into the destination's slots, so a
+  field value reading the destination (`a = P { a.y, a.x }`) sees the
+  old words, and a list field inside the literal reseats onto the
+  temp's fresh block (`struct_literal_assign_flow.sa`,
+  `struct_literal_assign_list.sa`). A list-field reassignment
+  (`a.xs = [7, 8]`, or from a variable, `a.xs = ys`) reseats the
+  field's bindings onto the new block through the same
+  `name_set_slot`/`listnames_set` move a named list rebind uses; a
+  copy made earlier keeps the old block, as the C lanes do. Field
+  kinds must agree on every landing spot: a kind change inside the
+  literal refuses through the type table, and a list-field rebind
+  whose element kind differs from the field's refuses by name
+  (`list_field_rebind_double.sa`). An empty list field literal
+  (`P { [] }`, and `a.xs = []` at a rebind) keeps one placeholder
+  word plus a dynamic length word of 0 under the field's `#` key;
+  the `len()`, index-read and struct-copy detection accepts a `#`
+  entry as list evidence for a count-0 registration, and a copy
+  transfers the `#` entry (`struct_empty_list_field.sa`). Reading
+  past the end of an empty list exits silently where the C lanes
+  print a runtime index error (the same on named lists). A list
+  field may also be rebound from a `-> list` call (`a.xs =
+  getlist()`): the field reseats onto a fresh three-word
+  descriptor holding the callee's published (capacity, length,
+  base) triple, as a named list call-hold binds, top level and in
+  a frame (`struct_list_field_call.sa`). A rebind (call or
+  variable) whose element kind differs from the field's scan mark
+  syncs the mark to the new value instead of refusing
+  (`struct_list_field_reseat_kind.sa`); a `-> list` call returning
+  string elements refuses by name (`list_field_call_str.sa`,
+  refusal matrix 159). A numeric
+  field whose kind changes on a whole-value assignment (integer
+  destination, double source, or back) reseats onto a fresh
+  pair/word slot with its `strnames` kind entry in the variable,
+  call and literal forms (`struct_assign_kind_change.sa`); the
+  pre-change reads keep the old slot, post-change reads take the
+  new binding. A string-kind change still refuses by name in both
+  lanes. See
+  [the gate log](gate-logs/2027-01-01-r02-struct-copy.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md)
+  and
+  [the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md)
+  and
+  [the gate log](gate-logs/2027-01-01-r02-struct-kind-change.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

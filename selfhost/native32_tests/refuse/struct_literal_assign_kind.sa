@@ -1,0 +1,4 @@
+struct P { s }
+hold a = P { "hi" }
+a = P { 5 }
+show a.s

@@ -1,0 +1,8 @@
+struct P { xs }
+make gets() -> list {
+  hold ys = ["hi"]
+  give ys
+}
+hold a = P { [1] }
+a.xs = gets()
+show a.xs[0]
