@@ -20,13 +20,16 @@ make cmd_full_contract(built: list) -> num {
   give 0
 }
 
-// Exact external support files accepted by the R07 design: two test-only
-// independent oracle generators and the Linux/Python runtime relay for real
-// IPv4 sockets. No other foreign-language path is exempt from the whole-tree
-// inventory below; the socket relay is a documented runtime dependency, not a
-// pure-Sayanox implementation claim.
+// The one remaining external support file accepted by the R07 design: the Linux
+// runtime relay for real IPv4 sockets. The two Python oracle generators that used
+// to be listed here are gone: `selfhost/stdlib_toml_oracle.sa` and
+// `selfhost/stdlib_store_sql_oracle.sa` are Sayanox programs now, and their
+// frozen `.want` pins are unchanged. The socket relay stays because Sayanox has
+// no socket builtin and the `foreign` ABI subset is scalar-only (no pointers, no
+// structs, no buffers), so a pure-Sayanox relay is not expressible yet; it is a
+// documented runtime dependency, not a pure-Sayanox implementation claim.
 make as_reviewed_external_support(path: str) -> num {
-  give string_eq(path, "selfhost/stdlib_store_sql_oracle.py") == 1 || string_eq(path, "selfhost/stdlib_toml_oracle.py") == 1 || string_eq(path, "tools/sxnet_socket_relay.py") == 1
+  give string_eq(path, "tools/sxnet_socket_relay.py") == 1
 }
 
 // Every suffix that would make GitHub's language bar credit an implementation
@@ -87,7 +90,7 @@ make cmd_all_sayanox() -> num {
   show concat("  reviewed external support files: ", istr(counts[4]))
   when counts[4] > 0 { show external_support }
   show concat("  build-driver entry-source lines (tools/sxbuild.sa): ", istr(count_lines_in_file("tools/sxbuild.sa")))
-  when counts[4] != 3 { give fail(1, "reviewed external support inventory differs from the three documented R07 files") }
+  when counts[4] != 1 { give fail(1, "reviewed external support inventory differs from the one documented R07 file") }
   when counts[3] != 0 {
     show foreign
     hold rejected = fail(1, "non-Sayanox implementation source remains; refusing an all-in-Sayanox claim")
@@ -99,7 +102,7 @@ make cmd_all_sayanox() -> num {
   hold native = bt_native_bootstrap()
   hold entry = cmd_verify_entry()
   show "[OK] Sayanox core source has no unreviewed foreign implementation paths"
-  show "  reviewed R07 external support is limited to the two independent test oracles and one Linux/Python socket relay"
+  show "  reviewed R07 external support is limited to the Linux/Python socket relay; both test oracles are Sayanox programs since 2026-12-29"
   show "  explicit trusted binary: bootstrap/sxc_native.bin; hashes and self-reproduction are not an independent trust proof"
   show "  generated C compatibility output/tests and necessary external host tools remain supported"
   show "  this inventory/bootstrap audit is not a full-language conformance claim or a replacement for CI"

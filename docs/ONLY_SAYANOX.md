@@ -57,13 +57,19 @@ safety, security or independent compiler trust.
    output. Git, GitHub CLI, archive/checksum utilities, a POSIX process launcher
    and optional `curl`/`wget` remain external programs. Sayanox owns the policy
    and orchestration around them, not those programs' implementations.
-3. **R07 Python support.** `selfhost/stdlib_store_sql_oracle.py` and
-   `selfhost/stdlib_toml_oracle.py` generate/check test expectations only; they
-   are not runtime library dependencies. `tools/sxnet_socket_relay.py` is the
+3. **R07 Python support.** Only `tools/sxnet_socket_relay.py` remains: it is the
    runtime helper for the public IPv4 socket API, supported on Linux x86-64 with
-   Python 3.9+ and permitted AF_INET operations. The TOML oracle uses `tomllib`,
-   so the Stage 5/Stage 7 aggregate requires Python 3.11+. The all-sayanox audit
-   allowlists exactly these three paths and rejects every other foreign source.
+   Python 3.9+ and permitted AF_INET operations. The two test-oracle generators
+   that used to sit beside it were ported to Sayanox on 2026-12-29 -
+   `selfhost/stdlib_toml_oracle.sa` re-derives `stdlib_toml.want` and the
+   canonical rendering, and `selfhost/stdlib_store_sql_oracle.sa` reproduces
+   `stdlib_store_sql.want` from a table model of the documented SQL subset - so
+   Stage 5/Stage 7 no longer needs Python or `tomllib` for the oracles. Their
+   frozen `.want` pins are unchanged; the port cross-checks the frozen files
+   instead of re-deriving them from a second engine. The all-sayanox audit
+   allowlists exactly one path and rejects every other foreign source. The relay
+   cannot follow yet: the `foreign` ABI subset is scalar-only (no pointers, no
+   structs, no buffers) and there is no socket builtin on any backend.
 4. **Generated artifacts.** Generated `.c` files, native executables, rendered
    HTML, recovery bundles and release archives are outputs, not maintained
    implementation sources.

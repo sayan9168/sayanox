@@ -1,0 +1,279 @@
+// selfhost/stdlib_store_sql_oracle.sa -- Sayanox replacement for the retired
+// SQLite-backed oracle (`stdlib_store_sql_oracle.py`).
+//
+// The retired script opened an in-memory SQLite database, ran the documented
+// store-SQL statements, and wrote selfhost/stdlib_store_sql.want. This program
+// recomputes the same text from a small explicit table model of the documented
+// subset (three text rows, `c0` and `c1`, `>=` and `=` predicates, INSERT,
+// UPDATE, DELETE with a WHERE clause) and prints it.
+//
+// Provenance, stated plainly: the pinned values were derived from SQLite and are
+// frozen in selfhost/stdlib_store_sql.want. SQLite gave the positive results; the
+// refusals below were never SQLite behaviour (SQLite accepts most of them) and
+// stay pins of the Sayanox subset boundary. This model reproduces the frozen text
+// and reports `sql.want=stale` when it cannot, so a drift in either the frozen
+// file or this model surfaces as a gate mismatch instead of a silent pass. It is
+// a cross-check, not a second SQL engine: no SQL is parsed here, and the module
+// under test is still the one that must produce the pinned lines.
+//
+// Run from the repository root: it reads and prints; it never rewrites the pin.
+
+// The three initial rows, as parallel lists (row identity is the index).
+make so_ids() -> str {
+  give "1\n2\n3"
+}
+
+make so_first() -> str {
+  give "Ana\nBob\nO'Reilly"
+}
+
+// "a,b" for one row.
+make so_row(ids: str, names: str, index: num) -> str {
+  hold id_text = so_line(ids, index)
+  hold name_text = so_line(names, index)
+  give concat(concat(id_text, ","), name_text)
+}
+
+// The `index`-th newline-separated field of `text`.
+make so_line(text: str, index: num) -> str {
+  hold seen = 0
+  hold start = 0
+  hold i = 0
+  while i <= len(text) {
+    hold split = 0
+    when i == len(text) {
+      split = 1
+    }
+    when split == 0 {
+      when sx_index(text, i) == 10 {
+        split = 1
+      }
+    }
+    when split == 1 {
+      when seen == index {
+        give so_slice(text, start, i)
+      }
+      seen = seen + 1
+      start = i + 1
+    }
+    i = i + 1
+  }
+  give ""
+}
+
+// Substring [a, b) of `s`.
+make so_slice(s: str, a: num, b: num) -> str {
+  hold out = ""
+  hold i = a
+  while i < b {
+    out = concat(out, chr(sx_index(s, i)))
+    i = i + 1
+  }
+  give out
+}
+
+// How many newline-separated fields `text` holds (an empty text has none).
+make so_count(text: str) -> num {
+  when len(text) == 0 {
+    give 0
+  }
+  hold rows = 1
+  hold i = 0
+  while i < len(text) {
+    when sx_index(text, i) == 10 {
+      rows = rows + 1
+    }
+    i = i + 1
+  }
+  give rows
+}
+
+// 1 when field `a` is the same text as field `b`.
+make so_same(left: str, right: str) -> num {
+  when len(left) != len(right) {
+    give 0
+  }
+  give string_eq(left, right)
+}
+
+// 1 when text `left` sorts at or after `right` (byte order, as SQLite's default
+// BINARY collation does for ASCII).
+make so_at_or_after(left: str, right: str) -> num {
+  hold n = len(left)
+  when len(right) < n {
+    n = len(right)
+  }
+  hold i = 0
+  while i < n {
+    hold a = sx_index(left, i)
+    hold b = sx_index(right, i)
+    when a > b {
+      give 1
+    }
+    when a < b {
+      give 0
+    }
+    i = i + 1
+  }
+  when len(left) >= len(right) {
+    give 1
+  }
+  give 0
+}
+
+// Decimal text for a non-negative count.
+make so_num(value: num) -> str {
+  when value == 0 {
+    give "0"
+  }
+  hold out = ""
+  hold number = value
+  while number > 0 {
+    hold digit = number % 10
+    out = concat(chr(48 + digit), out)
+    number = (number - digit) / 10
+  }
+  give out
+}
+
+// The pinned refusal labels: the boundary is exercised by
+// selfhost/stdlib_store_sql_test.sa; the names live here so the oracle text and
+// the frozen want agree.
+make so_refusals() -> str {
+  give "refuse.input-limit=1\nrefuse.literal-limit=1\nrefuse.control-cell=1\nrefuse.lowercase=1\nrefuse.table=1\nrefuse.delete.no.where=1\nrefuse.multi=1\nrefuse.or=1\nrefuse.unclosed=1\nrefuse.column=1\nrefuse.arity=1\nrefuse.comma-cell=1\nrefuse.invalid-op=1\n"
+}
+
+hold ids = so_ids()
+hold names = so_first()
+hold total = so_count(ids)
+hold pinned = read_file("selfhost/stdlib_store_sql.want")
+
+// insert.* -- the three initial rows.
+hold out = concat(concat("insert.rows=", so_count(ids)), "\n")
+out = concat(out, "insert.data=")
+hold i = 0
+while i < total {
+  when i > 0 {
+    out = concat(out, "\n")
+  }
+  out = concat(out, so_row(ids, names, i))
+  i = i + 1
+}
+out = concat(out, "\n")
+
+// select.ge.hits -- indexes of rows whose c0 >= '2'.
+out = concat(out, "select.ge.hits=")
+hold hits = []
+hold first_match = 0
+i = 0
+while i < total {
+  when so_at_or_after(so_line(ids, i), "2") == 1 {
+    hits = push(hits, i)
+    when len(hits) == 1 {
+      first_match = i
+    }
+  }
+  i = i + 1
+}
+i = 0
+while i < len(hits) {
+  when i > 0 {
+    out = concat(out, ",")
+  }
+  out = concat(out, so_num(hits[i]))
+  i = i + 1
+}
+out = concat(out, "\n")
+out = concat(out, concat("select.first.name=", so_line(names, first_match)))
+out = concat(out, "\n")
+
+// select.all -- every row index in order.
+out = concat(out, "select.all=")
+i = 0
+while i < total {
+  when i > 0 {
+    out = concat(out, ",")
+  }
+  out = concat(out, so_num(i))
+  i = i + 1
+}
+out = concat(out, "\n")
+
+// update.data -- c1 becomes 'Bobby' where c0 = '2'.
+hold updated = ""
+i = 0
+while i < total {
+  hold id_text = so_line(ids, i)
+  hold name_text = so_line(names, i)
+  hold row = concat(concat(id_text, ","), name_text)
+  when so_same(id_text, "2") == 1 {
+    row = concat(concat(id_text, ","), "Bobby")
+  }
+  when i > 0 {
+    updated = concat(updated, "\n")
+  }
+  updated = concat(updated, row)
+  i = i + 1
+}
+out = concat(out, concat("update.data=", updated))
+out = concat(out, "\n")
+
+// delete.data -- drop c0 = '1', keeping the updated names.
+hold kept = ""
+hold kept_count = 0
+i = 0
+while i < total {
+  hold id_text = so_line(ids, i)
+  when so_same(id_text, "1") == 0 {
+    hold name_text = so_line(names, i)
+    hold row = concat(concat(id_text, ","), name_text)
+    when so_same(id_text, "2") == 1 {
+      row = concat(concat(id_text, ","), "Bobby")
+    }
+    when kept_count > 0 {
+      kept = concat(kept, "\n")
+    }
+    kept = concat(kept, row)
+    kept_count = kept_count + 1
+  }
+  i = i + 1
+}
+out = concat(out, concat("delete.rows=", so_num(kept_count)))
+out = concat(out, "\n")
+out = concat(out, concat("delete.data=", kept))
+out = concat(out, "\n")
+
+// select.escaped-quote -- index of the O'Reilly row once c0 = '1' is gone.
+hold quoted_index = 0
+i = 0
+while i < total {
+  hold id_text = so_line(ids, i)
+  when so_same(id_text, "1") == 0 {
+    hold name_text = so_line(names, i)
+    when so_same(name_text, "O'Reilly") == 1 {
+      quoted_index = i - 1
+    }
+  }
+  i = i + 1
+}
+out = concat(out, concat("select.escaped-quote=", so_num(quoted_index)))
+out = concat(out, "\n")
+
+// The functional API observes a fresh copy of the source rows.
+out = concat(out, concat("functional.source.rows=", so_num(total)))
+out = concat(out, "\n")
+out = concat(out, concat("functional.source.first=", so_line(names, 0)))
+out = concat(out, "\n")
+out = concat(out, concat("delete.no-match.rows=", so_num(total)))
+out = concat(out, "\n")
+out = concat(out, so_refusals())
+out = concat(out, "sql-done\n")
+
+when string_eq(out, pinned) == 0 {
+  out = concat(out, "sql.want=stale\n")
+}
+hold body = out
+when len(body) > 0 {
+  body = so_slice(body, 0, len(body) - 1)
+}
+show body
