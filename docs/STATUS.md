@@ -606,6 +606,21 @@ fixture images are byte-identical. See
 [the gate log](gate-logs/2027-01-01-r02-struct-kind-change.md).
 R02 remains open.
 
+**2027-01-01 struct returns past twelve fields.** The
+struct-return field cap lifts from 12 to 16: the kind mask packs
+into 32 bits now (stride 2^32 at both pack sites and all five
+decode sites), and the header refusal names the 16-field limit.
+Probed first: the C lanes accept 13, 16 and 17 fields alike.
+New fixture `struct_return_wide16` (i386 8977; arm64 22868,
+rv64 25256) covers 16 mixed-kind fields and a re-wrapped result;
+existing struct-return images are byte-identical (the packing is
+compile-time only). Seventeen fields refuse by name -- a
+documented divergence past the packing limit -- pinned by the
+updated `refuse/struct_return_too_many_fields`, so the refusal
+matrix stays 159. See
+[the gate log](gate-logs/2027-01-01-r02-struct-return-16.md).
+R02 remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

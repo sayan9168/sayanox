@@ -1,0 +1,18 @@
+struct P { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p }
+make mk(v: num) -> P {
+  hold r = P { 1, "s2", 1.5, 4, "s5", 6.5, 7, 8, "s9", 10.5, 11, 12, "s13", 14.5, 15, v }
+  give r
+}
+hold r = mk(16)
+show r.b
+show r.c
+show r.k
+show r.n
+show r.p
+make wrap(v: num) -> P {
+  hold q = mk(v)
+  give q
+}
+hold s = wrap(99)
+show s.p
+show s.m

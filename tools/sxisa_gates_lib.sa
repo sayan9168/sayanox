@@ -992,8 +992,10 @@ make xc_containers(d: str, arch: str) -> num {
   hold scr_copy = xc_native_width_store("struct_copy_return", "struct-copy-return", scr_size, d, arch, can_run)
   // A struct-returning make past the original six-field cap: 7 numeric
   // fields and 12 mixed-kind fields (the latter also consumed inside a
-  // body). The kind mask packs into 24 bits now (stride 2^24); 13 fields
-  // refuse by name (refuse/struct_return_too_many_fields).
+  // body). The kind mask packed into 24 bits then (stride 2^24); 13 fields
+  // refused by name (refuse/struct_return_too_many_fields) -- the cap
+  // later lifted to 16 (mask in 32 bits, stride 2^32) with the same
+  // fixture pinning 17 fields.
   hold srw_size = 22868
   when string_eq(arch, "i386") == 1 { srw_size = 8865 }
   when string_eq(arch, "riscv64") == 1 { srw_size = 25256 }
@@ -1063,6 +1065,14 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { sack_size = 8905 }
   when string_eq(arch, "riscv64") == 1 { sack_size = 25256 }
   hold sack_change = xc_native_width_store("struct_assign_kind_change", "struct-assign-kind-change", sack_size, d, arch, can_run)
+  // A struct-returning make past the twelve-field cap: 16 mixed-kind
+  // fields and a re-wrapped result. The kind mask packs into 32 bits now
+  // (stride 2^32); 17 fields refuse by name
+  // (refuse/struct_return_too_many_fields).
+  hold sr16_size = 22868
+  when string_eq(arch, "i386") == 1 { sr16_size = 8977 }
+  when string_eq(arch, "riscv64") == 1 { sr16_size = 25256 }
+  hold sr16_ret = xc_native_width_store("struct_return_wide16", "struct-return-wide16", sr16_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back
