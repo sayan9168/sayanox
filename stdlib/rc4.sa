@@ -1,0 +1,175 @@
+// stdlib/rc4.sa -- the RC4 stream cipher (Ron Rivest, 1987) over byte lists.
+// Prefix: rc4_. RC4 keeps a 256-byte permutation, mixes the key into it (KSA),
+// and emits one keystream byte per step (PRGA). Encryption and decryption are
+// the same operation: XOR the payload with the keystream.
+//
+// Everything is byte arithmetic (additions mod 256, swaps and XOR), so no bit
+// builtins are needed and every backend can run it.
+//
+// Security note, stated plainly: RC4 is broken for new work. Its keystream is
+// biased, several attacks recover plaintext from TLS traffic, and RFC 7465
+// forbids it. It is here for legacy formats, published test vectors and
+// teaching, not for protecting anything. No constant-time claim: the swaps and
+// table lookups are data dependent.
+//
+// Limits: classic KSA only (no RC4-drop-n, no RC4A/Spritz), a key of 1..256
+// bytes is required and the empty key is refused, an over-long key is refused,
+// and there is no streaming state between calls (each call rebuilds the state).
+
+// 256: the permutation size.
+make rc4_size() -> num {
+  give 256
+}
+
+// The identity permutation, [0, 1, ..., 255].
+make rc4_identity() -> list {
+  hold out = []
+  hold i = 0
+  while i < 256 {
+    out = push(out, i)
+    i = i + 1
+  }
+  give out
+}
+
+// Key bytes of `s`; refuses ([]) when a byte would be 0x00, because a Sayanox
+// string cannot carry it.
+make rc4_key_bytes(s: str) -> list {
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give []
+    }
+    out = push(out, c)
+    i = i + 1
+  }
+  give out
+}
+
+// Key-scheduling algorithm: permute [0..255] with `key`. [] for an empty key or
+// a key longer than 256 bytes.
+make rc4_ksa(key: list) -> list {
+  hold n = len(key)
+  when n < 1 {
+    give []
+  }
+  when n > 256 {
+    give []
+  }
+  hold s = rc4_identity()
+  hold j = 0
+  hold i = 0
+  while i < 256 {
+    hold acc = j + s[i] + key[i % n]
+    j = acc % 256
+    hold t = s[i]
+    s[i] = s[j]
+    s[j] = t
+    i = i + 1
+  }
+  give s
+}
+
+// PRGA: `count` keystream bytes from a state built by rc4_ksa; [] when the state
+// is not a 256-byte permutation or the count is negative.
+make rc4_prga(state: list, count: num) -> list {
+  when len(state) != 256 {
+    give []
+  }
+  when count < 0 {
+    give []
+  }
+  hold s = state
+  hold out = []
+  hold i = 0
+  hold j = 0
+  hold step = 0
+  while step < count {
+    i = (i + 1) % 256
+    hold acc = j + s[i]
+    j = acc % 256
+    hold t = s[i]
+    s[i] = s[j]
+    s[j] = t
+    hold idx = s[i] + s[j]
+    out = push(out, s[idx % 256])
+    step = step + 1
+  }
+  give out
+}
+
+// The first `count` keystream bytes for `key`; [] when the key is refused.
+make rc4_keystream(key: list, count: num) -> list {
+  hold state = rc4_ksa(key)
+  when len(state) != 256 {
+    give []
+  }
+  give rc4_prga(state, count)
+}
+
+// XOR of two byte lists, stopping at the shorter one.
+make rc4_xor(a: list, b: list) -> list {
+  hold n = len(a)
+  when len(b) < n {
+    n = len(b)
+  }
+  hold out = []
+  hold i = 0
+  while i < n {
+    hold x = a[i]
+    hold y = b[i]
+    hold res = 0
+    hold bit = 1
+    hold k = 0
+    while k < 8 {
+      hold bx = x % 2
+      hold by = y % 2
+      when bx != by {
+        res = res + bit
+      }
+      x = (x - bx) / 2
+      y = (y - by) / 2
+      bit = bit * 2
+      k = k + 1
+    }
+    out = push(out, res)
+    i = i + 1
+  }
+  give out
+}
+
+// RC4 applied to `data`: the same call encrypts and decrypts.
+make rc4_apply(key: list, data: list) -> list {
+  hold ks = rc4_keystream(key, len(data))
+  when len(ks) != len(data) {
+    give []
+  }
+  give rc4_xor(data, ks)
+}
+
+// Lower-case hex of a byte list.
+make rc4_hex(bs: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    out = concat(out, chr(sx_index(digits, hi)))
+    out = concat(out, chr(sx_index(digits, b % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// Lower-case hex of `count` keystream bytes; "" when the key is refused.
+make rc4_keystream_hex(key: list, count: num) -> str {
+  give rc4_hex(rc4_keystream(key, count))
+}
+
+// Lower-case hex of RC4 applied to `data`.
+make rc4_apply_hex(key: list, data: list) -> str {
+  give rc4_hex(rc4_apply(key, data))
+}

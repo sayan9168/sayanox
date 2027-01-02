@@ -1,0 +1,314 @@
+// stdlib/tea.sa -- the TEA and XTEA block ciphers (Needham & Wheeler, 1994 and
+// 1998) over byte lists. Prefix: tea_.
+//
+// Both ciphers work on a 64-bit block as two 32-bit halves with a 128-bit key as
+// four 32-bit words, 32 rounds, and the constant delta = 0x9E3779B9 (the golden
+// ratio). TEA mixes with shifts and a per-round sum; XTEA replaces the shifts
+// with key-schedule indices so the cipher survives related-key attacks.
+//
+// Sayanox has no bit builtins on any backend, so 32-bit XOR/shift/add are rebuilt
+// from arithmetic and kept local to this module (they are duplicated in
+// stdlib/md4.sa on purpose: `use` is not idempotent, so duplicating keeps the two
+// modules loadable in one program).
+//
+// Security note, stated plainly: neither cipher is modern. TEA has equivalent
+// keys and is broken by a related-key attack; XTEA fixes that but is still a
+// 64-bit-block cipher without a standard mode of operation. Use AES or ChaCha20
+// for real work. No constant-time claim, and ECB single-block only: this module
+// gives you the primitive, not a mode.
+//
+// Limits: no CBC/CTR/GCM mode, no padding, no XXTEA (corrected block TEA), no key
+// derivation, keys must be exactly 16 bytes and blocks exactly 8 bytes.
+
+// 0x9E3779B9: the TEA/XTEA round constant (golden ratio times 2^32).
+make tea_delta() -> num {
+  give 2654435769
+}
+
+// 32: the round count used by the reference ciphers.
+make tea_rounds() -> num {
+  give 32
+}
+
+// 2^32.
+make tea_mod() -> num {
+  give 4294967296
+}
+
+// a + b mod 2^32.
+make tea_add32(a: num, b: num) -> num {
+  hold s = a + b
+  give s % 4294967296
+}
+
+// a shifted left by `n` bits (n in 0..31), mod 2^32.
+make tea_shl32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  give (a * scale) % 4294967296
+}
+
+// a shifted right by `n` bits (n in 0..31).
+make tea_shr32(a: num, n: num) -> num {
+  hold scale = 1
+  hold k = 0
+  while k < n {
+    scale = scale * 2
+    k = k + 1
+  }
+  hold r = a % scale
+  give (a - r) / scale
+}
+
+// a XOR b, bit by bit.
+make tea_xor32(a: num, b: num) -> num {
+  hold x = a
+  hold y = b
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 32 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx != by {
+      res = res + bit
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// Four big-endian key words from a 16-byte key; [] for any other length.
+make tea_key_words(key: list) -> list {
+  when len(key) != 16 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < 4 {
+    hold at = i * 4
+    hold w = key[at] * 16777216 + key[at + 1] * 65536 + key[at + 2] * 256 + key[at + 3]
+    out = push(out, w)
+    i = i + 1
+  }
+  give out
+}
+
+// The two big-endian 32-bit halves of an 8-byte block; [] for any other length.
+make tea_block_words(bs: list) -> list {
+  when len(bs) != 8 {
+    give []
+  }
+  hold v0 = bs[0] * 16777216 + bs[1] * 65536 + bs[2] * 256 + bs[3]
+  hold v1 = bs[4] * 16777216 + bs[5] * 65536 + bs[6] * 256 + bs[7]
+  give [v0, v1]
+}
+
+// 8 big-endian bytes for two 32-bit halves.
+make tea_words_block(v0: num, v1: num) -> list {
+  hold out = []
+  out = push(out, tea_shr32(v0, 24) % 256)
+  out = push(out, tea_shr32(v0, 16) % 256)
+  out = push(out, tea_shr32(v0, 8) % 256)
+  out = push(out, v0 % 256)
+  out = push(out, tea_shr32(v1, 24) % 256)
+  out = push(out, tea_shr32(v1, 16) % 256)
+  out = push(out, tea_shr32(v1, 8) % 256)
+  out = push(out, v1 % 256)
+  give out
+}
+
+// TEA encryption of one block: [v0, v1] -> [w0, w1].
+make tea_enc(v0: num, v1: num, k: list) -> list {
+  when len(k) != 4 {
+    give []
+  }
+  hold a = v0
+  hold b = v1
+  hold s = 0
+  hold round = 0
+  while round < 32 {
+    s = tea_add32(s, 2654435769)
+    hold left = tea_add32(tea_shl32(b, 4), k[0])
+    hold mid = tea_add32(b, s)
+    hold right = tea_add32(tea_shr32(b, 5), k[1])
+    hold mix = tea_xor32(tea_xor32(left, mid), right)
+    a = tea_add32(a, mix)
+    hold left2 = tea_add32(tea_shl32(a, 4), k[2])
+    hold mid2 = tea_add32(a, s)
+    hold right2 = tea_add32(tea_shr32(a, 5), k[3])
+    hold mix2 = tea_xor32(tea_xor32(left2, mid2), right2)
+    b = tea_add32(b, mix2)
+    round = round + 1
+  }
+  give [a, b]
+}
+
+// TEA decryption of one block.
+make tea_dec(v0: num, v1: num, k: list) -> list {
+  when len(k) != 4 {
+    give []
+  }
+  hold a = v0
+  hold b = v1
+  hold s = 3337565984
+  hold round = 0
+  while round < 32 {
+    hold left2 = tea_add32(tea_shl32(a, 4), k[2])
+    hold mid2 = tea_add32(a, s)
+    hold right2 = tea_add32(tea_shr32(a, 5), k[3])
+    b = tea_add32(b, 4294967296 - tea_xor32(tea_xor32(left2, mid2), right2))
+    hold left = tea_add32(tea_shl32(b, 4), k[0])
+    hold mid = tea_add32(b, s)
+    hold right = tea_add32(tea_shr32(b, 5), k[1])
+    a = tea_add32(a, 4294967296 - tea_xor32(tea_xor32(left, mid), right))
+    s = tea_add32(s, 4294967296 - 2654435769)
+    round = round + 1
+  }
+  give [a, b]
+}
+
+// XTEA encryption of one block.
+make tea_xtea_enc(v0: num, v1: num, k: list) -> list {
+  when len(k) != 4 {
+    give []
+  }
+  hold a = v0
+  hold b = v1
+  hold s = 0
+  hold round = 0
+  while round < 32 {
+    hold mixin = tea_xor32(tea_shl32(b, 4), tea_shr32(b, 5))
+    hold inner = tea_add32(mixin, b)
+    hold idx = s % 4
+    hold keyed = tea_add32(s, k[idx])
+    a = tea_add32(a, tea_xor32(inner, keyed))
+    s = tea_add32(s, 2654435769)
+    hold mixin2 = tea_xor32(tea_shl32(a, 4), tea_shr32(a, 5))
+    hold inner2 = tea_add32(mixin2, a)
+    hold shift = tea_shr32(s, 11)
+    hold idx2 = shift % 4
+    hold keyed2 = tea_add32(s, k[idx2])
+    b = tea_add32(b, tea_xor32(inner2, keyed2))
+    round = round + 1
+  }
+  give [a, b]
+}
+
+// XTEA decryption of one block.
+make tea_xtea_dec(v0: num, v1: num, k: list) -> list {
+  when len(k) != 4 {
+    give []
+  }
+  hold a = v0
+  hold b = v1
+  hold s = 3337565984
+  hold round = 0
+  while round < 32 {
+    hold mixin2 = tea_xor32(tea_shl32(a, 4), tea_shr32(a, 5))
+    hold inner2 = tea_add32(mixin2, a)
+    hold shift = tea_shr32(s, 11)
+    hold idx2 = shift % 4
+    hold keyed2 = tea_add32(s, k[idx2])
+    b = tea_add32(b, 4294967296 - tea_xor32(inner2, keyed2))
+    s = tea_add32(s, 4294967296 - 2654435769)
+    hold mixin = tea_xor32(tea_shl32(b, 4), tea_shr32(b, 5))
+    hold inner = tea_add32(mixin, b)
+    hold idx = s % 4
+    hold keyed = tea_add32(s, k[idx])
+    a = tea_add32(a, 4294967296 - tea_xor32(inner, keyed))
+    round = round + 1
+  }
+  give [a, b]
+}
+
+// TEA encryption of an 8-byte block with a 16-byte key; [] when either is the
+// wrong size.
+make tea_enc_block(key: list, block: list) -> list {
+  hold k = tea_key_words(key)
+  hold v = tea_block_words(block)
+  when len(k) != 4 {
+    give []
+  }
+  when len(v) != 2 {
+    give []
+  }
+  hold out = tea_enc(v[0], v[1], k)
+  when len(out) != 2 {
+    give []
+  }
+  give tea_words_block(out[0], out[1])
+}
+
+// TEA decryption of an 8-byte block.
+make tea_dec_block(key: list, block: list) -> list {
+  hold k = tea_key_words(key)
+  hold v = tea_block_words(block)
+  when len(k) != 4 {
+    give []
+  }
+  when len(v) != 2 {
+    give []
+  }
+  hold out = tea_dec(v[0], v[1], k)
+  when len(out) != 2 {
+    give []
+  }
+  give tea_words_block(out[0], out[1])
+}
+
+// XTEA encryption of an 8-byte block with a 16-byte key.
+make tea_xtea_enc_block(key: list, block: list) -> list {
+  hold k = tea_key_words(key)
+  hold v = tea_block_words(block)
+  when len(k) != 4 {
+    give []
+  }
+  when len(v) != 2 {
+    give []
+  }
+  hold out = tea_xtea_enc(v[0], v[1], k)
+  when len(out) != 2 {
+    give []
+  }
+  give tea_words_block(out[0], out[1])
+}
+
+// XTEA decryption of an 8-byte block.
+make tea_xtea_dec_block(key: list, block: list) -> list {
+  hold k = tea_key_words(key)
+  hold v = tea_block_words(block)
+  when len(k) != 4 {
+    give []
+  }
+  when len(v) != 2 {
+    give []
+  }
+  hold out = tea_xtea_dec(v[0], v[1], k)
+  when len(out) != 2 {
+    give []
+  }
+  give tea_words_block(out[0], out[1])
+}
+
+// Lower-case hex of a byte list.
+make tea_hex(bs: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    out = concat(out, chr(sx_index(digits, hi)))
+    out = concat(out, chr(sx_index(digits, b % 16)))
+    i = i + 1
+  }
+  give out
+}
