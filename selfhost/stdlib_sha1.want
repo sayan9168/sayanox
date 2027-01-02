@@ -1,0 +1,16 @@
+add.wrap=1
+xor=1
+rotl.1=1
+k.0=1
+k.20=1
+k.40=1
+k.60=1
+digest.len=1
+vec.empty=1
+vec.abc=1
+vec.two-block=1
+vec.alpha=1
+vec.message-digest=1
+vec.long-1000=1
+bytes.zeros=1
+sha1-done

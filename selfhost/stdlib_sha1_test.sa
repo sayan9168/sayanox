@@ -1,0 +1,26 @@
+// Self-host test: stdlib/sha1.sa (FIPS 180-4 SHA-1 digest).
+// Oracle: Python's hashlib.sha1 for the FIPS 180 sample messages (including the
+// two-block 56-byte case and the 1,000-byte case) plus a 16-zero-byte block, and
+// the hand-checkable 32-bit primitives. SHA-1 collisions are practical; these
+// pins prove byte compatibility, not collision resistance.
+use "stdlib/sha1.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("add.wrap", fx_eq(sha1_add32(4294967294, 3), 1))
+fails = fails + fx_rep("xor", fx_eq(sha1_xor32(12, 10), 6))
+fails = fails + fx_rep("rotl.1", fx_eq(sha1_rotl32(2147483648, 1), 1))
+fails = fails + fx_rep("k.0", fx_eq(sha1_k(0), 1518500249))
+fails = fails + fx_rep("k.20", fx_eq(sha1_k(20), 1859775393))
+fails = fails + fx_rep("k.40", fx_eq(sha1_k(40), 2400959708))
+fails = fails + fx_rep("k.60", fx_eq(sha1_k(60), 3395469782))
+fails = fails + fx_rep("digest.len", fx_eq(len(sha1_digest([])), 20))
+fails = fails + fx_rep("vec.empty", fx_str(sha1_hex_str(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709"))
+fails = fails + fx_rep("vec.abc", fx_str(sha1_hex_str("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d"))
+fails = fails + fx_rep("vec.two-block", fx_str(sha1_hex_str("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "84983e441c3bd26ebaae4aa1f95129e5e54670f1"))
+fails = fails + fx_rep("vec.alpha", fx_str(sha1_hex_str("abcdefghijklmnopqrstuvwxyz"), "32d10c7b8cf96570ca04ce37f2a19d84240d3a89"))
+fails = fails + fx_rep("vec.message-digest", fx_str(sha1_hex_str("message digest"), "c12252ceda8be8994d5fa0290a47231c1d16aae3"))
+fails = fails + fx_rep("vec.long-1000", fx_str(sha1_hex_str("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), "c3efa690fa3fdd2e2526853eed670538ea127638"))
+hold zero16 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+fails = fails + fx_rep("bytes.zeros", fx_str(sha1_hex_digest(zero16), "e129f27c5103bc5cc44bcdf0a15e160d445066ff"))
+fails = fx_done("sha1", fails)

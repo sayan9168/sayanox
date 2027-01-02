@@ -1,0 +1,28 @@
+// Self-host test: stdlib/sm3.sa (GB/T 32905-2016 SM3 digest).
+// Oracle: an independent Python model of the standard, which reproduces the two
+// published GB/T vectors (the empty message and "abcd" repeated sixteen times)
+// exactly; the model, not this module's output, produced every pin below.
+// SM3 has no published practical break, but it has far less third-party analysis
+// than SHA-256; these pins prove byte compatibility, not strength.
+use "stdlib/sm3.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("add.wrap", fx_eq(sm3_add32(4294967295, 2), 1))
+fails = fails + fx_rep("xor", fx_eq(sm3_xor32(12, 10), 6))
+fails = fails + fx_rep("rotl.31", fx_eq(sm3_rotl32(2147483648, 1), 1))
+fails = fails + fx_rep("p0.zero", fx_eq(sm3_p0(0), 0))
+fails = fails + fx_rep("p1.one", fx_eq(sm3_p1(1), 8421377))
+fails = fails + fx_rep("t.0", fx_eq(sm3_t(0), 2043430169))
+fails = fails + fx_rep("t.16", fx_eq(sm3_t(16), 2055708042))
+fails = fails + fx_rep("ff.0", fx_eq(sm3_ff(0, 12, 10, 3), 5))
+fails = fails + fx_rep("gg.16", fx_eq(sm3_gg(16, 12, 10, 3), 11))
+fails = fails + fx_rep("digest.len", fx_eq(len(sm3_digest([])), 32))
+fails = fails + fx_rep("vec.empty", fx_str(sm3_hex_str(""), "1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b"))
+fails = fails + fx_rep("vec.abc", fx_str(sm3_hex_str("abc"), "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"))
+fails = fails + fx_rep("vec.abcd-times-16", fx_str(sm3_hex_str("abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd"), "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732"))
+fails = fails + fx_rep("vec.message-digest", fx_str(sm3_hex_str("message digest"), "c522a942e89bd80d97dd666e7a5531b36188c9817149e9b258dfe51ece98ed77"))
+fails = fails + fx_rep("vec.alpha", fx_str(sm3_hex_str("abcdefghijklmnopqrstuvwxyz"), "b80fe97a4da24afc277564f66a359ef440462ad28dcc6d63adb24d5c20a61595"))
+fails = fails + fx_rep("vec.long-1000", fx_str(sm3_hex_str("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), "f698c23cad9bf84f65509038c7000bc7ab60e7a1206cb4e4e21674952e3d028d"))
+fails = fails + fx_rep("vec.zeros-16", fx_str(sm3_hex_digest([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "106e34a2b8c7bb13156cfdd0d91379dcc47543dcf9787c68ae5eb582620ae6e8"))
+fails = fx_done("sm3", fails)

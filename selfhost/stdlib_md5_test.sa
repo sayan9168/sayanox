@@ -1,0 +1,38 @@
+// Self-host test: stdlib/md5.sa (RFC 1321 MD5 digest).
+// Oracle: Python's hashlib.md5 for the eight RFC 1321 appendix A.5 messages
+// (including the 80-digit and 1,000-byte cases) plus a 16-zero-byte block, and
+// the hand-checkable 32-bit primitives this module has to build without bit
+// builtins. MD5 is broken for security purposes; these pins prove byte
+// compatibility with published vectors, not strength.
+use "stdlib/md5.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("add.wrap", fx_eq(md5_add32(4294967295, 2), 1))
+fails = fails + fx_rep("and", fx_eq(md5_and32(12, 10), 8))
+fails = fails + fx_rep("or", fx_eq(md5_or32(12, 10), 14))
+fails = fails + fx_rep("xor", fx_eq(md5_xor32(12, 10), 6))
+fails = fails + fx_rep("not", fx_eq(md5_not32(0), 4294967295))
+fails = fails + fx_rep("rotl.31", fx_eq(md5_rotl32(2147483648, 1), 1))
+fails = fails + fx_rep("k.0", fx_eq(md5_k()[0], 3614090360))
+fails = fails + fx_rep("k.63", fx_eq(md5_k()[63], 3951481745))
+fails = fails + fx_rep("shift.0", fx_eq(md5_shift(0), 7))
+fails = fails + fx_rep("shift.63", fx_eq(md5_shift(63), 21))
+fails = fails + fx_rep("shift.4", fx_eq(md5_shift(4), 7))
+fails = fails + fx_rep("shift.16", fx_eq(md5_shift(16), 5))
+fails = fails + fx_rep("index.1", fx_eq(md5_word_index(1), 1))
+fails = fails + fx_rep("index.17", fx_eq(md5_word_index(17), 6))
+fails = fails + fx_rep("index.33", fx_eq(md5_word_index(33), 8))
+fails = fails + fx_rep("index.48", fx_eq(md5_word_index(48), 0))
+fails = fails + fx_rep("digest.len", fx_eq(len(md5_digest([])), 16))
+fails = fails + fx_rep("vec.empty", fx_str(md5_hex_str(""), "d41d8cd98f00b204e9800998ecf8427e"))
+fails = fails + fx_rep("vec.a", fx_str(md5_hex_str("a"), "0cc175b9c0f1b6a831c399e269772661"))
+fails = fails + fx_rep("vec.abc", fx_str(md5_hex_str("abc"), "900150983cd24fb0d6963f7d28e17f72"))
+fails = fails + fx_rep("vec.message-digest", fx_str(md5_hex_str("message digest"), "f96b697d7cb7938d525a2f31aaf161d0"))
+fails = fails + fx_rep("vec.alpha", fx_str(md5_hex_str("abcdefghijklmnopqrstuvwxyz"), "c3fcd3d76192e4007dfb496cca67e13b"))
+fails = fails + fx_rep("vec.alnum", fx_str(md5_hex_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"), "d174ab98d277d9f5a5611c2c9f419d9f"))
+fails = fails + fx_rep("vec.numeric", fx_str(md5_hex_str("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), "57edf4a22be3c955ac49da2e2107b67a"))
+fails = fails + fx_rep("vec.long-1000", fx_str(md5_hex_str("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), "398533d48111e9f664b1f64cb10c4b63"))
+hold zero16 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+fails = fails + fx_rep("bytes.zeros", fx_str(md5_hex_digest(zero16), "4ae71336e44bf9bf79d2752e234818a5"))
+fails = fx_done("md5", fails)

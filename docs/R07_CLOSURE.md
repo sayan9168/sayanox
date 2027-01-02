@@ -6,7 +6,7 @@ execution ledger: each row closes only when its implementation, independent
 positive and negative expectations, documented limits, maintained gate wiring
 and promised backend/platform runs are covered. Dated prose in
 `REMAINING_WORK.md` is historical when it disagrees with the current source and
-this ledger. The **current** inventory is 182 `stdlib/*.sa` modules, **182
+this ledger. The **current** inventory is 186 `stdlib/*.sa` modules, **186
 imported by maintained acceptance sources and 0 standalone** (the last eight
 encoding additions are `base85`, `punycode`, `utf16`, `varint`, `base45`,
 `quoted_printable`, `utf32` and `uuencode`, and the newest four are the legacy
@@ -368,7 +368,7 @@ contract.
 
 The final tracked tree at Stage 6 contained **136** `stdlib/*.sa` modules: **95**
 referenced by maintained acceptance sources and **41** standalone/example-only.
-(The current tree has **182** modules, all maintained; the 2026-12-29 follow-up
+(The current tree has **186** modules, all maintained; the 2026-12-29 follow-up
 wired the 35 modules added after Stage 6 as well as the 41 retained here, and the
 later batches added `base85`, `punycode`, `utf16`, `varint`, `base45`,
 `quoted_printable`, `utf32`, `uuencode`, `md2`, `md4`, `rc4` and `tea` with the
@@ -455,7 +455,7 @@ boundary in its header:
 
 None of these four is blessed for security use: the headers say so, and the pins
 prove byte compatibility with published vectors rather than strength. Each one is
-gated by `./sx target test-stdlib-standalone`, which now runs 53 fixtures through
+gated by `./sx target test-stdlib-standalone`, which now runs 57 fixtures through
 the seed-min, gen2 and native_aot lanes. Byte lists, not
 strings, carry the byte-level output of UTF-16 and varints, because a Sayanox
 string cannot hold byte 0x00; the string wrappers that do exist refuse and return
@@ -490,8 +490,8 @@ executable acceptance, by pinning behavior instead of claims:
   values, and the network-shaped helpers keep their documented GET-only,
   host/toolchain-dependent limits. Wiring a fixture does not upgrade any of the
   boundaries in the Stage 6 table into a security, portability or parity claim.
-* `test-doc-claims` now reports **182 tracked / 182 maintained / 0 standalone**;
-  the census is 1,293 tracked `.sa` files / 9,715,263 bytes, re-pinned in
+* `test-doc-claims` now reports **186 tracked / 186 maintained / 0 standalone**;
+  the census is 1,301 tracked `.sa` files / 9,763,280 bytes, re-pinned in
   `docs/LINGUIST.md`, `bootstrap/sx.sha256` and `docs/full-language-v1.sha256`.
   `test-stdlib-standalone`, `test-stdlib-platform`, `test-stdlib-growth`,
   `test-stdlib-modules`, `test-doc-claims`, `test-docsite`, `test-ci-shape` and
