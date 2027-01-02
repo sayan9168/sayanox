@@ -1,0 +1,8 @@
+struct P { xs }
+make getd() -> list {
+  hold ys = [1.5, 2.5]
+  give ys
+}
+hold a = P { [1] }
+a.xs = getd()
+show a.xs[1]

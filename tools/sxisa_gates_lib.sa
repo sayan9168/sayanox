@@ -771,8 +771,11 @@ make xc_containers(d: str, arch: str) -> num {
   // legal programs (list-field element writes, deep field writes) and
   // struct_assign_kind_mismatch / struct_assign_call_kind_mismatch took
   // their places (whole-value assignments whose field kinds differ).
+  // 158 -> 159: a list field rebound from a `-> list` call whose element
+  // kind differs from the field's scan mark (list_field_call_kind) is
+  // refused by name.
   // Alias/type/arity guards and frame-budget overflows stay refused.
-  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 158)
+  hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 159)
   when string_eq(arch, "i386") == 0 {
   }
   // The eight legacy double-list controls now build on every target: the
@@ -1040,6 +1043,14 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { self_size = 8556 }
   when string_eq(arch, "riscv64") == 1 { self_size = 25256 }
   hold self_field = xc_native_width_store("struct_empty_list_field", "struct-empty-list-field", self_size, d, arch, can_run)
+  // A list field rebound from a `-> list` call (`a.xs = getlist()`): the
+  // field reseats onto a fresh three-word descriptor holding the callee's
+  // published (capacity, length, base) triple, at the top level and in a
+  // frame (struct_list_field_call).
+  hold slfc_size = 22868
+  when string_eq(arch, "i386") == 1 { slfc_size = 8540 }
+  when string_eq(arch, "riscv64") == 1 { slfc_size = 25256 }
+  hold slfc_call = xc_native_width_store("struct_list_field_call", "struct-list-field-call", slfc_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back

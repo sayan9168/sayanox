@@ -579,6 +579,19 @@ struct fixture images are byte-identical. See
 [the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md).
 R02 remains open.
 
+**2027-01-01 list-field rebind from a call.** A list field may now
+be rebound from a `-> list` call (`a.xs = getlist()`), at the top
+level and in a frame: the field reseats onto a fresh three-word
+descriptor holding the callee's published (capacity, length, base)
+triple, exactly as a named list call-hold binds
+(`struct_list_field_call.sa`, i386 8540). The element kind must
+match the field's scan mark -- a double call onto an integer field
+refuses by name (`list_field_call_kind.sa`; refusal matrix
+158 -> 159). Existing struct fixture images are byte-identical.
+See
+[the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md).
+R02 remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

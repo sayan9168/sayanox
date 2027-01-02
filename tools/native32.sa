@@ -11950,6 +11950,41 @@ make emit_temp_list_literal(tempname: str, text: str) -> num {
   give 0
 }
 
+// A list field rebound from a `-> list` call: the callee publishes its
+// (capacity, length, base) triple; the field reseats onto a fresh
+// three-word descriptor holding that triple, exactly as a named list
+// call-hold binds. The element kind must match the field's scan mark.
+make emit_list_field_call_reseat(field_name: str, calltext: str) -> num {
+  hold src_dbl = dbl_ret_list_is_double(calltext)
+  when dbl_list_marked(field_name) != src_dbl {
+    hold badlc = fail(1, concat(concat("line ", numstr(lineno)), ": a list field and its new value must have the same element kind"))
+  }
+  hold dslot = 0
+  when fn_active >= 0 {
+    dslot = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 3)
+    fn_frame_words[fn_active] = fn_frame_words[fn_active] + 3
+    when fn_frame_words[fn_active] > 60 {
+      hold badlc_frame = fail(1, "a make body keeps at most 60 words of locals in a frame")
+    }
+  } otherwise {
+    dslot = len(data)
+    data = put_zeros(data, 12)
+  }
+  hold called = emit_list_call_value(calltext)
+  code = emit_pop_acc(code, arch)
+  code = emit_store_var(code, arch, dslot + 4)
+  code = emit_pop_acc(code, arch)
+  code = emit_store_var(code, arch, dslot + 8)
+  code = emit_pop_acc(code, arch)
+  code = emit_store_var(code, arch, dslot)
+  hold rn = name_set_slot(field_name, dslot)
+  hold rs1 = listnames_set(field_name, 1)
+  hold rs2 = listnames_set(concat("@", field_name), dslot + 4)
+  hold rs3 = listnames_set(concat("#", field_name), dslot + 8)
+  hold rs4 = listnames_set(concat("!", field_name), dslot)
+  give 0
+}
+
 // Mirror the destination subtree's double-list scan marks under the temp
 // subtree they will be built by, so a temp-built double list field stores
 // pairs exactly like the destination did.
@@ -13508,6 +13543,9 @@ make emit_statements() -> num {
               }
               hold lbuilt = emit_temp_list_literal(ltemp, lrhs)
               hold lreseat = emit_list_field_reseat(field_name, ltemp)
+              act = 19
+            } otherwise when list_call_index(lrhs) >= 0 {
+              hold lcall = emit_list_field_call_reseat(field_name, lrhs)
               act = 19
             } otherwise when slot_of(listnames, lrhs) > 0 {
               hold lreseat2 = emit_list_field_reseat(field_name, lrhs)

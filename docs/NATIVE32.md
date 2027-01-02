@@ -1108,13 +1108,21 @@ compiler slice, not a claim of complete language or ABI coverage.
   entry as list evidence for a count-0 registration, and a copy
   transfers the `#` entry (`struct_empty_list_field.sa`). Reading
   past the end of an empty list exits silently where the C lanes
-  print a runtime index error (the same on named lists). See
+  print a runtime index error (the same on named lists). A list
+  field may also be rebound from a `-> list` call (`a.xs =
+  getlist()`): the field reseats onto a fresh three-word
+  descriptor holding the callee's published (capacity, length,
+  base) triple, as a named list call-hold binds, top level and in
+  a frame (`struct_list_field_call.sa`); an element-kind mismatch
+  (a double call onto an integer field) refuses by name
+  (`list_field_call_kind.sa`, refusal matrix 159). See
   [the gate log](gate-logs/2027-01-01-r02-struct-copy.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md),
-  [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md)
+  [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md)
   and
-  [the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md).
+  [the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit
