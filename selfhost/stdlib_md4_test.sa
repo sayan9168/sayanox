@@ -1,0 +1,42 @@
+// Self-host test: stdlib/md4.sa (RFC 1320 MD4 digest).
+// Oracle: the eight RFC 1320 appendix A.5 vectors (including the 1,000-byte
+// case), reproduced with an independent Python model written from the RFC text;
+// plus the arithmetic primitives this module has to build from scratch, because
+// Sayanox has no bit builtins: mod-2^32 add/sub, bitwise NOT/AND/OR/XOR, shifts
+// and rotates are pinned against plain hand arithmetic.
+// MD4 is completely broken; the pins exist for interoperability and teaching.
+use "stdlib/md4.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("mod", fx_eq(md4_mod(), 4294967296))
+fails = fails + fx_rep("add.wrap", fx_eq(md4_add32(4294967295, 1), 0))
+fails = fails + fx_rep("add.plain", fx_eq(md4_add32(1, 2), 3))
+fails = fails + fx_rep("sub.wrap", fx_eq(md4_sub32(0, 1), 4294967295))
+fails = fails + fx_rep("not.zero", fx_eq(md4_not32(0), 4294967295))
+fails = fails + fx_rep("and", fx_eq(md4_and32(12, 10), 8))
+fails = fails + fx_rep("or", fx_eq(md4_or32(12, 10), 14))
+fails = fails + fx_rep("xor", fx_eq(md4_xor32(12, 10), 6))
+fails = fails + fx_rep("shl.31", fx_eq(md4_shl32(1, 31), 2147483648))
+fails = fails + fx_rep("shr.31", fx_eq(md4_shr32(4294967295, 31), 1))
+fails = fails + fx_rep("rotl.31", fx_eq(md4_rotl32(2147483648, 1), 1))
+fails = fails + fx_rep("rotl.zero", fx_eq(md4_rotl32(12345, 0), 12345))
+fails = fails + fx_rep("f.fn", fx_eq(md4_f(12, 10, 3), 11))
+fails = fails + fx_rep("g.fn", fx_eq(md4_g(12, 10, 3), 10))
+fails = fails + fx_rep("h.fn", fx_eq(md4_h(12, 10, 3), 5))
+fails = fails + fx_rep("perm2.0", fx_eq(md4_perm2(0), 0))
+fails = fails + fx_rep("perm2.5", fx_eq(md4_perm2(5), 5))
+fails = fails + fx_rep("perm3.1", fx_eq(md4_perm3(1), 8))
+fails = fails + fx_rep("perm3.15", fx_eq(md4_perm3(15), 15))
+fails = fails + fx_rep("digest.len", fx_eq(len(md4_digest([])), 16))
+fails = fails + fx_rep("vec.empty", fx_str(md4_hex_str(""), "31d6cfe0d16ae931b73c59d7e0c089c0"))
+fails = fails + fx_rep("vec.a", fx_str(md4_hex_str("a"), "bde52cb31de33e46245e05fbdbd6fb24"))
+fails = fails + fx_rep("vec.abc", fx_str(md4_hex_str("abc"), "a448017aaf21d8525fc10ae87aa6729d"))
+fails = fails + fx_rep("vec.message-digest", fx_str(md4_hex_str("message digest"), "d9130a8164549fe818874806e1c7014b"))
+fails = fails + fx_rep("vec.alpha", fx_str(md4_hex_str("abcdefghijklmnopqrstuvwxyz"), "d79e1c308aa5bbcdeea8ed63df412da9"))
+fails = fails + fx_rep("vec.alnum", fx_str(md4_hex_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"), "043f8582f241db351ce627e153e7f0e4"))
+fails = fails + fx_rep("vec.numeric", fx_str(md4_hex_str("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), "e33b4ddc9c38f2199c3e7b164fcc0536"))
+fails = fails + fx_rep("vec.long-1000", fx_str(md4_hex_str("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), "4b4cacfefc79bf951c60620df38532dc"))
+hold bytes1 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+fails = fails + fx_rep("bytes.zeros", fx_str(md4_hex_digest(bytes1), "487c3f5e2b0d6a79324ecdbe9c15166f"))
+fails = fx_done("md4", fails)

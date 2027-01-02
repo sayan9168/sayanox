@@ -394,8 +394,8 @@ make xq_test_platform(d: str) -> num {
 make xq_test_standalone(d: str) -> num {
   // The 41 modules that used to be "standalone / example-only" are now covered
   // by one fixture each, and the four encoding modules added later (base85,
-  // punycode, utf16, varint, base45, quoted_printable, utf32, uuencode) are
-  // gated the same way. Every fixture pins its
+  // punycode, utf16, varint, base45, quoted_printable, utf32, uuencode, md2, md4,
+  // rc4, tea) are gated the same way. Every fixture pins its
   // values against an oracle worked out by hand or with an independent Python
   // model, and all three lanes (seed-min, gen2, native_aot) must reproduce the
   // same bytes.
@@ -594,6 +594,22 @@ make xq_test_standalone(d: str) -> num {
   hold uuencode = xr_three("selfhost/stdlib_uuencode_test.sa", concat(d, "/uuencode"), read_file("selfhost/stdlib_uuencode.want"))
   when uuencode != 0 {
     give uuencode
+  }
+  hold md2 = xr_three("selfhost/stdlib_md2_test.sa", concat(d, "/md2"), read_file("selfhost/stdlib_md2.want"))
+  when md2 != 0 {
+    give md2
+  }
+  hold md4 = xr_three("selfhost/stdlib_md4_test.sa", concat(d, "/md4"), read_file("selfhost/stdlib_md4.want"))
+  when md4 != 0 {
+    give md4
+  }
+  hold rc4 = xr_three("selfhost/stdlib_rc4_test.sa", concat(d, "/rc4"), read_file("selfhost/stdlib_rc4.want"))
+  when rc4 != 0 {
+    give rc4
+  }
+  hold tea = xr_three("selfhost/stdlib_tea_test.sa", concat(d, "/tea"), read_file("selfhost/stdlib_tea.want"))
+  when tea != 0 {
+    give tea
   }
   give 0
 }

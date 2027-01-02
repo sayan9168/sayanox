@@ -1,0 +1,38 @@
+// Self-host test: stdlib/rc4.sa (RC4 stream cipher).
+// Oracle: the RFC 6229 keystream blocks for the five-byte key 01 02 03 04 05,
+// plus the three textbook RC4 vectors that every reference implementation
+// reproduces ("Key"/"Plaintext", "Wiki"/"pedia", "Secret"/"Attack at dawn").
+// RC4 is broken for real use; these pins exist so the implementation matches the
+// published bytes, not to bless the cipher.
+use "stdlib/rc4.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("size", fx_eq(rc4_size(), 256))
+hold id = rc4_identity()
+fails = fails + fx_rep("identity.len", fx_eq(len(id), 256))
+fails = fails + fx_rep("identity.first", fx_eq(id[0], 0))
+fails = fails + fx_rep("identity.last", fx_eq(id[255], 255))
+hold k5 = [1, 2, 3, 4, 5]
+fails = fails + fx_rep("rfc6229.block0", fx_str(rc4_keystream_hex(k5, 16), "b2396305f03dc027ccc3524a0a1118a8"))
+fails = fails + fx_rep("rfc6229.block1", fx_str(rc4_keystream_hex(k5, 32), "b2396305f03dc027ccc3524a0a1118a86982944f18fc82d589c403a47a0d0919"))
+fails = fails + fx_rep("rfc6229.count0", fx_eq(len(rc4_keystream(k5, 0)), 0))
+hold kkey = rc4_key_bytes("Key")
+hold pplain = [80, 108, 97, 105, 110, 116, 101, 120, 116]
+fails = fails + fx_rep("vec.key", fx_str(rc4_apply_hex(kkey, pplain), "bbf316e8d940af0ad3"))
+fails = fails + fx_rep("vec.key.back", fx_str(rc4_hex(rc4_apply(kkey, rc4_apply(kkey, pplain))), "506c61696e74657874"))
+hold kwiki = rc4_key_bytes("Wiki")
+hold pwiki = [112, 101, 100, 105, 97]
+fails = fails + fx_rep("vec.wiki", fx_str(rc4_apply_hex(kwiki, pwiki), "1021bf0420"))
+hold ksecret = rc4_key_bytes("Secret")
+hold pattack = [65, 116, 116, 97, 99, 107, 32, 97, 116, 32, 100, 97, 119, 110]
+fails = fails + fx_rep("vec.attack", fx_str(rc4_apply_hex(ksecret, pattack), "45a01f645fc35b383552544b9bf5"))
+hold empty = []
+fails = fails + fx_rep("refuse.empty-key", fx_eq(len(rc4_keystream(empty, 4)), 0))
+fails = fails + fx_rep("refuse.empty-key.apply", fx_eq(len(rc4_apply(empty, pplain)), 0))
+fails = fails + fx_rep("refuse.short-state", fx_eq(len(rc4_prga([1, 2, 3], 4)), 0))
+fails = fails + fx_rep("xor.basic", fx_eq(rc4_xor([170], [85])[0], 255))
+fails = fails + fx_rep("xor.self", fx_eq(rc4_xor([7, 8], [7, 8])[0], 0))
+hold knul = rc4_key_bytes("ab")
+fails = fails + fx_rep("key.bytes", fx_str(rc4_hex(knul), "6162"))
+fails = fx_done("rc4", fails)

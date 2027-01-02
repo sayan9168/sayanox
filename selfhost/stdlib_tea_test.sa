@@ -1,0 +1,43 @@
+// Self-host test: stdlib/tea.sa (TEA and XTEA block ciphers).
+// Oracle: the two published all-zero vectors (TEA 41EA3A0A 94BAA940 and XTEA
+// DEE9D4D8 F7131ED9 for a zero key and zero block), two keyed vectors from an
+// independent Python model of the Needham-Wheeler reference code, the
+// delta*32 starting sum on the decrypt path, and round-trip identities. The
+// cipher is legacy: the pins prove byte compatibility, not security.
+use "stdlib/tea.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold k0 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+hold p0 = [0, 0, 0, 0, 0, 0, 0, 0]
+hold k1 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+hold k2 = [1, 35, 69, 103, 137, 171, 205, 239, 254, 220, 186, 152, 118, 84, 50, 16]
+hold b2 = [17, 34, 51, 68, 85, 102, 119, 136]
+hold fails = 0
+fails = fails + fx_rep("delta", fx_eq(tea_delta(), 2654435769))
+fails = fails + fx_rep("rounds", fx_eq(tea_rounds(), 32))
+fails = fails + fx_rep("mod", fx_eq(tea_mod(), 4294967296))
+fails = fails + fx_rep("add.wrap", fx_eq(tea_add32(4294967295, 2), 1))
+fails = fails + fx_rep("shl", fx_eq(tea_shl32(1, 31), 2147483648))
+fails = fails + fx_rep("shr", fx_eq(tea_shr32(4294967295, 1), 2147483647))
+fails = fails + fx_rep("xor", fx_eq(tea_xor32(12, 10), 6))
+fails = fails + fx_rep("key.words.0", fx_eq(tea_key_words(k1)[0], 66051))
+fails = fails + fx_rep("key.words.3", fx_eq(tea_key_words(k1)[3], 202182159))
+fails = fails + fx_rep("key.words.short", fx_eq(len(tea_key_words(p0)), 0))
+fails = fails + fx_rep("block.words.0", fx_eq(tea_block_words(b2)[0], 287454020))
+fails = fails + fx_rep("block.roundtrip", fx_str(tea_hex(tea_words_block(287454020, 1432778632)), "1122334455667788"))
+fails = fails + fx_rep("tea.zero", fx_str(tea_hex(tea_enc_block(k0, p0)), "41ea3a0a94baa940"))
+fails = fails + fx_rep("xtea.zero", fx_str(tea_hex(tea_xtea_enc_block(k0, p0)), "dee9d4d8f7131ed9"))
+fails = fails + fx_rep("tea.keyed", fx_str(tea_hex(tea_enc_block(k2, b2)), "fa194323260eb248"))
+fails = fails + fx_rep("xtea.keyed", fx_str(tea_hex(tea_xtea_enc_block(k2, b2)), "6079d259e286a1c7"))
+fails = fails + fx_rep("tea.seq", fx_str(tea_hex(tea_enc_block(k1, p0)), "f7536548d0013aed"))
+fails = fails + fx_rep("xtea.seq", fx_str(tea_hex(tea_xtea_enc_block(k1, p0)), "e4cf21f8aae13f64"))
+fails = fails + fx_rep("tea.roundtrip.zero", fx_str(tea_hex(tea_dec_block(k0, tea_enc_block(k0, p0))), "0000000000000000"))
+fails = fails + fx_rep("tea.roundtrip.keyed", fx_str(tea_hex(tea_dec_block(k2, tea_enc_block(k2, b2))), "1122334455667788"))
+fails = fails + fx_rep("xtea.roundtrip.zero", fx_str(tea_hex(tea_xtea_dec_block(k0, tea_xtea_enc_block(k0, p0))), "0000000000000000"))
+fails = fails + fx_rep("xtea.roundtrip.keyed", fx_str(tea_hex(tea_xtea_dec_block(k2, tea_xtea_enc_block(k2, b2))), "1122334455667788"))
+hold short7 = [1, 2, 3, 4, 5, 6, 7]
+hold short15 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+fails = fails + fx_rep("refuse.short-block", fx_eq(len(tea_enc_block(k0, short7)), 0))
+fails = fails + fx_rep("refuse.short-key", fx_eq(len(tea_enc_block(short15, p0)), 0))
+fails = fails + fx_rep("refuse.short-wordkey", fx_eq(len(tea_enc(1, 2, [1, 2, 3])), 0))
+fails = fx_done("tea", fails)

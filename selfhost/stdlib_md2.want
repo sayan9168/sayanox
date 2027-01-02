@@ -1,0 +1,17 @@
+table.len=1
+s.0=1
+s.1=1
+s.255=1
+s.out-of-range=1
+xor.basic=1
+xor.self=1
+digest.len=1
+vec.empty=1
+vec.a=1
+vec.abc=1
+vec.message-digest=1
+vec.alpha=1
+vec.alnum=1
+vec.numeric=1
+bytes.zeros=1
+md2-done

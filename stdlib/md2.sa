@@ -1,0 +1,204 @@
+// stdlib/md2.sa -- the MD2 message digest (RFC 1319) over byte lists.
+// Prefix: md2_. MD2 is the byte-oriented 1992 predecessor of MD4/MD5: pad to a
+// multiple of 16 with the pad length, append a 16-byte checksum, then run 18
+// passes of a 48-byte XOR/substitution state.
+//
+// The 256-entry S-box is a permutation of 0..255 derived from the digits of pi.
+// It is stored here as a 512-character hex string rather than as a list of
+// numbers because three of its entries are 0x00 and a Sayanox string cannot
+// carry byte 0x00. md2_s decodes one entry on demand.
+//
+// Digest output is a byte list (it routinely contains 0x00); the hex helpers are
+// the readable form.
+//
+// Security note: MD2 is obsolete. It is far too slow for modern use and, like
+// every unkeyed Merkle-Damgard digest here, it gives no collision resistance that
+// anyone should rely on. It is present for legacy formats, RFC 1319 vectors and
+// interoperability checks.
+//
+// Limits: no HMAC, no incremental/streaming API (each call hashes a complete
+// message), no length extension protection; a message of 2^32 bytes or more is
+// not supported because the padding step builds the whole buffer in memory.
+
+// The MD2 S-box, 256 entries as 512 hex digits, in value order.
+make md2_table() -> str {
+  hold t = "292e43c9a2d87c013d3654a1ecf0061362a705f3c0c7738c98932bd9bc4c82ca"
+  t = concat(t, "1e9b573cfdd4e01667426f188a17e512be4ec4d6da9ede49a0fbf58ebb2fee7a")
+  t = concat(t, "a968799115b2073f94c210890b225f21807f5d9a5a903227353ecce7bff79703")
+  t = concat(t, "ff1930b348a5b5d1d75e922aac56aac64fb838d296a47db676fc6be29c7404f1")
+  t = concat(t, "459d705964718720865bcf65e62da8021b6025adaeb0b9f61c46616934407e0f")
+  t = concat(t, "5547a323dd51af3ac35cf9cebac5ea262c530d6e85288409d3dfcdf441814d52")
+  t = concat(t, "6adc37c86cc1abfa24e17b080cbdb14a7888958be363e86de9cbd5fe3b001d39")
+  t = concat(t, "f2efb70e6658d0e4a67772f8eb754b0a314450b48fed1f1adb998d339f118314")
+  give t
+}
+
+// Value of one lower-case hex digit, or -1.
+make md2_nibble(c: num) -> num {
+  when c >= 48 {
+    when c <= 57 {
+      give c - 48
+    }
+  }
+  when c >= 97 {
+    when c <= 102 {
+      give c - 87
+    }
+  }
+  give 0 - 1
+}
+
+// S-box entry `i` (0..255), or -1 outside that range.
+make md2_s(i: num) -> num {
+  when i < 0 {
+    give 0 - 1
+  }
+  when i > 255 {
+    give 0 - 1
+  }
+  hold t = md2_table()
+  hold at = i * 2
+  hold hi = md2_nibble(sx_index(t, at))
+  hold lo = md2_nibble(sx_index(t, at + 1))
+  when hi < 0 {
+    give 0 - 1
+  }
+  when lo < 0 {
+    give 0 - 1
+  }
+  give hi * 16 + lo
+}
+
+// XOR of two byte values.
+make md2_xor(a: num, b: num) -> num {
+  hold x = a % 256
+  hold y = b % 256
+  hold res = 0
+  hold bit = 1
+  hold k = 0
+  while k < 8 {
+    hold bx = x % 2
+    hold by = y % 2
+    when bx != by {
+      res = res + bit
+    }
+    x = (x - bx) / 2
+    y = (y - by) / 2
+    bit = bit * 2
+    k = k + 1
+  }
+  give res
+}
+
+// Lower-case hex of a byte list.
+make md2_hex(bs: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(bs) {
+    hold b = bs[i] % 256
+    hold hi = (b - b % 16) / 16
+    out = concat(out, chr(sx_index(digits, hi)))
+    out = concat(out, chr(sx_index(digits, b % 16)))
+    i = i + 1
+  }
+  give out
+}
+
+// The 16-byte MD2 digest of a byte list.
+make md2_digest(bs: list) -> list {
+  hold n = len(bs)
+  hold pad = 16 - n % 16
+  hold msg = []
+  hold i = 0
+  while i < n {
+    msg = push(msg, bs[i] % 256)
+    i = i + 1
+  }
+  hold k = 0
+  while k < pad {
+    msg = push(msg, pad)
+    k = k + 1
+  }
+  hold sum = []
+  hold c = 0
+  while c < 16 {
+    sum = push(sum, 0)
+    c = c + 1
+  }
+  hold last = 0
+  hold base = 0
+  while base < len(msg) {
+    hold j = 0
+    while j < 16 {
+      hold v = md2_xor(msg[base + j], last)
+      hold sv = md2_xor(sum[j], md2_s(v))
+      sum[j] = sv
+      last = sv
+      j = j + 1
+    }
+    base = base + 16
+  }
+  hold m = 0
+  while m < 16 {
+    msg = push(msg, sum[m])
+    m = m + 1
+  }
+  hold x = []
+  hold z = 0
+  while z < 48 {
+    x = push(x, 0)
+    z = z + 1
+  }
+  hold block = 0
+  while block < len(msg) {
+    hold b2 = 0
+    while b2 < 16 {
+      hold v = msg[block + b2]
+      x[16 + b2] = v
+      x[32 + b2] = md2_xor(v, x[b2])
+      b2 = b2 + 1
+    }
+    hold t = 0
+    hold r = 0
+    while r < 18 {
+      hold q = 0
+      while q < 48 {
+        hold nv = md2_xor(x[q], md2_s(t))
+        x[q] = nv
+        t = nv
+        q = q + 1
+      }
+      t = (t + r) % 256
+      r = r + 1
+    }
+    block = block + 16
+  }
+  hold out = []
+  hold f = 0
+  while f < 16 {
+    out = push(out, x[f])
+    f = f + 1
+  }
+  give out
+}
+
+// Lower-case hex MD2 digest of a byte list.
+make md2_hex_digest(bs: list) -> str {
+  give md2_hex(md2_digest(bs))
+}
+
+// Lower-case hex MD2 digest of a string's bytes; "" when a byte is 0x00.
+make md2_hex_str(s: str) -> str {
+  hold bs = []
+  hold i = 0
+  while i < len(s) {
+    hold c = sx_index(s, i)
+    when c == 0 {
+      give ""
+    }
+    bs = push(bs, c)
+    i = i + 1
+  }
+  give md2_hex(md2_digest(bs))
+}

@@ -1,0 +1,28 @@
+// Self-host test: stdlib/md2.sa (RFC 1319 MD2 digest).
+// Oracle: the seven RFC 1319 appendix A.5 vectors, which were also reproduced
+// with an independent Python model written from the RFC text (padding, the
+// 16-byte checksum, the 18-pass 48-byte state and the pi-derived S-box). The
+// S-box itself is pinned by length and by its first, second and last entries.
+// MD2 is obsolete; the pins exist for interoperability, not for security claims.
+use "stdlib/md2.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+
+hold fails = 0
+fails = fails + fx_rep("table.len", fx_eq(len(md2_table()), 512))
+fails = fails + fx_rep("s.0", fx_eq(md2_s(0), 41))
+fails = fails + fx_rep("s.1", fx_eq(md2_s(1), 46))
+fails = fails + fx_rep("s.255", fx_eq(md2_s(255), 20))
+fails = fails + fx_rep("s.out-of-range", fx_eq(md2_s(256), 0 - 1))
+fails = fails + fx_rep("xor.basic", fx_eq(md2_xor(170, 85), 255))
+fails = fails + fx_rep("xor.self", fx_eq(md2_xor(77, 77), 0))
+fails = fails + fx_rep("digest.len", fx_eq(len(md2_digest([])), 16))
+fails = fails + fx_rep("vec.empty", fx_str(md2_hex_str(""), "8350e5a3e24c153df2275c9f80692773"))
+fails = fails + fx_rep("vec.a", fx_str(md2_hex_str("a"), "32ec01ec4a6dac72c0ab96fb34c0b5d1"))
+fails = fails + fx_rep("vec.abc", fx_str(md2_hex_str("abc"), "da853b0d3f88d99b30283a69e6ded6bb"))
+fails = fails + fx_rep("vec.message-digest", fx_str(md2_hex_str("message digest"), "ab4f496bfb2a530b219ff33031fe06b0"))
+fails = fails + fx_rep("vec.alpha", fx_str(md2_hex_str("abcdefghijklmnopqrstuvwxyz"), "4e8ddff3650292ab5a4108c3aa47940b"))
+fails = fails + fx_rep("vec.alnum", fx_str(md2_hex_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"), "da33def2a42df13975352846c30338cd"))
+fails = fails + fx_rep("vec.numeric", fx_str(md2_hex_str("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), "d5976f79d83d3a0dc9806c3c66f3efd8"))
+hold zero16 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+fails = fails + fx_rep("bytes.zeros", fx_str(md2_hex_digest(zero16), "3e32fe6c199520c0ca4f0e8c28ef2786"))
+fails = fx_done("md2", fails)
