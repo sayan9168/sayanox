@@ -628,12 +628,31 @@ value instead of refusing (`struct_list_field_reseat_kind.sa`,
 i386 8612): an arithmetic-element double call onto an integer
 field -- the common shape behind the earlier refusal -- a double
 variable onto an integer field, and the reverse all reseat and
-read back as the C lanes do. The literal rebind form keeps its
-refusal on the same shape (a documented divergence). A `-> list`
+read back as the C lanes do. (The literal rebind form synced on
+the same shape in the next slice.) A `-> list`
 call returning string elements refuses in both lanes and replaces
 the retired `list_field_call_kind.sa`, so the refusal matrix stays
 159. Existing struct fixture images are byte-identical. See
 [the gate log](gate-logs/2027-01-01-r02-struct-list-reseat-kind.md).
+R02 remains open.
+
+**2027-01-01 list-field literal rebind element kind.** A list
+field rebound from a list literal now takes the literal's element
+kind (`struct_list_field_literal_kind.sa`, i386 8868): a decimal,
+bigint, double-variable, guarded-arithmetic, double-call or
+double-field element onto an integer field syncs the field to a
+double list instead of refusing, at any depth and in a frame.
+The same probing found and fixed a wrong answer in the previous
+slice: syncing a field back up to double after a sync down kept
+the integer mark (append-only), so the round trip read garbage;
+the mark now writes in place in both directions. A decimal point
+is now recognized between two digits only, so a dotted integer
+element (`[q.n + 1]`) is an integer element in named lists,
+constructors and rebinds alike. A string variable as a list
+element refuses in both lanes and replaces the retired
+`list_field_rebind_double.sa`, so the refusal matrix stays 159.
+See
+[the gate log](gate-logs/2027-01-01-r02-struct-list-literal-kind.md).
 R02 remains open.
 
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested

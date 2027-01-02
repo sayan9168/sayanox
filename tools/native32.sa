@@ -11923,6 +11923,64 @@ make emit_list_field_reseat(dstfull: str, srcfull: str) -> num {
   give 0
 }
 
+// Does this literal element read a double struct field (`q.x`,
+// `a.inner.x`)? expr_fp_walk sees bare double names, double calls and
+// double-list indexes, but a dotted field read is none of those, so the
+// list-field literal rebind asks here for the kind of the value it is
+// about to build. A comparison or logic chain answers 0/1, never a double
+// element. An indexed chain (`ys[0]`, `a.xs[0]`) is not a plain field read
+// and keeps its existing routes.
+make lit_elem_dotted_double(el: str) -> num {
+  when text_has_any_cmp(el) == 1 { give 0 }
+  when text_has_logic(el) == 1 { give 0 }
+  hold n = len(el)
+  hold i = 0
+  hold quoted = 0
+  while i < n {
+    hold c = sx_index(el, i)
+    when c == 34 { quoted = 1 - quoted }
+    hold namestart = 0
+    when quoted == 0 && (c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { namestart = 1 }
+    when namestart == 1 {
+      hold prevbad = 0
+      when i > 0 {
+        hold pc = sx_index(el, i - 1)
+        when pc == 46 || pc == 95 || (pc >= 48 && pc <= 57) || (pc >= 65 && pc <= 90) || (pc >= 97 && pc <= 122) { prevbad = 1 }
+      }
+      when prevbad == 0 {
+        hold j = i
+        hold dots = 0
+        hold more = 1
+        while more == 1 && j < n {
+          hold cj = sx_index(el, j)
+          when cj == 95 || (cj >= 65 && cj <= 90) || (cj >= 97 && cj <= 122) || (cj >= 48 && cj <= 57) {
+            j = j + 1
+          } otherwise when cj == 46 && j + 1 < n {
+            hold nj = sx_index(el, j + 1)
+            when nj == 95 || (nj >= 65 && nj <= 90) || (nj >= 97 && nj <= 122) {
+              dots = dots + 1
+              j = j + 1
+            } otherwise {
+              more = 0
+            }
+          } otherwise {
+            more = 0
+          }
+        }
+        when dots > 0 {
+          hold chain = sub(el, i, j)
+          hold after = 0 - 1
+          when j < n { after = sx_index(el, j) }
+          when after != 91 && slot_of(strnames, chain) == 2 { give 1 }
+        }
+        i = j - 1
+      }
+    }
+    i = i + 1
+  }
+  give 0
+}
+
 // A fixed-size list literal built under a temp name for a list-field
 // rebind: the same element storage emit_struct_value gives a list field,
 // registered under the temp name so emit_list_field_reseat can move it onto
@@ -13673,6 +13731,27 @@ make emit_statements() -> num {
             hold lrhs = trim(sub(path_rest, 1, len(path_rest)))
             when len(lrhs) > 1 && sx_index(lrhs, 0) == 91 && sx_index(lrhs, len(lrhs) - 1) == 93 {
               hold ltemp = concat("$ltmp", numstr(stmts))
+              // The literal's own element kind decides the build, exactly
+              // as a named list literal is kinded: a decimal or bigint
+              // element, a double expression, guarded arithmetic or a
+              // double field read makes the temp (and, by the reseat, the
+              // field) a double list. Integer elements onto a double
+              // field keep the double kind. Sync the field mark first so
+              // the mirrored temp mark below follows the new value.
+              hold lit_dbl = dbl_list_marked(field_name)
+              hold lbody = sub(lrhs, 1, len(lrhs) - 1)
+              hold lpos = 0
+              while lpos < len(lbody) {
+                hold lend = list_element_end(lbody, lpos)
+                hold lelem = trim(sub(lbody, lpos, lend))
+                when len(lelem) > 0 {
+                  when list_has_decimal(lelem) == 1 || expr_fp_walk(lelem) == 1 || dbl_elem_wide(lelem) == 1 || lit_elem_dotted_double(lelem) == 1 { lit_dbl = 1 }
+                }
+                lpos = lend + 1
+              }
+              when lit_dbl != dbl_list_marked(field_name) {
+                hold lsync = sync_list_mark(field_name, lit_dbl)
+              }
               when dbl_list_marked(field_name) == 1 {
                 hold lsidx = 0
                 when fn_active >= 0 { lsidx = fn_active + 1 }
@@ -21516,15 +21595,11 @@ make fn_names_set(key: str, s: num) -> num {
 // being reseated onto: the reads after the rebind take the new kind's
 // element path, exactly as the binding moves.
 make sync_list_mark(field_name: str, dbl: num) -> num {
-  hold sidx = 0
-  when fn_active >= 0 { sidx = fn_active + 1 }
-  when dbl == 1 {
-    hold mk = dbl_scope_mark(sidx, field_name, 2)
-  } otherwise {
-    hold key = concat("!", field_name)
-    when fn_active >= 0 { key = concat(concat(concat("!", numstr(fn_active)), ":"), field_name) }
-    hold ms = fn_names_set(key, 0)
-  }
+  hold key = concat("!", field_name)
+  when fn_active >= 0 { key = concat(concat(concat("!", numstr(fn_active)), ":"), field_name) }
+  hold v = 0
+  when dbl == 1 { v = 2 }
+  hold ms = fn_names_set(key, v)
   give 0
 }
 
@@ -24032,14 +24107,23 @@ make fix_dtoa(xs: list, base: num, dbase: num, ar: num) -> list {
 // no sign, operator, parentheses or space: those still fold through the
 // existing path or keep their existing lowerings.
 // Is any element of a numeric list literal a decimal? Those exist as `d`
-// tokens, which the element reader cannot store in a one-word slot.
+// tokens, which the element reader cannot store in a one-word slot. A
+// decimal point stands between two digits: a dot after a name is a struct
+// field selector (`q.n`), never a decimal, so `[q.n + 1]` is an integer
+// literal like any other.
 make list_has_decimal(t: str) -> num {
   when fp_has_bigint(t) == 1 { give 1 }
   hold n = len(t)
   hold i = 0
   while i < n {
     hold c = sx_index(t, i)
-    when c == 46 { give 1 }
+    when c == 46 {
+      when i > 0 && i + 1 < n {
+        hold pc = sx_index(t, i - 1)
+        hold nc = sx_index(t, i + 1)
+        when pc >= 48 && pc <= 57 && nc >= 48 && nc <= 57 { give 1 }
+      }
+    }
     i = i + 1
   }
   give 0

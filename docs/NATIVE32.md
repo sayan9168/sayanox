@@ -1102,9 +1102,11 @@ compiler slice, not a claim of complete language or ABI coverage.
   `name_set_slot`/`listnames_set` move a named list rebind uses; a
   copy made earlier keeps the old block, as the C lanes do. Field
   kinds must agree on every landing spot: a kind change inside the
-  literal refuses through the type table, and a list-field rebind
-  whose element kind differs from the field's refuses by name
-  (`list_field_rebind_double.sa`). An empty list field literal
+  literal refuses through the type table. A list-field rebind from
+  a literal takes the literal's element kind (a decimal, bigint,
+  double-variable, guarded-arithmetic or double-field element
+  syncs an integer field to a double list, as a named list literal
+  is kinded; `struct_list_field_literal_kind.sa`). An empty list field literal
   (`P { [] }`, and `a.xs = []` at a rebind) keeps one placeholder
   word plus a dynamic length word of 0 under the field's `#` key;
   the `len()`, index-read and struct-copy detection accepts a `#`
@@ -1121,7 +1123,11 @@ compiler slice, not a claim of complete language or ABI coverage.
   syncs the mark to the new value instead of refusing
   (`struct_list_field_reseat_kind.sa`); a `-> list` call returning
   string elements refuses by name (`list_field_call_str.sa`,
-  refusal matrix 159). A numeric
+  refusal matrix 159). The mark sync writes the entry in place in
+  both directions, so a field can sync down to integer and back up
+  (the round trip is in `struct_list_field_literal_kind.sa`); a
+  string variable as a list element refuses in both lanes
+  (`list_field_rebind_string.sa`). A numeric
   field whose kind changes on a whole-value assignment (integer
   destination, double source, or back) reseats onto a fresh
   pair/word slot with its `strnames` kind entry in the variable,
@@ -1137,7 +1143,9 @@ compiler slice, not a claim of complete language or ABI coverage.
   and
   [the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md)
   and
-  [the gate log](gate-logs/2027-01-01-r02-struct-kind-change.md).
+  [the gate log](gate-logs/2027-01-01-r02-struct-kind-change.md)
+  and
+  [the gate log](gate-logs/2027-01-01-r02-struct-list-literal-kind.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

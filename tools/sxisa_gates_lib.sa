@@ -779,6 +779,10 @@ make xc_containers(d: str, arch: str) -> num {
   // double) reseats the destination binding and is legal now, so
   // struct_assign_kind_mismatch / struct_assign_call_kind_mismatch pin
   // the string-kind change both lanes refuse.
+  // 159 stays: a decimal literal rebound onto an integer list field
+  // (list_field_rebind_double) is legal now (the literal's element kind
+  // syncs the field mark); list_field_rebind_string (a string variable
+  // as a list element) takes its place, refused in both lanes.
   // Alias/type/arity guards and frame-budget overflows stay refused.
   hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 159)
   when string_eq(arch, "i386") == 0 {
@@ -1084,6 +1088,17 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { slrk_size = 8612 }
   when string_eq(arch, "riscv64") == 1 { slrk_size = 25256 }
   hold slrk_kind = xc_native_width_store("struct_list_field_reseat_kind", "struct-list-field-reseat-kind", slrk_size, d, arch, can_run)
+  // A list field rebound from a literal takes the literal's element
+  // kind: decimal, bigint, double-variable, guarded-arithmetic and
+  // double-field elements onto an integer field sync the field to a
+  // double list, integer elements onto a double field keep the double
+  // kind, and a dotted integer element (`q.n`) is an integer element.
+  // The variable round trip (double -> integer -> double) reads back
+  // coerced at every step (struct_list_field_literal_kind).
+  hold slfk_size = 22868
+  when string_eq(arch, "i386") == 1 { slfk_size = 8868 }
+  when string_eq(arch, "riscv64") == 1 { slfk_size = 25256 }
+  hold slfk_kind = xc_native_width_store("struct_list_field_literal_kind", "struct-list-field-literal-kind", slfk_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back

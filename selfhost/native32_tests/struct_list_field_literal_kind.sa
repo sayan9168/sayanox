@@ -1,0 +1,60 @@
+// A list field rebound from a list literal takes the literal's element
+// kind, as a named list literal does: a decimal, bigint, double-variable,
+// guarded-arithmetic or double-field element onto an integer field syncs
+// the field to a double list instead of refusing, and integer elements
+// onto a double field keep the double kind. A dotted integer element
+// (`q.n`) is an integer element, not a decimal. The variable-form
+// round trip (double field, integer variable, double variable again)
+// reads back coerced at every step.
+struct Q { n }
+struct D { x }
+struct S { xs }
+struct P { xs }
+struct R { inner }
+hold q = Q { 3 }
+hold ys = [q.n + 1, 4]
+show ys[0]
+hold a = P { [1, 2] }
+a.xs = [9.5, 10.5]
+show a.xs[0]
+show a.xs[1]
+show len(a.xs)
+hold b = P { [q.n, 4] }
+show b.xs[0]
+hold c = P { [1] }
+c.xs = [7, 8.5]
+show c.xs[1]
+hold w = 2.5
+hold d = P { [1] }
+d.xs = [w, 3.5]
+show d.xs[0]
+hold e = P { [1.5] }
+e.xs = [7, 8]
+show e.xs[1]
+hold f = R { S { [1] } }
+f.inner.xs = [9.5, 10.5]
+show f.inner.xs[1]
+hold g = P { [1.5] }
+hold iv = [7, 8]
+hold dv = [1.5, 2.5]
+g.xs = iv
+show g.xs[1]
+g.xs = dv
+show g.xs[1]
+make probe(v: num) -> num {
+  hold a = P { [1] }
+  a.xs = [v / 2, v * 3]
+  show a.xs[0]
+  show a.xs[1]
+  give 0
+}
+show probe(5)
+make probe2() -> num {
+  hold qd = D { 1.5 }
+  hold a = P { [1] }
+  a.xs = [qd.x, 4]
+  show a.xs[0]
+  show a.xs[1]
+  give 0
+}
+show probe2()
