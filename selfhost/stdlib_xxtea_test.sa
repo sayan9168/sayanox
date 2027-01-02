@@ -1,0 +1,79 @@
+// Self-host test: stdlib/xxtea.sa (Corrected Block TEA, Wheeler/Needham btea).
+// Oracle: an independent Python transcription of the reference btea.c, which
+// round-trips every case and produced every ciphertext pin below; the pip `xxtea`
+// package is deliberately not used, because its length-word and big-endian
+// padding conventions are not the paper's algorithm. Covers n = 2, 3, 4, 7 and 9
+// words (so rounds = 32, 23, 19, 13 and 11), an all-ones block, the delta and
+// rounds helpers, the mod-2^32 primitives, the little-endian byte conversions and
+// the refusals (n < 2, a key that is not four words, a word above 2^32-1, a bad
+// hex string).
+use "stdlib/xxtea.sa"
+use "selfhost/stdlib_fixture_lib.sa"
+hold fails = 0
+fails = fails + fx_rep("delta", fx_eq(xxtea_delta(), 2654435769))
+fails = fails + fx_rep("rounds.2", fx_eq(xxtea_rounds(2), 32))
+fails = fails + fx_rep("rounds.3", fx_eq(xxtea_rounds(3), 23))
+fails = fails + fx_rep("rounds.7", fx_eq(xxtea_rounds(7), 13))
+fails = fails + fx_rep("rounds.53", fx_eq(xxtea_rounds(53), 6))
+fails = fails + fx_rep("rounds.1", fx_eq(xxtea_rounds(1), 0))
+fails = fails + fx_rep("shl", fx_eq(xxtea_shl32(2147483648, 1), 0))
+fails = fails + fx_rep("shl.high", fx_eq(xxtea_shl32(3, 30), 3221225472))
+fails = fails + fx_rep("shr", fx_eq(xxtea_shr32(3221225472, 30), 3))
+fails = fails + fx_rep("xor", fx_eq(xxtea_xor32(255, 15), 240))
+fails = fails + fx_rep("sub.wrap", fx_eq(xxtea_sub32(0, 1), 4294967295))
+fails = fails + fx_rep("add.wrap", fx_eq(xxtea_add32(4294967295, 1), 0))
+fails = fails + fx_rep("ok.short", fx_eq(xxtea_ok([1]), 0))
+fails = fails + fx_rep("ok.big", fx_eq(xxtea_ok([1, 4294967296]), 0))
+fails = fails + fx_rep("ok.good", fx_eq(xxtea_ok([1, 2]), 1))
+fails = fails + fx_rep("short.refused", fx_eq(len(xxtea_encrypt([1], [0,0,0,0])), 0))
+fails = fails + fx_rep("key.refused", fx_eq(len(xxtea_encrypt([1,2], [0,0,0])), 0))
+hold v0 = [1, 2, 3]
+hold k0 = [0, 0, 0, 0]
+hold c0 = [213942874, 1237804491, 2930017255]
+fails = fails + fx_rep("enc.0", fx_str(xxtea_hex(xxtea_encrypt(v0, k0)), "0cc0825a49c765cbaea483e7"))
+fails = fails + fx_rep("dec.0", fx_str(xxtea_hex(xxtea_decrypt(c0, k0)), "000000010000000200000003"))
+fails = fails + fx_rep("roundtrip.0", fx_eq(len(xxtea_decrypt(xxtea_encrypt(v0, k0), k0)), 3))
+hold v1 = [1, 2, 3, 4]
+hold k1 = [1, 2, 3, 4]
+hold c1 = [2936386630, 641060821, 2517605320, 161065297]
+fails = fails + fx_rep("enc.1", fx_str(xxtea_hex(xxtea_encrypt(v1, k1)), "af05b4462635cfd5960f9bc80999a951"))
+fails = fails + fx_rep("dec.1", fx_str(xxtea_hex(xxtea_decrypt(c1, k1)), "00000001000000020000000300000004"))
+fails = fails + fx_rep("roundtrip.1", fx_eq(len(xxtea_decrypt(xxtea_encrypt(v1, k1), k1)), 4))
+hold v2 = [287454020, 1432778632]
+hold k2 = [3735928559, 3405691582, 305419896, 2596069104]
+hold c2 = [1187439681, 462965557]
+fails = fails + fx_rep("enc.2", fx_str(xxtea_hex(xxtea_encrypt(v2, k2)), "46c6e4411b984b35"))
+fails = fails + fx_rep("dec.2", fx_str(xxtea_hex(xxtea_decrypt(c2, k2)), "1122334455667788"))
+fails = fails + fx_rep("roundtrip.2", fx_eq(len(xxtea_decrypt(xxtea_encrypt(v2, k2), k2)), 2))
+hold v3 = [0, 0]
+hold k3 = [1, 2, 3, 4]
+hold c3 = [585970056, 1710733892]
+fails = fails + fx_rep("enc.3", fx_str(xxtea_hex(xxtea_encrypt(v3, k3)), "22ed318865f7ba44"))
+fails = fails + fx_rep("dec.3", fx_str(xxtea_hex(xxtea_decrypt(c3, k3)), "0000000000000000"))
+fails = fails + fx_rep("roundtrip.3", fx_eq(len(xxtea_decrypt(xxtea_encrypt(v3, k3), k3)), 2))
+hold v4 = [1, 2, 3, 4, 5, 6, 7]
+hold k4 = [9, 8, 7, 6]
+hold c4 = [692749038, 2991337555, 302672667, 2597112275, 2614682365, 2620595022, 1129315551]
+fails = fails + fx_rep("enc.4", fx_str(xxtea_hex(xxtea_encrypt(v4, k4)), "294a82eeb24c3053120a6b1b9accc9d39bd8e2fd9c331b4e434ffcdf"))
+fails = fails + fx_rep("dec.4", fx_str(xxtea_hex(xxtea_decrypt(c4, k4)), "00000001000000020000000300000004000000050000000600000007"))
+fails = fails + fx_rep("roundtrip.4", fx_eq(len(xxtea_decrypt(xxtea_encrypt(v4, k4), k4)), 7))
+hold v5 = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+hold k5 = [19088743, 2309737967, 4275878552, 1985229328]
+hold c5 = [715861008, 2551813523, 1376629935, 2304553316, 1884015194, 2854696384, 1381213350, 1300124102, 3807884173]
+fails = fails + fx_rep("enc.5", fx_str(xxtea_hex(xxtea_encrypt(v5, k5)), "2aab2c1098199593520db4af895cb164704bca5aaa2735c05253a4a64d7e51c6e2f7b38d"))
+fails = fails + fx_rep("dec.5", fx_str(xxtea_hex(xxtea_decrypt(c5, k5)), "000000000000000100000002000000030000000400000005000000060000000700000008"))
+fails = fails + fx_rep("roundtrip.5", fx_eq(len(xxtea_decrypt(xxtea_encrypt(v5, k5), k5)), 9))
+hold v6 = [4294967295, 4294967295, 4294967295]
+hold k6 = [0, 0, 0, 0]
+hold c6 = [3010382229, 2313844924, 2737539007]
+fails = fails + fx_rep("enc.6", fx_str(xxtea_hex(xxtea_encrypt(v6, k6)), "b36ec99589ea78bca32b87bf"))
+fails = fails + fx_rep("dec.6", fx_str(xxtea_hex(xxtea_decrypt(c6, k6)), "ffffffffffffffffffffffff"))
+fails = fails + fx_rep("roundtrip.6", fx_eq(len(xxtea_decrypt(xxtea_encrypt(v6, k6), k6)), 3))
+fails = fails + fx_rep("words.le", fx_str(xxtea_hex(xxtea_words([1, 2, 3, 4, 5])), "0403020100000005"))
+fails = fails + fx_rep("words.empty", fx_eq(len(xxtea_words([])), 0))
+fails = fails + fx_rep("bytes.keep", fx_str(fx_list(xxtea_bytes(xxtea_words([1, 2, 3, 4, 5]), 5)), "1 2 3 4 5"))
+fails = fails + fx_rep("bytes.range", fx_eq(len(xxtea_bytes([1], 5)), 0))
+fails = fails + fx_rep("from_hex", fx_str(xxtea_hex(xxtea_from_hex("deadbeefcafebabe")), "deadbeefcafebabe"))
+fails = fails + fx_rep("from_hex.bad", fx_eq(len(xxtea_from_hex("deadbeefz")), 0))
+fails = fails + fx_rep("from_hex.odd", fx_eq(len(xxtea_from_hex("abc")), 0))
+fails = fx_done("xxtea", fails)

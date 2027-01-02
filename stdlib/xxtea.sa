@@ -1,0 +1,338 @@
+// stdlib/xxtea.sa -- Corrected Block TEA (XXTEA) over 32-bit word lists.
+// Prefix: xxtea_. This is the variable-length companion to stdlib/tea.sa, which
+// keeps the 64-bit single-block TEA and XTEA ciphers; XXTEA encrypts a whole
+// block of n >= 2 words as one unit, so the two cannot share an API.
+//
+// The algorithm is the one in Wheeler and Needham's 1998 technical report and
+// the reference `btea.c`: rounds = 6 + 52/n, delta = 0x9E3779B9, and the mixing
+// function MX = ((z>>5 ^ y<<2) + (y>>3 ^ z<<4)) ^ ((sum ^ y) + (k[(p&3)^e] ^ z)).
+// Everything is mod 2^32; there are no bit builtins on any backend, so the shifts
+// are expressed as multiply/divide by powers of two and the XORs are bit loops.
+//
+// The words are the cipher's native unit. `xxtea_words`/`xxtea_bytes` convert a
+// byte list little-endian with zero padding, but the length is NOT carried in the
+// ciphertext: callers must pad and remember the original length themselves. The
+// conventions shipped by some libraries (a length word, "replace the last word",
+// big-endian packing) are deliberately absent, because they disagree with each
+// other and with btea.c.
+//
+// Limits: no padding scheme, no authentication (XXTEA is malleable and is not a
+// modern AEAD), no streaming, and n must be at least 2 and at most 2^31-1 words;
+// out-of-range input gives [] instead of a wrong answer.
+
+// 0x9E3779B9: the round constant.
+make xxtea_delta() -> num {
+  give 2654435769
+}
+
+// 6 + 52/n rounds for a block of n words; 0 when n < 2.
+make xxtea_rounds(n: num) -> num {
+  when n < 2 {
+    give 0
+  }
+  hold whole = (52 - 52 % n) / n
+  give 6 + whole
+}
+
+// (a + b) mod 2^32.
+make xxtea_add32(a: num, b: num) -> num {
+  hold sum = a % 4294967296 + b % 4294967296
+  give sum % 4294967296
+}
+
+// (a - b) mod 2^32.
+make xxtea_sub32(a: num, b: num) -> num {
+  hold low = a % 4294967296
+  hold high = b % 4294967296
+  hold diff = low - high + 4294967296
+  give diff % 4294967296
+}
+
+// 2 ** n for a small n, built by repeated doubling (no bit builtins, and `**`
+// does not accept a variable exponent here).
+make xxtea_pow2(n: num) -> num {
+  hold out = 1
+  hold i = 0
+  while i < n {
+    out = out * 2
+    i = i + 1
+  }
+  give out
+}
+
+// a << s for a 32-bit a and 0 <= s <= 30.
+make xxtea_shl32(a: num, s: num) -> num {
+  hold factor = xxtea_pow2(s)
+  hold wide = a % 4294967296 * factor
+  give wide % 4294967296
+}
+
+// a >> s (logical) for a 32-bit a and 0 <= s <= 31.
+make xxtea_shr32(a: num, s: num) -> num {
+  hold low = a % 4294967296
+  hold factor = xxtea_pow2(s)
+  hold rest = low - low % factor
+  give rest / factor
+}
+
+// a XOR b for 0 <= a, b < 2^32, bit by bit.
+make xxtea_xor32(a: num, b: num) -> num {
+  hold x = a % 4294967296
+  hold y = b % 4294967296
+  hold out = 0
+  hold place = 1
+  hold i = 0
+  while i < 32 {
+    hold xb = x % 2
+    hold yb = y % 2
+    when xb != yb {
+      out = out + place
+    }
+    x = (x - xb) / 2
+    y = (y - yb) / 2
+    place = place * 2
+    i = i + 1
+  }
+  give out
+}
+
+// index (p & 3) ^ e, with both operands below 4.
+make xxtea_slot(p: num, e: num) -> num {
+  hold low = p % 4
+  hold mask = e % 4
+  give xxtea_xor32(low, mask)
+}
+
+// The mixing function MX for one step.
+make xxtea_mx(sum: num, y: num, z: num, p: num, e: num, k: list) -> num {
+  hold left = xxtea_xor32(xxtea_shr32(z, 5), xxtea_shl32(y, 2))
+  hold right = xxtea_xor32(xxtea_shr32(y, 3), xxtea_shl32(z, 4))
+  hold first = xxtea_add32(left, right)
+  hold slot = xxtea_slot(p, e)
+  hold keyed = xxtea_xor32(k[slot], z)
+  hold second = xxtea_add32(xxtea_xor32(sum, y), keyed)
+  give xxtea_xor32(first, second)
+}
+
+// 1 when every word is an integer in 0..2^32-1 and there are at least 2 words.
+make xxtea_ok(words: list) -> num {
+  hold n = len(words)
+  when n < 2 {
+    give 0
+  }
+  hold i = 0
+  while i < n {
+    hold w = words[i]
+    when w % 1 != 0 {
+      give 0
+    }
+    when w < 0 {
+      give 0
+    }
+    when w > 4294967295 {
+      give 0
+    }
+    i = i + 1
+  }
+  give 1
+}
+
+// Encrypted words for `words` under the four-word key `k`; [] when invalid.
+make xxtea_encrypt(words: list, k: list) -> list {
+  when xxtea_ok(words) == 0 {
+    give []
+  }
+  when len(k) != 4 {
+    give []
+  }
+  hold n = len(words)
+  hold v = []
+  hold i = 0
+  while i < n {
+    v = push(v, words[i] % 4294967296)
+    i = i + 1
+  }
+  hold delta = xxtea_delta()
+  hold rounds = xxtea_rounds(n)
+  hold sum = 0
+  hold z = v[n - 1]
+  hold r = 0
+  while r < rounds {
+    sum = xxtea_add32(sum, delta)
+    hold e = xxtea_shr32(sum, 2) % 4
+    hold p = 0
+    while p < n - 1 {
+      hold y = v[p + 1]
+      hold mix = xxtea_mx(sum, y, z, p, e, k)
+      v[p] = xxtea_add32(v[p], mix)
+      z = v[p]
+      p = p + 1
+    }
+    hold ylast = v[0]
+    hold mixlast = xxtea_mx(sum, ylast, z, n - 1, e, k)
+    v[n - 1] = xxtea_add32(v[n - 1], mixlast)
+    z = v[n - 1]
+    r = r + 1
+  }
+  give v
+}
+
+// Decrypted words for `words` under the key `k`; [] when invalid.
+make xxtea_decrypt(words: list, k: list) -> list {
+  when xxtea_ok(words) == 0 {
+    give []
+  }
+  when len(k) != 4 {
+    give []
+  }
+  hold n = len(words)
+  hold v = []
+  hold i = 0
+  while i < n {
+    v = push(v, words[i] % 4294967296)
+    i = i + 1
+  }
+  hold delta = xxtea_delta()
+  hold rounds = xxtea_rounds(n)
+  hold sum = 0
+  hold r = 0
+  while r < rounds {
+    sum = xxtea_add32(sum, delta)
+    r = r + 1
+  }
+  hold y = v[0]
+  hold turn = 0
+  while turn < rounds {
+    hold e = xxtea_shr32(sum, 2) % 4
+    hold p = n - 1
+    while p > 0 {
+      hold z = v[p - 1]
+      hold mix = xxtea_mx(sum, y, z, p, e, k)
+      v[p] = xxtea_sub32(v[p], mix)
+      y = v[p]
+      p = p - 1
+    }
+    hold zlast = v[n - 1]
+    hold mixlast = xxtea_mx(sum, y, zlast, 0, e, k)
+    v[0] = xxtea_sub32(v[0], mixlast)
+    y = v[0]
+    sum = xxtea_sub32(sum, delta)
+    turn = turn + 1
+  }
+  give v
+}
+
+// Little-endian 32-bit words for a byte list, zero-padded to a whole word.
+make xxtea_words(bs: list) -> list {
+  hold n = len(bs)
+  hold out = []
+  hold i = 0
+  while i < n {
+    hold b0 = bs[i]
+    hold b1 = 0
+    hold b2 = 0
+    hold b3 = 0
+    when i + 1 < n {
+      b1 = bs[i + 1]
+    }
+    when i + 2 < n {
+      b2 = bs[i + 2]
+    }
+    when i + 3 < n {
+      b3 = bs[i + 3]
+    }
+    out = push(out, b0 + b1 * 256 + b2 * 65536 + b3 * 16777216)
+    i = i + 4
+  }
+  give out
+}
+
+// The first `count` bytes (little-endian) of a word list; [] when count is out of range.
+make xxtea_bytes(words: list, count: num) -> list {
+  when count < 0 {
+    give []
+  }
+  when count > len(words) * 4 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(words) {
+    hold w = words[i] % 4294967296
+    hold b0 = w % 256
+    hold r1 = (w - b0) / 256
+    hold b1 = r1 % 256
+    hold r2 = (r1 - b1) / 256
+    hold b2 = r2 % 256
+    hold b3 = (r2 - b2) / 256
+    out = push(out, b0)
+    out = push(out, b1)
+    out = push(out, b2)
+    out = push(out, b3)
+    i = i + 1
+  }
+  hold kept = []
+  hold j = 0
+  while j < count {
+    kept = push(kept, out[j])
+    j = j + 1
+  }
+  give kept
+}
+
+// Eight hex digits per word, no separators ("deadbeef").
+make xxtea_hex(words: list) -> str {
+  hold digits = "0123456789abcdef"
+  hold out = ""
+  hold i = 0
+  while i < len(words) {
+    hold w = words[i] % 4294967296
+    hold slot = 0
+    hold digits8 = ""
+    while slot < 8 {
+      hold place = xxtea_pow2(28 - slot * 4)
+      hold nib = (w - w % place) / place
+      digits8 = concat(digits8, chr(sx_index(digits, nib % 16)))
+      w = w % place
+      slot = slot + 1
+    }
+    out = concat(out, digits8)
+    i = i + 1
+  }
+  give out
+}
+
+// Words from a hex string that is a multiple of 8 digits (big-endian per word), or [].
+make xxtea_from_hex(s: str) -> list {
+  when len(s) % 8 != 0 {
+    give []
+  }
+  hold out = []
+  hold i = 0
+  while i < len(s) {
+    hold w = 0
+    hold slot = 0
+    while slot < 8 {
+      hold c = sx_index(s, i + slot)
+      hold nib = 0 - 1
+      when c >= 48 {
+        when c <= 57 {
+          nib = c - 48
+        }
+      }
+      when c >= 97 {
+        when c <= 102 {
+          nib = c - 87
+        }
+      }
+      when nib < 0 {
+        give []
+      }
+      w = w * 16 + nib
+      slot = slot + 1
+    }
+    out = push(out, w)
+    i = i + 8
+  }
+  give out
+}
