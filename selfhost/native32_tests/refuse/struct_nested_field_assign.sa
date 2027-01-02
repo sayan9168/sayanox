@@ -1,5 +1,0 @@
-struct A { n }
-struct B { inner }
-hold b = B { A { 2 } }
-b.inner = A { 3 }
-show b.inner.n

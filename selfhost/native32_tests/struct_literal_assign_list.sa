@@ -1,0 +1,19 @@
+struct P { xs }
+struct A { xs }
+struct B { inner }
+hold a = P { [1, 2] }
+a.xs = [7, 8, 9]
+show len(a.xs)
+show a.xs[2]
+hold b = a
+a.xs = [9]
+show b.xs[0]
+show len(b.xs)
+show len(a.xs)
+hold bb = B { A { [1, 2] } }
+bb.inner = A { [5, 6, 7] }
+show len(bb.inner.xs)
+show bb.inner.xs[1]
+hold ys = [3, 4]
+a.xs = ys
+show a.xs[0]

@@ -1,0 +1,24 @@
+struct P { x, y }
+struct A { n }
+struct B { inner }
+struct C { mid }
+struct D { outer }
+hold a = P { 1, 2 }
+a = P { a.y, a.x }
+show a.x
+show a.y
+hold b = B { A { 1 } }
+b.inner = A { 5 }
+show b.inner.n
+hold d = D { C { A { 1 } } }
+d.outer.mid = A { 9 }
+show d.outer.mid.n
+a = P { y: 7, x: 8 }
+show a.x
+show a.y
+make f(v: num) -> num {
+  hold q = B { A { v } }
+  q.inner = A { v + 10 }
+  give q.inner.n
+}
+show f(1)

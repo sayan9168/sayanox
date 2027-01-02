@@ -537,6 +537,32 @@ Existing struct fixture images are byte-identical. See
 [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md). R02
 remains open.
 
+**2027-01-01 struct literal assignment.** A struct literal may now be
+assigned whole (`a = P { ... }`, named fields included) and into a
+nested field at any depth (`b.inner = A { ... }`,
+`d.outer.mid = A { ... }`), at the top level and inside a make body.
+The literal is built aside under a temp name and copied into the
+destination's existing slots, so a field value that reads the
+destination (`a = P { a.y, a.x }`) sees the old words, exactly as the
+C lanes' copy does; list fields inside a literal reseat onto the
+temp's fresh block. A list field itself reassigned (`a.xs = [7, 8]`,
+or a variable, `a.xs = ys`) reseats the field's bindings onto the new
+block -- a copy made earlier keeps reading the old block, matching
+the C lanes. Field kinds must still agree (a kind change in a literal
+refuses through the type table; an element-kind change on a
+list-field rebind refuses by name), and an empty list literal keeps
+its refusal. New fixtures `struct_literal_assign_flow` (i386 8288;
+arm64/riscv64 16480) and `struct_literal_assign_list` (i386 8300;
+arm64/riscv64 16492); `struct_list_field_assign.sa` and
+`struct_nested_field_assign.sa` became legal programs and are
+replaced by `list_field_rebind_double.sa` and
+`struct_literal_assign_kind.sa`, while the `struct_mutation_refuse`
+pin swaps `nested_literal_target.sa` for
+`nested_literal_mismatch.sa` at count 6 -- the refusal matrix stays
+158. Existing struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md).
+R02 remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

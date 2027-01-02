@@ -62,6 +62,6 @@ before this log was committed.
 * `test-native32`, `test-native-arm64`, `test-native-riscv64` — PASS.
 * `test-sxisaexec`, `test-fn-budget`, `test-doc-claims`, `verify-entry`
   — run with the docs/manifest refresh in this slice.
-* Refusal matrix 158; census 1,296 `.sa` / 9,718,645 B with this slice
-  staged (rebased onto PR #206).
+* Refusal matrix 158; census 1,310 `.sa` / 9,802,815 B with this slice
+  staged (rebased onto PR #208).
   staged.

@@ -1,0 +1,4 @@
+struct P { xs }
+hold a = P { [1, 2] }
+a.xs = [9.5]
+show a.xs[0]

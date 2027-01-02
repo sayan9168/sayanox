@@ -1086,10 +1086,27 @@ compiler slice, not a claim of complete language or ABI coverage.
   source's field kinds (`struct_nested_var.sa`,
   `struct_return_hold.sa`). Giving a struct that itself has a nested
   field keeps its refusal, as does building a nested field from a
-  call (`struct_nested_call_init.sa`). See
+  call (`struct_nested_call_init.sa`). A struct literal may also be
+  assigned whole (`a = P { ... }`) or into a nested field at any
+  depth (`b.inner = A { ... }`): it is built aside under a temp name
+  (`$stmp<stmts>`) and copied into the destination's slots, so a
+  field value reading the destination (`a = P { a.y, a.x }`) sees the
+  old words, and a list field inside the literal reseats onto the
+  temp's fresh block (`struct_literal_assign_flow.sa`,
+  `struct_literal_assign_list.sa`). A list-field reassignment
+  (`a.xs = [7, 8]`, or from a variable, `a.xs = ys`) reseats the
+  field's bindings onto the new block through the same
+  `name_set_slot`/`listnames_set` move a named list rebind uses; a
+  copy made earlier keeps the old block, as the C lanes do. Field
+  kinds must agree on every landing spot: a kind change inside the
+  literal refuses through the type table, and a list-field rebind
+  whose element kind differs from the field's refuses by name
+  (`list_field_rebind_double.sa`); an empty list literal keeps its
+  refusal. See
   [the gate log](gate-logs/2027-01-01-r02-struct-copy.md),
-  [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md) and
-  [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md).
+  [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md) and
+  [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

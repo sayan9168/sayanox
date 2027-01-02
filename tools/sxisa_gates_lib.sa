@@ -1019,6 +1019,19 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { srh_size = 8722 }
   when string_eq(arch, "riscv64") == 1 { srh_size = 25256 }
   hold srh_hold = xc_native_width_store("struct_return_hold", "struct-return-hold", srh_size, d, arch, can_run)
+  // A struct literal assigned whole (`a = P { ... }`), into a nested field
+  // at any depth (`b.inner = A { ... }`), or onto a list field
+  // (`a.xs = [7, 8]`, a variable too): the literal is built aside under a
+  // temp name and copied in, list fields reseating onto the fresh block
+  // (struct_literal_assign_flow, struct_literal_assign_list).
+  hold sla_size = 16480
+  when string_eq(arch, "i386") == 1 { sla_size = 8288 }
+  when string_eq(arch, "riscv64") == 1 { sla_size = 16480 }
+  hold sla_flow = xc_native_width_store("struct_literal_assign_flow", "struct-literal-assign-flow", sla_size, d, arch, can_run)
+  hold slal_size = 16492
+  when string_eq(arch, "i386") == 1 { slal_size = 8300 }
+  when string_eq(arch, "riscv64") == 1 { slal_size = 16492 }
+  hold slal_list = xc_native_width_store("struct_literal_assign_list", "struct-literal-assign-list", slal_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back
