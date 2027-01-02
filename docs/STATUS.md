@@ -563,6 +563,22 @@ pin swaps `nested_literal_target.sa` for
 [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md).
 R02 remains open.
 
+**2027-01-01 empty struct list fields.** A list field may now be
+empty (`P { [] }`, `a.xs = []`): the field keeps one placeholder
+word plus a dynamic length word of 0 under its `#name` key, and
+the `len()`/read/copy detection also accepts a `#` entry as list
+evidence for a count-0 field, so `len(a.xs)`, reads, copies and
+later rebinds behave as the C lanes do
+(`struct_empty_list_field.sa`, i386 8556). Reading past the end of
+an empty list stays a documented divergence (the C lane prints
+its runtime index error; native32 exits silently -- the same on
+named lists). `struct_list_field_empty.sa` became a legal program
+and is replaced by `struct_string_list_field.sa` (string elements
+refuse in both lanes), so the refusal matrix stays 158. Existing
+struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md).
+R02 remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

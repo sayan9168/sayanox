@@ -1101,12 +1101,20 @@ compiler slice, not a claim of complete language or ABI coverage.
   kinds must agree on every landing spot: a kind change inside the
   literal refuses through the type table, and a list-field rebind
   whose element kind differs from the field's refuses by name
-  (`list_field_rebind_double.sa`); an empty list literal keeps its
-  refusal. See
+  (`list_field_rebind_double.sa`). An empty list field literal
+  (`P { [] }`, and `a.xs = []` at a rebind) keeps one placeholder
+  word plus a dynamic length word of 0 under the field's `#` key;
+  the `len()`, index-read and struct-copy detection accepts a `#`
+  entry as list evidence for a count-0 registration, and a copy
+  transfers the `#` entry (`struct_empty_list_field.sa`). Reading
+  past the end of an empty list exits silently where the C lanes
+  print a runtime index error (the same on named lists). See
   [the gate log](gate-logs/2027-01-01-r02-struct-copy.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md),
-  [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md) and
-  [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md).
+  [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md),
+  [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md)
+  and
+  [the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

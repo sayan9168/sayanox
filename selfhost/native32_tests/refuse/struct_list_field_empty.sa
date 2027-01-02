@@ -1,3 +1,0 @@
-struct P { xs }
-hold p = P { [] }
-show 1

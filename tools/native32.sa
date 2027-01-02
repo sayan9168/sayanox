@@ -10845,7 +10845,7 @@ make emit_expression(extext: str) -> num {
             when sx_index(list_len_tok, 0) == 118 {
               hold list_len_name = sub(list_len_tok, 1, len(list_len_tok))
               hold list_len_n = slot_of(listnames, list_len_name)
-              when list_len_n > 0 {
+              when list_len_n > 0 || slot_of(listnames, concat("#", list_len_name)) >= 0 {
                 hold dynamic_len = slot_of(listnames, concat("#", list_len_name))
                 when dynamic_len >= 0 { code = emit_load_var(code, arch, dynamic_len) } otherwise { code = emit_push_imm2(code, arch, list_len_n) }
                 want = 0
@@ -10857,7 +10857,7 @@ make emit_expression(extext: str) -> num {
         }
         // Fixed lists retain the literal-index fast path. A runtime index
         // evaluates once, with the base and length safely on the value stack.
-        when list_handled == 0 && slot_of(listnames, vname) > 0 {
+        when list_handled == 0 && (slot_of(listnames, vname) > 0 || slot_of(listnames, concat("#", vname)) >= 0) {
           hold elem_n = slot_of(listnames, vname)
           hold dynamic_len = slot_of(listnames, concat("#", vname))
           when k + 1 >= tn || string_eq(tok_at(toks, k + 1), "[") == 0 {
@@ -11627,19 +11627,29 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
         lf_count = lf_count + 1
         lf_i = lf_j + 1
       }
-      when lf_count == 0 {
-        hold bad_lf_empty = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list literal is not supported in native32"))
-      }
       hold lf_slot = 0
+      hold lf_dlen_slot = 0 - 1
       when fn_active >= 0 {
         lf_slot = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
-        fn_frame_words[fn_active] = fn_frame_words[fn_active] + lf_count * lf_esize / 4
+        hold lf_words = lf_count * lf_esize / 4
+        when lf_count == 0 { lf_words = 1 }
+        fn_frame_words[fn_active] = fn_frame_words[fn_active] + lf_words
+        when lf_count == 0 {
+          lf_dlen_slot = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
+          fn_frame_words[fn_active] = fn_frame_words[fn_active] + 1
+        }
         when fn_frame_words[fn_active] > 60 {
           hold bad_lf_frame = fail(1, "a make body keeps at most 60 words of locals in a frame")
         }
       } otherwise {
         lf_slot = len(data)
-        data = put_zeros(data, lf_esize * lf_count)
+        hold lf_bytes = lf_esize * lf_count
+        when lf_count == 0 { lf_bytes = 4 }
+        data = put_zeros(data, lf_bytes)
+        when lf_count == 0 {
+          lf_dlen_slot = len(data)
+          data = put_zeros(data, 4)
+        }
       }
       hold lf_k = 0
       lf_i = 0
@@ -11696,8 +11706,15 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
         lf_k = lf_k + 1
         lf_i = lf_j2 + 1
       }
+      when lf_dlen_slot >= 0 && fn_active >= 0 {
+        hold lf_len0 = emit_acc_word(0)
+        code = emit_store_var(code, arch, lf_dlen_slot)
+      }
       hold lf_full = concat(concat(name, "."), struct_field_name(row, field_index))
       listnames = concat(listnames, concat(concat(concat("|", lf_full), "="), concat(numstr(lf_count), "|")))
+      when lf_dlen_slot >= 0 {
+        listnames = concat(listnames, concat(concat(concat("|#", lf_full), "="), concat(numstr(lf_dlen_slot), "|")))
+      }
       hold lf_kind = struct_field_set_kind(ti, field_index, 4)
       target = lf_slot
     } otherwise when nested_ti >= 0 {
@@ -11842,15 +11859,17 @@ make emit_temp_list_literal(tempname: str, text: str) -> num {
     t_count = t_count + 1
     t_i = t_j + 1
   }
-  when t_count == 0 {
-    hold bad_tempty = fail(1, concat(concat("line ", numstr(lineno)), ": an empty list literal is not supported in native32"))
-  }
   hold t_slot = 0
+  hold t_dlen_slot = 0 - 1
   when fn_active >= 0 {
     t_slot = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
     hold t_words = t_count * t_esize / 4
     when t_count == 0 { t_words = 1 }
     fn_frame_words[fn_active] = fn_frame_words[fn_active] + t_words
+    when t_count == 0 {
+      t_dlen_slot = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
+      fn_frame_words[fn_active] = fn_frame_words[fn_active] + 1
+    }
     when fn_frame_words[fn_active] > 60 {
       hold bad_tframe = fail(1, "a make body keeps at most 60 words of locals in a frame")
     }
@@ -11859,6 +11878,10 @@ make emit_temp_list_literal(tempname: str, text: str) -> num {
     hold t_bytes = t_esize * t_count
     when t_count == 0 { t_bytes = 4 }
     data = put_zeros(data, t_bytes)
+    when t_count == 0 {
+      t_dlen_slot = len(data)
+      data = put_zeros(data, 4)
+    }
   }
   hold t_k = 0
   t_i = 0
@@ -11915,8 +11938,15 @@ make emit_temp_list_literal(tempname: str, text: str) -> num {
     t_k = t_k + 1
     t_i = t_j2 + 1
   }
+  when t_dlen_slot >= 0 && fn_active >= 0 {
+    hold t_len0 = emit_acc_word(0)
+    code = emit_store_var(code, arch, t_dlen_slot)
+  }
   names = concat(names, concat(concat(concat("|", tempname), "="), concat(numstr(t_slot), "|")))
   listnames = concat(listnames, concat(concat(concat("|", tempname), "="), concat(numstr(t_count), "|")))
+  when t_dlen_slot >= 0 {
+    listnames = concat(listnames, concat(concat(concat("|#", tempname), "="), concat(numstr(t_dlen_slot), "|")))
+  }
   give 0
 }
 
@@ -11935,7 +11965,7 @@ make mirror_list_marks(dst: str, src: str) -> num {
     hold sfull = concat(concat(src, "."), field)
     when slot_of(listnames, concat("$", dfull)) >= 0 {
       hold mrc = mirror_list_marks(dfull, sfull)
-    } otherwise when slot_of(listnames, dfull) > 0 {
+    } otherwise when slot_of(listnames, dfull) > 0 || slot_of(listnames, concat("#", dfull)) >= 0 {
       when dbl_list_marked(dfull) == 1 {
         hold sidx = 0
         when fn_active >= 0 { sidx = fn_active + 1 }
@@ -11960,7 +11990,7 @@ make emit_struct_literal_copy(dst: str, src: str, ti: num) -> num {
     when slot_of(listnames, concat("$", sfull)) >= 0 {
       hold nti = slot_of(listnames, concat("$", sfull))
       hold nrc = emit_struct_literal_copy(dfull, sfull, nti)
-    } otherwise when slot_of(listnames, sfull) > 0 {
+    } otherwise when slot_of(listnames, sfull) > 0 || slot_of(listnames, concat("#", sfull)) >= 0 {
       hold lrc = emit_list_field_reseat(dfull, sfull)
     } otherwise {
       hold sk = slot_of(strnames, sfull)
@@ -12182,7 +12212,7 @@ make emit_struct_copy(name: str, srcname: str) -> num {
       hold nrc = emit_struct_copy(dfull, sfull)
       targets = push(targets, 0 - 1)
       kinds = push(kinds, 3)
-    } otherwise when slot_of(listnames, sfull) > 0 {
+    } otherwise when slot_of(listnames, sfull) > 0 || slot_of(listnames, concat("#", sfull)) >= 0 {
       targets = push(targets, slot_of(names, sfull))
       kinds = push(kinds, 4)
     } otherwise {
@@ -12220,6 +12250,10 @@ make emit_struct_copy(name: str, srcname: str) -> num {
       when dbang >= 0 {
         listnames = concat(listnames, concat(concat(concat("|!", dfull2), "="), concat(numstr(dbang), "|")))
       }
+      hold dhash = slot_of(listnames, concat("#", sfull2))
+      when dhash >= 0 {
+        listnames = concat(listnames, concat(concat(concat("|#", dfull2), "="), concat(numstr(dhash), "|")))
+      }
     }
     when targets[i] >= 0 {
       names = concat(names, concat(concat(concat("|", dfull2), "="), concat(numstr(targets[i]), "|")))
@@ -12255,7 +12289,7 @@ make emit_struct_assign(dst: str, src: str) -> num {
     hold dfull = concat(concat(dst, "."), field)
     when slot_of(listnames, concat("$", sfull)) >= 0 {
       hold nrc = emit_struct_assign(dfull, sfull)
-    } otherwise when slot_of(listnames, sfull) > 0 {
+    } otherwise when slot_of(listnames, sfull) > 0 || slot_of(listnames, concat("#", sfull)) >= 0 {
       hold badlist = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment with a list field is not supported in native32"))
     } otherwise {
       hold sk = slot_of(strnames, sfull)

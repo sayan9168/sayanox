@@ -1,0 +1,23 @@
+struct P { xs, n }
+struct A { xs }
+struct B { inner }
+hold a = P { [], 3 }
+show len(a.xs)
+show a.n
+a.xs = [4, 5]
+show len(a.xs)
+show a.xs[1]
+a.xs = []
+show len(a.xs)
+hold b = a
+show len(b.xs)
+hold bb = B { A { [] } }
+show len(bb.inner.xs)
+bb.inner = A { [7] }
+show bb.inner.xs[0]
+make f(v: num) -> num {
+  hold q = P { [], v }
+  hold t = len(q.xs)
+  give t + v
+}
+show f(10)

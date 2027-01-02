@@ -1032,6 +1032,14 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { slal_size = 8300 }
   when string_eq(arch, "riscv64") == 1 { slal_size = 16492 }
   hold slal_list = xc_native_width_store("struct_literal_assign_list", "struct-literal-assign-list", slal_size, d, arch, can_run)
+  // An empty list field literal (`P { [] }`): one placeholder word plus a
+  // dynamic length word of 0 under the field's `#` key, so len() and the
+  // checked-index reads take the dynamic path; a later rebind reseats the
+  // entries wholesale (struct_empty_list_field).
+  hold self_size = 22868
+  when string_eq(arch, "i386") == 1 { self_size = 8556 }
+  when string_eq(arch, "riscv64") == 1 { self_size = 25256 }
+  hold self_field = xc_native_width_store("struct_empty_list_field", "struct-empty-list-field", self_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back
