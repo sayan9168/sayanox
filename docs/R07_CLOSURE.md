@@ -6,10 +6,11 @@ execution ledger: each row closes only when its implementation, independent
 positive and negative expectations, documented limits, maintained gate wiring
 and promised backend/platform runs are covered. Dated prose in
 `REMAINING_WORK.md` is historical when it disagrees with the current source and
-this ledger. The **current** inventory is 178 `stdlib/*.sa` modules, **178
-imported by maintained acceptance sources and 0 standalone** (the last eight are
-the encoding modules `base85`, `punycode`, `utf16`, `varint`, `base45`,
-`quoted_printable`, `utf32` and `uuencode`); see the
+this ledger. The **current** inventory is 182 `stdlib/*.sa` modules, **182
+imported by maintained acceptance sources and 0 standalone** (the last eight
+encoding additions are `base85`, `punycode`, `utf16`, `varint`, `base45`,
+`quoted_printable`, `utf32` and `uuencode`, and the newest four are the legacy
+ciphers and digests `md2`, `md4`, `rc4` and `tea`); see the
 follow-up section at the end for the evidence, and read every "41 standalone"
 figure below as the Stage 2/6 checkpoint value.
 
@@ -367,11 +368,11 @@ contract.
 
 The final tracked tree at Stage 6 contained **136** `stdlib/*.sa` modules: **95**
 referenced by maintained acceptance sources and **41** standalone/example-only.
-(The current tree has **178** modules, all maintained; the 2026-12-29 follow-up
+(The current tree has **182** modules, all maintained; the 2026-12-29 follow-up
 wired the 35 modules added after Stage 6 as well as the 41 retained here, and the
-later encoding batches added `base85`, `punycode`, `utf16`, `varint`, `base45`,
-`quoted_printable`, `utf32` and `uuencode` with the same fixture-plus-`.want`
-gate.)
+later batches added `base85`, `punycode`, `utf16`, `varint`, `base45`,
+`quoted_printable`, `utf32`, `uuencode`, `md2`, `md4`, `rc4` and `tea` with the
+same fixture-plus-`.want` gate.)
 The baseline disposition table is exactly the 41 current standalone rows plus
 the four promoted December modules (`sxbn`, `sxcli`, `sxlog`, `sxretry`), with
 no missing, duplicate, or pending names. Four are wired to Stage 1 oracles;
@@ -435,8 +436,27 @@ A second batch follows the same rules with four more encodings:
 * `stdlib/uuencode.sa` (`uu_*`) — classic uuencode, the `binascii` flavour.
   Oracle: `binascii.b2a_uu`/`a2b_uu` over the same 45-byte chunks.
 
-Each one is gated by `./sx target test-stdlib-standalone`, which now runs 49
-fixtures through the seed-min, gen2 and native_aot lanes. Byte lists, not
+A third batch adds the legacy ciphers and digests, each stating its own security
+boundary in its header:
+
+* `stdlib/md2.sa` (`md2_*`) — RFC 1319 MD2, with the pi-derived S-box stored as
+  a hex string because three of its entries are 0x00. Oracle: all seven RFC 1319
+  vectors, reproduced with an independent Python model.
+* `stdlib/md4.sa` (`md4_*`) — RFC 1320 MD4 plus the 32-bit AND/OR/XOR/NOT/shift
+  primitives that no backend exposes, rebuilt from arithmetic and kept local so
+  the module stays loadable next to `tea.sa`. Oracle: the eight RFC 1320 vectors
+  including the 1,000-byte case.
+* `stdlib/rc4.sa` (`rc4_*`) — RC4 with the KSA and PRGA separated and the empty
+  or over-long key refused. Oracle: the RFC 6229 keystream blocks for the key
+  01 02 03 04 05 and the three textbook vectors.
+* `stdlib/tea.sa` (`tea_*`) — TEA and XTEA single blocks. Oracle: the published
+  all-zero vectors (41EA3A0A94BAA940 and DEE9D4D8F7131ED9), keyed vectors from an
+  independent Python model, the delta*32 decrypt sum and round-trip identities.
+
+None of these four is blessed for security use: the headers say so, and the pins
+prove byte compatibility with published vectors rather than strength. Each one is
+gated by `./sx target test-stdlib-standalone`, which now runs 53 fixtures through
+the seed-min, gen2 and native_aot lanes. Byte lists, not
 strings, carry the byte-level output of UTF-16 and varints, because a Sayanox
 string cannot hold byte 0x00; the string wrappers that do exist refuse and return
 the empty value instead of truncating.
@@ -470,8 +490,8 @@ executable acceptance, by pinning behavior instead of claims:
   values, and the network-shaped helpers keep their documented GET-only,
   host/toolchain-dependent limits. Wiring a fixture does not upgrade any of the
   boundaries in the Stage 6 table into a security, portability or parity claim.
-* `test-doc-claims` now reports **178 tracked / 178 maintained / 0 standalone**;
-  the census is 1,283 tracked `.sa` files / 9,670,480 bytes, re-pinned in
+* `test-doc-claims` now reports **182 tracked / 182 maintained / 0 standalone**;
+  the census is 1,293 tracked `.sa` files / 9,715,263 bytes, re-pinned in
   `docs/LINGUIST.md`, `bootstrap/sx.sha256` and `docs/full-language-v1.sha256`.
   `test-stdlib-standalone`, `test-stdlib-platform`, `test-stdlib-growth`,
   `test-stdlib-modules`, `test-doc-claims`, `test-docsite`, `test-ci-shape` and

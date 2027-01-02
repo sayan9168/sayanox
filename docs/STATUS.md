@@ -75,9 +75,9 @@ sentence.
   At that checkpoint it separated **77 maintained-referenced** modules from
   **41 standalone/example-only** modules (118 total); those 41 were wired on
   2026-12-29, and the four encoding modules added afterwards (utf16, base85,
-  varint, punycode) and the second one (utf32, base45, quoted_printable,
-  uuencode) are gated the same way, so the current contract is **178 maintained /
-  0 standalone**. A
+  varint, punycode), the second one (utf32, base45, quoted_printable, uuencode)
+  and the legacy-cipher batch (md2, md4, rc4, tea) are gated the same way, so the
+  current contract is **182 maintained / 0 standalone**. A
   literal reference is not a claim that every helper or backend is tested; the
   four repaired December additions plus extracted `sxcfg` in
   [STDLIB_NEW_MODULES](STDLIB_NEW_MODULES.md) now carry four-backend frozen
