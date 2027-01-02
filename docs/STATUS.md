@@ -592,6 +592,20 @@ See
 [the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md).
 R02 remains open.
 
+**2027-01-01 numeric kind-changing struct assignment.** A numeric
+field whose kind changes on a whole-value assignment (integer
+destination receiving a double, or back) now reseats onto a fresh
+pair/word slot with its kind entry, in the variable, call and
+literal forms, at any depth and in a frame
+(`struct_assign_kind_change.sa`, i386 8905) -- the refusal that
+guarded the earlier half-pair wrong answer is lifted by moving the
+binding instead of copying across kinds. A string-kind change
+still refuses in both lanes; the two mismatch fixtures now pin
+that form, so the refusal matrix stays 159. Existing struct
+fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-kind-change.md).
+R02 remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

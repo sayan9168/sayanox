@@ -1115,14 +1115,23 @@ compiler slice, not a claim of complete language or ABI coverage.
   base) triple, as a named list call-hold binds, top level and in
   a frame (`struct_list_field_call.sa`); an element-kind mismatch
   (a double call onto an integer field) refuses by name
-  (`list_field_call_kind.sa`, refusal matrix 159). See
+  (`list_field_call_kind.sa`, refusal matrix 159). A numeric
+  field whose kind changes on a whole-value assignment (integer
+  destination, double source, or back) reseats onto a fresh
+  pair/word slot with its `strnames` kind entry in the variable,
+  call and literal forms (`struct_assign_kind_change.sa`); the
+  pre-change reads keep the old slot, post-change reads take the
+  new binding. A string-kind change still refuses by name in both
+  lanes. See
   [the gate log](gate-logs/2027-01-01-r02-struct-copy.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-assign-flow.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-nested-var.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-literal-assign.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-empty-list-field.md)
   and
-  [the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md).
+  [the gate log](gate-logs/2027-01-01-r02-struct-list-field-call.md)
+  and
+  [the gate log](gate-logs/2027-01-01-r02-struct-kind-change.md).
 - **Recursion and stack budget.** Every live `make` invocation costs its own
   frame: the caller-pushed arguments (4 bytes each on i386, 16 on AArch64 and
   RV64IM), the saved linkage (4 bytes of caller base on i386, 32 on the 64-bit

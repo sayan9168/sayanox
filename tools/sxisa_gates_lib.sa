@@ -774,6 +774,10 @@ make xc_containers(d: str, arch: str) -> num {
   // 158 -> 159: a list field rebound from a `-> list` call whose element
   // kind differs from the field's scan mark (list_field_call_kind) is
   // refused by name.
+  // 159 stays: a numeric field kind change on assignment (integer <->
+  // double) reseats the destination binding and is legal now, so
+  // struct_assign_kind_mismatch / struct_assign_call_kind_mismatch pin
+  // the string-kind change both lanes refuse.
   // Alias/type/arity guards and frame-budget overflows stay refused.
   hold refusals = xc_refusals("selfhost/native32_tests/refuse", d, arch, 0, 159)
   when string_eq(arch, "i386") == 0 {
@@ -1051,6 +1055,14 @@ make xc_containers(d: str, arch: str) -> num {
   when string_eq(arch, "i386") == 1 { slfc_size = 8540 }
   when string_eq(arch, "riscv64") == 1 { slfc_size = 25256 }
   hold slfc_call = xc_native_width_store("struct_list_field_call", "struct-list-field-call", slfc_size, d, arch, can_run)
+  // A numeric field whose kind changes on assignment (integer destination,
+  // double source and back) reseats onto a fresh pair/word slot with its
+  // kind entry, in the variable, call and literal forms; a string-kind
+  // change still refuses (struct_assign_kind_change).
+  hold sack_size = 22868
+  when string_eq(arch, "i386") == 1 { sack_size = 8905 }
+  when string_eq(arch, "riscv64") == 1 { sack_size = 25256 }
+  hold sack_change = xc_native_width_store("struct_assign_kind_change", "struct-assign-kind-change", sack_size, d, arch, can_run)
   // A recursive double give is sound only when nothing activation-owned is
   // pending across the re-entering call: the recursive call first
   // (fp_recursive_first), or a pending parameter the call passes back

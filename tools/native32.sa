@@ -1555,6 +1555,20 @@ make abs_pair_copy(a: num, dst: num) -> num {
 
 // A hidden (pointer, length) slot in the current scope, so a string result can
 // be shown without introducing a source-level name.
+make fresh_word_slot() -> num {
+  when fn_active >= 0 {
+    hold s = fn_frame_mark - 4 * (fn_frame_words[fn_active] + 1)
+    fn_frame_words[fn_active] = fn_frame_words[fn_active] + 1
+    when fn_frame_words[fn_active] > 60 {
+      hold e = fail(1, "a make body keeps at most 60 words of locals in a frame")
+    }
+    give s
+  }
+  hold a = len(data)
+  data = put_zeros(data, 4)
+  give a
+}
+
 make temp_pair_slot() -> num {
   when fn_active >= 0 {
     hold s = fn_frame_mark + 0 - 4 * (fn_frame_words[fn_active] + 2)
@@ -1608,6 +1622,84 @@ make name_set_slot(nm: str, s: num) -> num {
   }
   when found == 0 { hold e = fail(1, "name_set_slot: name not found") }
   names = out
+  give 0
+}
+
+// Replace or append one `|key=value|` entry of the string table, and remove
+// one. A numeric kind-changing struct assignment reseats the destination
+// field's kind entry the way name_set_slot reseats its word slot.
+make strnames_set(key: str, s: num) -> num {
+  hold k = concat("|", concat(key, "="))
+  hold kn = len(k)
+  hold out = ""
+  hold i = 0
+  hold found = 0
+  while i < len(strnames) {
+    hold consumed = 0
+    when found == 0 && i + kn <= len(strnames) {
+      hold same = 1
+      hold j = 0
+      while j < kn {
+        when sx_index(strnames, i + j) != sx_index(k, j) {
+          same = 0
+          j = kn
+        } otherwise {
+          j = j + 1
+        }
+      }
+      when same == 1 {
+        out = concat(out, k)
+        out = concat(out, numstr(s))
+        i = i + kn
+        while i < len(strnames) && sx_index(strnames, i) != 124 { i = i + 1 }
+        found = 1
+        consumed = 1
+      }
+    }
+    when consumed == 0 {
+      out = concat(out, chr(sx_index(strnames, i)))
+      i = i + 1
+    }
+  }
+  when found == 0 {
+    out = concat(out, k)
+    out = concat(out, numstr(s))
+    out = concat(out, "|")
+  }
+  strnames = out
+  give 0
+}
+
+make strnames_del(key: str) -> num {
+  hold k = concat("|", concat(key, "="))
+  hold kn = len(k)
+  hold out = ""
+  hold i = 0
+  while i < len(strnames) {
+    hold matched = 0
+    when i + kn <= len(strnames) {
+      hold same = 1
+      hold j = 0
+      while j < kn {
+        when sx_index(strnames, i + j) != sx_index(k, j) {
+          same = 0
+          j = kn
+        } otherwise {
+          j = j + 1
+        }
+      }
+      when same == 1 {
+        i = i + kn
+        while i < len(strnames) && sx_index(strnames, i) != 124 { i = i + 1 }
+        matched = 1
+      }
+    }
+    when matched == 0 {
+      out = concat(out, chr(sx_index(strnames, i)))
+      i = i + 1
+    }
+  }
+  strnames = out
   give 0
 }
 
@@ -12032,6 +12124,19 @@ make emit_struct_literal_copy(dst: str, src: str, ti: num) -> num {
       when sk < 0 { sk = 0 }
       hold dk = slot_of(strnames, dfull)
       when dk < 0 { dk = 0 }
+      when dk != sk && sk != 1 && dk != 1 {
+        when sk == 2 {
+          hold upgraded3 = temp_pair_slot()
+          hold rus3 = name_set_slot(dfull, upgraded3)
+          hold rsk6 = strnames_set(dfull, 2)
+          dk = 2
+        } otherwise {
+          hold wslot3 = fresh_word_slot()
+          hold rws3 = name_set_slot(dfull, wslot3)
+          hold rsk7 = strnames_del(dfull)
+          dk = 0
+        }
+      }
       when dk != sk {
         hold badlk = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment field kinds differ in native32 (hold a fresh copy instead)"))
       }
@@ -12331,10 +12436,29 @@ make emit_struct_assign(dst: str, src: str) -> num {
       when sk < 0 { sk = 0 }
       hold dk = slot_of(strnames, dfull)
       when dk < 0 { dk = 0 }
+      hold odk = dk
+      when dk != sk && sk != 1 && dk != 1 {
+        when sk == 2 {
+          hold upgraded = temp_pair_slot()
+          hold rus = name_set_slot(dfull, upgraded)
+          hold rsk = strnames_set(dfull, 2)
+          dk = 2
+        } otherwise {
+          hold rsk2 = strnames_del(dfull)
+          dk = 0
+        }
+      }
       when dk != sk {
         hold badkind = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment field kinds differ in native32 (hold a fresh copy instead)"))
       }
       hold dslot = slot_of(names, dfull)
+      when odk == 2 && sk == 0 {
+        hold wslot = fresh_word_slot()
+        hold rws = name_set_slot(dfull, wslot)
+        hold rsk3 = strnames_del(dfull)
+        dk = 0
+        dslot = wslot
+      }
       when sk == 1 || sk == 2 {
         hold off = 0
         while off < 8 {
@@ -12383,6 +12507,19 @@ make emit_struct_call_assign(dst: str, calltext: str) -> num {
     hold dfull = concat(concat(dst, "."), struct_field_name(row, i))
     hold dk = slot_of(strnames, dfull)
     when dk < 0 { dk = 0 }
+    when dk != kind && kind != 1 && dk != 1 {
+      when kind == 2 {
+        hold upgraded2 = temp_pair_slot()
+        hold rus2 = name_set_slot(dfull, upgraded2)
+        hold rsk4 = strnames_set(dfull, 2)
+        dk = 2
+      } otherwise {
+        hold wslot2 = fresh_word_slot()
+        hold rws2 = name_set_slot(dfull, wslot2)
+        hold rsk5 = strnames_del(dfull)
+        dk = 0
+      }
+    }
     when dk != kind {
       hold badca2 = fail(1, concat(concat("line ", numstr(lineno)), ": struct assignment field kinds differ in native32 (hold a fresh copy instead)"))
     }
