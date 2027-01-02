@@ -11898,7 +11898,7 @@ make emit_struct_value(name: str, ti: num, text: str) -> num {
 // made earlier keeps reading it -- the C lanes' behaviour.
 make emit_list_field_reseat(dstfull: str, srcfull: str) -> num {
   when dbl_list_marked(dstfull) != dbl_list_marked(srcfull) {
-    hold badlr = fail(1, concat(concat("line ", numstr(lineno)), ": a list field and its new value must have the same element kind"))
+    hold sync = sync_list_mark(dstfull, dbl_list_marked(srcfull))
   }
   hold rs1 = listnames_set(dstfull, slot_of(listnames, srcfull))
   hold rs2 = name_set_slot(dstfull, slot_of(names, srcfull))
@@ -12049,7 +12049,7 @@ make emit_temp_list_literal(tempname: str, text: str) -> num {
 make emit_list_field_call_reseat(field_name: str, calltext: str) -> num {
   hold src_dbl = dbl_ret_list_is_double(calltext)
   when dbl_list_marked(field_name) != src_dbl {
-    hold badlc = fail(1, concat(concat("line ", numstr(lineno)), ": a list field and its new value must have the same element kind"))
+    hold sync = sync_list_mark(field_name, src_dbl)
   }
   hold dslot = 0
   when fn_active >= 0 {
@@ -21465,6 +21465,67 @@ make dbl_scope_dv(sidx: num) -> str {
     }
   }
   give out
+}
+
+// Set one `|key=value|` entry of the function-name table in place (append
+// when absent) -- the mark-table twin of listnames_set, for syncing a list
+// field's scan mark to a reseated value's element kind.
+make fn_names_set(key: str, s: num) -> num {
+  hold k = concat("|", concat(key, "="))
+  hold kn = len(k)
+  hold out = ""
+  hold i = 0
+  hold found = 0
+  while i < len(fn_names) {
+    hold consumed = 0
+    when found == 0 && i + kn <= len(fn_names) {
+      hold same = 1
+      hold j = 0
+      while j < kn {
+        when sx_index(fn_names, i + j) != sx_index(k, j) {
+          same = 0
+          j = kn
+        } otherwise {
+          j = j + 1
+        }
+      }
+      when same == 1 {
+        out = concat(out, k)
+        out = concat(out, numstr(s))
+        i = i + kn
+        while i < len(fn_names) && sx_index(fn_names, i) != 124 { i = i + 1 }
+        found = 1
+        consumed = 1
+      }
+    }
+    when consumed == 0 {
+      out = concat(out, chr(sx_index(fn_names, i)))
+      i = i + 1
+    }
+  }
+  when found == 0 {
+    out = concat(out, k)
+    out = concat(out, numstr(s))
+    out = concat(out, "|")
+  }
+  fn_names = out
+  give 0
+}
+
+// Sync a list field's scan mark to the element kind of the value it is
+// being reseated onto: the reads after the rebind take the new kind's
+// element path, exactly as the binding moves.
+make sync_list_mark(field_name: str, dbl: num) -> num {
+  hold sidx = 0
+  when fn_active >= 0 { sidx = fn_active + 1 }
+  when dbl == 1 {
+    hold mk = dbl_scope_mark(sidx, field_name, 2)
+  } otherwise {
+    hold key = concat("!", field_name)
+    when fn_active >= 0 { key = concat(concat(concat("!", numstr(fn_active)), ":"), field_name) }
+    hold ms = fn_names_set(key, 0)
+  }
+  give 0
 }
 
 make dbl_scope_mark(sidx: num, nm: str, kind: num) -> num {

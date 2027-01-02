@@ -53,5 +53,5 @@ open; gates run locally before this log was committed.
 * `test-native32` — run with this slice.
 * `test-doc-claims`, `verify-entry` — run with the docs/manifest
   refresh in this slice.
-* Refusal matrix 159; census 1,314 `.sa` / 9,812,984 B with this slice
-  staged.
+* Refusal matrix 159; census 1,320 `.sa` / 9,858,313 B with this slice
+  staged (rebased onto PR #210).

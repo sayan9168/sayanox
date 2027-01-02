@@ -621,6 +621,21 @@ matrix stays 159. See
 [the gate log](gate-logs/2027-01-01-r02-struct-return-16.md).
 R02 remains open.
 
+**2027-01-01 list-field reseat element-kind sync.** A list-field
+rebind (from a `-> list` call or a variable) whose element kind
+differs from the field's scan mark now syncs the mark to the new
+value instead of refusing (`struct_list_field_reseat_kind.sa`,
+i386 8612): an arithmetic-element double call onto an integer
+field -- the common shape behind the earlier refusal -- a double
+variable onto an integer field, and the reverse all reseat and
+read back as the C lanes do. The literal rebind form keeps its
+refusal on the same shape (a documented divergence). A `-> list`
+call returning string elements refuses in both lanes and replaces
+the retired `list_field_call_kind.sa`, so the refusal matrix stays
+159. Existing struct fixture images are byte-identical. See
+[the gate log](gate-logs/2027-01-01-r02-struct-list-reseat-kind.md).
+R02 remains open.
+
 **2026-12-22 nested/list struct fields.** A struct field may hold a nested
 struct value or a list literal: `B { A { 2 } }` / `inner: A { n: 3 }` with
 chained reads `b.inner.n`, and `P { 1, [4, 5, 6] }` / `xs: [9, 10]` with

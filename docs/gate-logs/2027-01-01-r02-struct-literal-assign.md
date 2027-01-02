@@ -75,5 +75,5 @@ log was committed.
 * `test-native32` — PASS.
 * `test-doc-claims`, `verify-entry` — run with the docs/manifest
   refresh in this slice.
-* Refusal matrix 158; census 1,310 `.sa` / 9,802,815 B with this slice
-  staged (rebased onto PR #208).
+* Refusal matrix 158; census 1,320 `.sa` / 9,858,313 B with this slice
+  staged (rebased onto PR #210).

@@ -1050,7 +1050,8 @@ compiler slice, not a claim of complete language or ABI coverage.
   (`refuse/struct_return_too_many_fields.sa`). See
   [the gate log](gate-logs/2027-01-01-r02-rebinding-struct-returns.md),
   [the gate log](gate-logs/2027-01-01-r02-struct-return-wide.md) and
-  [the gate log](gate-logs/2027-01-01-r02-struct-return-16.md).
+  [the gate log](gate-logs/2027-01-01-r02-struct-return-16.md) and
+  [the gate log](gate-logs/2027-01-01-r02-struct-list-reseat-kind.md).
 - **Struct copy and assignment (2027-01-01, all three targets).**
   `hold q = r` copies a struct value field by field into the
   destination's own storage (`emit_struct_copy`): numeric fields one
@@ -1115,9 +1116,12 @@ compiler slice, not a claim of complete language or ABI coverage.
   getlist()`): the field reseats onto a fresh three-word
   descriptor holding the callee's published (capacity, length,
   base) triple, as a named list call-hold binds, top level and in
-  a frame (`struct_list_field_call.sa`); an element-kind mismatch
-  (a double call onto an integer field) refuses by name
-  (`list_field_call_kind.sa`, refusal matrix 159). A numeric
+  a frame (`struct_list_field_call.sa`). A rebind (call or
+  variable) whose element kind differs from the field's scan mark
+  syncs the mark to the new value instead of refusing
+  (`struct_list_field_reseat_kind.sa`); a `-> list` call returning
+  string elements refuses by name (`list_field_call_str.sa`,
+  refusal matrix 159). A numeric
   field whose kind changes on a whole-value assignment (integer
   destination, double source, or back) reseats onto a fresh
   pair/word slot with its `strnames` kind entry in the variable,

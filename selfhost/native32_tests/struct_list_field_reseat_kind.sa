@@ -1,0 +1,26 @@
+struct P { xs }
+make geta(v: num) -> list {
+  hold xs = [v, v + 1]
+  give xs
+}
+make geti() -> list {
+  hold ys = [7, 8]
+  give ys
+}
+hold a = P { [1] }
+a.xs = geta(10)
+show a.xs[1]
+hold b = P { [1] }
+hold ys = [1.5, 2.5]
+b.xs = ys
+show b.xs[1]
+hold c = P { [1.5] }
+c.xs = geti()
+show c.xs[1]
+make probe(v: num) -> num {
+  hold q = P { [1] }
+  q.xs = geta(v)
+  show q.xs[1]
+  give v
+}
+show probe(20)
